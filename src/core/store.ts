@@ -98,7 +98,7 @@ export interface StoreOptions {
 /* ───────────── Вспомогательное ───────────── */
 
 /** Пути верхнего уровня, которые можно пометить целиком. */
-const ROOT_MARKS = new Set(['shots', 'audio', 'markers', 'words', 'macros', 'grid']);
+const ROOT_MARKS = new Set(['shots', 'audio', 'markers', 'words', 'macros', 'grid', 'comp']);
 
 const under = (path: string, root: string) => path === root || path.startsWith(root + '/');
 const isMeta = (path: string) => path.startsWith('meta/');

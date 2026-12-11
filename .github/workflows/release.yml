@@ -1,0 +1,63 @@
+name: Release
+
+# Релиз: git tag v0.1.0 && git push origin v0.1.0 — соберёт установщики и выложит их в GitHub Releases.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  # в PR, меняющих сборку, установщики собираются для проверки (без публикации)
+  pull_request:
+    paths: ['package.json', 'package-lock.json', '.github/workflows/release.yml', 'scripts/**', 'build/**', 'src/app/main/**', 'src/app/preload/**']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: --win
+          - os: macos-latest
+            target: --mac
+    runs-on: ${{ matrix.os }}
+    env:
+      # подписи Apple/Microsoft пока нет: macOS — ad-hoc подпись, Windows — без подписи
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run app:build
+      - run: npx electron-builder ${{ matrix.target }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            release/*.exe
+            release/*.dmg
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "InnerLight $GITHUB_REF_NAME" \
+            --notes "Установка — в README: https://github.com/$GITHUB_REPOSITORY#установка. Windows: InnerLight-Setup-*.exe. macOS: InnerLight-*-arm64.dmg (Apple M1–M4) или InnerLight-*-x64.dmg (Intel)."

@@ -185,6 +185,13 @@ describe('команды v2', () => {
     expect(FX1).toBe('shots/s4/layers/fx1');
   });
 
+  it('set_comp: длина клипа не может обрезать шоты', () => {
+    const s = fixtureStore();
+    ok(s.dispatch({ author: 'user', commands: [{ type: 'set_comp', duration: 30, fps: 30 }] }));
+    expect(s.doc.comp).toMatchObject({ duration: 30, fps: 30 });
+    expect(s.dispatch({ author: 'user', commands: [{ type: 'set_comp', duration: 5 }] }).ok).toBe(false);
+  });
+
   it('новые id выдаются счётчиком и не повторяются', () => {
     const s = fixtureStore();
     ok(s.dispatch({ author: 'user', commands: [

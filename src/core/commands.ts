@@ -34,6 +34,8 @@ const NewTransition = z.object({ type: z.string().min(1), dur: z.number().positi
 const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 
 export const Command = z.discriminatedUnion('type', [
+  // клип
+  z.object({ type: z.literal('set_comp'), duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
   // шоты
   z.object({ type: z.literal('add_shot'), id: Id.optional(), name: z.string().max(200), start: TimeRef, end: TimeRef, camera: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('remove_shot'), shot: Id }).strict(),
@@ -255,6 +257,14 @@ function behaviorOf(param: ParamT, id: string): BehaviorT & { index: number } {
 
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   switch (cmd.type) {
+    /* ─── клип ─── */
+    case 'set_comp': {
+      const patches: Patch[] = [];
+      for (const k of ['duration', 'fps', 'w', 'h'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('comp', k), value: cmd[k] });
+      if (!patches.length) throw new CommandError('empty', 'set_comp без изменений');
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
+    }
+
     /* ─── шоты ─── */
     case 'add_shot': {
       const id = cmd.id ?? ctx.newId('s');

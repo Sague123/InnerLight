@@ -1,0 +1,16 @@
+// Сборка приложения: основной процесс и preload — esbuild (CJS для Electron), окно — Vite.
+import { build } from 'esbuild';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
+import { build as vite } from 'vite';
+
+const root = path.join(import.meta.dirname, '..');
+const out = path.join(root, 'dist', 'app');
+const dev = process.argv.includes('--dev');
+
+await rm(out, { recursive: true, force: true });
+const common = { bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], sourcemap: dev, logLevel: 'warning' };
+await build({ ...common, entryPoints: [path.join(root, 'src/app/main/main.ts')], outfile: path.join(out, 'main.cjs') });
+await build({ ...common, entryPoints: [path.join(root, 'src/app/preload/preload.ts')], outfile: path.join(out, 'preload.cjs') });
+await vite({ configFile: path.join(root, 'vite.config.ts'), logLevel: 'warn', build: { sourcemap: dev } });
+console.log('собрано → dist/app');
