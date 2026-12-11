@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AudioTrackT, ProjectDoc } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
-import { gridTicks, shotSpans } from '../timeline-math.js';
+import { gridTicks, retime, shotSpans, snapTime } from '../timeline-math.js';
 import { useModel } from './App.js';
 
 interface Row { id: string; name: string; h: number; track?: AudioTrackT; band?: 'kick' | 'snare' | 'hat' }
@@ -28,6 +28,8 @@ export function Timeline({ model }: { model: AppModel }) {
   const doc = model.doc!;
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
   const rows = rowsOf(doc);
+  const [drag, setDrag] = useState<{ t: number } | null>(null);
+  const [dragWhat, setDragWhat] = useState<string | null>(null);
   const top: Record<string, number> = {};
   let y = 0;
   for (const r of rows) { top[r.id] = y; y += r.h; }
@@ -135,6 +137,21 @@ export function Timeline({ model }: { model: AppModel }) {
 
   const tc = timeContext(doc);
   const sel = model.selection;
+  /** Перетаскивание края шота или метки: предпросмотр локально, команда — на отпускании. Shift — без снапа. */
+  const dragTime = (e: React.MouseEvent, from: number, onDone: (t: number) => void) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const x0 = e.clientX;
+    let cur = from;
+    const move = (ev: MouseEvent) => {
+      const raw = from + (ev.clientX - x0) / model.zoom;
+      cur = Math.max(0, model.snap && !ev.shiftKey ? snapTime(doc.grid, raw, 2) : Math.round(raw * 1000) / 1000);
+      setDrag({ t: cur });
+    };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setDrag(null); if (Math.abs(cur - from) > 1e-6) onDone(cur); };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
   const analyzedTrack = sel?.kind === 'audio' ? doc.audio.find((a) => a.id === sel.id) : undefined;
   return (
     <section className="timeline" aria-label="Таймлайн"
@@ -164,17 +181,24 @@ export function Timeline({ model }: { model: AppModel }) {
               <div style={{ position: 'absolute', left: 0, top: 0, width, height: 24, cursor: 'ew-resize' }} onMouseDown={scrub} aria-label="Линейка тактов" />
               {doc.markers.map((m) => {
                 const t = resolveTime(tc, m.time);
-                return <div key={m.id} className={`marker ${sel?.kind === 'marker' && sel.id === m.id ? 'sel' : ''}`} style={{ left: x(t), top: top.markers! + 2, borderColor: m.color }} onMouseDown={(e) => { e.stopPropagation(); model.select({ kind: 'marker', id: m.id }); }}>{m.name || '•'}</div>;
+                const shown = drag && dragWhat === `m:${m.id}` ? drag.t : t;
+                return <div key={m.id} className={`marker ${sel?.kind === 'marker' && sel.id === m.id ? 'sel' : ''}`} style={{ left: x(shown), top: top.markers! + 2, borderColor: m.color }} title="Тяни, чтобы сдвинуть; привязанное к метке поедет вместе с ней"
+                  onMouseDown={(e) => { model.select({ kind: 'marker', id: m.id }); setDragWhat(`m:${m.id}`); dragTime(e, t, (nt) => model.dispatch([{ type: 'set_marker', marker: m.id, time: retime(doc, m.time, nt) as never }], 'сдвиг метки')); }}>{m.name || '•'}</div>;
               })}
               <div style={{ position: 'absolute', left: 0, top: top.shots, width, height: 38 }} onMouseDown={seekAt} />
-              {shotSpans(doc).map(({ shot, start, end }) => (
-                <div key={shot.id} className={`clip ${sel?.kind === 'shot' && sel.id === shot.id ? 'sel' : ''}`} style={{ left: x(start) + 1, width: Math.max(4, x(end) - x(start) - 2), top: top.shots! + 4, height: 30 }}
-                  onMouseDown={(e) => { e.stopPropagation(); model.select({ kind: 'shot', id: shot.id }); }}
-                  onDoubleClick={() => model.setMode('scene')}
-                  title={`${shot.name}${shot.transition ? ` → переход ${shot.transition.type}` : ''}`}>
-                  {shot.name}{shot.transition ? ' ⟩' : ''}
-                </div>
-              ))}
+              {shotSpans(doc).map(({ shot, start, end }) => {
+                const a = drag && dragWhat === `${shot.id}:start` ? drag.t : start, b = drag && dragWhat === `${shot.id}:end` ? drag.t : end;
+                return (
+                  <div key={shot.id} className={`clip ${sel?.kind === 'shot' && sel.id === shot.id ? 'sel' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: top.shots! + 4, height: 30 }}
+                    onMouseDown={(e) => { e.stopPropagation(); model.select({ kind: 'shot', id: shot.id }); }}
+                    onDoubleClick={() => model.setMode('scene')}
+                    title={`${shot.name}${shot.transition ? ` → переход ${shot.transition.type}` : ''} · тяни края, Shift — без снапа`}>
+                    <span className="edge l" aria-label={`Начало шота ${shot.name}`} onMouseDown={(e) => { setDragWhat(`${shot.id}:start`); dragTime(e, start, (t) => model.dispatch([{ type: 'set_shot', shot: shot.id, start: retime(doc, shot.start, t) }], 'начало шота')); }} />
+                    {shot.name}{shot.transition ? ' ⟩' : ''}
+                    <span className="edge r" aria-label={`Конец шота ${shot.name}`} onMouseDown={(e) => { setDragWhat(`${shot.id}:end`); dragTime(e, end, (t) => model.dispatch([{ type: 'set_shot', shot: shot.id, end: retime(doc, shot.end, t) }], 'конец шота')); }} />
+                  </div>
+                );
+              })}
               {top.words !== undefined && doc.words.map((w) => {
                 const t = resolveTime(tc, w.t);
                 return <div key={w.id} className={`clip word ${w.accent ? 'accent' : ''}`} style={{ left: x(t), width: Math.max(4, w.d * model.zoom), top: top.words! + 3, height: 18 }}>{w.text}</div>;

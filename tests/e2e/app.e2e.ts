@@ -3,18 +3,17 @@
  * шот, слои, рендер кадра, undo, сохранение на диск. Запуск: npm run test:e2e (на Linux — под xvfb-run).
  */
 import { promises as fs } from 'node:fs';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
+import type { ElectronApplication, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encodeWav } from '../../src/core/analysis/wav.js';
 import { createProject } from '../../src/core/defaults.js';
+import { launch, out, webglOk } from './launch.js';
 import { loadProject, saveProject } from '../../src/node/project-file.js';
 import { synthTrack } from '../synth.js';
 
-const root = path.join(import.meta.dirname, '..', '..');
-const shots = path.join(root, 'test-results');
+let gl = true;
 let app: ElectronApplication, page: Page, dir: string, wav: string;
 
 /** Выполнить код с моделью окна (window.__innerlight). */
@@ -32,19 +31,10 @@ beforeAll(async () => {
   const { samples, sampleRate } = synthTrack({ bpm: 120, duration: 12, downbeat: 0.25, music: true });
   wav = path.join(os.tmpdir(), `innerlight-e2e-${process.pid}.wav`);
   await fs.writeFile(wav, encodeWav([samples], sampleRate));
-  await fs.mkdir(shots, { recursive: true });
+  await fs.mkdir(out, { recursive: true });
   // INNERLIGHT_EXE — проверить собранное приложение (release/…), иначе — dist/app через electron из node_modules
-  const packaged = process.env.INNERLIGHT_EXE;
-  const exe = packaged ?? (createRequire(import.meta.url)('electron') as unknown as string);
-  app = await electron.launch({
-    executablePath: exe,
-    // без видеокарты (CI, xvfb) WebGL идёт через программный SwiftShader
-    args: [...(packaged ? [] : [root]), '--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
-    env: { ...process.env, INNERLIGHT_OPEN: dir },
-  });
-  page = await app.firstWindow();
-  page.on('pageerror', (e) => console.error('[окно]', e.message));
-  await page.waitForSelector('.app', { timeout: 30000 });
+  ({ app, page } = await launch(dir));
+  gl = await webglOk(page);
 });
 
 afterAll(async () => {
@@ -96,9 +86,9 @@ describe('приложение', () => {
     expect(layers).toEqual(['camera', 'text3d', 'light']);
     expect(await withModel<number>(`return m.doc.shots[0].layers[1].params.scale.behaviors.length;`)).toBe(1);
     await page.waitForTimeout(400);
-    const png = await page.locator('[data-testid=viewport]').screenshot({ path: path.join(shots, 'viewport.png') });
+    const png = await page.locator('[data-testid=viewport]').screenshot({ path: path.join(out, 'viewport.png') });
     expect(png.length).toBeGreaterThan(3000); // не пустой чёрный кадр
-    await page.screenshot({ path: path.join(shots, 'montage.png') });
+    await page.screenshot({ path: path.join(out, 'montage.png') });
   });
 
   it('инспектор: правка параметра и undo', async () => {
@@ -108,7 +98,7 @@ describe('приложение', () => {
     await size.press('Enter');
     expect(await withModel<number>(`return m.doc.shots[0].layers[1].params.size.value;`)).toBe(2);
     await withModel(`m.undo();`);
-    expect(await withModel<number>(`return m.doc.shots[0].layers[1].params.size.value;`)).toBe(1);
+    expect(await withModel<number>(`return m.doc.shots[0].layers[1].params.size.value;`)).toBe(0.4);
   });
 
   it('пробел запускает воспроизведение, Tab переключает режим', async () => {
@@ -120,7 +110,7 @@ describe('приложение', () => {
     expect(await withModel<boolean>(`return m.playing;`)).toBe(false);
     await page.keyboard.press('Tab');
     expect(await withModel<string>(`return m.mode;`)).toBe('scene');
-    await page.screenshot({ path: path.join(shots, 'scene.png') });
+    await page.screenshot({ path: path.join(out, 'scene.png') });
   });
 
   it('всё сохранено на диск и открывается заново', async () => {

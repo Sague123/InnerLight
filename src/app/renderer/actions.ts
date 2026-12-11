@@ -1,0 +1,130 @@
+/**
+ * Все действия окна — с id, названием и биндами из keybindings.json. Их используют клавиатура и палитра Mod+K
+ * (а позже — Claude через MCP). Действие меняет проект только через команды модели.
+ */
+import { getSpec, listSpecs } from '../../core/registry.js';
+import binds from './keybindings.json';
+import type { AppModel } from './model.js';
+import { starterParams } from './params.js';
+import { POST_SUPPORTED } from './render/post.js';
+import { shotAt } from './timeline-math.js';
+
+export interface Action { id: string; label: string; group: string; keys: string[]; when?: (m: AppModel) => boolean; run: (m: AppModel) => void }
+
+const KEYS = binds as unknown as Record<string, string[]>;
+const scene = (m: AppModel) => m.mode === 'scene';
+const hasShot = (m: AppModel) => !!m.doc?.shots.length;
+
+/**
+ * Шот для действий: выделенный (или шот выделенного слоя), если плейхед в нём; иначе — шот под плейхедом;
+ * если под плейхедом шота нет — выделенный.
+ */
+export function targetShot(m: AppModel): string | null {
+  const s = m.selection;
+  const sel = s?.kind === 'shot' ? s.id : s?.kind === 'layer' ? s.shot : null;
+  const here = m.doc ? shotAt(m.doc, m.time)?.shot.id ?? null : null;
+  return here ?? sel;
+}
+
+function base(): Omit<Action, 'keys'>[] {
+  return [
+    { id: 'play.toggle', label: 'Воспроизвести / пауза', group: 'Плеер', run: (m) => m.toggle() },
+    { id: 'play.play', label: 'Воспроизвести', group: 'Плеер', run: (m) => m.play() },
+    { id: 'play.stop', label: 'Стоп', group: 'Плеер', run: (m) => m.pause() },
+    { id: 'play.backBar', label: 'Назад на такт', group: 'Плеер', run: (m) => m.stepBeat(-(m.doc?.grid.beatsPerBar ?? 4)) },
+    { id: 'time.start', label: 'В начало', group: 'Плеер', run: (m) => m.seek(0) },
+    { id: 'time.nextFrame', label: 'Кадр вперёд', group: 'Плеер', run: (m) => m.step(1) },
+    { id: 'time.prevFrame', label: 'Кадр назад', group: 'Плеер', run: (m) => m.step(-1) },
+    { id: 'time.nextBeat', label: 'Доля вперёд', group: 'Плеер', run: (m) => m.stepBeat(1) },
+    { id: 'time.prevBeat', label: 'Доля назад', group: 'Плеер', run: (m) => m.stepBeat(-1) },
+    { id: 'mode.toggle', label: 'Переключить режим', group: 'Режим', run: (m) => m.setMode(m.mode === 'montage' ? 'scene' : 'montage') },
+    { id: 'mode.montage', label: 'Режим «Монтаж»', group: 'Режим', run: (m) => m.setMode('montage') },
+    { id: 'mode.scene', label: 'Режим «Сцена»', group: 'Режим', run: (m) => m.setMode('scene') },
+    { id: 'palette.open', label: 'Поиск действий и параметров', group: 'Окно', run: (m) => { m.paletteOpen = true; m.changed(); } },
+    { id: 'shot.add', label: 'Добавить шот (1 такт)', group: 'Монтаж', run: (m) => m.addShot(1) },
+    { id: 'shot.add2', label: 'Добавить шот (2 такта)', group: 'Монтаж', run: (m) => m.addShot(2) },
+    { id: 'shot.split', label: 'Разрезать шот', group: 'Монтаж', when: hasShot, run: (m) => m.splitShot() },
+    { id: 'marker.add', label: 'Поставить метку', group: 'Монтаж', run: (m) => m.addMarker() },
+    { id: 'grid.tap', label: 'Tap tempo', group: 'Сетка', run: (m) => m.tap() },
+    { id: 'audio.import', label: 'Добавить аудио…', group: 'Монтаж', run: (m) => void m.importAudio() },
+    { id: 'audio.analyze', label: 'Анализ выделенной дорожки', group: 'Монтаж', when: (m) => m.selection?.kind === 'audio', run: (m) => { if (m.selection?.kind === 'audio') void m.analyze(m.selection.id); } },
+    { id: 'edit.delete', label: 'Удалить выделенное', group: 'Правка', run: (m) => m.deleteSelected() },
+    { id: 'edit.undo', label: 'Отменить', group: 'Правка', run: (m) => m.undo() },
+    { id: 'edit.redo', label: 'Повторить', group: 'Правка', run: (m) => m.redo() },
+    { id: 'snap.toggle', label: 'Снап к долям вкл/выкл', group: 'Таймлайн', run: (m) => { m.snap = !m.snap; m.changed(); } },
+    { id: 'zoom.in', label: 'Приблизить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = Math.min(800, m.zoom * 1.25); m.changed(); } },
+    { id: 'zoom.out', label: 'Отдалить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = Math.max(10, m.zoom / 1.25); m.changed(); } },
+    { id: 'view.camera', label: 'Вид из камеры', group: 'Вьюпорт', when: scene, run: (m) => m.setView('camera') },
+    { id: 'view.free', label: 'Свободный вид', group: 'Вьюпорт', when: scene, run: (m) => m.setView('free') },
+    { id: 'view.top', label: 'Вид сверху', group: 'Вьюпорт', when: scene, run: (m) => m.setView('top') },
+    { id: 'view.side', label: 'Вид сбоку', group: 'Вьюпорт', when: scene, run: (m) => m.setView('side') },
+    { id: 'gizmo.translate', label: 'Гизмо: перемещение', group: 'Вьюпорт', when: scene, run: (m) => { m.gizmo = 'translate'; m.changed(); } },
+    { id: 'gizmo.rotate', label: 'Гизмо: поворот', group: 'Вьюпорт', when: scene, run: (m) => { m.gizmo = 'rotate'; m.changed(); } },
+    { id: 'view.safe', label: 'Safe zones вкл/выкл', group: 'Вьюпорт', when: scene, run: (m) => { m.safeZones = !m.safeZones; m.changed(); } },
+    { id: 'layer.solo', label: 'Solo выделенного слоя', group: 'Слои', when: (m) => m.selection?.kind === 'layer', run: (m) => { if (m.selection?.kind === 'layer') m.toggleSolo(m.selection.id); } },
+    { id: 'graph.toggle', label: 'Graph editor', group: 'Сцена', when: scene, run: (m) => { m.graphOpen = !m.graphOpen; m.changed(); } },
+    { id: 'key.add', label: 'Ключ на параметре graph editor в этом кадре', group: 'Сцена', when: (m) => !!m.graphPath, run: (m) => m.addKeyHere(m.graphPath!) },
+  ];
+}
+
+/** Действия, собранные из реестра: добавить слой любого типа, эффект в пост. */
+function registryActions(): Omit<Action, 'keys'>[] {
+  const out: Omit<Action, 'keys'>[] = [];
+  for (const sp of listSpecs('layer')) {
+    if (sp.type === 'code') continue;
+    out.push({
+      id: `layer.add.${sp.type}`, label: `Добавить слой: ${sp.label}`, group: 'Слои', when: (m) => !!targetShot(m),
+      run: (m) => {
+        const shot = targetShot(m)!;
+        if (m.dispatch([{ type: 'add_layer', shot, layer: { type: sp.type, name: sp.label, params: starterParams(sp.type) } }], 'слой')) {
+          const l = m.doc!.shots.find((s) => s.id === shot)!.layers.at(-1)!;
+          m.select({ kind: 'layer', shot, id: l.id });
+        }
+      },
+    });
+  }
+  for (const sp of listSpecs('effect')) {
+    out.push({
+      id: `post.add.${sp.type}`, label: `Пост шота: ${sp.label}${POST_SUPPORTED.has(sp.type) ? '' : ' (пока без превью)'}`, group: 'Пост', when: (m) => !!targetShot(m),
+      run: (m) => { const shot = targetShot(m)!; if (m.dispatch([{ type: 'add_stack', target: `shots/${shot}`, item: { type: sp.type } }], 'пост')) m.select({ kind: 'shot', id: shot }); },
+    });
+  }
+  return out;
+}
+
+let cached: Action[] | null = null;
+export function allActions(): Action[] {
+  cached ??= [...base(), ...registryActions()].map((a) => ({ ...a, keys: KEYS[a.id] ?? [] }));
+  return cached;
+}
+
+/** Параметры шота (для поиска в палитре): «Слой › Параметр». */
+export function paramEntries(m: AppModel): { label: string; shot: string; layer: string; path: string }[] {
+  const doc = m.doc, shotId = targetShot(m);
+  const shot = doc?.shots.find((s) => s.id === shotId);
+  if (!shot) return [];
+  return shot.layers.flatMap((l) => Object.entries(getSpec('layer', l.type)?.params ?? {}).map(([k, p]) => ({ label: `${l.name} › ${p.label}`, shot: shot.id, layer: l.id, path: `shots/${shot.id}/layers/${l.id}/params/${k}` })));
+}
+
+/** Сочетание клавиш события в виде «Mod+Shift+K». */
+export function comboOf(e: KeyboardEvent, mac: boolean): string {
+  const parts: string[] = [];
+  if (mac ? e.metaKey : e.ctrlKey) parts.push('Mod');
+  if (mac && e.ctrlKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey && e.key.length > 1) parts.push('Shift');
+  // буквы — по физической клавише, чтобы работало в русской раскладке
+  const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  if (e.shiftKey && key.length === 1 && /[A-Z]/.test(key)) parts.push('Shift');
+  parts.push(key);
+  return parts.join('+');
+}
+
+export function actionForCombo(combo: string): Action | undefined {
+  return allActions().find((a) => a.keys.includes(combo));
+}
+
+/** Подпись сочетания для текущей системы. */
+export function keyLabel(combo: string, mac: boolean): string {
+  return combo.replace('Mod', mac ? '⌘' : 'Ctrl').replace('ArrowRight', '→').replace('ArrowLeft', '←').replace('Space', 'Пробел');
+}

@@ -1,6 +1,6 @@
 {
   "name": "innerlight",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Моушн-движок для lyric-клипов, в котором Claude и человек правят один проект",
   "type": "module",

@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { makeInstance, makeLayer, makeParam, makeShot } from './defaults.js';
 import { getAt, type Patch, type Path } from './patch.js';
-import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
+import { checkExpr } from './expr.js';
+import { getSpec, isAnimatable, type NodeKind, type ParamSpec } from './registry.js';
 import {
   Analysis, Ease, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
   type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
@@ -58,6 +59,8 @@ export const Command = z.discriminatedUnion('type', [
   // параметры, ключи, поведения
   z.object({ type: z.literal('set_param'), target: ParamTarget, value: Value }).strict(),
   z.object({ type: z.literal('set_expr'), target: ParamTarget, expr: z.string().max(2000).nullable() }).strict(),
+  /** Сбросить параметр к значению по умолчанию: убрать значение, ключи, поведения и выражение. */
+  z.object({ type: z.literal('reset_param'), target: ParamTarget }).strict(),
   z.object({ type: z.literal('set_key'), target: ParamTarget, key: NewKey }).strict(),
   z.object({ type: z.literal('move_key'), target: ParamTarget, key: Id, time: TimeRef }).strict(),
   z.object({ type: z.literal('delete_key'), target: ParamTarget, key: Id }).strict(),
@@ -376,8 +379,20 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       return { patches, touched: [cmd.target], where: where(info.shot, info.layer) };
     }
     case 'set_expr': {
-      const info = needParam(doc, cmd.target);
-      return { patches: [{ op: 'set', path: [...info.segs, 'expr'], value: cmd.expr }], touched: [cmd.target], where: where(info.shot, info.layer) };
+      const info = paramOf(doc, cmd.target);
+      if (cmd.expr !== null) {
+        if (info.spec && !isAnimatable(info.spec)) throw new CommandError('invalid', `«${info.spec.label}» не анимируется — выражение не применить`);
+        const err = checkExpr(cmd.expr);
+        if (err) throw new CommandError('invalid', `ошибка в выражении: ${err}`);
+      }
+      const { patches } = ensureParam(info, 0);
+      patches.push({ op: 'set', path: [...info.segs, 'expr'], value: cmd.expr });
+      return { patches, touched: [cmd.target], where: where(info.shot, info.layer) };
+    }
+    case 'reset_param': {
+      const info = paramOf(doc, cmd.target);
+      if (!info.param) return { patches: [], touched: [], where: where(info.shot, info.layer) };
+      return { patches: [{ op: 'unset', path: info.segs }], touched: [cmd.target], where: where(info.shot, info.layer) };
     }
     case 'set_key': {
       const info = paramOf(doc, cmd.target);
@@ -385,11 +400,12 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       let keys = param.keys;
       const id = cmd.key.id ?? ctx.newId('k');
       const existing = keys.findIndex((k) => k.id === id);
+      const prevEase = existing >= 0 ? keys[existing]!.ease : undefined;
       if (existing >= 0) {
         patches.push({ op: 'remove', path: [...info.segs, 'keys'], index: existing });
         keys = keys.filter((_, i) => i !== existing);
       }
-      const key: KeyT = { id, time: cmd.key.time, v: cmd.key.v, ease: cmd.key.ease ?? 'ease' };
+      const key: KeyT = { id, time: cmd.key.time, v: cmd.key.v, ease: cmd.key.ease ?? prevEase ?? 'ease' };
       patches.push({ op: 'insert', path: [...info.segs, 'keys'], index: keyIndex(doc, keys, key.time), value: key });
       return { patches, touched: [cmd.target], where: where(info.shot, info.layer) };
     }

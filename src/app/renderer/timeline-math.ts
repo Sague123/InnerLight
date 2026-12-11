@@ -1,5 +1,5 @@
 /** Чистые функции таймлайна — без DOM, покрыты тестами. */
-import type { GridT, ProjectDoc, ShotT } from '../../core/schema.js';
+import type { GridT, ProjectDoc, ShotT, TimeRefT } from '../../core/schema.js';
 import { beatLength, resolveTime, timeContext } from '../../core/time.js';
 
 export interface Tick { t: number; bar: number; beat: number; major: boolean }
@@ -57,3 +57,23 @@ export function newShotRange(doc: ProjectDoc, t: number, bars = 1, snap = true):
 }
 
 const round = (x: number) => Math.round(x * 10000) / 10000;
+
+/** Новый момент в той же привязке, что и исходный: секунды → секунды, доли → доли, метка → сдвиг от метки. */
+export function retime(doc: ProjectDoc, orig: TimeRefT, sec: number): TimeRefT {
+  const r = (x: number) => Math.round(x * 10000) / 10000;
+  if ('beat' in orig) return { beat: r((sec - doc.grid.downbeat) / beatLength(doc.grid.bpm)) };
+  if ('marker' in orig) {
+    const m = doc.markers.find((x) => x.id === orig.marker);
+    if (m) return { marker: orig.marker, offset: r(sec - resolveTime(timeContext(doc), m.time)) };
+  }
+  return { s: r(Math.max(0, sec)) };
+}
+
+/** Диапазон значений для graph editor (с полями), по набору чисел. */
+export function valueRange(values: number[]): [number, number] {
+  if (!values.length) return [0, 1];
+  let lo = Math.min(...values), hi = Math.max(...values);
+  if (hi - lo < 1e-6) { lo -= 0.5; hi += 0.5; }
+  const pad = (hi - lo) * 0.12;
+  return [lo - pad, hi + pad];
+}
