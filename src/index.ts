@@ -7,3 +7,5 @@ export * from './core/commands.js';
 export * from './core/evaluate.js';
 export * from './core/store.js';
 export * from './core/migrate.js';
+export * from './core/analysis/wav.js';
+export * from './core/analysis/analyze.js';
