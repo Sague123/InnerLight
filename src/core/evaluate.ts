@@ -1,0 +1,265 @@
+/**
+ * Расчёт кадра: evaluate(doc, t) → всё, что нужно рендеру, уже посчитанным.
+ * Чистая функция: одно и то же (doc, t) всегда даёт один и тот же результат.
+ * Её используют превью, экспорт и замеры Claude.
+ *
+ * Порядок для каждого параметра: базовое значение (или макрос) → ключи → поведения → выражение.
+ * Выражения пока хранятся, но не вычисляются (этап 6).
+ */
+import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
+import type { BehaviorT, InstanceT, KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
+import { beatLength, resolveTime, timeContext, type TimeContext } from './time.js';
+
+/* ───────────── Кривые ───────────── */
+
+const C1 = 1.70158, C3 = C1 + 1;
+export const EASES: Record<KeyT['ease'], (x: number) => number> = {
+  linear: (x) => x,
+  ease: (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2),
+  'ease-in': (x) => x * x * x,
+  'ease-out': (x) => 1 - (1 - x) ** 3,
+  anticipate: (x) => C3 * x * x * x - C1 * x * x,
+  overshoot: (x) => 1 + C3 * (x - 1) ** 3 + C1 * (x - 1) ** 2,
+  hold: (x) => (x >= 1 ? 1 : 0),
+};
+
+/* ───────────── Интерполяция ───────────── */
+
+const hexToRgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const rgbToHex = (c: number[]) => '#' + c.map((x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, '0')).join('');
+
+export function lerpValue(a: ValueT, b: ValueT, u: number): ValueT {
+  if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * u;
+  if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) return a.map((x, i) => x + (b[i]! - x) * u);
+  if (typeof a === 'string' && typeof b === 'string' && /^#[0-9a-f]{6}$/i.test(a) && /^#[0-9a-f]{6}$/i.test(b)) {
+    const ca = hexToRgb(a), cb = hexToRgb(b);
+    return rgbToHex(ca.map((x, i) => x + (cb[i]! - x) * u));
+  }
+  return u >= 1 ? b : a; // текст, флаги, списки — ступенькой
+}
+
+/* ───────────── Детерминированный шум ───────────── */
+
+function hash(n: number): number {
+  let x = Math.imul(n | 0, 0x27d4eb2d) ^ 0x165667b1;
+  x = Math.imul(x ^ (x >>> 15), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+export function strHash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+/** Гладкий 1D-шум в [-1, 1]. */
+function noise1(x: number, seed: number): number {
+  const i = Math.floor(x), f = x - i;
+  const a = hash(i * 7919 + seed) * 2 - 1, b = hash((i + 1) * 7919 + seed) * 2 - 1;
+  const s = f * f * (3 - 2 * f);
+  return a + (b - a) * s;
+}
+
+/* ───────────── Контекст расчёта ───────────── */
+
+export interface EvalContext {
+  doc: ProjectDoc;
+  time: TimeContext;
+  /** Значения макросов по пути параметра. */
+  macroDrives: Map<string, number>;
+  /** Кэш моментов событий для поведений-триггеров. */
+  events: Map<string, number[]>;
+}
+
+export function evalContext(doc: ProjectDoc): EvalContext {
+  const macroDrives = new Map<string, number>();
+  for (const m of doc.macros) for (const d of m.drives) macroDrives.set(d.path, d.min + (d.max - d.min) * m.value);
+  return { doc, time: timeContext(doc), macroDrives, events: new Map() };
+}
+
+/** Моменты событий для триггера: доли сетки, удары анализа, метки или заданные моменты. Отсортированы. */
+export function eventTimes(ctx: EvalContext, params: Record<string, ValueT | undefined>): number[] {
+  const source = (params.source as string) ?? 'beat';
+  const key = JSON.stringify([source, params.division, params.markers, params.times, params.track]);
+  const cached = ctx.events.get(key);
+  if (cached) return cached;
+  const { doc } = ctx;
+  let out: number[] = [];
+  if (source === 'beat') {
+    const step = beatLength(doc.grid.bpm) * Math.max(0.125, Number(params.division ?? 1));
+    for (let t = doc.grid.downbeat; t <= doc.comp.duration + 1e-9; t += step) out.push(t);
+  } else if (source === 'kick' || source === 'snare' || source === 'hat') {
+    const trackId = (params.track as string) || doc.grid.source;
+    const tr = doc.audio.find((a) => a.id === trackId) ?? doc.audio.find((a) => a.analysis);
+    out = tr?.analysis ? tr.analysis.onsets[source].map((x) => x + tr.offset) : [];
+  } else if (source === 'markers') {
+    const ids = String(params.markers ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    out = doc.markers.filter((m) => !ids.length || ids.includes(m.id)).map((m) => resolveTime(ctx.time, m.time));
+  } else if (source === 'times') {
+    out = Array.isArray(params.times) ? [...params.times] : [];
+  }
+  out.sort((a, b) => a - b);
+  ctx.events.set(key, out);
+  return out;
+}
+
+/** Последнее событие не позже t (двоичный поиск). */
+function lastEvent(times: number[], t: number): number | undefined {
+  let lo = 0, hi = times.length - 1, ans: number | undefined;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid]! <= t) { ans = times[mid]; lo = mid + 1; } else hi = mid - 1;
+  }
+  return ans;
+}
+
+function withDefaults(kind: NodeKind, type: string, params: Record<string, ValueT>): Record<string, ValueT> {
+  const spec = getSpec(kind, type);
+  const out: Record<string, ValueT> = {};
+  if (spec) for (const [k, p] of Object.entries(spec.params)) out[k] = p.default as ValueT;
+  return Object.assign(out, params);
+}
+
+/** Огибающая поведения в момент t: число (триггер 0…1) или смещение (wiggle). */
+function applyBehavior(ctx: EvalContext, b: BehaviorT, v: ValueT, t: number, salt: string): ValueT {
+  const p = withDefaults('behavior', b.type, b.params);
+  const mask = (p.mask as number[]) ?? [1, 1, 1];
+  const amount = Number(p.amount ?? 0);
+  if (b.type === 'trigger') {
+    const ev = lastEvent(eventTimes(ctx, p), t);
+    if (ev === undefined) return v;
+    const dt = t - ev, attack = Number(p.attack), release = Number(p.release);
+    const env = dt < attack ? dt / attack : Math.exp(-(dt - attack) / release);
+    const k = env * amount;
+    const mul = p.mode === 'multiply';
+    if (typeof v === 'number') return mul ? v * (1 + k) : v + k;
+    if (Array.isArray(v)) return v.map((x, i) => (mul ? x * (1 + k * (mask[i] ?? 1)) : x + k * (mask[i] ?? 1)));
+    return v;
+  }
+  if (b.type === 'wiggle') {
+    const seed = ctx.doc.comp.seed + strHash(salt + b.id);
+    const freq = Number(p.freq), oct = Math.max(1, Math.min(4, Math.round(Number(p.octaves))));
+    const sample = (axis: number) => {
+      let s = 0, a = 1, f = freq, norm = 0;
+      for (let o = 0; o < oct; o++) { s += a * noise1(t * f, seed + axis * 1013 + o * 7); norm += a; a *= 0.5; f *= 2; }
+      return (s / norm) * amount;
+    };
+    if (typeof v === 'number') return v + sample(0);
+    if (Array.isArray(v)) return v.map((x, i) => x + sample(i) * (mask[i] ?? 1));
+    return v;
+  }
+  return v;
+}
+
+/** Значение параметра в момент t. */
+export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: string): ValueT {
+  let v: ValueT = param.value;
+  const macro = ctx.macroDrives.get(path);
+  if (macro !== undefined && typeof v === 'number') v = macro;
+  if (param.keys.length) {
+    const keys = param.keys.map((k) => ({ k, s: resolveTime(ctx.time, k.time) })).sort((a, b) => a.s - b.s);
+    const first = keys[0]!, last = keys[keys.length - 1]!;
+    if (t <= first.s) v = first.k.v;
+    else if (t >= last.s) v = last.k.v;
+    else {
+      let i = 0;
+      while (keys[i + 1]!.s <= t) i++;
+      const a = keys[i]!, b = keys[i + 1]!;
+      const u = b.s > a.s ? (t - a.s) / (b.s - a.s) : 1;
+      v = lerpValue(a.k.v, b.k.v, EASES[a.k.ease](u));
+    }
+  }
+  for (const b of param.behaviors) if (b.enabled) v = applyBehavior(ctx, b, v, t, path);
+  return v;
+}
+
+/* ───────────── Кадр ───────────── */
+
+export interface InstanceFrame { id: string; type: string; params: Record<string, ValueT> }
+export interface LayerFrame {
+  id: string;
+  type: string;
+  name: string;
+  parent: string | null;
+  source: string | null;
+  params: Record<string, ValueT>;
+  stack: InstanceFrame[];
+}
+export interface ShotFrame {
+  id: string;
+  name: string;
+  start: number;
+  end: number;
+  /** Время внутри шота. */
+  local: number;
+  layers: LayerFrame[];
+  post: InstanceFrame[];
+}
+export interface TransitionFrame {
+  type: string;
+  params: Record<string, ValueT>;
+  from: string;
+  to: string;
+  /** 0 → 1 через весь переход; 0.5 — момент склейки. */
+  progress: number;
+}
+export interface Frame {
+  t: number;
+  /** Шоты, которые нужно отрисовать: один, или два во время перехода (сначала уходящий). */
+  shots: ShotFrame[];
+  transition: TransitionFrame | null;
+}
+
+function evalParams(ctx: EvalContext, kind: NodeKind, type: string, params: Record<string, ParamT>, t: number, base: string): Record<string, ValueT> {
+  const out = withDefaults(kind, type, {});
+  for (const [name, p] of Object.entries(params)) out[name] = evaluateParam(ctx, p, t, `${base}/params/${name}`);
+  return out;
+}
+
+function stackKind(layerType: string, instType: string): NodeKind {
+  const spec = getSpec('layer', layerType);
+  return (spec?.stack ?? []).find((k) => getSpec(k, instType)) ?? 'effect';
+}
+
+function evalInstance(ctx: EvalContext, kind: NodeKind, inst: InstanceT, t: number, base: string): InstanceFrame {
+  return { id: inst.id, type: inst.type, params: evalParams(ctx, kind, inst.type, inst.params, t, `${base}/${inst.id}`) };
+}
+
+function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
+  const start = resolveTime(ctx.time, shot.start), end = resolveTime(ctx.time, shot.end);
+  const base = `shots/${shot.id}`;
+  const layer = (l: LayerT): LayerFrame => {
+    const lb = `${base}/layers/${l.id}`;
+    return {
+      id: l.id, type: l.type, name: l.name, parent: l.parent, source: l.source,
+      params: evalParams(ctx, 'layer', l.type, l.params, t, lb),
+      stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, t, `${lb}/stack`)),
+    };
+  };
+  return {
+    id: shot.id, name: shot.name, start, end, local: t - start,
+    layers: shot.layers.filter((l) => l.enabled).map(layer),
+    post: shot.post.filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, t, `${base}/post`)),
+  };
+}
+
+export function evaluate(doc: ProjectDoc, t: number, ctx: EvalContext = evalContext(doc)): Frame {
+  const shots = doc.shots
+    .map((s) => ({ s, a: resolveTime(ctx.time, s.start), b: resolveTime(ctx.time, s.end) }))
+    .sort((x, y) => x.a - y.a);
+  // Переход центрирован на склейке: [конец − dur/2, конец + dur/2), если следующий шот начинается ровно на склейке.
+  for (let i = 0; i < shots.length - 1; i++) {
+    const cur = shots[i]!, next = shots[i + 1]!;
+    const tr = cur.s.transition;
+    if (!tr || tr.type === 'cut' || Math.abs(next.a - cur.b) > 1e-6) continue;
+    const a = cur.b - tr.dur / 2, b = cur.b + tr.dur / 2;
+    if (t >= a && t < b) {
+      return {
+        t,
+        shots: [evalShot(ctx, cur.s, t), evalShot(ctx, next.s, t)],
+        transition: { type: tr.type, params: withDefaults('transition', tr.type, tr.params), from: cur.s.id, to: next.s.id, progress: (t - a) / (b - a) },
+      };
+    }
+  }
+  const active = shots.find((x) => t >= x.a && t < x.b);
+  return { t, shots: active ? [evalShot(ctx, active.s, t)] : [], transition: null };
+}
