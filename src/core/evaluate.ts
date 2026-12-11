@@ -52,7 +52,7 @@ export function strHash(s: string): number {
   return h >>> 0;
 }
 /** Гладкий 1D-шум в [-1, 1]. */
-function noise1(x: number, seed: number): number {
+export function noise1(x: number, seed: number): number {
   const i = Math.floor(x), f = x - i;
   const a = hash(i * 7919 + seed) * 2 - 1, b = hash((i + 1) * 7919 + seed) * 2 - 1;
   const s = f * f * (3 - 2 * f);

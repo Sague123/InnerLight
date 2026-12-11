@@ -1,0 +1,275 @@
+import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
+import type { ProjectDoc } from '../../core/schema.js';
+import { Store, type JournalEntry } from '../../core/store.js';
+import type { InnerlightApi, OpenedProject } from '../preload/preload.js';
+import { AudioEngine } from './audio.js';
+import { newShotRange, shotAt, snapTime } from './timeline-math.js';
+
+declare global { interface Window { innerlight: InnerlightApi } }
+
+export type Selection =
+  | { kind: 'shot'; id: string }
+  | { kind: 'layer'; shot: string; id: string }
+  | { kind: 'audio'; id: string }
+  | { kind: 'marker'; id: string }
+  | null;
+
+export interface AnalysisState { status: 'running' | 'done' | 'error'; result?: AnalyzeResult; error?: string }
+export interface Toast { id: number; text: string; kind: 'info' | 'error' }
+
+/**
+ * Состояние окна. Документ — в Store (единственный источник правды), здесь — то, что вокруг:
+ * папка проекта, выделение, плеер, режим, анализ, сохранение. React подписывается на version.
+ */
+export class AppModel {
+  store: Store | null = null;
+  project: Omit<OpenedProject, 'doc' | 'seq'> | null = null;
+  mode: 'montage' | 'scene' = 'montage';
+  selection: Selection = null;
+  zoom = 90; // px на секунду
+  snap = true;
+  saveState: 'saved' | 'saving' | 'error' = 'saved';
+  analysis: Record<string, AnalysisState> = {};
+  toasts: Toast[] = [];
+  version = 0;
+  readonly audio = new AudioEngine();
+
+  #listeners = new Set<() => void>();
+  #tick = new Set<(t: number) => void>();
+  #time = 0;
+  #pending: JournalEntry[] = [];
+  #flushTimer: ReturnType<typeof setTimeout> | null = null;
+  #saveTimer: ReturnType<typeof setTimeout> | null = null;
+  #unsub: (() => void) | null = null;
+  #taps: number[] = [];
+  #worker: Worker | null = null;
+  #jobs = new Map<number, (r: { ok: boolean; result?: AnalyzeResult; error?: string }) => void>();
+  #jobId = 0;
+  #toastId = 0;
+
+  constructor(private api: InnerlightApi) {}
+
+  /* ─── подписки ─── */
+  subscribe = (fn: () => void) => { this.#listeners.add(fn); return () => { this.#listeners.delete(fn); }; };
+  getVersion = () => this.version;
+  onTick(fn: (t: number) => void) { this.#tick.add(fn); return () => { this.#tick.delete(fn); }; }
+  changed() { this.version++; for (const fn of this.#listeners) fn(); }
+  tick(t: number) { for (const fn of this.#tick) fn(t); }
+
+  get doc(): ProjectDoc | null { return this.store?.doc ?? null; }
+  get playing() { return this.audio.playing; }
+  get time() { return this.audio.playing ? this.audio.time() : this.#time; }
+
+  toast(text: string, kind: Toast['kind'] = 'info') {
+    const id = ++this.#toastId;
+    this.toasts = [...this.toasts, { id, text, kind }];
+    this.changed();
+    setTimeout(() => { this.toasts = this.toasts.filter((t) => t.id !== id); this.changed(); }, kind === 'error' ? 7000 : 3500);
+  }
+
+  /* ─── проект ─── */
+  async open(p: OpenedProject | null) {
+    if (!p) return;
+    await this.close();
+    this.store = new Store(p.doc, { seq: p.seq });
+    this.project = { dir: p.dir, name: p.name, warnings: p.warnings };
+    this.selection = null;
+    this.analysis = {};
+    this.#time = 0;
+    this.#unsub = this.store.subscribe((e) => {
+      if (e.type === 'journal') { this.#pending.push(e.entry); this.#scheduleSave(); }
+      if (e.type === 'change') this.changed();
+    });
+    this.changed();
+    for (const w of p.warnings) this.toast(`Проект обновлён до новой версии: ${w}`);
+    await this.loadAudio();
+  }
+
+  async close() {
+    this.pause();
+    await this.flush();
+    this.#unsub?.();
+    this.store = null;
+    this.project = null;
+    this.changed();
+  }
+
+  async loadAudio() {
+    const doc = this.doc, dir = this.project?.dir;
+    if (!doc || !dir) return;
+    for (const tr of doc.audio) {
+      if (!tr.file || this.audio.has(tr.file)) continue;
+      try { await this.audio.load(tr.file, () => this.api.readMedia(dir, tr.file!)); }
+      catch (e) { this.toast(`Не удалось прочитать «${tr.name}»: ${(e as Error).message}`, 'error'); }
+    }
+    this.changed();
+  }
+
+  #scheduleSave() {
+    this.saveState = 'saving';
+    if (!this.#flushTimer) this.#flushTimer = setTimeout(() => { this.#flushTimer = null; void this.#flushJournal(); }, 250);
+    if (this.#saveTimer) clearTimeout(this.#saveTimer);
+    this.#saveTimer = setTimeout(() => { this.#saveTimer = null; void this.#saveSnapshot(); }, 1500);
+  }
+
+  async #flushJournal() {
+    const dir = this.project?.dir;
+    if (!dir || !this.#pending.length) return;
+    const batch = this.#pending.splice(0);
+    try { await this.api.appendJournal(dir, batch); }
+    catch (e) { this.saveState = 'error'; this.toast(`Не удалось записать изменения: ${(e as Error).message}`, 'error'); }
+  }
+
+  async #saveSnapshot() {
+    const dir = this.project?.dir, store = this.store;
+    if (!dir || !store) return;
+    try { await this.#flushJournal(); await this.api.saveProject(dir, store.doc, store.seq); this.saveState = 'saved'; }
+    catch (e) { this.saveState = 'error'; this.toast(`Не удалось сохранить проект: ${(e as Error).message}`, 'error'); }
+    this.changed();
+  }
+
+  async flush() {
+    if (this.#flushTimer) { clearTimeout(this.#flushTimer); this.#flushTimer = null; }
+    if (this.#saveTimer) { clearTimeout(this.#saveTimer); this.#saveTimer = null; }
+    if (this.store && this.project) await this.#saveSnapshot();
+  }
+
+  /* ─── правки ─── */
+  dispatch(commands: unknown[], reason?: string): boolean {
+    if (!this.store) return false;
+    const r = this.store.dispatch({ author: 'user', ...(reason ? { reason } : {}), commands });
+    if (!r.ok) { this.toast(r.error.message, 'error'); return false; }
+    return true;
+  }
+  undo() { if (this.store?.canUndo) this.store.undo(); }
+  redo() { if (this.store?.canRedo) this.store.redo(); }
+
+  select(s: Selection) { this.selection = s; this.changed(); }
+  setMode(m: AppModel['mode']) { this.mode = m; this.changed(); }
+
+  /* ─── плеер ─── */
+  play() {
+    const doc = this.doc;
+    if (!doc || this.audio.playing) return;
+    if (this.#time >= doc.comp.duration - 0.01) this.#time = 0;
+    this.audio.play(doc, this.#time);
+    this.changed();
+  }
+  pause() { if (this.audio.playing) { this.#time = this.audio.stop(); this.changed(); } }
+  toggle() { this.playing ? this.pause() : this.play(); }
+  seek(t: number) {
+    const doc = this.doc;
+    const clamped = Math.max(0, Math.min(doc?.comp.duration ?? 0, t));
+    const was = this.audio.playing;
+    if (was) this.audio.stop();
+    this.#time = clamped;
+    if (was && doc) this.audio.play(doc, clamped);
+    this.tick(clamped);
+    this.changed();
+  }
+  step(frames: number) { const doc = this.doc; if (doc) this.seek(this.time + frames / doc.comp.fps); }
+  stepBeat(n: number) { const doc = this.doc; if (doc) this.seek(snapTime(doc.grid, this.time + (n * 60) / doc.grid.bpm)); }
+
+  /* ─── монтаж ─── */
+  addShot(bars = 1) {
+    const doc = this.doc;
+    if (!doc) return;
+    const r = newShotRange(doc, this.time, bars, this.snap);
+    if (!r) return this.toast('Здесь уже есть шот или нет места до конца клипа', 'error');
+    const n = doc.shots.length + 1;
+    if (this.dispatch([{ type: 'add_shot', name: `Шот ${n}`, start: { s: r.start }, end: { s: r.end } }], 'новый шот')) {
+      const created = this.doc!.shots.find((s) => s.name === `Шот ${n}`);
+      if (created) this.select({ kind: 'shot', id: created.id });
+    }
+  }
+  splitShot() {
+    const doc = this.doc;
+    if (!doc) return;
+    const t = this.snap ? snapTime(doc.grid, this.time) : this.time;
+    const span = shotAt(doc, t);
+    if (!span || t - span.start < 0.05 || span.end - t < 0.05) return this.toast('Поставь плейхед внутрь шота, чтобы разрезать', 'error');
+    this.dispatch([{ type: 'split_shot', shot: span.shot.id, at: Math.round(t * 10000) / 10000 }], 'разрез шота');
+  }
+  addMarker() {
+    const doc = this.doc;
+    if (!doc) return;
+    const t = this.snap ? snapTime(doc.grid, this.time, 2) : this.time;
+    this.dispatch([{ type: 'add_marker', marker: { time: { s: Math.round(t * 10000) / 10000 }, name: `Метка ${doc.markers.length + 1}`, color: '#FF9F43' } }], 'метка');
+  }
+  deleteSelection() {
+    const s = this.selection, doc = this.doc;
+    if (!s || !doc) return;
+    const ok =
+      s.kind === 'shot' ? this.dispatch([{ type: 'remove_shot', shot: s.id }]) :
+      s.kind === 'layer' ? this.dispatch([{ type: 'remove_layer', shot: s.shot, layer: s.id }]) :
+      s.kind === 'audio' ? this.dispatch([{ type: 'remove_audio', track: s.id }]) :
+      s.kind === 'marker' ? this.dispatch([{ type: 'remove_marker', marker: s.id, detach: true }]) : false;
+    if (ok) this.select(null);
+  }
+
+  async importAudio(paths?: string[]) {
+    const dir = this.project?.dir;
+    if (!dir) return;
+    const files = await this.api.importAudio(dir, paths);
+    if (paths?.length && !files.length) this.toast('Это не аудио: подходят WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, AIFF', 'error');
+    for (const f of files) {
+      const role = this.doc!.audio.some((a) => a.role === 'music') ? 'sfx' : 'music';
+      this.dispatch([{ type: 'add_audio', track: { name: f.name, file: f.file, role, offset: role === 'sfx' ? Math.round(this.time * 1000) / 1000 : 0 } }], `аудио ${f.name}`);
+    }
+    await this.loadAudio();
+    // длина клипа подстраивается под музыку, если клип пустой и короче трека
+    const doc = this.doc;
+    const music = doc?.audio.find((a) => a.role === 'music' && a.file);
+    if (doc && music?.file && !doc.shots.length) {
+      const d = this.audio.duration(music.file);
+      if (Math.abs(d - doc.comp.duration) > 0.05 && this.dispatch([{ type: 'set_comp', duration: Math.round(d * 100) / 100 }], 'длина клипа по треку')) {
+        this.toast(`Длина клипа = длина трека (${d.toFixed(1)} с). Отменяется через Ctrl/Cmd+Z.`);
+      }
+    }
+  }
+
+  /* ─── анализ (только по кнопке) ─── */
+  async analyze(trackId: string) {
+    const tr = this.doc?.audio.find((a) => a.id === trackId);
+    if (!tr?.file) return;
+    const pcm = this.audio.mono(tr.file);
+    if (!pcm) return this.toast('Дорожка ещё не загружена', 'error');
+    this.analysis = { ...this.analysis, [trackId]: { status: 'running' } };
+    this.changed();
+    this.#worker ??= this.#makeWorker();
+    const id = ++this.#jobId;
+    const res = await new Promise<{ ok: boolean; result?: AnalyzeResult; error?: string }>((resolve) => {
+      this.#jobs.set(id, resolve);
+      this.#worker!.postMessage({ id, samples: pcm.samples, sampleRate: pcm.sampleRate }, [pcm.samples.buffer]);
+    });
+    if (!res.ok || !res.result) {
+      this.analysis = { ...this.analysis, [trackId]: { status: 'error', error: res.error ?? 'неизвестная ошибка' } };
+      this.toast(`Анализ не удался: ${res.error}`, 'error');
+    } else {
+      this.analysis = { ...this.analysis, [trackId]: { status: 'done', result: res.result } };
+      this.dispatch([{ type: 'set_analysis', track: trackId, analysis: res.result.analysis }], `анализ ${tr.name}`);
+      for (const w of res.result.warnings) this.toast(w);
+    }
+    this.changed();
+  }
+
+  #makeWorker() {
+    const w = new Worker(new URL('./analysis.worker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<{ id: number; ok: boolean; result?: AnalyzeResult; error?: string }>) => {
+      const job = this.#jobs.get(e.data.id);
+      this.#jobs.delete(e.data.id);
+      job?.(e.data);
+    };
+    return w;
+  }
+
+  /** Tap tempo: нажатия в пределах 2 с друг от друга копятся; от 4 нажатий сетка обновляется. */
+  tap() {
+    const now = performance.now() / 1000;
+    if (this.#taps.length && now - this.#taps[this.#taps.length - 1]! > 2) this.#taps = [];
+    this.#taps.push(now);
+    const r = tapTempo(this.#taps);
+    if (r) { this.dispatch([{ type: 'set_grid', bpm: Math.min(400, Math.max(20, r.bpm)), manual: true }], 'tap tempo'); this.toast(`Tap tempo: ${r.bpm} BPM`); }
+    else this.toast(`Tap tempo: ещё ${4 - this.#taps.length}…`);
+  }
+}

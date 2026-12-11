@@ -1,0 +1,178 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { createProject } from '../../core/defaults.js';
+import { migrateWithReport } from '../../core/migrate.js';
+import type { ProjectDoc } from '../../core/schema.js';
+import type { JournalEntry } from '../../core/store.js';
+import { appendJournal, loadProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
+
+/**
+ * Основной процесс: окно, диалоги, файлы проекта. Документ живёт в окне (renderer),
+ * сюда приходят только журнал и снимки для записи на диск.
+ */
+
+const isMac = process.platform === 'darwin';
+const AUDIO_EXT = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'aif', 'aiff'];
+let win: BrowserWindow | null = null;
+
+const recentFile = () => path.join(app.getPath('userData'), 'recent.json');
+async function readRecent(): Promise<string[]> {
+  try { return JSON.parse(await fs.readFile(recentFile(), 'utf8')) as string[]; } catch { return []; }
+}
+async function pushRecent(dir: string) {
+  const list = [dir, ...(await readRecent()).filter((d) => d !== dir)].slice(0, 10);
+  await fs.mkdir(path.dirname(recentFile()), { recursive: true });
+  await fs.writeFile(recentFile(), JSON.stringify(list));
+}
+
+/** Путь внутри папки проекта — без выхода наружу. */
+function inside(dir: string, rel: string): string {
+  const full = path.resolve(dir, rel);
+  const root = path.resolve(dir) + path.sep;
+  if (!full.startsWith(root)) throw new Error('путь вне папки проекта');
+  return full;
+}
+
+async function openDir(dir: string) {
+  const { doc, seq } = await loadProject(dir);
+  // loadProject уже мигрирует; повторный прогон даёт отчёт о потерях для старых проектов
+  const raw = JSON.parse(await fs.readFile(path.join(dir, PROJECT_FILE), 'utf8')) as { doc: unknown };
+  const warnings = (raw.doc as { version?: number })?.version === doc.version ? [] : migrateWithReport(raw.doc).warnings;
+  await pushRecent(dir);
+  return { dir, name: path.basename(dir), doc, seq, warnings };
+}
+
+function registerIpc() {
+  ipcMain.handle('project:new', async () => {
+    const r = await dialog.showSaveDialog(win!, { title: 'Новый проект', buttonLabel: 'Создать', defaultPath: path.join(app.getPath('documents'), 'Новый клип') });
+    if (r.canceled || !r.filePath) return null;
+    const dir = r.filePath;
+    try {
+      const existing = await fs.readdir(dir);
+      if (existing.length) throw new Error('папка уже существует и не пустая — выбери другое имя');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
+    await fs.mkdir(path.join(dir, 'media'), { recursive: true });
+    const doc = createProject();
+    await saveProject(dir, doc, 0);
+    return openDir(dir);
+  });
+
+  ipcMain.handle('project:open', async (_e, dir?: string) => {
+    let target = dir;
+    if (!target) {
+      const r = await dialog.showOpenDialog(win!, { title: 'Открыть проект', properties: ['openDirectory'] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      target = r.filePaths[0];
+    }
+    return openDir(target);
+  });
+
+  ipcMain.handle('project:recent', async () => {
+    const out: { dir: string; name: string }[] = [];
+    for (const dir of await readRecent()) {
+      try { await fs.access(path.join(dir, PROJECT_FILE)); out.push({ dir, name: path.basename(dir) }); } catch { /* удалён */ }
+    }
+    return out;
+  });
+
+  ipcMain.handle('project:append', (_e, dir: string, entries: JournalEntry[]) => appendJournal(dir, entries));
+  ipcMain.handle('project:save', (_e, dir: string, doc: ProjectDoc, seq: number) => saveProject(dir, doc, seq));
+
+  ipcMain.handle('media:import', async (_e, dir: string, given?: string[]) => {
+    let picked = given?.filter((p) => AUDIO_EXT.includes(path.extname(p).slice(1).toLowerCase()));
+    if (!given) {
+      const r = await dialog.showOpenDialog(win!, { title: 'Добавить аудио', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Аудио', extensions: AUDIO_EXT }] });
+      if (r.canceled) return [];
+      picked = r.filePaths;
+    }
+    const media = path.join(dir, 'media');
+    await fs.mkdir(media, { recursive: true });
+    const out: { file: string; name: string }[] = [];
+    for (const src of picked ?? []) {
+      const ext = path.extname(src), base = path.basename(src, ext);
+      let name = `${base}${ext}`, i = 1;
+      while (await fs.access(path.join(media, name)).then(() => true, () => false)) name = `${base} (${++i})${ext}`;
+      await fs.copyFile(src, path.join(media, name));
+      out.push({ file: `media/${name}`, name: `${base}${ext}` });
+    }
+    return out;
+  });
+
+  ipcMain.handle('media:read', async (_e, dir: string, rel: string) => {
+    const buf = await fs.readFile(inside(dir, rel));
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  });
+
+  // папка проекта из командной строки (`InnerLight путь/к/проекту`) или INNERLIGHT_OPEN — для автотестов
+  ipcMain.handle('app:autoOpen', async () => {
+    const arg = process.env.INNERLIGHT_OPEN ?? process.argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith('-'));
+    if (!arg) return null;
+    try { await fs.access(path.join(arg, PROJECT_FILE)); return path.resolve(arg); } catch { return null; }
+  });
+
+  ipcMain.handle('app:reveal', (_e, dir: string) => shell.openPath(dir));
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 640,
+    backgroundColor: '#16171A',
+    title: 'InnerLight',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.once('ready-to-show', () => win?.show());
+  // внешние ссылки — в браузере, не в окне приложения
+  win.webContents.setWindowOpenHandler(({ url }) => { void shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  void win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.on('closed', () => { win = null; });
+}
+
+function buildMenu() {
+  const send = (cmd: string) => () => win?.webContents.send('menu', cmd);
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(isMac ? [{ role: 'appMenu' as const }] : []),
+    {
+      label: 'Файл',
+      submenu: [
+        { label: 'Новый проект…', accelerator: 'CmdOrCtrl+N', click: send('new') },
+        { label: 'Открыть проект…', accelerator: 'CmdOrCtrl+O', click: send('open') },
+        { label: 'Добавить аудио…', accelerator: 'CmdOrCtrl+I', click: send('import') },
+        { type: 'separator' },
+        isMac ? { role: 'close', label: 'Закрыть окно' } : { role: 'quit', label: 'Выход' },
+      ],
+    },
+    {
+      label: 'Правка',
+      submenu: [
+        { label: 'Отменить', accelerator: 'CmdOrCtrl+Z', click: send('undo') },
+        { label: 'Повторить', accelerator: 'Shift+CmdOrCtrl+Z', click: send('redo') },
+        { type: 'separator' },
+        { role: 'cut', label: 'Вырезать' }, { role: 'copy', label: 'Копировать' }, { role: 'paste', label: 'Вставить' }, { role: 'selectAll', label: 'Выделить всё' },
+      ],
+    },
+    { label: 'Вид', submenu: [{ role: 'reload', label: 'Перезагрузить' }, { role: 'toggleDevTools', label: 'Инструменты разработчика' }, { type: 'separator' }, { role: 'togglefullscreen', label: 'Во весь экран' }] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+void app.whenReady().then(() => {
+  registerIpc();
+  buildMenu();
+  createWindow();
+  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+});
+
+app.on('window-all-closed', () => { if (!isMac) app.quit(); });
