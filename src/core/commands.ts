@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { makeLayer, makeProp, makeShot } from './defaults.js';
+import { makeInstance, makeLayer, makeParam, makeShot } from './defaults.js';
 import { getAt, type Patch, type Path } from './patch.js';
+import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
 import {
-  Ease, Id, KeyTime, LayerType, MacroDrive, NoteStatus, Transition, Value,
-  type AuthorT, type KeyT, type LayerT, type ProjectDoc, type PropT, type ShotT,
+  Analysis, Ease, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
+  type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
 } from './schema.js';
-import { keySec } from './time.js';
+import { resolveTime, timeContext } from './time.js';
 
 /* ───────────── Ошибки ───────────── */
 
@@ -20,51 +21,72 @@ export class CommandError extends Error {
 
 /* ───────────── Схемы команд ───────────── */
 
-/** Путь к свойству: shots/<shot>/layers/<layer>/props/<prop> или shots/<shot>/camera/props/<prop>. */
-const PropTarget = z.string().regex(/^shots\/[^/]+\/(layers\/[^/]+|camera)\/props\/[^/]+$/, 'target: путь к свойству');
-const NewKey = z.object({ id: Id.optional(), time: KeyTime, v: Value, ease: Ease.optional() }).strict();
+/** Путь к параметру слоя, элемента стека слоя или поста шота. */
+const ParamTarget = z.string().regex(
+  /^shots\/[^/]+\/(layers\/[^/]+(\/stack\/[^/]+)?|post\/[^/]+)\/params\/[^/]+$/,
+  'target: путь к параметру (shots/<шот>/layers/<слой>[/stack/<элемент>]/params/<имя> или shots/<шот>/post/<элемент>/params/<имя>)',
+);
+/** Владелец стека: слой (shots/<шот>/layers/<слой>) или пост шота (shots/<шот>). */
+const StackTarget = z.string().regex(/^shots\/[^/]+(\/layers\/[^/]+)?$/, 'target: шот (пост) или слой');
+const Values = z.record(z.string(), Value);
+const NewKey = z.object({ id: Id.optional(), time: TimeRef, v: Value, ease: Ease.optional() }).strict();
+const NewTransition = z.object({ type: z.string().min(1), dur: z.number().positive(), params: Values.optional() }).strict();
+const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 
 export const Command = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('add_shot'), id: Id.optional(), name: z.string().max(200), start: z.number().min(0), end: z.number().positive() }).strict(),
+  // шоты
+  z.object({ type: z.literal('add_shot'), id: Id.optional(), name: z.string().max(200), start: TimeRef, end: TimeRef, camera: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('remove_shot'), shot: Id }).strict(),
   z.object({ type: z.literal('split_shot'), shot: Id, at: z.number().positive(), newId: Id.optional() }).strict(),
-  z.object({ type: z.literal('set_shot_time'), shot: Id, start: z.number().min(0).optional(), end: z.number().positive().optional() }).strict(),
-  z.object({ type: z.literal('set_transition'), shot: Id, transition: Transition.nullable() }).strict(),
+  z.object({ type: z.literal('set_shot'), shot: Id, name: z.string().max(200).optional(), start: TimeRef.optional(), end: TimeRef.optional() }).strict(),
+  z.object({ type: z.literal('set_transition'), shot: Id, transition: NewTransition.nullable() }).strict(),
+  // слои
   z.object({
-    type: z.literal('add_layer'), shot: Id,
-    layer: z.object({ id: Id.optional(), type: LayerType, name: z.string().max(200), source: z.string().max(500).nullable().optional(), params: z.record(z.string(), Value).optional() }).strict(),
+    type: z.literal('add_layer'), shot: Id, index: z.number().int().min(0).optional(),
+    layer: z.object({ id: Id.optional(), type: z.string().min(1), name: z.string().max(200), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional(), params: Values.optional() }).strict(),
   }).strict(),
   z.object({ type: z.literal('remove_layer'), shot: Id, layer: Id }).strict(),
-  z.object({ type: z.literal('set_prop'), target: PropTarget, value: Value }).strict(),
-  z.object({ type: z.literal('set_expr'), target: PropTarget, expr: z.string().max(2000).nullable() }).strict(),
-  z.object({ type: z.literal('set_key'), target: PropTarget, key: NewKey }).strict(),
-  z.object({ type: z.literal('move_key'), target: PropTarget, key: Id, time: KeyTime }).strict(),
-  z.object({ type: z.literal('delete_key'), target: PropTarget, key: Id }).strict(),
-  z.object({ type: z.literal('set_keys'), target: PropTarget, keys: z.array(NewKey).max(1000) }).strict(),
+  z.object({ type: z.literal('set_layer'), shot: Id, layer: Id, name: z.string().max(200).optional(), enabled: z.boolean().optional(), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional() }).strict(),
+  z.object({ type: z.literal('move_layer'), shot: Id, layer: Id, index: z.number().int().min(0) }).strict(),
+  // стек: эффекты, модули частиц, аниматоры текста, пост шота
+  z.object({ type: z.literal('add_stack'), target: StackTarget, index: z.number().int().min(0).optional(), item: z.object({ id: Id.optional(), type: z.string().min(1), params: Values.optional() }).strict() }).strict(),
+  z.object({ type: z.literal('remove_stack'), target: StackTarget, item: Id }).strict(),
+  z.object({ type: z.literal('move_stack'), target: StackTarget, item: Id, index: z.number().int().min(0) }).strict(),
+  z.object({ type: z.literal('set_stack'), target: StackTarget, item: Id, enabled: z.boolean() }).strict(),
+  // параметры, ключи, поведения
+  z.object({ type: z.literal('set_param'), target: ParamTarget, value: Value }).strict(),
+  z.object({ type: z.literal('set_expr'), target: ParamTarget, expr: z.string().max(2000).nullable() }).strict(),
+  z.object({ type: z.literal('set_key'), target: ParamTarget, key: NewKey }).strict(),
+  z.object({ type: z.literal('move_key'), target: ParamTarget, key: Id, time: TimeRef }).strict(),
+  z.object({ type: z.literal('delete_key'), target: ParamTarget, key: Id }).strict(),
+  z.object({ type: z.literal('set_keys'), target: ParamTarget, keys: z.array(NewKey).max(2000) }).strict(),
+  z.object({ type: z.literal('add_behavior'), target: ParamTarget, behavior: z.object({ id: Id.optional(), type: z.string().min(1), params: Values.optional() }).strict() }).strict(),
+  z.object({ type: z.literal('set_behavior'), target: ParamTarget, behavior: Id, enabled: z.boolean().optional(), params: Values.optional() }).strict(),
+  z.object({ type: z.literal('remove_behavior'), target: ParamTarget, behavior: Id }).strict(),
+  // звук и сетка
   z.object({
-    type: z.literal('set_camera_rig'), shot: Id,
-    handheld: z.object({ amp: z.number().min(0), freq: z.number().min(0), drift: z.number().min(0) }).partial().strict().optional(),
-    focus: z.object({ target: z.string().nullable(), pull: z.number().min(0) }).partial().strict().optional(),
+    type: z.literal('add_audio'),
+    track: z.object({ id: Id.optional(), name: z.string().max(200), file: z.string().nullable(), role: z.enum(['music', 'sfx', 'voice']), offset: z.number().optional(), gain: z.number().min(0).max(4).optional() }).strict(),
   }).strict(),
-  z.object({ type: z.literal('add_push'), shot: Id, push: z.object({ id: Id.optional(), beat: z.number().min(0), strength: z.number().min(0).max(2) }).strict() }).strict(),
-  z.object({ type: z.literal('remove_push'), shot: Id, push: Id }).strict(),
-  z.object({ type: z.literal('set_post'), shot: Id, key: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/), value: Value.nullable() }).strict(),
-  z.object({
-    type: z.literal('set_audio'),
-    file: z.string().nullable().optional(), offset: z.number().optional(), bpm: z.number().min(20).max(400).optional(),
-    downbeat: z.number().min(0).optional(), onsets: z.array(z.number().min(0)).optional(),
-  }).strict(),
-  z.object({
-    type: z.literal('set_words'),
-    words: z.array(z.object({ id: Id.optional(), t: z.number().min(0), d: z.number().positive(), text: z.string().max(200), accent: z.boolean().optional() }).strict()).max(5000),
-  }).strict(),
-  z.object({ type: z.literal('move_word'), word: Id, t: z.number().min(0), d: z.number().positive().optional() }).strict(),
-  z.object({
-    type: z.literal('set_macro'),
-    macro: z.object({ id: Id.optional(), name: z.string().max(100).optional(), value: z.number().min(0).max(1).optional(), drives: z.array(MacroDrive).optional() }).strict(),
-  }).strict(),
+  z.object({ type: z.literal('set_audio'), track: Id, name: z.string().max(200).optional(), file: z.string().nullable().optional(), role: z.enum(['music', 'sfx', 'voice']).optional(), offset: z.number().optional(), gain: z.number().min(0).max(4).optional(), muted: z.boolean().optional() }).strict(),
+  z.object({ type: z.literal('remove_audio'), track: Id }).strict(),
+  /** Результат анализа, который человек запустил на дорожке. null — сбросить. */
+  z.object({ type: z.literal('set_analysis'), track: Id, analysis: Analysis.nullable() }).strict(),
+  /** Взять сетку (BPM, downbeat) из анализа дорожки. */
+  z.object({ type: z.literal('apply_analysis_grid'), track: Id }).strict(),
+  z.object({ type: z.literal('set_grid'), bpm: z.number().min(20).max(400).optional(), downbeat: z.number().min(0).optional(), beatsPerBar: z.number().int().min(1).max(16).optional(), manual: z.boolean().optional() }).strict(),
+  // метки
+  z.object({ type: z.literal('add_marker'), marker: z.object({ id: Id.optional(), time: MarkerTime, name: z.string().max(100).optional(), color: Color.optional(), kind: z.enum(['user', 'section']).optional() }).strict() }).strict(),
+  z.object({ type: z.literal('set_marker'), marker: Id, time: MarkerTime.optional(), name: z.string().max(100).optional(), color: Color.optional(), kind: z.enum(['user', 'section']).optional() }).strict(),
+  /** detach: привязанное к метке переводится в секунды. Без него удаление привязанной метки — ошибка. */
+  z.object({ type: z.literal('remove_marker'), marker: Id, detach: z.boolean().optional() }).strict(),
+  // слова
+  z.object({ type: z.literal('set_words'), words: z.array(z.object({ id: Id.optional(), t: TimeRef, d: z.number().positive(), text: z.string().max(200), accent: z.boolean().optional() }).strict()).max(5000) }).strict(),
+  z.object({ type: z.literal('move_word'), word: Id, t: TimeRef, d: z.number().positive().optional() }).strict(),
+  // макросы и заметки
+  z.object({ type: z.literal('set_macro'), macro: z.object({ id: Id.optional(), name: z.string().max(100).optional(), value: z.number().min(0).max(1).optional(), drives: z.array(MacroDrive).optional() }).strict() }).strict(),
   z.object({ type: z.literal('remove_macro'), macro: Id }).strict(),
-  z.object({ type: z.literal('add_note'), note: z.object({ id: Id.optional(), t: z.number().min(0), text: z.string().min(1).max(2000) }).strict() }).strict(),
+  z.object({ type: z.literal('add_note'), note: z.object({ id: Id.optional(), t: TimeRef, text: z.string().min(1).max(2000) }).strict() }).strict(),
   z.object({ type: z.literal('resolve_note'), note: Id, status: NoteStatus }).strict(),
 ]);
 
@@ -76,17 +98,16 @@ export type CommandType = CommandT['type'];
 export interface Where {
   shot?: string;
   layer?: string;
-  /** Глобальные данные: аудио, слова, макросы. */
+  /** Глобальные данные: аудио, сетка, метки, слова, макросы. */
   global?: boolean;
-  /** Заметки — разрешены в любом scope. */
   note?: boolean;
 }
 
 export interface Compiled {
   patches: Patch[];
-  /** Пути свойств для авторства и замков (meta.owner). Пусто — не отслеживается. */
+  /** Пути, которые правили, — для подписи «кто менял» (meta.owner). */
   touched: string[];
-  /** Созданные сущности (шот, слой, толчок, макрос) — записываются в meta.created. */
+  /** Созданные сущности — записываются в meta.created и открываются Claude в его задаче. */
   created?: string[];
   where: Where;
 }
@@ -97,6 +118,7 @@ export interface CompileCtx {
 }
 
 const P = (...segs: (string | number)[]): Path => segs.map(String);
+const at = (doc: ProjectDoc) => timeContext(doc);
 
 function shotOf(doc: ProjectDoc, id: string): { shot: ShotT; index: number } {
   const index = doc.shots.findIndex((s) => s.id === id);
@@ -110,27 +132,71 @@ function layerOf(shot: ShotT, id: string): { layer: LayerT; index: number } {
   return { layer: shot.layers[index]!, index };
 }
 
-interface TargetInfo { segs: Path; shot: string; layer?: string; prop?: PropT }
-function target(doc: ProjectDoc, t: string): TargetInfo {
-  const segs = t.split('/');
-  const { shot } = shotOf(doc, segs[1]!);
-  let layer: string | undefined;
-  if (segs[2] === 'layers') {
-    layer = segs[3]!;
-    layerOf(shot, layer);
+/** Какой вид элемента стека подходит слою для этого типа. */
+function stackKindFor(layer: LayerT | null, type: string): NodeKind {
+  if (!layer) {
+    if (getSpec('effect', type)) return 'effect';
+    throw new CommandError('invalid', `«${type}» нельзя положить в пост шота — только эффекты`);
   }
-  const prop = getAt(doc, segs) as PropT | undefined;
-  return { segs, shot: shot.id, ...(layer ? { layer } : {}), ...(prop ? { prop } : {}) };
+  const spec = getSpec('layer', layer.type);
+  const kind = (spec?.stack ?? []).find((k) => getSpec(k, type));
+  if (!kind) throw new CommandError('invalid', `«${type}» нельзя положить в стек слоя «${layer.type}»`);
+  return kind;
 }
 
-function needProp(doc: ProjectDoc, t: string): TargetInfo & { prop: PropT } {
-  const info = target(doc, t);
-  if (!info.prop) throw new CommandError('not_found', `свойство «${t}» не найдено`);
-  return info as TargetInfo & { prop: PropT };
+interface StackInfo { segs: Path; items: InstanceT[]; shot: string; layer: LayerT | null }
+function stackOf(doc: ProjectDoc, target: string): StackInfo {
+  const segs = target.split('/');
+  const { shot } = shotOf(doc, segs[1]!);
+  if (segs.length === 2) return { segs: P('shots', shot.id, 'post'), items: shot.post, shot: shot.id, layer: null };
+  const { layer } = layerOf(shot, segs[3]!);
+  return { segs: P('shots', shot.id, 'layers', layer.id, 'stack'), items: layer.stack, shot: shot.id, layer };
 }
 
-const sortedIndex = (keys: KeyT[], doc: ProjectDoc, sec: number) =>
-  keys.filter((k) => keySec(doc.audio, k.time) <= sec).length;
+interface ParamInfo { segs: Path; shot: string; layer?: string; spec?: ParamSpec; param?: ParamT }
+function paramOf(doc: ProjectDoc, target: string): ParamInfo {
+  const segs = target.split('/');
+  const { shot } = shotOf(doc, segs[1]!);
+  const name = segs[segs.length - 1]!;
+  let kind: NodeKind, type: string, layerId: string | undefined;
+  if (segs[2] === 'post') {
+    const inst = shot.post.find((i) => i.id === segs[3]);
+    if (!inst) throw new CommandError('not_found', `эффект «${segs[3]}» в посте шота не найден`);
+    kind = 'effect'; type = inst.type;
+  } else {
+    const { layer } = layerOf(shot, segs[3]!);
+    layerId = layer.id;
+    if (segs[4] === 'stack') {
+      const inst = layer.stack.find((i) => i.id === segs[5]);
+      if (!inst) throw new CommandError('not_found', `элемент стека «${segs[5]}» не найден`);
+      kind = stackKindFor(layer, inst.type); type = inst.type;
+    } else { kind = 'layer'; type = layer.type; }
+  }
+  const nodeSpec = getSpec(kind, type);
+  const spec = nodeSpec?.params[name];
+  if (!spec && !nodeSpec?.dynamic) throw new CommandError('not_found', `у «${type}» нет параметра «${name}»`);
+  const param = getAt(doc, segs) as ParamT | undefined;
+  return { segs, shot: shot.id, ...(layerId ? { layer: layerId } : {}), ...(spec ? { spec } : {}), ...(param ? { param } : {}) };
+}
+
+function needParam(doc: ProjectDoc, target: string): ParamInfo & { param: ParamT } {
+  const info = paramOf(doc, target);
+  if (!info.param) throw new CommandError('not_found', `параметр «${target}» ещё не задан`);
+  return info as ParamInfo & { param: ParamT };
+}
+
+/** Патчи, создающие параметр, если его ещё нет (значение по умолчанию из реестра). */
+function ensureParam(info: ParamInfo, fallback: unknown): { patches: Patch[]; param: ParamT } {
+  if (info.param) return { patches: [], param: info.param };
+  const param = makeParam((info.spec?.default ?? fallback) as ParamT['value']);
+  return { patches: [{ op: 'set', path: info.segs, value: param }], param };
+}
+
+const keyIndex = (doc: ProjectDoc, keys: KeyT[], time: TimeRefT) => {
+  const ctx = at(doc);
+  const s = resolveTime(ctx, time);
+  return keys.filter((k) => resolveTime(ctx, k.time) <= s).length;
+};
 
 function ownerCleanup(doc: ProjectDoc, prefix: string): Patch[] {
   const hit = (k: string) => k === prefix || k.startsWith(prefix + '/');
@@ -140,38 +206,82 @@ function ownerCleanup(doc: ProjectDoc, prefix: string): Patch[] {
   ];
 }
 
-function cloneShotContent(shot: ShotT, ctx: CompileCtx) {
-  const camera = structuredClone(shot.camera);
-  camera.pushes = camera.pushes.map((p) => ({ ...p, id: ctx.newId('push') }));
-  const layers = shot.layers.map((l) => ({ ...structuredClone(l), id: ctx.newId('l') }));
-  return { camera, layers };
+const idOrIndex = (el: unknown, i: number) =>
+  el && typeof el === 'object' && typeof (el as { id?: unknown }).id === 'string' ? (el as { id: string }).id : String(i);
+
+/** Все места, где документ ссылается на метку (путь → текущее время в секундах). */
+export function markerRefs(doc: ProjectDoc, marker: string): { path: Path; s: number }[] {
+  const ctx = at(doc);
+  const out: { path: Path; s: number }[] = [];
+  const walk = (x: unknown, path: string[]) => {
+    if (Array.isArray(x)) x.forEach((el, i) => walk(el, [...path, idOrIndex(el, i)]));
+    else if (x && typeof x === 'object') {
+      const o = x as Record<string, unknown>;
+      if (o.marker === marker && typeof o.offset === 'number') out.push({ path, s: resolveTime(ctx, o as TimeRefT) });
+      else for (const [k, v] of Object.entries(o)) walk(v, [...path, k]);
+    }
+  };
+  walk(doc.shots, ['shots']);
+  walk(doc.words, ['words']);
+  walk(doc.notes, ['notes']);
+  return out;
+}
+
+function cloneLayers(layers: LayerT[], ctx: CompileCtx): LayerT[] {
+  const map = new Map(layers.map((l) => [l.id, ctx.newId('l')]));
+  return layers.map((l) => ({
+    ...structuredClone(l),
+    id: map.get(l.id)!,
+    parent: l.parent ? map.get(l.parent) ?? null : null,
+    stack: l.stack.map((i) => ({ ...structuredClone(i), id: ctx.newId('fx') })),
+  }));
 }
 
 const where = (shot: string, layer?: string): Where => (layer ? { shot, layer } : { shot });
 
+function moveIn<T extends { id: string }>(arr: T[], id: string, index: number, path: Path): Patch[] {
+  const from = arr.findIndex((x) => x.id === id);
+  if (from < 0) throw new CommandError('not_found', `«${id}» не найден`);
+  const to = Math.min(index, arr.length - 1);
+  if (from === to) throw new CommandError('empty', 'элемент уже на этом месте');
+  return [{ op: 'remove', path, index: from }, { op: 'insert', path, index: to, value: arr[from] }];
+}
+
+function behaviorOf(param: ParamT, id: string): BehaviorT & { index: number } {
+  const index = param.behaviors.findIndex((x) => x.id === id);
+  if (index < 0) throw new CommandError('not_found', `поведение «${id}» не найдено`);
+  return { ...param.behaviors[index]!, index };
+}
+
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   switch (cmd.type) {
+    /* ─── шоты ─── */
     case 'add_shot': {
       const id = cmd.id ?? ctx.newId('s');
-      const index = doc.shots.filter((s) => s.start <= cmd.start).length;
-      return { patches: [{ op: 'insert', path: P('shots'), index, value: makeShot(id, cmd.name, cmd.start, cmd.end) }], touched: [], created: [`shots/${id}`], where: where(id) };
+      const shot = makeShot(id, cmd.name, cmd.start, cmd.end);
+      if (cmd.camera !== false) shot.layers.push(makeLayer(ctx.newId('cam'), 'camera', 'Камера'));
+      const tc = at(doc), s = resolveTime(tc, cmd.start);
+      const index = doc.shots.filter((x) => resolveTime(tc, x.start) <= s).length;
+      return { patches: [{ op: 'insert', path: P('shots'), index, value: shot }], touched: [], created: [`shots/${id}`], where: where(id) };
     }
     case 'remove_shot': {
       const { index } = shotOf(doc, cmd.shot);
-      return {
-        patches: [{ op: 'remove', path: P('shots'), index }, ...ownerCleanup(doc, `shots/${cmd.shot}`)],
-        touched: [],
-        where: where(cmd.shot),
-      };
+      return { patches: [{ op: 'remove', path: P('shots'), index }, ...ownerCleanup(doc, `shots/${cmd.shot}`)], touched: [], where: where(cmd.shot) };
     }
     case 'split_shot': {
       const { shot, index } = shotOf(doc, cmd.shot);
-      if (!(cmd.at > shot.start && cmd.at < shot.end)) throw new CommandError('invalid', `точка разреза ${cmd.at} вне шота ${shot.id}`);
+      const tc = at(doc);
+      if (!(cmd.at > resolveTime(tc, shot.start) && cmd.at < resolveTime(tc, shot.end))) throw new CommandError('invalid', `точка разреза ${cmd.at} вне шота ${shot.id}`);
       const id = cmd.newId ?? ctx.newId('s');
-      const second: ShotT = { ...makeShot(id, `${shot.name} (2)`, cmd.at, shot.end), transition: structuredClone(shot.transition), post: structuredClone(shot.post), ...cloneShotContent(shot, ctx) };
+      const second: ShotT = {
+        ...makeShot(id, `${shot.name} (2)`, { s: cmd.at }, structuredClone(shot.end)),
+        transition: structuredClone(shot.transition),
+        layers: cloneLayers(shot.layers, ctx),
+        post: shot.post.map((i) => ({ ...structuredClone(i), id: ctx.newId('fx') })),
+      };
       return {
         patches: [
-          { op: 'set', path: P('shots', shot.id, 'end'), value: cmd.at },
+          { op: 'set', path: P('shots', shot.id, 'end'), value: { s: cmd.at } },
           { op: 'set', path: P('shots', shot.id, 'transition'), value: null },
           { op: 'insert', path: P('shots'), index: index + 1, value: second },
         ],
@@ -180,163 +290,246 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         where: where(shot.id),
       };
     }
-    case 'set_shot_time': {
+    case 'set_shot': {
       const { shot } = shotOf(doc, cmd.shot);
       const patches: Patch[] = [];
-      const touched: string[] = [];
-      if (cmd.start !== undefined) { patches.push({ op: 'set', path: P('shots', shot.id, 'start'), value: cmd.start }); touched.push(`shots/${shot.id}/start`); }
-      if (cmd.end !== undefined) { patches.push({ op: 'set', path: P('shots', shot.id, 'end'), value: cmd.end }); touched.push(`shots/${shot.id}/end`); }
-      if (!patches.length) throw new CommandError('empty', 'set_shot_time без start и end');
-      return { patches, touched, where: where(shot.id) };
+      for (const k of ['name', 'start', 'end'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('shots', shot.id, k), value: cmd[k] });
+      if (!patches.length) throw new CommandError('empty', 'set_shot без изменений');
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: where(shot.id) };
     }
     case 'set_transition': {
       shotOf(doc, cmd.shot);
-      return { patches: [{ op: 'set', path: P('shots', cmd.shot, 'transition'), value: cmd.transition }], touched: [`shots/${cmd.shot}/transition`], where: where(cmd.shot) };
+      const value = cmd.transition ? { type: cmd.transition.type, dur: cmd.transition.dur, params: cmd.transition.params ?? {} } : null;
+      return { patches: [{ op: 'set', path: P('shots', cmd.shot, 'transition'), value }], touched: [`shots/${cmd.shot}/transition`], where: where(cmd.shot) };
     }
+
+    /* ─── слои ─── */
     case 'add_layer': {
       const { shot } = shotOf(doc, cmd.shot);
+      if (!getSpec('layer', cmd.layer.type)) throw new CommandError('invalid', `неизвестный тип слоя «${cmd.layer.type}»`);
       const id = cmd.layer.id ?? ctx.newId('l');
-      const layer = makeLayer(id, cmd.layer.type, cmd.layer.name);
+      const layer = makeLayer(id, cmd.layer.type, cmd.layer.name, cmd.layer.params ?? {});
+      layer.parent = cmd.layer.parent ?? null;
       layer.source = cmd.layer.source ?? null;
-      layer.params = cmd.layer.params ?? {};
-      return { patches: [{ op: 'insert', path: P('shots', shot.id, 'layers'), index: shot.layers.length, value: layer }], touched: [], created: [`shots/${shot.id}/layers/${id}`], where: where(shot.id, id) };
+      const index = Math.min(cmd.index ?? shot.layers.length, shot.layers.length);
+      return { patches: [{ op: 'insert', path: P('shots', shot.id, 'layers'), index, value: layer }], touched: [], created: [`shots/${shot.id}/layers/${id}`], where: where(shot.id, id) };
     }
     case 'remove_layer': {
       const { shot } = shotOf(doc, cmd.shot);
       const { index } = layerOf(shot, cmd.layer);
-      const pre = `shots/${shot.id}/layers/${cmd.layer}`;
-      return { patches: [{ op: 'remove', path: P('shots', shot.id, 'layers'), index }, ...ownerCleanup(doc, pre)], touched: [], where: where(shot.id, cmd.layer) };
+      const unparent: Patch[] = shot.layers.filter((l) => l.parent === cmd.layer).map((l) => ({ op: 'set', path: P('shots', shot.id, 'layers', l.id, 'parent'), value: null }));
+      return { patches: [...unparent, { op: 'remove', path: P('shots', shot.id, 'layers'), index }, ...ownerCleanup(doc, `shots/${shot.id}/layers/${cmd.layer}`)], touched: [], where: where(shot.id, cmd.layer) };
     }
-    case 'set_prop': {
-      const t = target(doc, cmd.target);
-      const patches: Patch[] = t.prop
-        ? [{ op: 'set', path: [...t.segs, 'value'], value: cmd.value }]
-        : [{ op: 'set', path: t.segs, value: makeProp(cmd.value) }];
-      return { patches, touched: [cmd.target], where: where(t.shot, t.layer) };
+    case 'set_layer': {
+      const { shot } = shotOf(doc, cmd.shot);
+      layerOf(shot, cmd.layer);
+      const patches: Patch[] = [];
+      for (const k of ['name', 'enabled', 'parent', 'source'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('shots', shot.id, 'layers', cmd.layer, k), value: cmd[k] });
+      if (!patches.length) throw new CommandError('empty', 'set_layer без изменений');
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: where(shot.id, cmd.layer) };
+    }
+    case 'move_layer': {
+      const { shot } = shotOf(doc, cmd.shot);
+      return { patches: moveIn(shot.layers, cmd.layer, cmd.index, P('shots', shot.id, 'layers')), touched: [], where: where(shot.id, cmd.layer) };
+    }
+
+    /* ─── стек ─── */
+    case 'add_stack': {
+      const st = stackOf(doc, cmd.target);
+      const kind = stackKindFor(st.layer, cmd.item.type) as 'effect' | 'module' | 'animator';
+      const id = cmd.item.id ?? ctx.newId('fx');
+      const item = makeInstance(kind, id, cmd.item.type, cmd.item.params ?? {});
+      const index = Math.min(cmd.index ?? st.items.length, st.items.length);
+      return { patches: [{ op: 'insert', path: st.segs, index, value: item }], touched: [], created: [`${st.segs.join('/')}/${id}`], where: where(st.shot, st.layer?.id) };
+    }
+    case 'remove_stack': {
+      const st = stackOf(doc, cmd.target);
+      const index = st.items.findIndex((i) => i.id === cmd.item);
+      if (index < 0) throw new CommandError('not_found', `элемент стека «${cmd.item}» не найден`);
+      return { patches: [{ op: 'remove', path: st.segs, index }, ...ownerCleanup(doc, `${st.segs.join('/')}/${cmd.item}`)], touched: [], where: where(st.shot, st.layer?.id) };
+    }
+    case 'move_stack': {
+      const st = stackOf(doc, cmd.target);
+      return { patches: moveIn(st.items, cmd.item, cmd.index, st.segs), touched: [], where: where(st.shot, st.layer?.id) };
+    }
+    case 'set_stack': {
+      const st = stackOf(doc, cmd.target);
+      if (!st.items.some((i) => i.id === cmd.item)) throw new CommandError('not_found', `элемент стека «${cmd.item}» не найден`);
+      const path = [...st.segs, cmd.item, 'enabled'];
+      return { patches: [{ op: 'set', path, value: cmd.enabled }], touched: [path.join('/')], where: where(st.shot, st.layer?.id) };
+    }
+
+    /* ─── параметры ─── */
+    case 'set_param': {
+      const info = paramOf(doc, cmd.target);
+      const patches: Patch[] = info.param ? [{ op: 'set', path: [...info.segs, 'value'], value: cmd.value }] : [{ op: 'set', path: info.segs, value: makeParam(cmd.value) }];
+      return { patches, touched: [cmd.target], where: where(info.shot, info.layer) };
     }
     case 'set_expr': {
-      const t = needProp(doc, cmd.target);
-      return { patches: [{ op: 'set', path: [...t.segs, 'expr'], value: cmd.expr }], touched: [cmd.target], where: where(t.shot, t.layer) };
+      const info = needParam(doc, cmd.target);
+      return { patches: [{ op: 'set', path: [...info.segs, 'expr'], value: cmd.expr }], touched: [cmd.target], where: where(info.shot, info.layer) };
     }
     case 'set_key': {
-      const t = target(doc, cmd.target);
-      const patches: Patch[] = [];
-      let keys: KeyT[] = t.prop?.keys ?? [];
-      if (!t.prop) { patches.push({ op: 'set', path: t.segs, value: makeProp(cmd.key.v) }); keys = []; }
+      const info = paramOf(doc, cmd.target);
+      const { patches, param } = ensureParam(info, cmd.key.v);
+      let keys = param.keys;
       const id = cmd.key.id ?? ctx.newId('k');
       const existing = keys.findIndex((k) => k.id === id);
       if (existing >= 0) {
-        patches.push({ op: 'remove', path: [...t.segs, 'keys'], index: existing });
+        patches.push({ op: 'remove', path: [...info.segs, 'keys'], index: existing });
         keys = keys.filter((_, i) => i !== existing);
       }
       const key: KeyT = { id, time: cmd.key.time, v: cmd.key.v, ease: cmd.key.ease ?? 'ease' };
-      patches.push({ op: 'insert', path: [...t.segs, 'keys'], index: sortedIndex(keys, doc, keySec(doc.audio, key.time)), value: key });
-      return { patches, touched: [cmd.target], where: where(t.shot, t.layer) };
+      patches.push({ op: 'insert', path: [...info.segs, 'keys'], index: keyIndex(doc, keys, key.time), value: key });
+      return { patches, touched: [cmd.target], where: where(info.shot, info.layer) };
     }
     case 'move_key': {
-      const t = needProp(doc, cmd.target);
-      const i = t.prop.keys.findIndex((k) => k.id === cmd.key);
+      const info = needParam(doc, cmd.target);
+      const i = info.param.keys.findIndex((k) => k.id === cmd.key);
       if (i < 0) throw new CommandError('not_found', `ключ «${cmd.key}» не найден`);
-      const rest = t.prop.keys.filter((_, j) => j !== i);
-      const moved = { ...t.prop.keys[i]!, time: cmd.time };
+      const rest = info.param.keys.filter((_, j) => j !== i);
       return {
         patches: [
-          { op: 'remove', path: [...t.segs, 'keys'], index: i },
-          { op: 'insert', path: [...t.segs, 'keys'], index: sortedIndex(rest, doc, keySec(doc.audio, cmd.time)), value: moved },
+          { op: 'remove', path: [...info.segs, 'keys'], index: i },
+          { op: 'insert', path: [...info.segs, 'keys'], index: keyIndex(doc, rest, cmd.time), value: { ...info.param.keys[i]!, time: cmd.time } },
         ],
-        touched: [cmd.target],
-        where: where(t.shot, t.layer),
+        touched: [cmd.target], where: where(info.shot, info.layer),
       };
     }
     case 'delete_key': {
-      const t = needProp(doc, cmd.target);
-      const i = t.prop.keys.findIndex((k) => k.id === cmd.key);
+      const info = needParam(doc, cmd.target);
+      const i = info.param.keys.findIndex((k) => k.id === cmd.key);
       if (i < 0) throw new CommandError('not_found', `ключ «${cmd.key}» не найден`);
-      return { patches: [{ op: 'remove', path: [...t.segs, 'keys'], index: i }], touched: [cmd.target], where: where(t.shot, t.layer) };
+      return { patches: [{ op: 'remove', path: [...info.segs, 'keys'], index: i }], touched: [cmd.target], where: where(info.shot, info.layer) };
     }
     case 'set_keys': {
-      const t = target(doc, cmd.target);
+      const info = paramOf(doc, cmd.target);
+      const tc = at(doc);
       const keys: KeyT[] = cmd.keys
         .map((k) => ({ id: k.id ?? ctx.newId('k'), time: k.time, v: k.v, ease: k.ease ?? 'ease' }))
-        .sort((a, b) => keySec(doc.audio, a.time) - keySec(doc.audio, b.time));
+        .sort((a, b) => resolveTime(tc, a.time) - resolveTime(tc, b.time));
       if (new Set(keys.map((k) => k.id)).size !== keys.length) throw new CommandError('invalid', 'повторяющиеся id ключей');
-      const patches: Patch[] = t.prop
-        ? [{ op: 'set', path: [...t.segs, 'keys'], value: keys }]
-        : [{ op: 'set', path: t.segs, value: { ...makeProp(keys[0]?.v ?? 0), keys } }];
-      return { patches, touched: [cmd.target], where: where(t.shot, t.layer) };
+      const { patches } = ensureParam(info, keys[0]?.v ?? 0);
+      patches.push({ op: 'set', path: [...info.segs, 'keys'], value: keys });
+      return { patches, touched: [cmd.target], where: where(info.shot, info.layer) };
     }
-    case 'set_camera_rig': {
-      const { shot } = shotOf(doc, cmd.shot);
+    case 'add_behavior': {
+      const info = paramOf(doc, cmd.target);
+      if (!getSpec('behavior', cmd.behavior.type)) throw new CommandError('invalid', `неизвестное поведение «${cmd.behavior.type}»`);
+      const { patches, param } = ensureParam(info, 0);
+      const b: BehaviorT = { id: cmd.behavior.id ?? ctx.newId('b'), type: cmd.behavior.type, enabled: true, params: cmd.behavior.params ?? {} };
+      if (param.behaviors.some((x) => x.id === b.id)) throw new CommandError('invalid', `поведение «${b.id}» уже есть`);
+      patches.push({ op: 'insert', path: [...info.segs, 'behaviors'], index: param.behaviors.length, value: b });
+      return { patches, touched: [cmd.target], where: where(info.shot, info.layer) };
+    }
+    case 'set_behavior': {
+      const info = needParam(doc, cmd.target);
+      const b = behaviorOf(info.param, cmd.behavior);
       const patches: Patch[] = [];
-      const touched: string[] = [];
-      for (const [group, vals] of [['handheld', cmd.handheld], ['focus', cmd.focus]] as const) {
-        if (!vals) continue;
-        for (const [k, v] of Object.entries(vals)) {
-          if (v === undefined) continue;
-          patches.push({ op: 'set', path: P('shots', shot.id, 'camera', group, k), value: v });
-          touched.push(`shots/${shot.id}/camera/${group}/${k}`);
-        }
-      }
-      if (!patches.length) throw new CommandError('empty', 'set_camera_rig без изменений');
-      return { patches, touched, where: where(shot.id) };
+      if (cmd.enabled !== undefined) patches.push({ op: 'set', path: [...info.segs, 'behaviors', b.id, 'enabled'], value: cmd.enabled });
+      for (const [k, v] of Object.entries(cmd.params ?? {})) patches.push({ op: 'set', path: [...info.segs, 'behaviors', b.id, 'params', k], value: v });
+      if (!patches.length) throw new CommandError('empty', 'set_behavior без изменений');
+      return { patches, touched: [cmd.target], where: where(info.shot, info.layer) };
     }
-    case 'add_push': {
-      const { shot } = shotOf(doc, cmd.shot);
-      const id = cmd.push.id ?? ctx.newId('push');
-      const index = shot.camera.pushes.filter((p) => p.beat <= cmd.push.beat).length;
-      return { patches: [{ op: 'insert', path: P('shots', shot.id, 'camera', 'pushes'), index, value: { id, beat: cmd.push.beat, strength: cmd.push.strength } }], touched: [], created: [`shots/${shot.id}/camera/pushes/${id}`], where: where(shot.id) };
+    case 'remove_behavior': {
+      const info = needParam(doc, cmd.target);
+      const b = behaviorOf(info.param, cmd.behavior);
+      return { patches: [{ op: 'remove', path: [...info.segs, 'behaviors'], index: b.index }], touched: [cmd.target], where: where(info.shot, info.layer) };
     }
-    case 'remove_push': {
-      const { shot } = shotOf(doc, cmd.shot);
-      const index = shot.camera.pushes.findIndex((p) => p.id === cmd.push);
-      if (index < 0) throw new CommandError('not_found', `толчок «${cmd.push}» не найден`);
-      const pre = `shots/${shot.id}/camera/pushes/${cmd.push}`;
-      return { patches: [{ op: 'remove', path: P('shots', shot.id, 'camera', 'pushes'), index }, ...ownerCleanup(doc, pre)], touched: [], where: where(shot.id) };
-    }
-    case 'set_post': {
-      const { shot } = shotOf(doc, cmd.shot);
-      const has = Object.prototype.hasOwnProperty.call(shot.post, cmd.key);
-      let patches: Patch[];
-      if (cmd.value === null) {
-        if (!has) throw new CommandError('not_found', `в посте шота нет «${cmd.key}»`);
-        patches = [{ op: 'unset', path: P('shots', shot.id, 'post', cmd.key) }];
-      } else patches = [{ op: 'set', path: P('shots', shot.id, 'post', cmd.key), value: cmd.value }];
-      return { patches, touched: [`shots/${shot.id}/post/${cmd.key}`], where: where(shot.id) };
+
+    /* ─── звук и сетка ─── */
+    case 'add_audio': {
+      const id = cmd.track.id ?? ctx.newId('a');
+      const track = { id, name: cmd.track.name, file: cmd.track.file, role: cmd.track.role, offset: cmd.track.offset ?? 0, gain: cmd.track.gain ?? 1, muted: false, analysis: null };
+      return { patches: [{ op: 'insert', path: P('audio'), index: doc.audio.length, value: track }], touched: [], created: [`audio/${id}`], where: { global: true } };
     }
     case 'set_audio': {
+      if (!doc.audio.some((a) => a.id === cmd.track)) throw new CommandError('not_found', `дорожка «${cmd.track}» не найдена`);
       const patches: Patch[] = [];
-      const touched: string[] = [];
-      for (const k of ['file', 'offset', 'bpm', 'downbeat', 'onsets'] as const) {
-        if (cmd[k] === undefined) continue;
-        patches.push({ op: 'set', path: P('audio', k), value: cmd[k] });
-        touched.push(`audio/${k}`);
-      }
+      for (const k of ['name', 'file', 'role', 'offset', 'gain', 'muted'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('audio', cmd.track, k), value: cmd[k] });
       if (!patches.length) throw new CommandError('empty', 'set_audio без изменений');
-      return { patches, touched, where: { global: true } };
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
     }
+    case 'remove_audio': {
+      const index = doc.audio.findIndex((a) => a.id === cmd.track);
+      if (index < 0) throw new CommandError('not_found', `дорожка «${cmd.track}» не найдена`);
+      const patches: Patch[] = [];
+      if (doc.grid.source === cmd.track) patches.push({ op: 'set', path: P('grid', 'source'), value: 'manual' });
+      patches.push({ op: 'remove', path: P('audio'), index }, ...ownerCleanup(doc, `audio/${cmd.track}`));
+      return { patches, touched: [], where: { global: true } };
+    }
+    case 'set_analysis': {
+      if (!doc.audio.some((a) => a.id === cmd.track)) throw new CommandError('not_found', `дорожка «${cmd.track}» не найдена`);
+      const patches: Patch[] = [];
+      if (!cmd.analysis && doc.grid.source === cmd.track) patches.push({ op: 'set', path: P('grid', 'source'), value: 'manual' });
+      patches.push({ op: 'set', path: P('audio', cmd.track, 'analysis'), value: cmd.analysis });
+      return { patches, touched: [`audio/${cmd.track}/analysis`], where: { global: true } };
+    }
+    case 'apply_analysis_grid': {
+      const tr = doc.audio.find((a) => a.id === cmd.track);
+      if (!tr) throw new CommandError('not_found', `дорожка «${cmd.track}» не найдена`);
+      if (!tr.analysis) throw new CommandError('invalid', `дорожка «${tr.name}» не анализировалась — сначала запусти анализ`);
+      const g = { bpm: tr.analysis.bpm, downbeat: Math.max(0, tr.analysis.downbeat + tr.offset), beatsPerBar: tr.analysis.beatsPerBar, source: tr.id };
+      return { patches: [{ op: 'set', path: P('grid'), value: g }], touched: ['grid'], where: { global: true } };
+    }
+    case 'set_grid': {
+      const patches: Patch[] = [];
+      for (const k of ['bpm', 'downbeat', 'beatsPerBar'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('grid', k), value: cmd[k] });
+      if (cmd.manual) patches.push({ op: 'set', path: P('grid', 'source'), value: 'manual' });
+      if (!patches.length) throw new CommandError('empty', 'set_grid без изменений');
+      return { patches, touched: ['grid'], where: { global: true } };
+    }
+
+    /* ─── метки ─── */
+    case 'add_marker': {
+      const m = cmd.marker;
+      const id = m.id ?? ctx.newId('m');
+      const marker = { id, time: m.time, name: m.name ?? '', color: m.color ?? '#E6E7EA', kind: m.kind ?? 'user' };
+      return { patches: [{ op: 'insert', path: P('markers'), index: doc.markers.length, value: marker }], touched: [], created: [`markers/${id}`], where: { global: true } };
+    }
+    case 'set_marker': {
+      if (!doc.markers.some((m) => m.id === cmd.marker)) throw new CommandError('not_found', `метка «${cmd.marker}» не найдена`);
+      const patches: Patch[] = [];
+      for (const k of ['time', 'name', 'color', 'kind'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('markers', cmd.marker, k), value: cmd[k] });
+      if (!patches.length) throw new CommandError('empty', 'set_marker без изменений');
+      return { patches, touched: [`markers/${cmd.marker}`], where: { global: true } };
+    }
+    case 'remove_marker': {
+      const index = doc.markers.findIndex((m) => m.id === cmd.marker);
+      if (index < 0) throw new CommandError('not_found', `метка «${cmd.marker}» не найдена`);
+      const refs = markerRefs(doc, cmd.marker);
+      if (refs.length && !cmd.detach) throw new CommandError('conflict', `к метке привязано ${refs.length}: ${refs.slice(0, 5).map((r) => r.path.join('/')).join(', ')} — удали с detach: true, чтобы перевести их в секунды`);
+      const patches: Patch[] = refs.map((r) => ({ op: 'set', path: r.path, value: { s: Math.max(0, r.s) } }));
+      patches.push({ op: 'remove', path: P('markers'), index }, ...ownerCleanup(doc, `markers/${cmd.marker}`));
+      return { patches, touched: [], where: { global: true } };
+    }
+
+    /* ─── слова ─── */
     case 'set_words': {
+      const tc = at(doc);
       const words = cmd.words
         .map((w) => ({ id: w.id ?? ctx.newId('w'), t: w.t, d: w.d, text: w.text, accent: w.accent ?? false }))
-        .sort((a, b) => a.t - b.t);
-      return { patches: [{ op: 'set', path: P('audio', 'words'), value: words }], touched: ['audio/words'], where: { global: true } };
+        .sort((a, b) => resolveTime(tc, a.t) - resolveTime(tc, b.t));
+      return { patches: [{ op: 'set', path: P('words'), value: words }], touched: ['words'], where: { global: true } };
     }
     case 'move_word': {
-      if (!doc.audio.words.some((w) => w.id === cmd.word)) throw new CommandError('not_found', `слово «${cmd.word}» не найдено`);
-      const patches: Patch[] = [{ op: 'set', path: P('audio', 'words', cmd.word, 't'), value: cmd.t }];
-      if (cmd.d !== undefined) patches.push({ op: 'set', path: P('audio', 'words', cmd.word, 'd'), value: cmd.d });
-      return { patches, touched: [`audio/words/${cmd.word}`], where: { global: true } };
+      if (!doc.words.some((w) => w.id === cmd.word)) throw new CommandError('not_found', `слово «${cmd.word}» не найдено`);
+      const patches: Patch[] = [{ op: 'set', path: P('words', cmd.word, 't'), value: cmd.t }];
+      if (cmd.d !== undefined) patches.push({ op: 'set', path: P('words', cmd.word, 'd'), value: cmd.d });
+      return { patches, touched: [`words/${cmd.word}`], where: { global: true } };
     }
+
+    /* ─── макросы и заметки ─── */
     case 'set_macro': {
       const m = cmd.macro;
       const existing = m.id ? doc.macros.find((x) => x.id === m.id) : undefined;
       if (existing) {
         const patches: Patch[] = [];
-        for (const k of ['name', 'value', 'drives'] as const)
-          if (m[k] !== undefined) patches.push({ op: 'set', path: P('macros', existing.id, k), value: m[k] });
+        for (const k of ['name', 'value', 'drives'] as const) if (m[k] !== undefined) patches.push({ op: 'set', path: P('macros', existing.id, k), value: m[k] });
         if (!patches.length) throw new CommandError('empty', 'set_macro без изменений');
         return { patches, touched: [`macros/${existing.id}`], where: { global: true } };
       }
-      const id = m.id ?? ctx.newId('m');
+      const id = m.id ?? ctx.newId('mac');
       const macro = { id, name: m.name ?? 'Макрос', value: m.value ?? 0.5, drives: m.drives ?? [] };
       return { patches: [{ op: 'insert', path: P('macros'), index: doc.macros.length, value: macro }], touched: [], created: [`macros/${id}`], where: { global: true } };
     }

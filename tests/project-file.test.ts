@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { migrate, MigrationError } from '../src/core/migrate.js';
 import { Store } from '../src/core/store.js';
 import { appendJournal, Autosaver, JOURNAL_FILE, loadProject, PROJECT_FILE, saveProject } from '../src/node/project-file.js';
-import { fixtureStore } from './helpers.js';
+import { fixtureStore, L } from './helpers.js';
 
 const dirs: string[] = [];
 async function tmp() {
@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 
 const edit = (s: Store, v: number) =>
-  s.dispatch({ author: 'user', commands: [{ type: 'set_prop', target: 'shots/s3/layers/txt3/props/scale', value: v }] });
+  s.dispatch({ author: 'user', commands: [{ type: 'set_param', target: 'shots/s3/layers/txt3/params/scale', value: v }] });
 
 describe('файл проекта и автосохранение', () => {
   it('сохранение и загрузка дают тот же документ (папка с пробелами и кириллицей)', async () => {
@@ -78,13 +78,13 @@ describe('файл проекта и автосохранение', () => {
     edit(s2, 6);
     await saver2.dispose();
     const again = await loadProject(dir);
-    expect(again.doc.shots[2]!.layers[0]!.props.scale!.value).toBe(6);
+    expect(L(again.doc, 'txt3').params.scale!.value).toBe(6);
     expect(again.seq).toBe(seq + 1);
   });
 
   it('миграция: неизвестная будущая версия и мусор отклоняются понятной ошибкой', () => {
     expect(() => migrate({ version: 99 })).toThrow(MigrationError);
     expect(() => migrate('строка')).toThrow(MigrationError);
-    expect(migrate(fixtureStore().doc).version).toBe(1);
+    expect(migrate(fixtureStore().doc).version).toBe(2);
   });
 });

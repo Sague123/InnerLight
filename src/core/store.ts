@@ -98,7 +98,7 @@ export interface StoreOptions {
 /* ───────────── Вспомогательное ───────────── */
 
 /** Пути верхнего уровня, которые можно пометить целиком. */
-const ROOT_MARKS = new Set(['shots', 'audio', 'macros']);
+const ROOT_MARKS = new Set(['shots', 'audio', 'markers', 'words', 'macros', 'grid']);
 
 const under = (path: string, root: string) => path === root || path.startsWith(root + '/');
 const isMeta = (path: string) => path.startsWith('meta/');
@@ -426,7 +426,7 @@ export class Store {
       const parts = rec.parts.filter((x) => {
         const t = target(x.path);
         const touchedLater = laterOthers.some((r) => r.parts.some((y) => overlaps(target(y.path), t)));
-        if (touchedLater && !isMeta(x.path)) kept.add(t.replace(/(\/props\/[^/]+)\/.*$/, '$1'));
+        if (touchedLater && !isMeta(x.path)) kept.add(t.replace(/(\/params\/[^/]+)\/.*$/, '$1'));
         return !touchedLater;
       });
       if (parts.length) { groups.unshift(parts); reverted.push(rec.id); }
@@ -459,7 +459,7 @@ export class Store {
 
   #markExists(path: string): boolean {
     if (ROOT_MARKS.has(path)) return true;
-    if (!/^(shots|audio|macros)\//.test(path)) return false;
+    if (!/^(shots|audio|markers|words|macros)\//.test(path)) return false;
     return getAt(this.#doc, path.split('/')) !== undefined;
   }
 

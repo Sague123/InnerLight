@@ -1,0 +1,283 @@
+/**
+ * Реестр типов: слои, эффекты, модули частиц, аниматоры текста, поведения и переходы
+ * описываются одинаково — набором параметров. Из описания строятся значения по умолчанию,
+ * проверка документа, расчёт (evaluate) и, позже, инспектор в UI.
+ *
+ * Новый тип = запись в реестре (+ отрисовка в рендере). Ядро при этом не меняется.
+ */
+
+export type ParamType = 'number' | 'vec2' | 'vec3' | 'color' | 'bool' | 'enum' | 'text' | 'numlist';
+
+export interface ParamSpec {
+  type: ParamType;
+  label: string;
+  default: number | number[] | string | boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  options?: readonly string[];
+  /** Можно ли анимировать ключами и поведениями. По умолчанию — да для number/vec/color. */
+  animatable?: boolean;
+  /** 'main' — видно сразу в инспекторе; 'all' — в «Все параметры». */
+  tier?: 'main' | 'all';
+}
+
+export type NodeKind = 'layer' | 'effect' | 'module' | 'animator' | 'behavior' | 'transition';
+
+export interface NodeSpec {
+  kind: NodeKind;
+  type: string;
+  label: string;
+  params: Record<string, ParamSpec>;
+  /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
+  stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition'>[];
+  /** Параметры не фиксированы (код-слой: их задаёт модуль). */
+  dynamic?: boolean;
+}
+
+const specs = new Map<string, NodeSpec>();
+const keyOf = (kind: NodeKind, type: string) => `${kind}:${type}`;
+
+export function register(spec: NodeSpec): void {
+  const k = keyOf(spec.kind, spec.type);
+  if (specs.has(k)) throw new Error(`тип ${k} уже зарегистрирован`);
+  for (const [name, p] of Object.entries(spec.params)) {
+    const err = checkValue(p, p.default);
+    if (err) throw new Error(`${k}.${name}: значение по умолчанию — ${err}`);
+  }
+  specs.set(k, spec);
+}
+
+export const getSpec = (kind: NodeKind, type: string): NodeSpec | undefined => specs.get(keyOf(kind, type));
+export const listSpecs = (kind: NodeKind): NodeSpec[] => [...specs.values()].filter((s) => s.kind === kind);
+
+export const isAnimatable = (p: ParamSpec) => p.animatable ?? (p.type === 'number' || p.type === 'vec2' || p.type === 'vec3' || p.type === 'color');
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+/** Проверка значения по описанию параметра. null — всё в порядке, иначе текст ошибки. */
+export function checkValue(p: ParamSpec, v: unknown): string | null {
+  const num = (x: unknown) => typeof x === 'number' && Number.isFinite(x);
+  switch (p.type) {
+    case 'number':
+      if (!num(v)) return 'ожидается число';
+      if (p.min !== undefined && (v as number) < p.min) return `меньше минимума ${p.min}`;
+      if (p.max !== undefined && (v as number) > p.max) return `больше максимума ${p.max}`;
+      return null;
+    case 'vec2':
+    case 'vec3': {
+      const n = p.type === 'vec2' ? 2 : 3;
+      return Array.isArray(v) && v.length === n && v.every(num) ? null : `ожидается вектор из ${n} чисел`;
+    }
+    case 'numlist':
+      return Array.isArray(v) && v.length <= 4096 && v.every(num) ? null : 'ожидается список чисел';
+    case 'color':
+      return typeof v === 'string' && HEX.test(v) ? null : 'ожидается цвет #rrggbb';
+    case 'bool':
+      return typeof v === 'boolean' ? null : 'ожидается да/нет';
+    case 'enum':
+      return typeof v === 'string' && (p.options ?? []).includes(v) ? null : `ожидается одно из: ${(p.options ?? []).join(', ')}`;
+    case 'text':
+      return typeof v === 'string' && v.length <= 10000 ? null : 'ожидается текст';
+  }
+}
+
+/* ───────────── Короткие конструкторы описаний ───────────── */
+
+const n = (label: string, def: number, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'number', label, default: def, ...o });
+const v3 = (label: string, def: number[], o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'vec3', label, default: def, ...o });
+const v2 = (label: string, def: number[], o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'vec2', label, default: def, ...o });
+const col = (label: string, def: string, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'color', label, default: def, ...o });
+const b = (label: string, def: boolean, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'bool', label, default: def, ...o });
+const e = (label: string, options: readonly string[], def: string, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'enum', label, options, default: def, ...o });
+const txt = (label: string, def: string, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'text', label, default: def, ...o });
+const main = { tier: 'main' as const };
+
+const transform = {
+  position: v3('Позиция', [0, 0, 0], main),
+  rotation: v3('Поворот', [0, 0, 0], { ...main, unit: '°' }),
+  scale: n('Масштаб', 1, { ...main, min: 0 }),
+  opacity: n('Прозрачность', 1, { ...main, min: 0, max: 1 }),
+};
+
+/* ───────────── Слои ───────────── */
+
+register({
+  kind: 'layer', type: 'camera', label: 'Камера',
+  params: {
+    position: v3('Позиция', [0, 0, 5], main),
+    rotation: v3('Поворот', [0, 0, 0], { unit: '°' }),
+    useTarget: b('Смотреть на цель', true),
+    target: v3('Цель', [0, 0, 0], main),
+    fov: n('Угол обзора', 35, { ...main, min: 5, max: 140, unit: '°' }),
+    roll: n('Крен', 0, { unit: '°' }),
+    push: n('Толчок вперёд', 0, { unit: 'м' }),
+    focusTarget: txt('Цель фокуса (слой)', ''),
+    focusDistance: n('Дистанция фокуса', 5, { min: 0.01 }),
+    focusPull: n('Перевод фокуса', 0.3, { min: 0, unit: 'с' }),
+    aperture: n('Размытие (DOF)', 0, { ...main, min: 0, max: 1 }),
+    handheldAmp: n('Ручная: амплитуда', 0, { min: 0 }),
+    handheldFreq: n('Ручная: частота', 0.8, { min: 0, unit: 'Гц' }),
+    handheldDrift: n('Ручная: дрейф', 0, { min: 0 }),
+    shutter: n('Затвор', 180, { min: 0, max: 360, unit: '°', animatable: false }),
+  },
+});
+
+register({
+  kind: 'layer', type: 'text3d', label: '3D-текст', stack: ['animator', 'effect'],
+  params: {
+    text: txt('Текст', 'ТЕКСТ', { ...main, animatable: false }),
+    font: txt('Шрифт', 'Unbounded', { animatable: false }),
+    size: n('Кегль', 1, { ...main, min: 0.01 }),
+    color: col('Цвет', '#F4F5F7', main),
+    extrude: n('Объём', 0.1, { min: 0 }),
+    tracking: n('Трекинг', 0),
+    align: e('Выравнивание', ['left', 'center', 'right'], 'center', { animatable: false }),
+    ...transform,
+  },
+});
+
+register({
+  kind: 'layer', type: 'light', label: 'Свет',
+  params: {
+    kind: e('Тип', ['directional', 'point', 'spot', 'area'], 'point', { ...main, animatable: false }),
+    color: col('Цвет', '#FFFFFF', main),
+    intensity: n('Интенсивность', 1, { ...main, min: 0 }),
+    position: v3('Позиция', [2, 3, 4], main),
+    target: v3('Цель', [0, 0, 0]),
+    angle: n('Угол конуса', 30, { min: 1, max: 179, unit: '°' }),
+    softness: n('Мягкость', 0.3, { min: 0, max: 1 }),
+    size: v2('Размер (area)', [1, 1]),
+    castShadow: b('Тени', true, { animatable: false }),
+  },
+});
+
+register({
+  kind: 'layer', type: 'environment', label: 'Окружение (HDRI)',
+  params: {
+    hdri: txt('HDRI', '', { ...main, animatable: false }),
+    intensity: n('Интенсивность', 1, { ...main, min: 0 }),
+    rotation: n('Поворот', 0, { unit: '°' }),
+    background: b('Показывать фоном', false, { animatable: false }),
+    color: col('Цвет фона', '#0B0B0E'),
+  },
+});
+
+register({
+  kind: 'layer', type: 'emitter', label: 'Частицы', stack: ['module', 'effect'],
+  params: {
+    position: v3('Позиция', [0, 0, 0], main),
+    rotation: v3('Поворот', [0, 0, 0], { unit: '°' }),
+    seed: n('Сид', 1, { animatable: false }),
+    maxParticles: n('Максимум частиц', 20000, { min: 1, max: 500000, animatable: false }),
+    prewarm: n('Прогрев', 0, { min: 0, unit: 'с', animatable: false }),
+    opacity: n('Прозрачность', 1, { min: 0, max: 1 }),
+  },
+});
+
+register({
+  kind: 'layer', type: 'model', label: '3D-модель', stack: ['effect'],
+  params: { asset: txt('Модель', '', { ...main, animatable: false }), animation: txt('Анимация', '', { animatable: false }), ...transform },
+});
+
+register({
+  kind: 'layer', type: 'adjustment', label: 'Корректирующий', stack: ['effect'],
+  params: { opacity: n('Сила', 1, { ...main, min: 0, max: 1 }) },
+});
+
+register({ kind: 'layer', type: 'code', label: 'Код-слой', stack: ['effect'], dynamic: true, params: { module: txt('Модуль', '', { animatable: false }) } });
+
+/* ───────────── Эффекты (на слое и в посте шота) ───────────── */
+
+const effects: [string, string, Record<string, ParamSpec>][] = [
+  ['glow', 'Свечение', { intensity: n('Сила', 0.8, { ...main, min: 0 }), radius: n('Радиус', 0.4, { min: 0 }), threshold: n('Порог', 0.6, { min: 0, max: 1 }), color: col('Цвет', '#FFFFFF') }],
+  ['blur', 'Размытие', { amount: n('Сила', 0.2, { ...main, min: 0 }), angle: n('Направление', 0, { unit: '°' }), directional: b('Направленное', false, { animatable: false }) }],
+  ['zoomBlur', 'Радиальное размытие', { amount: n('Сила', 0.2, { ...main, min: 0 }), center: v2('Центр', [0.5, 0.5]) }],
+  ['chromatic', 'Хром. аберрация', { amount: n('Сила', 0.1, { ...main, min: 0 }) }],
+  ['goo', 'Жидкость', { viscosity: n('Вязкость', 0.4, { ...main, min: 0, max: 1 }), threshold: n('Порог', 0.5, { min: 0, max: 1 }) }],
+  ['displace', 'Искажение', { amount: n('Сила', 0.1, { ...main, min: 0 }), scale: n('Масштаб шума', 1, { min: 0.01 }), speed: n('Скорость', 0.5) }],
+  ['flash', 'Вспышка', { amount: n('Сила', 0, { ...main, min: 0 }), color: col('Цвет', '#FFFFFF') }],
+  ['grade', 'Цветокор', { exposure: n('Экспозиция', 0, main), contrast: n('Контраст', 1, { ...main, min: 0 }), saturation: n('Насыщенность', 1, { min: 0 }), temperature: n('Температура', 0), tint: n('Оттенок', 0), lut: txt('LUT', '', { animatable: false }) }],
+  ['bloom', 'Bloom', { intensity: n('Сила', 0.6, { ...main, min: 0 }), threshold: n('Порог', 0.8, { min: 0 }), radius: n('Радиус', 0.5, { min: 0 }) }],
+  ['grain', 'Зерно', { amount: n('Сила', 0.15, { ...main, min: 0 }), size: n('Размер', 1, { min: 0.1 }) }],
+  ['vignette', 'Виньетка', { amount: n('Сила', 0.3, { ...main, min: 0, max: 1 }), softness: n('Мягкость', 0.5, { min: 0, max: 1 }) }],
+  ['letterbox', 'Кашетирование', { ratio: n('Соотношение', 2.39, { ...main, min: 1 }) }],
+];
+for (const [type, label, params] of effects) register({ kind: 'effect', type, label, params });
+
+/* ───────────── Аниматоры текста ───────────── */
+
+register({
+  kind: 'animator', type: 'reveal', label: 'Появление',
+  params: {
+    range: e('По', ['letter', 'word', 'line'], 'word', { ...main, animatable: false }),
+    start: n('Начало', 0, { ...main, min: 0, unit: 'с' }),
+    duration: n('Длительность', 0.3, { ...main, min: 0.01, unit: 'с' }),
+    stagger: n('Задержка между', 0.05, { min: 0, unit: 'с' }),
+    fromPosition: v3('Из позиции', [0, -0.3, 0]),
+    fromScale: n('Из масштаба', 1.4, { min: 0 }),
+    fromOpacity: n('Из прозрачности', 0, { min: 0, max: 1 }),
+    fromBlur: n('Из размытия', 0.5, { min: 0 }),
+    ease: e('Кривая', ['linear', 'ease', 'ease-in', 'ease-out', 'anticipate', 'overshoot'], 'overshoot', { animatable: false }),
+  },
+});
+
+/* ───────────── Модули частиц (порядок как в Niagara) ───────────── */
+
+const modules: [string, string, Record<string, ParamSpec>][] = [
+  ['spawnRate', 'Спавн: поток', { rate: n('Частиц в секунду', 100, { ...main, min: 0 }) }],
+  ['spawnBurst', 'Спавн: вспышки', { count: n('Частиц за вспышку', 200, { ...main, min: 0 }), on: e('По', ['beat', 'kick', 'snare', 'hat', 'markers', 'times'], 'kick', { ...main, animatable: false }), times: { type: 'numlist', label: 'Моменты (с)', default: [], animatable: false } }],
+  ['shape', 'Форма', { kind: e('Форма', ['point', 'box', 'sphere', 'text', 'mesh'], 'point', { ...main, animatable: false }), size: v3('Размер', [1, 1, 1]), source: txt('Слой-источник', '', { animatable: false }) }],
+  ['init', 'Начальные параметры', { life: n('Жизнь', 1.5, { ...main, min: 0.01, unit: 'с' }), lifeVar: n('Разброс жизни', 0.3, { min: 0, max: 1 }), size: n('Размер', 0.03, { ...main, min: 0 }), sizeVar: n('Разброс размера', 0.5, { min: 0, max: 1 }), speed: n('Скорость', 1, { min: 0 }), speedVar: n('Разброс скорости', 0.5, { min: 0, max: 1 }), direction: v3('Направление', [0, 1, 0]), spread: n('Конус', 30, { min: 0, max: 180, unit: '°' }), color: col('Цвет', '#FF9F43', main) }],
+  ['gravity', 'Гравитация', { strength: n('Сила', -1, main) }],
+  ['curl', 'Curl-шум', { strength: n('Сила', 0.5, main), scale: n('Масштаб', 1, { min: 0.01 }), speed: n('Скорость', 0.5) }],
+  ['attract', 'Притяжение', { target: v3('Точка', [0, 0, 0]), strength: n('Сила', 1, main) }],
+  ['drag', 'Сопротивление', { amount: n('Сила', 0.5, { ...main, min: 0 }) }],
+  ['render', 'Отрисовка', { mode: e('Вид', ['sprite', 'streak', 'mesh'], 'sprite', { ...main, animatable: false }), blend: e('Смешивание', ['add', 'alpha'], 'add', { animatable: false }), softness: n('Мягкость', 0.5, { min: 0, max: 1 }), stretch: n('Растяжение по скорости', 0, { min: 0 }) }],
+];
+for (const [type, label, params] of modules) register({ kind: 'module', type, label, params });
+
+/* ───────────── Поведения (на параметре) ───────────── */
+
+register({
+  kind: 'behavior', type: 'trigger', label: 'Триггер (пульс, реакция на звук)',
+  params: {
+    source: e('Источник', ['beat', 'kick', 'snare', 'hat', 'markers', 'times'], 'beat', { animatable: false }),
+    /** Для 'beat': каждые N долей. */
+    division: n('Каждые N долей', 1, { min: 0.125, animatable: false }),
+    /** Для 'markers': id меток через запятую; пусто — все метки. */
+    markers: txt('Метки', '', { animatable: false }),
+    /** Для 'times': моменты в секундах. */
+    times: { type: 'numlist', label: 'Моменты (с)', default: [], animatable: false },
+    /** Дорожка с анализом для kick/snare/hat; пусто — дорожка сетки. */
+    track: txt('Аудиодорожка', '', { animatable: false }),
+    amount: n('Сила', 0.2, { animatable: false }),
+    attack: n('Атака', 0.02, { min: 0, unit: 'с', animatable: false }),
+    release: n('Спад', 0.25, { min: 0.001, unit: 'с', animatable: false }),
+    mode: e('Как применять', ['add', 'multiply'], 'add', { animatable: false }),
+    mask: v3('Оси (для векторов)', [1, 1, 1], { animatable: false }),
+  },
+});
+
+register({
+  kind: 'behavior', type: 'wiggle', label: 'Дрожание (wiggle)',
+  params: {
+    freq: n('Частота', 2, { min: 0, unit: 'Гц', animatable: false }),
+    amount: n('Сила', 0.1, { animatable: false }),
+    octaves: n('Октавы', 1, { min: 1, max: 4, step: 1, animatable: false }),
+    mask: v3('Оси (для векторов)', [1, 1, 1], { animatable: false }),
+  },
+});
+
+/* ───────────── Переходы на склейке ───────────── */
+
+const transitions: [string, string, Record<string, ParamSpec>][] = [
+  ['cut', 'Склейка', {}],
+  ['fade', 'Растворение', {}],
+  ['whip', 'Whip-pan', { direction: e('Направление', ['left', 'right', 'up', 'down'], 'left', { animatable: false }), blur: n('Размытие', 0.8, { min: 0 }) }],
+  ['zoom', 'Зум', { amount: n('Сила', 0.6, { min: 0 }) }],
+  ['flash', 'Вспышка', { color: col('Цвет', '#FFFFFF') }],
+  ['silhouette', 'Силуэт', { shape: txt('Силуэт (слой)', '', { animatable: false }) }],
+];
+for (const [type, label, params] of transitions) register({ kind: 'transition', type, label, params });

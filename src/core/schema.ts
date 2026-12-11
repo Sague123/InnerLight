@@ -1,110 +1,125 @@
 import { z } from 'zod';
+import { checkValue, getSpec, isAnimatable, type NodeKind, type NodeSpec } from './registry.js';
 
 /** Версия схемы документа. При изменении — миграция в migrate.ts. */
-export const SCHEMA_VERSION = 1 as const;
+export const SCHEMA_VERSION = 2 as const;
 
 export const Id = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/, 'id: латиница, цифры, _ и -, начинается с буквы');
 export const Author = z.enum(['user', 'claude']);
 
 export const Vec = z.array(z.number()).min(1).max(4);
-export const Value = z.union([z.number(), Vec, z.string(), z.boolean()]);
+export const NumList = z.array(z.number()).max(4096);
+export const Value = z.union([z.number(), z.array(z.number()).max(4096), z.string().max(10000), z.boolean()]);
 
-/** Время ключа: секунды от начала клипа или абсолютная доля от downbeat (едет вместе с BPM). */
-export const KeyTime = z.union([
+/**
+ * Время — одна система для ключей, шотов, слов, заметок:
+ * секунды, доля от downbeat сетки (едет вместе с BPM) или метка + смещение (едет вместе с меткой).
+ */
+export const TimeRef = z.union([
   z.object({ s: z.number().min(0) }).strict(),
-  z.object({ beat: z.number().min(0) }).strict(),
+  z.object({ beat: z.number() }).strict(),
+  z.object({ marker: Id, offset: z.number() }).strict(),
 ]);
+/** Время метки не может ссылаться на другую метку — так не бывает циклов. */
+export const MarkerTime = z.union([z.object({ s: z.number().min(0) }).strict(), z.object({ beat: z.number() }).strict()]);
 
 export const Ease = z.enum(['linear', 'ease', 'ease-in', 'ease-out', 'anticipate', 'overshoot', 'hold']);
 
-export const Key = z
-  .object({ id: Id, time: KeyTime, v: Value, ease: Ease })
+export const Key = z.object({ id: Id, time: TimeRef, v: Value, ease: Ease }).strict();
+
+export const Behavior = z
+  .object({ id: Id, type: z.string().min(1), enabled: z.boolean(), params: z.record(z.string(), Value) })
   .strict();
 
-export const Prop = z
-  .object({
-    value: Value,
-    keys: z.array(Key),
-    /** Выражение, например onBeat(2,'push'). Пока хранится как текст, вычисление — с этапа рендера. */
-    expr: z.string().max(2000).nullable(),
-  })
+/** Параметр: базовое значение → ключи → поведения → выражение. */
+export const Param = z
+  .object({ value: Value, keys: z.array(Key), behaviors: z.array(Behavior), expr: z.string().max(2000).nullable() })
   .strict();
 
-export const Animator = z
-  .object({
-    id: Id,
-    preset: z.string().min(1),
-    range: z.enum(['letter', 'word', 'line']),
-    params: z.record(z.string(), Value),
-  })
+/** Элемент стека: эффект, модуль частиц или аниматор текста. */
+export const Instance = z
+  .object({ id: Id, type: z.string().min(1), enabled: z.boolean(), params: z.record(z.string(), Param) })
   .strict();
-
-export const LayerType = z.enum(['text3d', 'particles', 'model', 'code']);
 
 export const Layer = z
   .object({
     id: Id,
-    type: LayerType,
+    type: z.string().min(1),
     name: z.string().max(200),
-    /** Источник: 'lyric:<wordId>' для текста, путь к ассету для модели, модуль для кода. */
+    enabled: z.boolean(),
+    parent: Id.nullable(),
+    /** 'lyric:<wordId>' для текста, путь к ассету и т.п. */
     source: z.string().max(500).nullable(),
-    props: z.record(z.string(), Prop),
-    animators: z.array(Animator),
-    params: z.record(z.string(), Value),
+    params: z.record(z.string(), Param),
+    stack: z.array(Instance),
   })
   .strict();
 
-export const Push = z.object({ id: Id, beat: z.number().min(0), strength: z.number().min(0).max(2) }).strict();
-
-export const Camera = z
-  .object({
-    props: z.record(z.string(), Prop),
-    handheld: z.object({ amp: z.number().min(0), freq: z.number().min(0), drift: z.number().min(0) }).strict(),
-    pushes: z.array(Push),
-    focus: z.object({ target: z.string().nullable(), pull: z.number().min(0) }).strict(),
-  })
+export const Transition = z
+  .object({ type: z.string().min(1), dur: z.number().positive(), params: z.record(z.string(), Value) })
   .strict();
-
-export const Transition = z.object({ type: z.string().min(1), dur: z.number().positive() }).strict();
 
 export const Shot = z
   .object({
     id: Id,
     name: z.string().max(200),
-    start: z.number().min(0),
-    end: z.number().positive(),
-    /** Переход в КОНЦЕ шота, к следующему. null — прямая склейка. */
+    start: TimeRef,
+    end: TimeRef,
+    /** Переход в КОНЦЕ шота, к следующему; центр перехода — на склейке. null — прямая склейка. */
     transition: Transition.nullable(),
-    camera: Camera,
+    /** Под будущие вложенные композиции (precomp). Пока всегда null. */
+    comp: Id.nullable(),
     layers: z.array(Layer),
-    post: z.record(z.string(), Value),
+    post: z.array(Instance),
   })
   .strict();
 
-export const Word = z
-  .object({ id: Id, t: z.number().min(0), d: z.number().positive(), text: z.string().max(200), accent: z.boolean() })
-  .strict();
-
-export const Audio = z
+export const Analysis = z
   .object({
-    file: z.string().nullable(),
-    offset: z.number(),
     bpm: z.number().min(20).max(400),
     downbeat: z.number().min(0),
-    onsets: z.array(z.number().min(0)),
-    words: z.array(Word),
+    beatsPerBar: z.number().int().min(1).max(16),
+    onsets: z.object({ kick: NumList, snare: NumList, hat: NumList }).strict(),
+    sections: z.array(z.object({ t: z.number().min(0), label: z.string().max(100) }).strict()),
   })
   .strict();
 
-export const MacroDrive = z.object({ path: z.string().min(1), min: z.number(), max: z.number() }).strict();
-export const Macro = z
-  .object({ id: Id, name: z.string().max(100), value: z.number().min(0).max(1), drives: z.array(MacroDrive) })
+export const AudioTrack = z
+  .object({
+    id: Id,
+    name: z.string().max(200),
+    file: z.string().nullable(),
+    role: z.enum(['music', 'sfx', 'voice']),
+    /** Где на таймлайне клипа начинается файл (с). */
+    offset: z.number(),
+    gain: z.number().min(0).max(4),
+    muted: z.boolean(),
+    /** Результат анализа — только если человек запустил анализ этой дорожки. */
+    analysis: Analysis.nullable(),
+  })
   .strict();
 
-export const NoteStatus = z.enum(['open', 'in_progress', 'resolved']);
-export const Note = z
-  .object({ id: Id, t: z.number().min(0), text: z.string().max(2000), status: NoteStatus, author: Author })
+export const Grid = z
+  .object({
+    bpm: z.number().min(20).max(400),
+    downbeat: z.number().min(0),
+    beatsPerBar: z.number().int().min(1).max(16),
+    /** 'manual' или id дорожки, из анализа которой взята сетка. */
+    source: z.string().min(1),
+  })
   .strict();
+
+export const Marker = z
+  .object({ id: Id, time: MarkerTime, name: z.string().max(100), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), kind: z.enum(['user', 'section']) })
+  .strict();
+
+export const Word = z.object({ id: Id, t: TimeRef, d: z.number().positive(), text: z.string().max(200), accent: z.boolean() }).strict();
+
+export const MacroDrive = z.object({ path: z.string().min(1), min: z.number(), max: z.number() }).strict();
+export const Macro = z.object({ id: Id, name: z.string().max(100), value: z.number().min(0).max(1), drives: z.array(MacroDrive) }).strict();
+
+export const NoteStatus = z.enum(['open', 'in_progress', 'resolved']);
+export const Note = z.object({ id: Id, t: TimeRef, text: z.string().max(2000), status: NoteStatus, author: Author }).strict();
 
 export const Comp = z
   .object({
@@ -116,55 +131,133 @@ export const Comp = z
   })
   .strict();
 
+type Issue = (msg: string) => void;
+
+function checkParams(spec: NodeSpec, params: Record<string, z.infer<typeof Param>>, where: string, issue: Issue) {
+  for (const [name, p] of Object.entries(params)) {
+    const ps = spec.params[name];
+    if (!ps) {
+      if (!spec.dynamic) issue(`${where}: у типа «${spec.type}» нет параметра «${name}»`);
+      continue;
+    }
+    const bad = checkValue(ps, p.value);
+    if (bad) issue(`${where}.${name}: ${bad}`);
+    if (!isAnimatable(ps) && (p.keys.length || p.behaviors.length)) issue(`${where}.${name}: параметр не анимируется`);
+    for (const k of p.keys) {
+      const kb = checkValue(ps, k.v);
+      if (kb) issue(`${where}.${name}, ключ ${k.id}: ${kb}`);
+    }
+    for (const bh of p.behaviors) {
+      const bs = getSpec('behavior', bh.type);
+      if (!bs) { issue(`${where}.${name}: неизвестное поведение «${bh.type}»`); continue; }
+      if (ps.type !== 'number' && ps.type !== 'vec2' && ps.type !== 'vec3') issue(`${where}.${name}: поведения только для чисел и векторов`);
+      for (const [bn, bv] of Object.entries(bh.params)) {
+        const bps = bs.params[bn];
+        if (!bps) issue(`${where}.${name}, поведение ${bh.id}: нет параметра «${bn}»`);
+        else { const e = checkValue(bps, bv); if (e) issue(`${where}.${name}, поведение ${bh.id}.${bn}: ${e}`); }
+      }
+    }
+  }
+}
+
+function checkInstance(kind: NodeKind, inst: z.infer<typeof Instance>, where: string, issue: Issue) {
+  const spec = getSpec(kind, inst.type);
+  if (!spec) return issue(`${where}: неизвестный тип «${inst.type}»`);
+  checkParams(spec, inst.params, `${where}/${inst.id}`, issue);
+}
+
 export const Project = z
   .object({
     version: z.literal(SCHEMA_VERSION),
     comp: Comp,
-    audio: Audio,
+    grid: Grid,
+    audio: z.array(AudioTrack),
+    markers: z.array(Marker),
+    words: z.array(Word),
     shots: z.array(Shot),
     macros: z.array(Macro),
     notes: z.array(Note),
-    meta: z
-      .object({
-        /** Кто последним правил свойство. 'user' = закреплено от прямых правок Claude. */
-        owner: z.record(z.string(), Author),
-        /** Кто создал шот, слой, толчок или макрос. Удалить созданное человеком Claude может только через предложение. */
-        created: z.record(z.string(), Author),
-      })
-      .strict(),
+    meta: z.object({ owner: z.record(z.string(), Author), created: z.record(z.string(), Author) }).strict(),
   })
   .strict()
   .superRefine((doc, ctx) => {
+    const issue: Issue = (message) => ctx.addIssue({ code: 'custom', message });
     const seen = new Map<string, string>();
     const claim = (id: string, where: string) => {
       const prev = seen.get(id);
-      if (prev) ctx.addIssue({ code: 'custom', message: `id «${id}» повторяется: ${prev} и ${where}` });
+      if (prev) issue(`id «${id}» повторяется: ${prev} и ${where}`);
       else seen.set(id, where);
     };
-    for (const s of doc.shots) {
-      claim(s.id, `shot`);
-      if (s.end <= s.start) ctx.addIssue({ code: 'custom', message: `шот ${s.id}: end должен быть больше start` });
-      if (s.end > doc.comp.duration + 1e-9)
-        ctx.addIssue({ code: 'custom', message: `шот ${s.id} выходит за длину клипа` });
-      for (const l of s.layers) claim(l.id, `layer в ${s.id}`);
-      for (const p of s.camera.pushes) claim(p.id, `push в ${s.id}`);
-    }
-    const sorted = [...doc.shots].sort((a, b) => a.start - b.start);
-    for (let i = 1; i < sorted.length; i++) {
-      const a = sorted[i - 1]!, b = sorted[i]!;
-      if (b.start < a.end - 1e-9) ctx.addIssue({ code: 'custom', message: `шоты ${a.id} и ${b.id} пересекаются` });
-    }
-    for (const w of doc.audio.words) claim(w.id, 'word');
+    const markers = new Map(doc.markers.map((m) => [m.id, m]));
+    const sec = (r: z.infer<typeof TimeRef>): number => {
+      if ('s' in r) return r.s;
+      if ('beat' in r) return doc.grid.downbeat + (r.beat * 60) / doc.grid.bpm;
+      const m = markers.get(r.marker);
+      if (!m) { issue(`ссылка на несуществующую метку «${r.marker}»`); return NaN; }
+      return sec(m.time) + r.offset;
+    };
+    for (const m of doc.markers) claim(m.id, 'marker');
+    for (const a of doc.audio) claim(a.id, 'audio');
+    if (doc.grid.source !== 'manual' && !doc.audio.some((a) => a.id === doc.grid.source && a.analysis))
+      issue(`сетка ссылается на дорожку «${doc.grid.source}» без анализа`);
+    for (const w of doc.words) { claim(w.id, 'word'); sec(w.t); }
+    for (const n of doc.notes) { claim(n.id, 'note'); sec(n.t); }
     for (const m of doc.macros) claim(m.id, 'macro');
-    for (const n of doc.notes) claim(n.id, 'note');
+
+    const spans: { id: string; a: number; b: number }[] = [];
+    for (const s of doc.shots) {
+      claim(s.id, 'shot');
+      const a = sec(s.start), b = sec(s.end);
+      if (!(b > a)) issue(`шот ${s.id}: конец должен быть позже начала`);
+      if (a < -1e-9) issue(`шот ${s.id} начинается раньше нуля`);
+      if (b > doc.comp.duration + 1e-9) issue(`шот ${s.id} выходит за длину клипа`);
+      spans.push({ id: s.id, a, b });
+      if (s.transition && !getSpec('transition', s.transition.type)) issue(`шот ${s.id}: неизвестный переход «${s.transition.type}»`);
+      const layerIds = new Set(s.layers.map((l) => l.id));
+      for (const l of s.layers) {
+        claim(l.id, `layer в ${s.id}`);
+        const where = `shots/${s.id}/layers/${l.id}`;
+        const spec = getSpec('layer', l.type);
+        if (!spec) { issue(`${where}: неизвестный тип слоя «${l.type}»`); continue; }
+        if (l.parent && (!layerIds.has(l.parent) || l.parent === l.id)) issue(`${where}: родитель «${l.parent}» не найден в шоте`);
+        checkParams(spec, l.params, where, issue);
+        for (const inst of l.stack) {
+          claim(inst.id, `stack в ${l.id}`);
+          const kind = (['effect', 'module', 'animator'] as const).find((k) => getSpec(k, inst.type) && spec.stack?.includes(k));
+          if (!kind) { issue(`${where}: «${inst.type}» нельзя положить в стек слоя «${l.type}»`); continue; }
+          checkInstance(kind, inst, `${where}/stack`, issue);
+        }
+      }
+      // родители без циклов
+      for (const l of s.layers) {
+        const visited = new Set<string>();
+        let cur: string | null = l.id;
+        while (cur) {
+          if (visited.has(cur)) { issue(`цикл родителей у слоя ${l.id}`); break; }
+          visited.add(cur);
+          cur = s.layers.find((x) => x.id === cur)?.parent ?? null;
+        }
+      }
+      for (const inst of s.post) { claim(inst.id, `post в ${s.id}`); checkInstance('effect', inst, `shots/${s.id}/post`, issue); }
+      for (const l of s.layers) for (const p of Object.values(l.params)) for (const k of p.keys) sec(k.time);
+    }
+    spans.sort((x, y) => x.a - y.a);
+    for (let i = 1; i < spans.length; i++)
+      if (spans[i]!.a < spans[i - 1]!.b - 1e-9) issue(`шоты ${spans[i - 1]!.id} и ${spans[i]!.id} пересекаются`);
   });
 
 export type ProjectDoc = z.infer<typeof Project>;
 export type ShotT = z.infer<typeof Shot>;
 export type LayerT = z.infer<typeof Layer>;
-export type PropT = z.infer<typeof Prop>;
+export type ParamT = z.infer<typeof Param>;
+export type InstanceT = z.infer<typeof Instance>;
+export type BehaviorT = z.infer<typeof Behavior>;
 export type KeyT = z.infer<typeof Key>;
-export type KeyTimeT = z.infer<typeof KeyTime>;
+export type TimeRefT = z.infer<typeof TimeRef>;
 export type ValueT = z.infer<typeof Value>;
 export type AuthorT = z.infer<typeof Author>;
-export type CameraT = z.infer<typeof Camera>;
+export type MarkerT = z.infer<typeof Marker>;
+export type AudioTrackT = z.infer<typeof AudioTrack>;
+export type AnalysisT = z.infer<typeof Analysis>;
+export type GridT = z.infer<typeof Grid>;
+export type TransitionT = z.infer<typeof Transition>;
