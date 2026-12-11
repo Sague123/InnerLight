@@ -5,6 +5,9 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+  # в PR, меняющих сборку, установщики собираются для проверки (без публикации)
+  pull_request:
+    paths: ['package.json', 'package-lock.json', '.github/workflows/release.yml', 'scripts/**', 'build/**', 'src/app/main/**', 'src/app/preload/**']
 
 permissions:
   contents: write
