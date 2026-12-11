@@ -1,15 +1,9 @@
 import type { AppModel } from '../model.js';
-import { newShotRange, shotAt } from '../timeline-math.js';
+import { targetShot } from '../actions.js';
+import { starterParams } from '../params.js';
+import { newShotRange } from '../timeline-math.js';
 
 interface Tile { name: string; mark: string; bg: string; run: (m: AppModel) => void }
-
-/** Шот под плейхедом или выделенный. */
-function targetShot(m: AppModel): string | null {
-  const doc = m.doc!;
-  if (m.selection?.kind === 'shot') return m.selection.id;
-  if (m.selection?.kind === 'layer') return m.selection.shot;
-  return shotAt(doc, m.time)?.shot.id ?? null;
-}
 
 function withShot(m: AppModel, fn: (shot: string) => unknown[] | null, reason: string) {
   const shot = targetShot(m);
@@ -37,7 +31,7 @@ const TILES: Tile[] = [
   { name: 'Шот · 2 такта', mark: '2 BARS', bg: '#20283A', run: (m) => m.addShot(2) },
   {
     name: '3D-текст', mark: 'TEXT', bg: '#2E2420',
-    run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'text3d', name: 'Текст', params: { text: 'ТЕКСТ' } } }], 'текст'),
+    run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'text3d', name: 'Текст', params: { ...starterParams('text3d'), text: 'ТЕКСТ' } } }], 'текст'),
   },
   { name: 'Появление текста', mark: 'REVEAL', bg: '#2E2420', run: (m) => {
     const s = m.selection;

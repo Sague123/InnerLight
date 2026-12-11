@@ -1,14 +1,28 @@
-import { useState, type ReactNode } from 'react';
-import { evaluateParam, evalContext } from '../../../core/evaluate.js';
+import { useEffect, useState, type ReactNode } from 'react';
+import { evaluateParam, evalContext, exprRuntimeError } from '../../../core/evaluate.js';
+import { checkExpr } from '../../../core/expr.js';
 import { getSpec, isAnimatable, listSpecs, type NodeKind, type ParamSpec } from '../../../core/registry.js';
-import type { InstanceT, LayerT, ParamT, ProjectDoc, ValueT } from '../../../core/schema.js';
+import type { BehaviorT, InstanceT, LayerT, ParamT, ProjectDoc, TimeRefT, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
+import { POST_SUPPORTED, TEXT_FX_SUPPORTED } from '../render/post.js';
 import { formatTime } from '../timeline-math.js';
 
 /** Инспектор строится из реестра: любой новый тип слоя или эффекта сразу получает поля. */
 export function Inspector({ model }: { model: AppModel }) {
   const doc = model.doc!, s = model.selection;
+  // переход к параметру из палитры
+  useEffect(() => {
+    const p = model.focusPath;
+    if (!p) return;
+    const el = document.querySelector(`[data-path="${CSS.escape(p)}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center' });
+    (el.querySelector('input, select') as HTMLElement | null)?.focus();
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 900);
+    model.focusPath = null;
+  });
   if (s?.kind === 'shot') { const shot = doc.shots.find((x) => x.id === s.id); if (shot) return <ShotPanel model={model} id={shot.id} />; }
   if (s?.kind === 'layer') { const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id); if (layer) return <LayerPanel model={model} shot={s.shot} layer={layer} />; }
   if (s?.kind === 'audio') { const tr = doc.audio.find((a) => a.id === s.id); if (tr) return <AudioPanel model={model} id={tr.id} />; }
@@ -53,25 +67,109 @@ function ValueEditor({ spec, value, onCommit, label }: { spec: ParamSpec; value:
   }
 }
 
-/**
- * Поле параметра. Если у параметра есть ключи, правка ставит ключ в текущем моменте (как в AE с включённым секундомером);
- * ◆ — поставить ключ в текущем моменте и начать анимацию.
- */
+/** Поле параметра: ◆ — ключ в текущем кадре; правка при наличии ключей ставит ключ (как в AE); ⋯ — меню параметра. */
 function ParamField({ model, path, name, spec, param }: { model: AppModel; path: string; name: string; spec: ParamSpec; param: ParamT | undefined }) {
+  const [menu, setMenu] = useState(false);
+  const [exprOpen, setExprOpen] = useState(false);
   const doc = model.doc!;
   const t = model.time;
   const animated = !!param?.keys.length;
   const shown = param ? (animated ? evaluateParam(evalContext(doc), param, t, path) : param.value) : (spec.default as ValueT);
-  const keyHere = param?.keys.find((k) => Math.abs(resolveTime(timeContext(doc), k.time) - t) < 1 / doc.comp.fps / 2);
-  const commit = (v: ValueT) => model.dispatch([animated ? { type: 'set_key', target: path, key: { ...(keyHere ? { id: keyHere.id } : {}), time: { s: round(t) }, v } } : { type: 'set_param', target: path, value: v }], spec.label);
+  const keyHere = model.keyHere(path);
+  const anim = isAnimatable(spec);
   const toggleKey = () => model.dispatch([keyHere ? { type: 'delete_key', target: path, key: keyHere.id } : { type: 'set_key', target: path, key: { time: { s: round(t) }, v: shown } }], 'ключ');
+  const marks = `${param?.behaviors.length ? ' ∿' : ''}${param?.expr ? ' ƒ' : ''}`;
   return (
-    <div className="field" title={param?.behaviors.length ? `поведения: ${param.behaviors.map((b) => b.type).join(', ')}` : undefined}>
-      {isAnimatable(spec)
-        ? <button className={`key ${animated ? 'on' : ''}`} aria-label={keyHere ? 'Убрать ключ' : 'Поставить ключ'} title={keyHere ? 'Убрать ключ в этом моменте' : 'Поставить ключ в этом моменте'} onClick={toggleKey}>{keyHere ? '◆' : '◇'}</button>
-        : <span />}
-      <span className="name">{spec.label}{param?.behaviors.length ? ' ∿' : ''}</span>
-      <ValueEditor spec={spec} value={shown} onCommit={commit} label={spec.label || name} />
+    <div className="param" data-path={path}>
+      <div className="field" onContextMenu={(e) => { e.preventDefault(); setMenu(true); }}>
+        {anim
+          ? <button className={`key ${animated ? 'on' : ''}`} aria-label={keyHere ? 'Убрать ключ' : 'Поставить ключ'} title={keyHere ? 'Убрать ключ в этом моменте' : 'Поставить ключ в этом моменте'} onClick={toggleKey}>{keyHere ? '◆' : '◇'}</button>
+          : <span />}
+        <span className={`name ${model.graphPath === path ? 'graph' : ''}`} title={`${spec.label}${spec.unit ? `, ${spec.unit}` : ''} — правый клик: меню`}>{spec.label}{marks}</span>
+        <ValueEditor spec={spec} value={shown} onCommit={(v) => model.commitParam(path, v, spec.label)} label={spec.label || name} />
+        {anim && <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} onClick={() => setMenu(!menu)}>⋯</button>}
+      </div>
+      {menu && <ParamMenu model={model} path={path} spec={spec} param={param} shown={shown} onClose={() => setMenu(false)} onExpr={() => setExprOpen(true)} />}
+      {(exprOpen || param?.expr) && <ExprEditor model={model} path={path} param={param} onClose={() => setExprOpen(false)} />}
+      {param?.behaviors.map((b) => <BehaviorRow key={b.id} model={model} path={path} b={b} />)}
+    </div>
+  );
+}
+
+/** Меню любого параметра — одинаковое: ключи, привязка к долям, поведения, выражение, graph editor, сброс. */
+function ParamMenu({ model, path, spec, param, shown, onClose, onExpr }: { model: AppModel; path: string; spec: ParamSpec; param: ParamT | undefined; shown: ValueT; onClose: () => void; onExpr: () => void }) {
+  const doc = model.doc!;
+  const tc = timeContext(doc);
+  const times = (param?.keys ?? []).map((k) => resolveTime(tc, k.time)).sort((a, b) => a - b);
+  const t = model.time, eps = 0.5 / doc.comp.fps;
+  const prev = [...times].reverse().find((x) => x < t - eps), next = times.find((x) => x > t + eps);
+  const go = (fn: () => unknown) => () => { fn(); onClose(); };
+  const behave = (type: string, params: Record<string, ValueT>, reason: string) => go(() => model.dispatch([{ type: 'add_behavior', target: path, behavior: { type, params } }], reason));
+  const vec = spec.type !== 'number';
+  const toBeats = () => {
+    const keys = (param?.keys ?? []).map((k) => ({ id: k.id, v: k.v, ease: k.ease, time: { beat: Math.round(((resolveTime(tc, k.time) - doc.grid.downbeat) * doc.grid.bpm) / 60 * 4) / 4 } }));
+    model.dispatch([{ type: 'set_keys', target: path, keys }], 'ключи к долям');
+  };
+  return (
+    <div className="menu" role="menu" onMouseLeave={onClose}>
+      <button role="menuitem" onClick={go(() => model.dispatch([{ type: 'set_key', target: path, key: { time: { s: round(t) }, v: shown } }], 'ключ'))}>◆ Ключ в этом кадре</button>
+      <button role="menuitem" disabled={prev === undefined} onClick={go(() => model.seek(prev!))}>← К предыдущему ключу</button>
+      <button role="menuitem" disabled={next === undefined} onClick={go(() => model.seek(next!))}>К следующему ключу →</button>
+      <button role="menuitem" disabled={!param?.keys.length} onClick={go(toBeats)}>Привязать ключи к долям (¼)</button>
+      <button role="menuitem" disabled={!param?.keys.length} onClick={go(() => { model.graphPath = path; model.setMode('scene'); })}>Открыть в graph editor</button>
+      <div className="menu-sep" />
+      <button role="menuitem" onClick={behave('trigger', { source: 'beat', amount: vec ? 0.15 : 0.12, mode: spec.type === 'number' && spec.min === 0 ? 'multiply' : 'add', release: 0.2 }, 'пульс на долю')}>∿ Пульс на долю</button>
+      <button role="menuitem" onClick={behave('trigger', { source: 'kick', amount: 0.2, mode: 'add', release: 0.25 }, 'реакция на бочку')}>∿ Реакция на бочку</button>
+      <button role="menuitem" onClick={behave('trigger', { source: 'snare', amount: 0.2, mode: 'add', release: 0.2 }, 'реакция на снейр')}>∿ Реакция на снейр</button>
+      <button role="menuitem" onClick={behave('trigger', { source: 'markers', amount: 0.3, mode: 'add', release: 0.3 }, 'реакция на метки')}>∿ Реакция на метки</button>
+      <button role="menuitem" onClick={behave('wiggle', { freq: 2, amount: 0.1 }, 'дрожание')}>∿ Дрожание (wiggle)</button>
+      <button role="menuitem" onClick={go(onExpr)}>ƒ Выражение…</button>
+      <div className="menu-sep" />
+      <button role="menuitem" disabled={!param} onClick={go(() => model.dispatch([{ type: 'reset_param', target: path }], `сброс «${spec.label}»`))}>Сбросить к умолчанию</button>
+    </div>
+  );
+}
+
+function ExprEditor({ model, path, param, onClose }: { model: AppModel; path: string; param: ParamT | undefined; onClose: () => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const src = draft ?? param?.expr ?? 'value';
+  const syntax = checkExpr(src);
+  const doc = model.doc!;
+  const runtime = !syntax && param?.expr === src ? exprRuntimeError(evalContext(doc), src, param.value, model.time, path) : null;
+  const apply = () => { if (!syntax && src !== param?.expr) model.dispatch([{ type: 'set_expr', target: path, expr: src }], 'выражение'); setDraft(null); };
+  return (
+    <div className="expr">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <span className="small quiet">ƒ выражение · value, t, local, beat, pulse(), kick(), wiggle()…</span>
+        <span className="row">
+          <button className="ghost small" disabled={!!syntax || src === param?.expr} onClick={apply}>Применить</button>
+          <button className="ghost small" aria-label="Убрать выражение" onClick={() => { if (param?.expr) model.dispatch([{ type: 'set_expr', target: path, expr: null }], 'убрать выражение'); setDraft(null); onClose(); }}>✕</button>
+        </span>
+      </div>
+      <textarea aria-label="Выражение" className="mono" spellCheck={false} rows={2} value={src}
+        onChange={(e) => setDraft(e.target.value)} onBlur={apply}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) apply(); e.stopPropagation(); }} />
+      {(syntax || runtime) && <div className="small err">{syntax ?? runtime}</div>}
+    </div>
+  );
+}
+
+function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: BehaviorT }) {
+  const [open, setOpen] = useState(false);
+  const spec = getSpec('behavior', b.type);
+  const p = b.params as Record<string, ValueT>;
+  const summary = b.type === 'trigger' ? `${String(p.source ?? 'beat')} · ${p.amount ?? ''}` : b.type === 'wiggle' ? `${p.freq ?? 2} Гц · ${p.amount ?? 0.1}` : '';
+  return (
+    <div className="behavior">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <label className="row small"><input type="checkbox" aria-label="Поведение включено" checked={b.enabled} onChange={(e) => model.dispatch([{ type: 'set_behavior', target: path, behavior: b.id, enabled: e.target.checked }])} />∿ {spec?.label.split(' (')[0] ?? b.type} <span className="quiet">{summary}</span></label>
+        <span className="row"><button className="ghost small" onClick={() => setOpen(!open)}>{open ? '▴' : '▾'}</button><button className="ghost small" aria-label="Удалить поведение" onClick={() => model.dispatch([{ type: 'remove_behavior', target: path, behavior: b.id }])}>✕</button></span>
+      </div>
+      {open && spec && Object.entries(spec.params).map(([k, ps]) => (
+        <div key={k} className="field sub"><span /><span className="name">{ps.label}</span>
+          <ValueEditor spec={ps} value={(p[k] ?? ps.default) as ValueT} label={ps.label} onCommit={(v) => model.dispatch([{ type: 'set_behavior', target: path, behavior: b.id, params: { ...p, [k]: v } }], ps.label)} />
+        </div>
+      ))}
     </div>
   );
 }
@@ -82,7 +180,8 @@ function Params({ model, kind, type, base, params }: { model: AppModel; kind: No
   if (!spec) return <p className="quiet">Неизвестный тип «{type}»</p>;
   const entries = Object.entries(spec.params);
   const main = entries.filter(([, p]) => p.tier === 'main');
-  const shown = all || !main.length ? entries : main;
+  const focus = entries.some(([n]) => `${base}/params/${n}` === model.focusPath);
+  const shown = all || focus || !main.length ? entries : main;
   return (
     <>
       {shown.map(([name, p]) => <ParamField key={name} model={model} path={`${base}/params/${name}`} name={name} spec={p} param={params[name]} />)}
@@ -133,8 +232,8 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
     <Panel title={shot.name} sub="шот">
       <div className="kv">
         <span className="quiet">Название</span><Text label="Название шота" value={shot.name} onCommit={(v) => model.dispatch([{ type: 'set_shot', shot: id, name: v }])} />
-        <span className="quiet">Начало, с</span><Num label="Начало" value={resolveTime(tc, shot.start)} step={0.01} onCommit={(v) => model.dispatch([{ type: 'set_shot', shot: id, start: { s: v } }])} />
-        <span className="quiet">Конец, с</span><Num label="Конец" value={resolveTime(tc, shot.end)} step={0.01} onCommit={(v) => model.dispatch([{ type: 'set_shot', shot: id, end: { s: v } }])} />
+        <span className="quiet">Начало</span><TimeField model={model} label="Начало" value={shot.start} onCommit={(v) => model.dispatch([{ type: 'set_shot', shot: id, start: v }], 'начало шота')} />
+        <span className="quiet">Конец</span><TimeField model={model} label="Конец" value={shot.end} onCommit={(v) => model.dispatch([{ type: 'set_shot', shot: id, end: v }], 'конец шота')} />
         <span className="quiet">Переход в конце</span>
         <select aria-label="Переход" value={tr?.type ?? ''} onChange={(e) => set(e.target.value ? { type: e.target.value, dur: tr?.dur ?? 0.3 } : null)}>
           <option value="">— склейка</option>
@@ -147,7 +246,44 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
         {shot.layers.map((l) => <div key={l.id} className="row small" style={{ justifyContent: 'space-between', marginBottom: 4 }}><span>{l.name}</span><span className="quiet">{getSpec('layer', l.type)?.label}</span></div>)}
         <button style={{ marginTop: 6 }} onClick={() => { model.setMode('scene'); }}>Открыть в «Сцене» · Tab</button>
       </div>
+      <div className="section">
+        <div className="label">Пост шота</div>
+        {shot.post.map((it) => <StackItem key={it.id} model={model} target={`shots/${id}`} item={it} kind="effect" />)}
+        <select aria-label="Добавить в пост" value="" onChange={(e) => e.target.value && model.dispatch([{ type: 'add_stack', target: `shots/${id}`, item: { type: e.target.value } }], 'пост')}>
+          <option value="">+ эффект…</option>
+          {listSpecs('effect').map((s) => <option key={s.type} value={s.type}>{s.label}{POST_SUPPORTED.has(s.type) ? '' : ' (пока без превью)'}</option>)}
+        </select>
+      </div>
     </Panel>
+  );
+}
+
+/** Время в своей привязке: секунды, доли или метка со сдвигом. Переключатель единиц сохраняет момент. */
+function TimeField({ model, value, onCommit, label }: { model: AppModel; value: TimeRefT; onCommit: (v: TimeRefT) => void; label: string }) {
+  const doc = model.doc!;
+  const tc = timeContext(doc);
+  const sec = resolveTime(tc, value);
+  const toBeat = (x: number) => Math.round(((x - doc.grid.downbeat) * doc.grid.bpm) / 60 * 1000) / 1000;
+  const unit = 's' in value ? 's' : 'beat' in value ? 'beat' : 'marker';
+  const marker = 'marker' in value ? doc.markers.find((m) => m.id === value.marker) : undefined;
+  return (
+    <div className="timefield">
+      {'s' in value && <Num label={`${label}, с`} value={value.s} step={0.01} onCommit={(v) => onCommit({ s: v })} />}
+      {'beat' in value && <Num label={`${label}, доля`} value={value.beat} step={0.25} onCommit={(v) => onCommit({ beat: v })} />}
+      {'marker' in value && <Num label={`${label}, сдвиг от метки`} value={value.offset} step={0.01} onCommit={(v) => onCommit({ marker: value.marker, offset: v })} />}
+      <select aria-label={`${label}: привязка`} value={'marker' in value ? `m:${value.marker}` : unit} title={formatTime(sec)}
+        onChange={(e) => {
+          const u = e.target.value;
+          if (u === 's') onCommit({ s: Math.round(sec * 10000) / 10000 });
+          else if (u === 'beat') onCommit({ beat: toBeat(sec) });
+          else { const m = doc.markers.find((x) => `m:${x.id}` === u); if (m) onCommit({ marker: m.id, offset: Math.round((sec - resolveTime(tc, m.time)) * 10000) / 10000 }); }
+        }}>
+        <option value="s">с</option>
+        <option value="beat">доля</option>
+        {doc.markers.map((m) => <option key={m.id} value={`m:${m.id}`}>метка «{m.name || m.id}»</option>)}
+      </select>
+      {marker && <span className="quiet small mono">{formatTime(sec)}</span>}
+    </div>
   );
 }
 
@@ -166,28 +302,34 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
       {kinds.length > 0 && (
         <div className="section">
           <div className="label">Стек</div>
-          {layer.stack.map((it) => <StackItem key={it.id} model={model} target={base} item={it} kind={kinds.find((k) => getSpec(k, it.type)) ?? 'effect'} />)}
+          {layer.stack.map((it) => <StackItem key={it.id} model={model} target={base} item={it} kind={kinds.find((k) => getSpec(k, it.type)) ?? 'effect'} layerType={layer.type} />)}
           <select aria-label="Добавить в стек" value="" onChange={(e) => e.target.value && model.dispatch([{ type: 'add_stack', target: base, item: { type: e.target.value } }], 'стек')}>
             <option value="">+ добавить…</option>
             {addable.map((a) => <option key={`${a.kind}:${a.type}`} value={a.type}>{a.label}</option>)}
           </select>
-          {kinds.includes('effect') && <p className="quiet small">Эффекты сохраняются в проекте; в превью они появятся на этапе 6.</p>}
         </div>
       )}
     </Panel>
   );
 }
 
-function StackItem({ model, target, item, kind }: { model: AppModel; target: string; item: InstanceT; kind: NodeKind }) {
+function StackItem({ model, target, item, kind, layerType }: { model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string }) {
   const [open, setOpen] = useState(false);
   const spec = getSpec(kind, item.type);
+  const note = kind !== 'effect' ? null
+    : layerType === 'text3d' ? (TEXT_FX_SUPPORTED.has(item.type) ? null : 'На тексте этот эффект пока не рисуется в превью — положи его в пост шота или на корректирующий слой.')
+    : layerType && layerType !== 'adjustment' ? 'Эффекты на этом типе слоя появятся вместе с ним (этапы 7–8).'
+    : POST_SUPPORTED.has(item.type) ? null : 'Этот эффект пока не рисуется в превью.';
   return (
     <div style={{ marginBottom: 6, padding: 6, border: '1px solid var(--line)', borderRadius: 6 }}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <label className="row"><input type="checkbox" aria-label="Включить" checked={item.enabled} onChange={(e) => model.dispatch([{ type: 'set_stack', target, item: item.id, enabled: e.target.checked }])} />{spec?.label ?? item.type}</label>
         <span className="row"><button className="ghost small" onClick={() => setOpen(!open)}>{open ? '▴' : '▾'}</button><button className="ghost small" aria-label="Удалить" onClick={() => model.dispatch([{ type: 'remove_stack', target, item: item.id }])}>✕</button></span>
       </div>
-      {open && <div style={{ marginTop: 6 }}><Params model={model} kind={kind} type={item.type} base={`${target}/stack/${item.id}`} params={item.params} /></div>}
+      {open && <div style={{ marginTop: 6 }}>
+        {note && <p className="quiet small" style={{ marginTop: 0 }}>{note}</p>}
+        <Params model={model} kind={kind} type={item.type} base={`${target}/${target.includes('/layers/') ? 'stack' : 'post'}/${item.id}`} params={item.params} />
+      </div>}
     </div>
   );
 }

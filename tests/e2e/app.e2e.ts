@@ -108,7 +108,7 @@ describe('приложение', () => {
     await size.press('Enter');
     expect(await withModel<number>(`return m.doc.shots[0].layers[1].params.size.value;`)).toBe(2);
     await withModel(`m.undo();`);
-    expect(await withModel<number>(`return m.doc.shots[0].layers[1].params.size.value;`)).toBe(1);
+    expect(await withModel<number>(`return m.doc.shots[0].layers[1].params.size.value;`)).toBe(0.4);
   });
 
   it('пробел запускает воспроизведение, Tab переключает режим', async () => {

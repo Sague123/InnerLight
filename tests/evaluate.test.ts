@@ -123,11 +123,11 @@ describe('evaluate: кадр как чистая функция документ
     expect(evaluate(s.doc, 6).shots[0]!.layers.map((l) => l.id)).toEqual(['cam4']);
   });
 
-  it('выражения пока хранятся, но не меняют значение (этап 6)', () => {
+  it('выражение применяется последним — после значения, ключей и поведений', () => {
     const s = fixtureStore();
     ok(s.dispatch({ author: 'user', commands: [{ type: 'set_expr', target: SCALE, expr: 'value * 2' }] }));
     const ctx = evalContext(s.doc);
-    expect(evaluateParam(ctx, L(s.doc, 'txt3').params.scale!, 4, SCALE)).toBe(1);
+    expect(evaluateParam(ctx, L(s.doc, 'txt3').params.scale!, 4, SCALE)).toBe(2);
   });
 
   it('реестр: у всех типов есть описание параметров, значения по умолчанию проходят проверку', () => {

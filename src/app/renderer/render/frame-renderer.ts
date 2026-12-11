@@ -1,14 +1,24 @@
 import * as THREE from 'three';
-import { cameraPose } from '../../../core/camera.js';
-import { EASES, type Frame, type InstanceFrame, type LayerFrame, type ShotFrame } from '../../../core/evaluate.js';
+import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { cameraPose, type CameraPose } from '../../../core/camera.js';
+import type { Frame, InstanceFrame, LayerFrame, ShotFrame } from '../../../core/evaluate.js';
 import type { ProjectDoc } from '../../../core/schema.js';
+import { collectPost, FINISH_SHADER, type PostState } from './post.js';
+import { layoutText, revealUnit, TEXT_PX, type TextLayout } from './text.js';
 
 /**
  * Рисует Frame из evaluate(doc, t). Сам ничего не анимирует: всё, что меняется во времени,
- * уже посчитано в кадре. Объекты кэшируются по id слоя, текстуры текста — по содержимому.
+ * уже посчитано в кадре. Объекты кэшируются по id слоя, атлас текста — по содержимому.
  *
- * Пока (этап 5): камера, 3D-текст (плоскость с текстурой), свет, фон окружения, аниматор «Появление»,
- * переходы fade/flash (остальные — склейкой). Эффекты, частицы, модели, HDRI — этапы 6–7.
+ * Есть: камера с DOF, 3D-текст (по буквам / словам / строкам, размытие, свечение, вспышка, свет слоёв),
+ * свет, фон окружения, пост шота и корректирующие слои (bloom, цветокор, виньетка, зерно, хром. аберрация,
+ * размытия, искажение, вспышка, кашетирование), переходы fade / flash / zoom / whip.
+ * Пока нет: частицы (этап 7), модели, код-слои, HDRI, тени, «жидкость».
  */
 
 const deg = (x: number) => (x * Math.PI) / 180;
@@ -16,68 +26,179 @@ const v3 = (x: unknown, d: [number, number, number] = [0, 0, 0]) => (Array.isArr
 const num = (x: unknown, d: number) => (typeof x === 'number' && Number.isFinite(x) ? x : d);
 const str = (x: unknown, d: string) => (typeof x === 'string' ? x : d);
 
-interface TextCache { key: string; mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>; aspect: number }
+/** Материал одной буквы/слова: маска по своему прямоугольнику атласа, размытие через мипы, цвет без освещения three. */
+const UNIT_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const UNIT_FRAG = /* glsl */ `
+uniform sampler2D map;
+uniform vec4 rect;      // прямоугольник своего фрагмента в UV атласа
+uniform vec2 texel;     // 1 / размер атласа
+uniform float blur;     // σ размытия, px атласа
+uniform vec3 tint;
+uniform float opacity;
+varying vec2 vUv;
+void main() {
+  // атлас: R — резкий, G/B/A — размытые σ 6/16/40 px; между ними — интерполяция
+  vec4 s = texture2D(map, clamp(vUv, rect.xy, rect.zw));
+  float a = blur < 6.0 ? mix(s.r, s.g, blur / 6.0)
+          : blur < 16.0 ? mix(s.g, s.b, (blur - 6.0) / 10.0)
+          : mix(s.b, s.a, clamp((blur - 16.0) / 24.0, 0.0, 1.0));
+  a *= opacity;
+  if (a < 0.003) discard;
+  gl_FragColor = vec4(tint, a);
+}`;
+
+const BLACK = new THREE.Color(0x0b0b0e);
+type UnitMesh = THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+interface TextCache { key: string; layout: TextLayout; texture: THREE.DataTexture; units: UnitMesh[]; glows: UnitMesh[] }
+
+function unitMaterial(texture: THREE.Texture, additive: boolean) {
+  return new THREE.ShaderMaterial({
+    vertexShader: UNIT_VERT, fragmentShader: UNIT_FRAG, transparent: true, side: THREE.DoubleSide,
+    depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    uniforms: {
+      map: { value: texture }, rect: { value: new THREE.Vector4() }, texel: { value: new THREE.Vector2() },
+      blur: { value: 0 }, tint: { value: new THREE.Color() }, opacity: { value: 1 },
+    },
+  });
+}
+
+export interface RenderOptions {
+  /** Свободный вид (сверху, сбоку, орбита). Без него — камера шота. */
+  view?: THREE.Camera;
+  /** Пост и DOF. По умолчанию — только в виде из камеры. */
+  post?: boolean;
+  /** Рисуется поверх кадра в той же камере: гизмо, путь камеры, значки света. */
+  overlay?: THREE.Scene;
+  /** Слои, которые не рисуются (solo/скрытие во вьюпорте — только вид, не документ). */
+  hidden?: ReadonlySet<string>;
+}
 
 export class FrameRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.PerspectiveCamera(35, 16 / 9, 0.05, 500);
   #scenes = new Map<string, { scene: THREE.Scene; objects: Map<string, THREE.Object3D> }>();
   #texts = new Map<string, TextCache>();
-  #overlay: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
-  #overlayScene = new THREE.Scene();
-  #overlayCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  #composer: EffectComposer;
+  #renderPass: RenderPass;
+  #bokeh: BokehPass;
+  #bloom: UnrealBloomPass;
+  #finish: ShaderPass;
+  #empty = new THREE.Scene();
+  #lastPose: CameraPose | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.autoClear = false;
-    this.#overlay = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthTest: false }));
-    this.#overlayScene.add(this.#overlay);
+    const size = new THREE.Vector2(16, 9);
+    this.#composer = new EffectComposer(this.renderer);
+    this.#renderPass = new RenderPass(this.#empty, this.camera, null, new THREE.Color(0x0b0b0e), 1);
+    this.#bokeh = new BokehPass(this.#empty, this.camera, { focus: 5, aperture: 0, maxblur: 0.012 });
+    this.#bloom = new UnrealBloomPass(size, 0, 0.4, 0.8);
+    this.#finish = new ShaderPass(FINISH_SHADER);
+    this.#composer.addPass(this.#renderPass);
+    this.#composer.addPass(this.#bokeh);
+    this.#composer.addPass(this.#bloom);
+    this.#composer.addPass(this.#finish);
+    this.#composer.addPass(new OutputPass());
   }
 
   setSize(w: number, h: number, pixelRatio = 1) {
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(w, h, false);
+    this.#composer.setPixelRatio(pixelRatio);
+    this.#composer.setSize(w, h);
     this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
   }
 
-  render(frame: Frame, doc: ProjectDoc) {
+  /** Шот, который виден в кадре (во время перехода — до склейки уходящий, после — входящий). */
+  static visibleShot(frame: Frame): ShotFrame | undefined {
+    const tr = frame.transition;
+    return tr ? frame.shots[tr.progress < 0.5 ? 0 : 1] : frame.shots[0];
+  }
+
+  /** Поставить камеру кадра (камеру шота) и вернуть её позу. */
+  poseCamera(frame: Frame, doc: ProjectDoc): CameraPose | null {
+    const shot = FrameRenderer.visibleShot(frame);
+    if (!shot) return null;
+    const pose = cameraPose(shot.layers.find((l) => l.type === 'camera'), frame.t, doc.comp.seed);
+    const c = this.camera;
+    c.fov = pose.fov;
+    c.position.set(...pose.position);
+    c.up.set(0, 1, 0);
+    c.lookAt(...pose.target);
+    c.rotateZ(deg(pose.roll));
+    c.updateProjectionMatrix();
+    c.updateMatrixWorld();
+    this.#lastPose = pose;
+    return pose;
+  }
+
+  render(frame: Frame, doc: ProjectDoc, o: RenderOptions = {}) {
     const r = this.renderer;
+    const shot = FrameRenderer.visibleShot(frame);
+    const pose = this.poseCamera(frame, doc);
+    const cam = o.view ?? this.camera;
+    const scene = shot ? this.#build(shot, doc, o.hidden).scene : this.#empty;
+    if (shot) this.#lightText(shot, scene);
+    const usePost = o.post ?? !o.view;
+    const post: PostState = collectPost(shot, frame.transition, frame.t);
     r.setClearColor(0x0b0b0e, 1);
     r.clear();
-    const tr = frame.transition;
-    const shot = tr ? frame.shots[tr.progress < 0.5 ? 0 : 1] : frame.shots[0];
-    if (shot) {
-      const { scene } = this.#build(shot, doc);
-      const pose = cameraPose(shot.layers.find((l) => l.type === 'camera'), frame.t, doc.comp.seed);
-      const c = this.camera;
-      c.fov = pose.fov;
-      c.position.set(...pose.position);
-      c.up.set(0, 1, 0);
-      c.lookAt(...pose.target);
-      c.rotateZ(deg(pose.roll));
-      c.updateProjectionMatrix();
-      r.render(scene, c);
+    this.#renderPass.scene = scene;
+    this.#renderPass.camera = cam;
+    // DOF — только в виде из камеры
+    const aperture = usePost && !o.view && pose ? pose.aperture : 0;
+    this.#bokeh.enabled = aperture > 0.001;
+    if (this.#bokeh.enabled && pose) {
+      this.#bokeh.scene = scene;
+      this.#bokeh.camera = cam;
+      const u = this.#bokeh.uniforms as Record<string, { value: number }>;
+      u.focus!.value = pose.focusDistance;
+      u.aperture!.value = aperture * 0.02;
+      u.maxblur!.value = 0.006 + aperture * 0.012;
     }
-    // переход: затемнение/вспышка вокруг склейки
-    if (tr && (tr.type === 'fade' || tr.type === 'flash')) {
-      const k = 1 - Math.abs(tr.progress - 0.5) * 2;
-      this.#overlay.material.color.set(tr.type === 'flash' ? str(tr.params.color, '#FFFFFF') : '#000000');
-      this.#overlay.material.opacity = Math.max(0, Math.min(1, k));
-      r.render(this.#overlayScene, this.#overlayCam);
-    }
+    this.#bloom.enabled = usePost && post.bloom.strength > 0.001;
+    this.#bloom.strength = post.bloom.strength;
+    this.#bloom.radius = post.bloom.radius;
+    this.#bloom.threshold = post.bloom.threshold;
+    this.#finish.enabled = true;
+    post.apply(this.#finish.uniforms as Record<string, { value: unknown }>, usePost, this.renderer.getDrawingBufferSize(new THREE.Vector2()));
+    this.#composer.render();
+    if (o.overlay) { r.clearDepth(); r.render(o.overlay, cam); }
   }
+
+  /** Слой под точкой (NDC −1…1) или null. */
+  pick(ndc: THREE.Vector2, camera: THREE.Camera, shotId: string): string | null {
+    const entry = this.#scenes.get(shotId);
+    if (!entry) return null;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, camera);
+    const hits = ray.intersectObjects([...entry.objects.values()], true).filter((h) => h.object.visible && h.object.userData.layer);
+    return (hits[0]?.object.userData.layer as string | undefined) ?? null;
+  }
+
+  /** Центр слоя в мире (для гизмо), если слой нарисован. */
+  objectOf(shotId: string, layerId: string): THREE.Object3D | undefined {
+    return this.#scenes.get(shotId)?.objects.get(layerId);
+  }
+
+  get lastPose() { return this.#lastPose; }
 
   dispose() {
     for (const { scene } of this.#scenes.values()) scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose?.(); });
-    for (const t of this.#texts.values()) { t.mesh.material.map?.dispose(); t.mesh.material.dispose(); t.mesh.geometry.dispose(); }
+    for (const t of this.#texts.values()) disposeText(t);
+    this.#composer.dispose();
     this.renderer.dispose();
   }
 
   /* ─── сцена шота ─── */
 
-  #build(shot: ShotFrame, doc: ProjectDoc) {
+  #build(shot: ShotFrame, doc: ProjectDoc, hidden?: ReadonlySet<string>) {
     let entry = this.#scenes.get(shot.id);
     if (!entry) {
       entry = { scene: new THREE.Scene(), objects: new Map() };
@@ -86,12 +207,12 @@ export class FrameRenderer {
     }
     const { scene, objects } = entry;
     const alive = new Set<string>();
-    scene.background = null;
+    scene.background = BLACK; // фон клипа без слоя окружения
     for (const l of shot.layers) {
       alive.add(l.id);
       let obj = objects.get(l.id);
       const want = kindOf(l);
-      if (obj && obj.userData.kind !== want) { scene.remove(obj); objects.delete(l.id); obj = undefined; }
+      if (obj && obj.userData.kind !== want) { obj.removeFromParent(); objects.delete(l.id); obj = undefined; }
       if (!obj) {
         obj = this.#create(l);
         obj.userData.kind = want;
@@ -99,21 +220,24 @@ export class FrameRenderer {
         scene.add(obj);
       }
       this.#update(obj, l, shot, doc, scene);
+      if (hidden?.has(l.id)) obj.visible = false;
     }
-    // родители: прикрепляем к объекту родителя, сохраняя локальные трансформации
     for (const l of shot.layers) {
       const obj = objects.get(l.id)!;
       const parent = l.parent ? objects.get(l.parent) : undefined;
       const want = parent ?? scene;
       if (obj.parent !== want) want.add(obj);
     }
-    for (const [id, obj] of objects) if (!alive.has(id)) { obj.removeFromParent(); objects.delete(id); }
+    for (const [id, obj] of objects) if (!alive.has(id)) {
+      obj.removeFromParent(); objects.delete(id);
+      const t = this.#texts.get(id);
+      if (t) { disposeText(t); this.#texts.delete(id); }
+    }
     return entry;
   }
 
   #create(l: LayerFrame): THREE.Object3D {
     switch (kindOf(l)) {
-      case 'text': return new THREE.Group();
       case 'directional': { const d = new THREE.DirectionalLight(); d.add(d.target); return d; }
       case 'spot': { const s = new THREE.SpotLight(); s.add(s.target); return s; }
       case 'point': case 'area': return new THREE.PointLight();
@@ -124,8 +248,9 @@ export class FrameRenderer {
   #update(obj: THREE.Object3D, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc, scene: THREE.Scene) {
     const p = l.params;
     obj.visible = true;
+    obj.userData.layerFrame = l;
     if (l.type === 'environment') {
-      scene.background = p.background === true ? new THREE.Color(str(p.color, '#0B0B0E')) : null;
+      scene.background = p.background === true ? new THREE.Color(str(p.color, '#0B0B0E')).multiplyScalar(Math.max(0, num(p.intensity, 1))) : BLACK;
       return;
     }
     if (l.type === 'light') {
@@ -141,7 +266,7 @@ export class FrameRenderer {
       this.#text(obj as THREE.Group, l, shot, doc);
       return;
     }
-    // пока не рисуются: частицы, модели, код, корректирующие (этапы 6–7)
+    // пока не рисуются: частицы (этап 7), модели, код-слои; корректирующий слой действует через пост
     obj.visible = false;
   }
 
@@ -149,34 +274,111 @@ export class FrameRenderer {
     const p = l.params;
     let text = str(p.text, '');
     if (l.source?.startsWith('lyric:')) text = doc.words.find((w) => w.id === l.source!.slice(6))?.text.replace(/\*/g, '') ?? text;
-    const font = str(p.font, 'Unbounded'), color = str(p.color, '#F4F5F7'), align = str(p.align, 'center'), tracking = num(p.tracking, 0);
-    const key = JSON.stringify([text, font, color, align, tracking]);
+    const reveal = l.stack.find((i) => i.type === 'reveal');
+    const range = str(reveal?.params.range, 'word') as 'letter' | 'word' | 'line';
+    const font = str(p.font, 'Unbounded'), align = str(p.align, 'center'), tracking = num(p.tracking, 0);
+    const key = JSON.stringify([text, font, align, tracking, reveal ? range : 'all']);
+    const layerId = l.id;
     let cache = this.#texts.get(l.id);
     if (!cache || cache.key !== key) {
-      if (cache) { group.remove(cache.mesh); cache.mesh.material.map?.dispose(); cache.mesh.material.dispose(); cache.mesh.geometry.dispose(); }
-      const { texture, aspect } = textTexture(text, font, color, tracking);
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({
-        // свет слоёв красит текст; слабое свечение — чтобы текст был виден и без света
-        map: texture, emissiveMap: texture, emissive: 0xffffff, emissiveIntensity: 0.35,
-        roughness: 0.55, metalness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      }));
-      cache = { key, mesh, aspect };
+      if (cache) { for (const m of [...cache.units, ...cache.glows]) group.remove(m); disposeText(cache); }
+      const layout = layoutText(text, font, tracking, align as 'left' | 'center' | 'right', reveal ? range : 'all');
+      const texture = new THREE.DataTexture(layout.data, layout.canvas.width, layout.canvas.height, THREE.RGBAFormat);
+      texture.colorSpace = THREE.NoColorSpace;
+      texture.anisotropy = 4;
+      texture.generateMipmaps = true;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.needsUpdate = true;
+      const mk = (additive: boolean) => layout.units.map((u) => {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), unitMaterial(texture, additive)) as UnitMesh;
+        const W = layout.canvas.width, H = layout.canvas.height, P = layout.pad;
+        const cw = Math.ceil(u.x1 - u.x0) + P * 2, ch = Math.ceil(u.y1 - u.y0) + P * 2;
+        // плоскость = вся ячейка (фрагмент + поля под размытие и свечение)
+        const uv = m.geometry.attributes.uv as THREE.BufferAttribute;
+        const l = u.ax / W, r = (u.ax + cw) / W, tp = 1 - u.ay / H, bt = 1 - (u.ay + ch) / H;
+        uv.setXY(0, l, tp); uv.setXY(1, r, tp); uv.setXY(2, l, bt); uv.setXY(3, r, bt);
+        m.userData.base = { cx: (u.x0 + u.x1) / 2, cy: (u.y0 + u.y1) / 2, w: cw, h: ch };
+        m.material.uniforms.rect!.value.set(l, bt, r, tp);
+        m.material.uniforms.texel!.value.set(1 / W, 1 / H);
+        m.userData.layer = layerId;
+        m.renderOrder = additive ? 2 : 1;
+        group.add(m);
+        return m;
+      });
+      cache = { key, layout, texture, units: mk(false), glows: mk(true) };
       this.#texts.set(l.id, cache);
-      group.add(mesh);
     }
     const size = num(p.size, 1);
-    const w = size * cache.aspect;
-    cache.mesh.scale.set(w, size, 1);
-    cache.mesh.position.x = align === 'left' ? w / 2 : align === 'right' ? -w / 2 : 0;
-
-    // аниматор «Появление» (пока на весь слой; по буквам/словам — этап 6)
-    let pos = v3(p.position), sc = num(p.scale, 1), op = num(p.opacity, 1);
-    for (const a of l.stack.filter((i) => i.type === 'reveal')) ({ pos, sc, op } = reveal(a, shot.local, pos, sc, op));
-    group.position.set(...pos);
+    const k = size / TEXT_PX; // мир на пиксель атласа
+    const color = new THREE.Color(str(p.color, '#F4F5F7'));
+    const fx = l.stack.filter((i) => i.type !== 'reveal');
+    const glow = fx.filter((i) => i.type === 'glow');
+    const blurFx = fx.filter((i) => i.type === 'blur').reduce((a, i) => a + num(i.params.amount, 0.2), 0);
+    const flash = fx.filter((i) => i.type === 'flash');
+    const flashAdd = new THREE.Color(0, 0, 0);
+    for (const f of flash) flashAdd.add(new THREE.Color(str(f.params.color, '#FFFFFF')).multiplyScalar(num(f.params.amount, 0)));
+    group.userData.textColor = color;
+    group.userData.flash = flashAdd;
+    const { anchorX, anchorY } = cache.layout;
+    const n = cache.layout.units.length;
+    cache.units.forEach((m, i) => {
+      const b = m.userData.base as { cx: number; cy: number; w: number; h: number };
+      const st = reveal ? revealUnit(reveal, shot.local, i, n) : { offset: [0, 0, 0] as [number, number, number], scale: 1, opacity: 1, blur: 0 };
+      const op = num(p.opacity, 1) * st.opacity;
+      const blurPx = (st.blur + blurFx) * TEXT_PX * 0.25; // σ, px атласа
+      for (const mesh of [m, cache!.glows[i]!]) {
+        mesh.scale.set(b.w * k * st.scale, b.h * k * st.scale, 1);
+        mesh.position.set((b.cx - anchorX) * k + st.offset[0], (anchorY - b.cy) * k + st.offset[1], st.offset[2]);
+      }
+      m.material.uniforms.blur!.value = blurPx;
+      m.material.uniforms.opacity!.value = Math.max(0, Math.min(1, op));
+      const g = cache!.glows[i]!;
+      g.visible = glow.length > 0 && op > 0.003;
+      if (g.visible) {
+        const gi = glow.reduce((a, x) => a + num(x.params.intensity, 0.8), 0);
+        const gr = glow.reduce((a, x) => Math.max(a, num(x.params.radius, 0.4)), 0);
+        g.material.uniforms.blur!.value = Math.min(40, blurPx + gr * TEXT_PX * 0.3);
+        g.material.uniforms.opacity!.value = Math.max(0, Math.min(1, op));
+        g.material.uniforms.tint!.value.set(str(glow[0]!.params.color, '#FFFFFF')).multiplyScalar(gi);
+      }
+    });
+    group.position.set(...v3(p.position));
     group.rotation.set(...(v3(p.rotation).map(deg) as [number, number, number]), 'YXZ');
-    group.scale.setScalar(sc);
-    cache.mesh.material.opacity = Math.max(0, Math.min(1, op));
+    group.scale.setScalar(num(p.scale, 1));
   }
+
+  /** Освещение текста на CPU: окружение + ламберт от слоёв света, с учётом стороны, к которой повёрнут текст. */
+  #lightText(shot: ShotFrame, scene: THREE.Scene) {
+    const lights = shot.layers.filter((l) => l.type === 'light');
+    scene.traverse((o) => {
+      if (!o.userData.textColor) return;
+      const g = o as THREE.Group;
+      g.updateMatrixWorld();
+      const pos = new THREE.Vector3().setFromMatrixPosition(g.matrixWorld);
+      const normal = new THREE.Vector3(0, 0, 1).transformDirection(g.matrixWorld);
+      const light = new THREE.Color(0.8, 0.8, 0.8);
+      for (const l of lights) {
+        const lp = new THREE.Vector3(...v3(l.params.position, [2, 3, 4]));
+        const dir = l.params.kind === 'directional' ? lp.clone().sub(new THREE.Vector3(...v3(l.params.target))).normalize() : lp.clone().sub(pos);
+        const d = dir.length();
+        dir.normalize();
+        const att = l.params.kind === 'directional' ? 1 : 1 / (1 + 0.04 * d * d);
+        const lambert = Math.abs(normal.dot(dir)) * (normal.dot(dir) >= 0 ? 1 : 0.15); // сзади — лёгкий контровой
+        light.add(new THREE.Color(str(l.params.color, '#FFFFFF')).multiplyScalar(num(l.params.intensity, 1) * lambert * att));
+      }
+      const tint = (g.userData.textColor as THREE.Color).clone().multiply(light).add(g.userData.flash as THREE.Color);
+      for (const c of g.children) {
+        const m = c as UnitMesh;
+        if (m.material?.uniforms && m.material.blending !== THREE.AdditiveBlending) m.material.uniforms.tint!.value.copy(tint);
+      }
+    });
+  }
+}
+
+function disposeText(t: TextCache) {
+  t.texture.dispose();
+  for (const m of [...t.units, ...t.glows]) { m.geometry.dispose(); m.material.dispose(); }
 }
 
 function kindOf(l: LayerFrame): string {
@@ -185,35 +387,4 @@ function kindOf(l: LayerFrame): string {
   return l.type;
 }
 
-function reveal(a: InstanceFrame, local: number, pos: [number, number, number], sc: number, op: number) {
-  const q = a.params;
-  const u = Math.max(0, Math.min(1, (local - num(q.start, 0)) / Math.max(0.001, num(q.duration, 0.3))));
-  const ease = EASES[(q.ease as keyof typeof EASES) ?? 'ease'] ?? EASES.ease;
-  const k = ease(u);
-  const from = v3(q.fromPosition, [0, -0.3, 0]);
-  return {
-    pos: pos.map((x, i) => x + from[i]! * (1 - k)) as [number, number, number],
-    sc: sc * (num(q.fromScale, 1) + (1 - num(q.fromScale, 1)) * k),
-    op: op * (num(q.fromOpacity, 0) + (1 - num(q.fromOpacity, 0)) * Math.min(1, u * 1.5)),
-  };
-}
-
-function textTexture(text: string, font: string, color: string, tracking: number) {
-  const px = 160, pad = 24;
-  const c = document.createElement('canvas');
-  const g = c.getContext('2d')!;
-  const css = `800 ${px}px "${font}", "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
-  g.font = css;
-  const letter = tracking * px;
-  const width = Math.max(1, Math.ceil(g.measureText(text || ' ').width + letter * Math.max(0, text.length - 1)) + pad * 2);
-  c.width = width; c.height = px + pad * 2;
-  g.font = css;
-  g.fillStyle = color;
-  g.textBaseline = 'middle';
-  if ('letterSpacing' in g) (g as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${letter}px`;
-  g.fillText(text, pad, c.height / 2);
-  const texture = new THREE.CanvasTexture(c);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return { texture, aspect: c.width / c.height };
-}
+export type { InstanceFrame };

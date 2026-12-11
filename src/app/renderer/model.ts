@@ -3,6 +3,10 @@ import type { ProjectDoc } from '../../core/schema.js';
 import { Store, type JournalEntry } from '../../core/store.js';
 import type { InnerlightApi, OpenedProject } from '../preload/preload.js';
 import { AudioEngine } from './audio.js';
+import { evalContext, evaluateParam } from '../../core/evaluate.js';
+import { resolveTime, timeContext } from '../../core/time.js';
+import type { ValueT } from '../../core/schema.js';
+import { paramRef, previewDoc } from './params.js';
 import { newShotRange, shotAt, snapTime } from './timeline-math.js';
 
 declare global { interface Window { innerlight: InnerlightApi } }
@@ -34,6 +38,28 @@ export class AppModel {
   version = 0;
   readonly audio = new AudioEngine();
 
+  /* вид — не документ: не сохраняется и не попадает в историю */
+  view: 'camera' | 'free' | 'top' | 'side' = 'camera';
+  gizmo: 'translate' | 'rotate' = 'translate';
+  solo = new Set<string>();
+  safeZones = false;
+  /** Выделенный ключ (путь параметра + id) — для таймлайна слоёв и graph editor. */
+  selectedKey: { path: string; id: string } | null = null;
+  /** Параметр, открытый в graph editor. */
+  graphPath: string | null = null;
+  /** Развёрнутые слои на таймлайне сцены. */
+  expanded = new Set<string>();
+  /** Graph editor вместо строк ключей. */
+  graphOpen = false;
+  /** Палитра Mod+K. */
+  paletteOpen = false;
+  /** Параметр, к которому перейти в инспекторе (из палитры). */
+  focusPath: string | null = null;
+  /** Документ предпросмотра во время перетаскивания (гизмо, ключи) — до отпускания мыши. */
+  dragDoc: ProjectDoc | null = null;
+  /** Перерисовать превью сейчас (ставит Viewport). */
+  renderHook: (() => void) | null = null;
+
   #listeners = new Set<() => void>();
   #tick = new Set<(t: number) => void>();
   #time = 0;
@@ -57,6 +83,9 @@ export class AppModel {
   tick(t: number) { for (const fn of this.#tick) fn(t); }
 
   get doc(): ProjectDoc | null { return this.store?.doc ?? null; }
+  /** Что рисовать: предпросмотр перетаскивания или документ. */
+  get renderDoc(): ProjectDoc | null { return this.dragDoc ?? this.doc; }
+  renderNow() { this.renderHook?.(); }
   get playing() { return this.audio.playing; }
   get time() { return this.audio.playing ? this.audio.time() : this.#time; }
 
@@ -144,7 +173,54 @@ export class AppModel {
   undo() { if (this.store?.canUndo) this.store.undo(); }
   redo() { if (this.store?.canRedo) this.store.redo(); }
 
-  select(s: Selection) { this.selection = s; this.changed(); }
+  select(s: Selection) {
+    this.selection = s;
+    // пока человек держит слой выделенным в «Сцене», Claude его не трогает
+    this.store?.setEditing(s?.kind === 'layer' ? [s.id] : [], s?.kind === 'shot' ? [s.id] : []);
+    this.changed();
+  }
+
+  /* ─── параметры ─── */
+  /** Значение параметра в момент t (с ключами, поведениями и выражением). */
+  paramValue(path: string, t = this.time): ValueT | undefined {
+    const doc = this.doc;
+    if (!doc) return undefined;
+    const r = paramRef(doc, path);
+    if (!r) return undefined;
+    return r.param ? evaluateParam(evalContext(doc), r.param, t, path) : (r.spec?.default as ValueT | undefined);
+  }
+  /** Ключ параметра в текущем кадре (± полкадра). */
+  keyHere(path: string, t = this.time) {
+    const doc = this.doc;
+    const r = doc && paramRef(doc, path);
+    if (!doc || !r?.param) return undefined;
+    const tc = timeContext(doc);
+    return r.param.keys.find((k) => Math.abs(resolveTime(tc, k.time) - t) < 0.5 / doc.comp.fps);
+  }
+  /** Правка значения как в After Effects: есть ключи — ключ в текущем кадре, нет — само значение. */
+  commitParam(path: string, value: ValueT, reason?: string): boolean {
+    const doc = this.doc;
+    const r = doc && paramRef(doc, path);
+    if (!doc || !r) return false;
+    this.dragDoc = null;
+    if (r.param?.keys.length) {
+      const here = this.keyHere(path);
+      const t = Math.round(this.time * 10000) / 10000;
+      return this.dispatch([{ type: 'set_key', target: path, key: { ...(here ? { id: here.id, time: here.time } : { time: { s: t } }), v: value } }], reason);
+    }
+    return this.dispatch([{ type: 'set_param', target: path, value }], reason);
+  }
+  /** Предпросмотр значения без записи в историю (во время перетаскивания). */
+  previewParam(path: string, value: ValueT) {
+    const doc = this.doc;
+    if (!doc) return;
+    this.dragDoc = previewDoc(doc, path, value);
+    this.renderNow();
+  }
+  endPreview() { if (this.dragDoc) { this.dragDoc = null; this.renderNow(); } }
+
+  setView(v: AppModel['view']) { this.view = v; this.changed(); }
+  toggleSolo(id: string) { this.solo.has(id) ? this.solo.delete(id) : this.solo.add(id); this.solo = new Set(this.solo); this.changed(); }
   setMode(m: AppModel['mode']) { this.mode = m; this.changed(); }
 
   /* ─── плеер ─── */
@@ -195,6 +271,22 @@ export class AppModel {
     if (!doc) return;
     const t = this.snap ? snapTime(doc.grid, this.time, 2) : this.time;
     this.dispatch([{ type: 'add_marker', marker: { time: { s: Math.round(t * 10000) / 10000 }, name: `Метка ${doc.markers.length + 1}`, color: '#FF9F43' } }], 'метка');
+  }
+  /** Delete: сначала выделенный ключ, потом выделенный объект. */
+  deleteSelected() {
+    const k = this.selectedKey;
+    if (k && this.mode === 'scene' && paramRef(this.doc!, k.path)?.param?.keys.some((x) => x.id === k.id)) {
+      this.dispatch([{ type: 'delete_key', target: k.path, key: k.id }], 'удалить ключ');
+      this.selectedKey = null;
+      return;
+    }
+    this.deleteSelection();
+  }
+  /** Ключ в текущем кадре с текущим значением. */
+  addKeyHere(path: string) {
+    const v = this.paramValue(path);
+    if (v === undefined) return;
+    this.dispatch([{ type: 'set_key', target: path, key: { time: { s: Math.round(this.time * 10000) / 10000 }, v } }], 'ключ');
   }
   deleteSelection() {
     const s = this.selection, doc = this.doc;

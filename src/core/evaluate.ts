@@ -4,8 +4,8 @@
  * Её используют превью, экспорт и замеры Claude.
  *
  * Порядок для каждого параметра: базовое значение (или макрос) → ключи → поведения → выражение.
- * Выражения пока хранятся, но не вычисляются (этап 6).
  */
+import { evalExpr, type ExprScope } from './expr.js';
 import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
 import type { BehaviorT, InstanceT, KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
 import { beatLength, resolveTime, timeContext, type TimeContext } from './time.js';
@@ -68,12 +68,14 @@ export interface EvalContext {
   macroDrives: Map<string, number>;
   /** Кэш моментов событий для поведений-триггеров. */
   events: Map<string, number[]>;
+  /** Кэш границ шотов (для local/dur в выражениях). */
+  shotSpan: Map<string, [number, number]>;
 }
 
 export function evalContext(doc: ProjectDoc): EvalContext {
   const macroDrives = new Map<string, number>();
   for (const m of doc.macros) for (const d of m.drives) macroDrives.set(d.path, d.min + (d.max - d.min) * m.value);
-  return { doc, time: timeContext(doc), macroDrives, events: new Map() };
+  return { doc, time: timeContext(doc), macroDrives, events: new Map(), shotSpan: new Map() };
 }
 
 /** Моменты событий для триггера: доли сетки, удары анализа, метки или заданные моменты. Отсортированы. */
@@ -169,7 +171,55 @@ export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: 
     }
   }
   for (const b of param.behaviors) if (b.enabled) v = applyBehavior(ctx, b, v, t, path);
+  if (param.expr) v = applyExpr(ctx, param.expr, v, t, path);
   return v;
+}
+
+/** Выражение поверх значения. При ошибке — значение без выражения (кадр не падает). */
+function applyExpr(ctx: EvalContext, src: string, v: ValueT, t: number, path: string): ValueT {
+  const isColor = typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+  if (typeof v !== 'number' && !Array.isArray(v) && !isColor) return v;
+  try {
+    const value = isColor ? hexToRgb(v as string).map((x) => x / 255) : (v as number | number[]);
+    const r = evalExpr(src, exprScope(ctx, t, path, value));
+    return isColor ? rgbToHex((r as number[]).map((x) => x * 255)) : r;
+  } catch {
+    return v;
+  }
+}
+
+/** Ошибка выражения параметра в момент t (для инспектора) или null. */
+export function exprRuntimeError(ctx: EvalContext, src: string, v: ValueT, t: number, path: string): string | null {
+  if (typeof v !== 'number' && !Array.isArray(v) && !(typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v))) return 'выражения — только для чисел, векторов и цветов';
+  try {
+    const value = typeof v === 'string' ? hexToRgb(v).map((x) => x / 255) : (v as number | number[]);
+    evalExpr(src, exprScope(ctx, t, path, value));
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+function exprScope(ctx: EvalContext, t: number, path: string, value: number | number[]): ExprScope {
+  const { doc } = ctx;
+  const shotId = /^shots\/([^/]+)/.exec(path)?.[1] ?? '';
+  let span = ctx.shotSpan.get(shotId);
+  if (!span) {
+    const shot = doc.shots.find((s) => s.id === shotId);
+    span = shot ? [resolveTime(ctx.time, shot.start), resolveTime(ctx.time, shot.end)] : [0, doc.comp.duration];
+    ctx.shotSpan.set(shotId, span);
+  }
+  return {
+    value, t, local: t - span[0], dur: span[1] - span[0],
+    bpm: doc.grid.bpm, downbeat: doc.grid.downbeat, beatsPerBar: doc.grid.beatsPerBar, fps: doc.comp.fps,
+    seed: doc.comp.seed + (strHash(path) % 100000),
+    events: (kind, division) => eventTimes(ctx, { source: kind, division }),
+    marker: (name) => {
+      const m = doc.markers.find((x) => x.id === name) ?? doc.markers.find((x) => x.name === name);
+      return m ? resolveTime(ctx.time, m.time) : NaN;
+    },
+    noise: noise1,
+  };
 }
 
 /* ───────────── Кадр ───────────── */

@@ -4,6 +4,9 @@ import { barBeatLabel, formatTime } from '../timeline-math.js';
 import { Inspector } from './Inspector.js';
 import { Layers } from './Layers.js';
 import { Library } from './Library.js';
+import { actionForCombo, comboOf } from '../actions.js';
+import { Palette } from './Palette.js';
+import { SceneTimeline } from './SceneTimeline.js';
 import { Timeline } from './Timeline.js';
 import { Viewport } from './Viewport.js';
 
@@ -24,6 +27,7 @@ export function App({ model }: { model: AppModel }) {
   return (
     <>
       {model.project ? <Shell model={model} /> : <Welcome model={model} />}
+      {model.project && model.paletteOpen && <Palette model={model} />}
       <div className="toasts" role="status">{model.toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>
     </>
   );
@@ -64,7 +68,7 @@ function Shell({ model }: { model: AppModel }) {
         <aside className="panel left">{model.mode === 'montage' ? <Library model={model} /> : <Layers model={model} />}</aside>
         <Viewport model={model} />
         <aside className="panel right"><Inspector model={model} /></aside>
-        <Timeline model={model} />
+        {model.mode === 'montage' ? <Timeline model={model} /> : <SceneTimeline model={model} />}
       </div>
     </div>
   );
@@ -100,26 +104,17 @@ function Header({ model }: { model: AppModel }) {
 
 function useKeys(model: AppModel) {
   useEffect(() => {
+    const mac = window.innerlight.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.closest('input, select, textarea') || !model.project) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return; // сочетания с Ctrl/Cmd обрабатывает меню
-      const k = e.key;
-      const handled = (() => {
-        if (k === ' ') return model.toggle(), true;
-        if (k === 'Tab') return model.setMode(model.mode === 'montage' ? 'scene' : 'montage'), true;
-        if (k === 'ArrowRight') return e.shiftKey ? model.stepBeat(1) : model.step(1), true;
-        if (k === 'ArrowLeft') return e.shiftKey ? model.stepBeat(-1) : model.step(-1), true;
-        if (k === 'Home') return model.seek(0), true;
-        if (k === 's' || k === 'ы') return model.splitShot(), true;
-        if (k === 'm' || k === 'ь') return model.addMarker(), true;
-        if (k === 't' || k === 'е') return model.tap(), true;
-        if (k === 'Delete' || k === 'Backspace') return model.deleteSelection(), true;
-        if (k === '=' || k === '+') return (model.zoom = Math.min(800, model.zoom * 1.25)), model.changed(), true;
-        if (k === '-') return (model.zoom = Math.max(10, model.zoom / 1.25)), model.changed(), true;
-        return false;
-      })();
-      if (handled) e.preventDefault();
+      if (!model.project || model.paletteOpen) return;
+      const combo = comboOf(e, mac);
+      // в полях ввода работает только палитра
+      if (el.closest('input, select, textarea') && combo !== 'Mod+K') return;
+      const a = actionForCombo(combo);
+      if (!a || (a.when && !a.when(model))) return;
+      e.preventDefault();
+      a.run(model);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

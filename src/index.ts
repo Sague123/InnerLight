@@ -9,3 +9,5 @@ export * from './core/store.js';
 export * from './core/migrate.js';
 export * from './core/analysis/wav.js';
 export * from './core/analysis/analyze.js';
+export * from './core/expr.js';
+export * from './core/camera.js';
