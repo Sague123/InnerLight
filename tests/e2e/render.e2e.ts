@@ -3,16 +3,15 @@
  * и сравниваются друг с другом (детерминизм) и с пустым кадром.
  */
 import { promises as fs } from 'node:fs';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
+import type { ElectronApplication, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { launch, out, webglOk } from './launch.js';
 import { saveProject } from '../../src/node/project-file.js';
 import { demoStore } from './demo-project.js';
 
-const root = path.join(import.meta.dirname, '..', '..');
-const out = path.join(root, 'test-results');
+let gl = true;
 let app: ElectronApplication, page: Page, dir: string;
 
 /** Кадр в момент t: превью поставлено на паузу, снимок canvas как PNG (base64). */
@@ -42,16 +41,8 @@ beforeAll(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'innerlight render '));
   await saveProject(dir, demoStore().doc, 0);
   await fs.mkdir(out, { recursive: true });
-  const packaged = process.env.INNERLIGHT_EXE;
-  app = await electron.launch({
-    executablePath: packaged ?? (createRequire(import.meta.url)('electron') as unknown as string),
-    args: [...(packaged ? [] : [root]), '--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
-    env: { ...process.env, INNERLIGHT_OPEN: dir },
-  });
-  page = await app.firstWindow();
-  page.on('pageerror', (e) => console.error('[окно]', e.message));
-  await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
-  await page.waitForSelector('.app', { timeout: 30000 });
+  ({ app, page } = await launch(dir));
+  gl = await webglOk(page);
   await page.waitForTimeout(500);
 });
 
@@ -65,6 +56,7 @@ describe('рендер демо-клипа', () => {
   const frames = new Map<string, Buffer>();
 
   it('кадры снимаются и сохраняются', async () => {
+    if (!gl) return;
     for (const [name, t] of moments) {
       const png = await frameAt(t);
       frames.set(name, png);
@@ -74,6 +66,7 @@ describe('рендер демо-клипа', () => {
   });
 
   it('один и тот же момент даёт тот же кадр (детерминизм, PSNR > 45 дБ)', async () => {
+    if (!gl) return;
     for (const [name, t] of [moments[1]!, moments[6]!]) {
       const again = await frameAt(t);
       expect(await psnr(frames.get(name)!, again)).toBeGreaterThan(45);
@@ -81,6 +74,7 @@ describe('рендер демо-клипа', () => {
   });
 
   it('разные моменты различаются: появление, вспышка, пульс', async () => {
+    if (!gl) return;
     expect(await psnr(frames.get('a-letters')!, frames.get('a-full')!)).toBeLessThan(35);
     expect(await psnr(frames.get('a-full')!, frames.get('flash')!)).toBeLessThan(25);
     expect(await psnr(frames.get('c-hook')!, frames.get('c-beat')!)).toBeLessThan(45);

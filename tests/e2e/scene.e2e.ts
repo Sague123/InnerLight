@@ -3,16 +3,15 @@
  * graph editor, палитра Mod+K, виды, гизмо (через модель), перетаскивание краёв шота в «Монтаже».
  */
 import { promises as fs } from 'node:fs';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
+import type { ElectronApplication, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { launch, out, webglOk } from './launch.js';
 import { saveProject } from '../../src/node/project-file.js';
 import { demoStore } from './demo-project.js';
 
-const root = path.join(import.meta.dirname, '..', '..');
-const out = path.join(root, 'test-results');
+let gl = true;
 let app: ElectronApplication, page: Page, dir: string;
 const M = <T,>(body: string) => page.evaluate(`(async (m) => { ${body} })(window.__innerlight)`) as Promise<T>;
 const shot = (name: string) => page.screenshot({ path: path.join(out, `${name}.png`) });
@@ -21,15 +20,8 @@ beforeAll(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'innerlight scene '));
   await saveProject(dir, demoStore().doc, 0);
   await fs.mkdir(out, { recursive: true });
-  const packaged = process.env.INNERLIGHT_EXE;
-  app = await electron.launch({
-    executablePath: packaged ?? (createRequire(import.meta.url)('electron') as unknown as string),
-    args: [...(packaged ? [] : [root]), '--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
-    env: { ...process.env, INNERLIGHT_OPEN: dir },
-  });
-  page = await app.firstWindow();
-  page.on('pageerror', (e) => console.error('[окно]', e.message));
-  await page.waitForSelector('.app', { timeout: 30000 });
+  ({ app, page } = await launch(dir));
+  gl = await webglOk(page);
   await M(`m.seek(2);`);
 });
 

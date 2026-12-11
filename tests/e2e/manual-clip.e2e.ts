@@ -4,30 +4,27 @@
  * свет, пульс, ключи камеры через инспектор, переходы, пост через инспектор — и кадры отличаются.
  */
 import { promises as fs } from 'node:fs';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
+import type { ElectronApplication, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encodeWav } from '../../src/core/analysis/wav.js';
 import { createProject } from '../../src/core/defaults.js';
+import { launch, out, webglOk } from './launch.js';
 import { loadProject, saveProject } from '../../src/node/project-file.js';
 import { synthTrack } from '../synth.js';
 
-const root = path.join(import.meta.dirname, '..', '..');
-const out = path.join(root, 'test-results');
+let gl = true;
 let app: ElectronApplication, page: Page, dir: string, wav: string;
 /** Только чтение состояния (проверки), без правок. */
 const read = <T,>(body: string) => page.evaluate(`(async (m) => { ${body} })(window.__innerlight)`) as Promise<T>;
 const key = (k: string) => page.keyboard.press(k);
 
-/** Поставить плейхед кликом по линейке тактов. */
-async function seekRuler(t: number) {
-  const ruler = page.getByLabel('Линейка тактов');
-  const b = (await ruler.boundingBox())!;
-  const scroll = await read<number>(`return document.querySelector('.timeline .scroller').scrollLeft;`);
-  const zoom = await read<number>(`return m.zoom;`);
-  await page.mouse.click(b.x + t * zoom - scroll + 1, b.y + 10);
+/** Плейхед на долю n — клавишами: Home, затем Shift+→ n раз. */
+async function seekBeat(n: number) {
+  await page.locator('.timeline .names').first().click();
+  await key('Home');
+  for (let i = 0; i < n; i++) await key('Shift+ArrowRight');
 }
 
 async function until(expr: string, ms = 60000) {
@@ -50,16 +47,8 @@ beforeAll(async () => {
   wav = path.join(os.tmpdir(), `innerlight-manual-${process.pid}.wav`);
   await fs.writeFile(wav, encodeWav([samples], sampleRate));
   await fs.mkdir(out, { recursive: true });
-  const packaged = process.env.INNERLIGHT_EXE;
-  app = await electron.launch({
-    executablePath: packaged ?? (createRequire(import.meta.url)('electron') as unknown as string),
-    args: [...(packaged ? [] : [root]), '--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
-    env: { ...process.env, INNERLIGHT_OPEN: dir },
-  });
-  page = await app.firstWindow();
-  page.on('pageerror', (e) => console.error('[окно]', e.message));
-  page.on('console', (msg) => { if (msg.type() === 'error' || msg.type() === 'warning') console.error('[консоль]', msg.text().slice(0, 300)); });
-  await page.waitForSelector('.app', { timeout: 30000 });
+  ({ app, page } = await launch(dir));
+  gl = await webglOk(page);
   // трек «перетаскивается» в окно: в тесте — тем же путём, что и drop (без диалога)
   await page.evaluate(`window.__innerlight.importAudio(${JSON.stringify([wav])})`);
   await until(`window.__innerlight.doc.audio.length === 1 && window.__innerlight.audio.has(window.__innerlight.doc.audio[0].file)`);
@@ -82,31 +71,38 @@ describe('клип руками', () => {
 
   it('три шота по 2 такта плитками, переходы плитками', async () => {
     await page.locator('.viewport').click({ position: { x: 5, y: 5 } });
-    for (const t of [0.1, 4.1, 8.1]) {
-      await seekRuler(t);
+    for (const b of [0, 8, 16]) {
+      await seekBeat(b);
       await page.locator('.tile', { hasText: 'Шот · 2 такта' }).click();
     }
     expect(await read<number>(`return m.doc.shots.length;`)).toBe(3);
-    await seekRuler(1);
+    await seekBeat(2);
     await page.locator('.tile', { hasText: 'Переход: вспышка' }).click();
-    await seekRuler(5);
+    await seekBeat(10);
     await page.locator('.tile', { hasText: 'Переход: затемнение' }).click();
   });
 
   it('в каждом шоте: текст (правка двойным кликом), появление, свет, пульс', async () => {
     const words = ['ПЕРВЫЙ', 'ВТОРОЙ', 'ТРЕТИЙ'];
     for (let i = 0; i < 3; i++) {
-      await seekRuler(i * 4 + 2);
+      await seekBeat(i * 8 + 4);
       await page.locator('.tile', { hasText: '3D-текст' }).click();
       await page.locator('.tile', { hasText: 'Появление текста' }).click();
       await page.locator('.tile', { hasText: 'Пульс на долю' }).click();
-      // двойной клик по тексту в центре превью → поле правки
-      const c = (await page.locator('[data-testid=viewport]').boundingBox())!;
-      await page.waitForTimeout(150);
-      await page.mouse.dblclick(c.x + c.width / 2, c.y + c.height / 2);
-      const edit = page.getByRole('textbox', { name: 'Текст слоя' });
-      await edit.fill(words[i]!);
-      await edit.press('Enter');
+      if (gl) {
+        // двойной клик по тексту в центре превью → поле правки
+        const c = (await page.locator('[data-testid=viewport]').boundingBox())!;
+        await page.waitForTimeout(150);
+        await page.mouse.dblclick(c.x + c.width / 2, c.y + c.height / 2);
+        const edit = page.getByRole('textbox', { name: 'Текст слоя' });
+        await edit.fill(words[i]!);
+        await edit.press('Enter');
+      } else {
+        // без WebGL (виртуальная машина CI) — то же поле в инспекторе
+        const edit = page.getByRole('textbox', { name: 'Текст', exact: true });
+        await edit.fill(words[i]!);
+        await edit.press('Enter');
+      }
       await page.locator('.tile', { hasText: i === 2 ? 'Неон-контровой' : 'Ключевой свет' }).click();
     }
     const texts = await read<string[]>(`return m.doc.shots.map((s) => s.layers.find((l) => l.type === 'text3d').params.text.value);`);
@@ -114,12 +110,12 @@ describe('клип руками', () => {
   });
 
   it('камера третьего шота: два ключа через инспектор «Сцены»', async () => {
-    await seekRuler(8.0);
+    await seekBeat(16);
     await key('Tab');
     await page.locator('.layers .item', { hasText: 'Камера' }).click();
     await fill('Позиция Z', '8');
     await page.getByRole('button', { name: 'Поставить ключ' }).first().click();
-    await seekRuler(11.5);
+    await seekBeat(23);
     await fill('Позиция Z', '3.5');
     const keys = await read<number>(`return m.doc.shots[2].layers.find((l) => l.type === 'camera').params.position.keys.length;`);
     expect(keys).toBe(2);
@@ -137,7 +133,7 @@ describe('клип руками', () => {
   it('клип живой: кадры в разные моменты различаются, проект на диске', async () => {
     const frame = async (t: number) => page.evaluate(`(() => { const m = window.__innerlight; m.seek(${t}); m.renderNow(); return document.querySelector('[data-testid=viewport]').toDataURL('image/png'); })()`) as Promise<string>;
     const shots = [await frame(0.3), await frame(2.5), await frame(4.0), await frame(9), await frame(11.5)];
-    expect(new Set(shots).size).toBe(shots.length);
+    if (gl) expect(new Set(shots).size).toBe(shots.length);
     for (const [i, s] of shots.entries()) await fs.writeFile(path.join(out, `manual-${i}.png`), Buffer.from(s.split(',')[1]!, 'base64'));
     await page.screenshot({ path: path.join(out, 'manual-montage.png') });
     await page.evaluate(`window.__innerlight.flush()`);
