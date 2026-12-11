@@ -45,23 +45,51 @@ function randomCommand(doc: ProjectDoc, r: R): Record<string, unknown> {
 }
 
 describe('критерий приёмки этапа 2', () => {
-  it('1000 случайных транзакций с undo/redo, затем отмена всех → исходный документ', () => {
+  it('1000 случайных действий (правки, undo/redo, откаты по слою и к версии), затем отмена всех → исходный документ', () => {
     const r = rng(20261211);
     const store = new Store(fixtureStore().doc);
     const initial = structuredClone(store.doc);
     const journal: JournalEntry[] = [];
     store.subscribe((e) => { if (e.type === 'journal') journal.push(e.entry); });
 
-    let ok = 0;
+    // Claude работает в задаче: помечены часть шотов, слой и параметр — остальное должно отклоняться.
+    const marks = ['shots/s2', 'shots/s4', 'shots/s3/layers/txt3', 'shots/s1/camera/props/fov', 'audio'];
+    expect(store.startTask({ prompt: 'случайная задача', marks }).ok).toBe(true);
+
+    const somePath = () => {
+      const recs = store.history;
+      const rec = recs.length ? r.pick(recs) : undefined;
+      const part = rec?.parts.length ? r.pick(rec.parts) : undefined;
+      if (!rec || !part || part.path.startsWith('meta/')) return undefined;
+      const segs = part.path.split('/');
+      return { rec, path: segs.slice(0, r.int(1, segs.length)).join('/') };
+    };
+
+    let ok = 0, parts = 0, denied = 0;
     for (let i = 0; i < 1000; i++) {
       const roll = r.next();
-      if (roll < 0.07) { store.undo(); continue; }
-      if (roll < 0.1) { store.redo(); continue; }
+      if (roll < 0.06) { store.undo(); continue; }
+      if (roll < 0.09) { store.redo(); continue; }
+      if (roll < 0.13) {
+        const pick = somePath();
+        if (pick && store.revertPart(pick.rec.id, pick.path, { cascade: r.next() < 0.7 }).ok) parts++;
+        continue;
+      }
+      if (roll < 0.15) {
+        const pick = somePath();
+        if (pick && store.restoreVersion(pick.path, r.next() < 0.3 ? null : pick.rec.id).ok) parts++;
+        continue;
+      }
       const author = r.next() < 0.6 ? 'user' : 'claude';
       const commands = Array.from({ length: r.int(1, 3) }, () => randomCommand(store.doc, r));
-      if (store.dispatch({ author, commands }).ok) ok++;
+      const res = store.dispatch({ author, commands });
+      if (res.ok) ok++;
+      else if (res.error.code === 'not_granted') denied++;
     }
-    expect(ok).toBeGreaterThan(300); // тест должен реально менять документ, а не только отклонять
+    // тест должен реально менять документ, а не только отклонять
+    expect(ok).toBeGreaterThan(300);
+    expect(parts).toBeGreaterThan(10);
+    expect(denied).toBeGreaterThan(10);
 
     // Журнал доигрывается с нуля до того же документа (это же — восстановление после сбоя).
     const replay = structuredClone(initial);

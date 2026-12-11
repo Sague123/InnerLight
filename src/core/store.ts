@@ -1,33 +1,32 @@
-import { Command, CommandError, compile, type CommandT, type ErrorCode, type Where } from './commands.js';
-import { applyPatches, overlaps, pathKey, type Patch } from './patch.js';
+import { Command, CommandError, compile, type CommandT, type ErrorCode } from './commands.js';
+import { applyPatch, getAt, overlaps, pathKey, type Patch } from './patch.js';
 import { Project, type AuthorT, type ProjectDoc } from './schema.js';
 
-export interface Scope {
-  shots?: string[];
-  layers?: string[];
-}
+/* ───────────── Типы ───────────── */
 
 export interface Tx {
   author: AuthorT;
   /** Текст задачи или пояснение — видно в истории. */
   reason?: string;
-  /** Рамки задачи Claude: команды за их пределами отклоняются. */
-  scope?: Scope;
   commands: unknown[];
+}
+
+/** Один патч в истории: что сделали, как отменить и к какому месту документа это относится. */
+export interface PatchRec {
+  p: Patch;
+  inv: Patch;
+  /** «Действующий» путь: для вставки и удаления элемента массива — путь самого элемента (…/layers/txt3). */
+  path: string;
 }
 
 export interface TxRecord {
   id: string;
   kind: 'tx' | 'revert';
-  /** Для отката — id откатанной записи. */
-  revertOf?: string;
   author: AuthorT;
   reason?: string;
+  taskId?: string;
   commands: CommandT[];
-  patches: Patch[];
-  inverse: Patch[];
-  /** Пути всех патчей — для проверки, можно ли откатить запись не с вершины стека. */
-  footprint: string[];
+  parts: PatchRec[];
 }
 
 export interface JournalEntry {
@@ -40,20 +39,45 @@ export interface JournalEntry {
   patches: Patch[];
 }
 
-export interface Proposal {
+export interface AccessRequest {
   id: string;
-  tx: Tx & { author: 'claude' };
-  commands: CommandT[];
-  /** Индексы команд, которые трогают свойства, закреплённые человеком. */
-  conflicts: number[];
-  /** seq документа, на котором предложение собрано. */
-  baseSeq: number;
+  taskId: string;
+  path: string;
+  reason: string;
+  status: 'pending' | 'allowed' | 'denied' | 'expired';
+}
+
+export interface Task {
+  id: string;
+  prompt: string;
+  /** Что Claude можно менять: пометки человека + одобренные запросы + созданное самим Claude в этой задаче. */
+  grants: string[];
+  requests: AccessRequest[];
+}
+
+export interface Suggestion {
+  id: string;
+  text: string;
+  /** Слои/параметры, к которым относится предложение. Пока оно открыто, они остаются помеченными. */
+  paths: string[];
+  /** Готовые правки — применяются одной кнопкой. Без них предложение — просто идея. */
+  commands?: CommandT[];
+}
+
+export interface Version {
+  /** null — состояние до первой записи истории. */
+  txId: string | null;
+  author: AuthorT | null;
+  reason?: string;
+  value: unknown;
 }
 
 export interface StoreErrorInfo {
   code: ErrorCode;
   message: string;
   index?: number;
+  /** Для conflict: записи, которые мешают откату. */
+  blocking?: string[];
 }
 
 export type Result<T = { txId: string }> = ({ ok: true } & T) | { ok: false; error: StoreErrorInfo };
@@ -61,30 +85,88 @@ export type Result<T = { txId: string }> = ({ ok: true } & T) | { ok: false; err
 export type StoreEvent =
   | { type: 'change'; doc: ProjectDoc }
   | { type: 'journal'; entry: JournalEntry }
-  | { type: 'proposals'; proposals: Proposal[] };
+  | { type: 'task'; task: Task | null }
+  /** Уведомление в редакторе: Claude просит доступ к слою или параметру. */
+  | { type: 'request'; request: AccessRequest }
+  | { type: 'suggestions'; suggestions: Suggestion[] };
 
 export interface StoreOptions {
   /** seq последней записи журнала (при загрузке проекта). */
   seq?: number;
 }
 
-interface RunOptions {
-  checkOwnership: boolean;
-  allowLocked?: ReadonlySet<number>;
-}
+/* ───────────── Вспомогательное ───────────── */
 
-interface RunResult {
-  draft: ProjectDoc;
-  commands: CommandT[];
-  patches: Patch[];
-  inverse: Patch[];
-  conflicts: number[];
+/** Пути верхнего уровня, которые можно пометить целиком. */
+const ROOT_MARKS = new Set(['shots', 'audio', 'macros']);
+
+const under = (path: string, root: string) => path === root || path.startsWith(root + '/');
+const isMeta = (path: string) => path.startsWith('meta/');
+const isNote = (path: string) => path === 'notes' || path.startsWith('notes/');
+/** meta/owner/<путь> и meta/created/<путь> относятся к <путь>. */
+const target = (path: string) => path.replace(/^meta\/(owner|created)\//, '');
+
+class StoreError extends CommandError {
+  constructor(code: ErrorCode, message: string, readonly blocking?: string[]) {
+    super(code, message);
+  }
 }
 
 const fail = (e: unknown): { ok: false; error: StoreErrorInfo } => {
-  if (e instanceof CommandError) return { ok: false, error: { code: e.code, message: e.message, ...(e.index !== undefined ? { index: e.index } : {}) } };
+  if (e instanceof CommandError)
+    return {
+      ok: false,
+      error: {
+        code: e.code, message: e.message,
+        ...(e.index !== undefined ? { index: e.index } : {}),
+        ...(e instanceof StoreError && e.blocking ? { blocking: e.blocking } : {}),
+      },
+    };
   return { ok: false, error: { code: 'invalid', message: e instanceof Error ? e.message : String(e) } };
 };
+
+const idOf = (x: unknown) => (x && typeof x === 'object' && typeof (x as { id?: unknown }).id === 'string' ? (x as { id: string }).id : undefined);
+
+function effectivePath(doc: unknown, p: Patch): string {
+  const base = pathKey(p.path);
+  if (p.op === 'insert' || p.op === 'remove') {
+    const id = idOf(p.op === 'insert' ? p.value : (getAt(doc, p.path) as unknown[] | undefined)?.[p.index]);
+    if (id) return `${base}/${id}`;
+  }
+  return base;
+}
+
+/** Применить патчи к черновику, записав для каждого обратный патч и действующий путь. */
+function applyTracked(draft: unknown, patches: readonly Patch[]): PatchRec[] {
+  const out: PatchRec[] = [];
+  for (const p of patches) {
+    const path = effectivePath(draft, p);
+    out.push({ p, inv: applyPatch(draft, p), path });
+  }
+  return out;
+}
+
+/**
+ * При выборочном откате массив мог измениться после записи (добавили ключ, слой).
+ * Индексы пересчитываются по id элемента, чтобы не удалить чужой элемент.
+ */
+function rebase(draft: unknown, p: Patch): Patch {
+  if (p.op !== 'insert') return p;
+  const arr = getAt(draft, p.path);
+  return Array.isArray(arr) ? { ...p, index: Math.min(p.index, arr.length) } : p;
+}
+
+function rebaseRemove(draft: unknown, part: PatchRec): Patch {
+  const p = part.inv;
+  if (p.op !== 'remove') return rebase(draft, p);
+  const arr = getAt(draft, p.path);
+  const id = part.path.slice(pathKey(p.path).length + 1);
+  if (Array.isArray(arr) && id) {
+    const i = arr.findIndex((x) => idOf(x) === id);
+    if (i >= 0) return { ...p, index: i };
+  }
+  return p;
+}
 
 function collectIds(doc: ProjectDoc): Set<string> {
   const ids = new Set<string>();
@@ -100,25 +182,29 @@ function collectIds(doc: ProjectDoc): Set<string> {
   return ids;
 }
 
-function inScope(w: Where, scope: Scope): boolean {
-  if (w.note) return true;
-  if (w.global || !w.shot) return false;
-  if (scope.shots && !scope.shots.includes(w.shot)) return false;
-  if (scope.layers && (!w.layer || !scope.layers.includes(w.layer))) return false;
-  return true;
+function validate(draft: ProjectDoc) {
+  const check = Project.safeParse(draft);
+  if (!check.success) throw new CommandError('invalid', `документ после изменения некорректен: ${check.error.issues.map((x) => x.message).join('; ')}`);
 }
+
+/* ───────────── Store ───────────── */
 
 /**
  * Единственная точка изменения документа. И UI, и Claude (через MCP) шлют сюда транзакции.
- * Документ не мутируется: каждая транзакция собирается на копии и заменяет его целиком.
+ *
+ * Права Claude: только в рамках задачи и только то, что человек пометил, одобрил по запросу
+ * или что Claude сам создал в этой задаче. Правки применяются сразу; откатить можно
+ * целиком (undo), по слою или параметру (revertPart) или вернуть место к версии (restoreVersion).
  */
 export class Store {
   #doc: ProjectDoc;
   #seq: number;
   #txCounter = 0;
+  #idCounter = 0;
   #done: TxRecord[] = [];
   #undone: TxRecord[] = [];
-  #proposals = new Map<string, Proposal>();
+  #task: Task | null = null;
+  #suggestions: Suggestion[] = [];
   #editingLayers = new Set<string>();
   #editingShots = new Set<string>();
   #listeners = new Set<(e: StoreEvent) => void>();
@@ -133,150 +219,251 @@ export class Store {
   get canUndo(): boolean { return this.#done.length > 0; }
   get canRedo(): boolean { return this.#undone.length > 0; }
   get history(): readonly TxRecord[] { return this.#done; }
-  get proposals(): Proposal[] { return [...this.#proposals.values()]; }
+  get task(): Task | null { return this.#task ? structuredClone(this.#task) : null; }
+  get suggestions(): Suggestion[] { return structuredClone(this.#suggestions); }
+
+  /** Пометки, которые остаются после задачи: всё, к чему относятся открытые предложения Claude. */
+  get retainedMarks(): string[] {
+    return [...new Set(this.#suggestions.flatMap((s) => s.paths))];
+  }
 
   subscribe(fn: (e: StoreEvent) => void): () => void {
     this.#listeners.add(fn);
     return () => this.#listeners.delete(fn);
   }
 
-  /** Мягкая блокировка: пока человек редактирует слой или шот, Claude их не трогает. */
+  /** Мягкая блокировка: пока человек крутит слой или шот, Claude их не трогает, даже если они помечены. */
   setEditing(layers: Iterable<string>, shots: Iterable<string> = []) {
     this.#editingLayers = new Set(layers);
     this.#editingShots = new Set(shots);
   }
 
-  /* ─── транзакции ─── */
+  /* ─── задачи, пометки, запросы ─── */
 
-  dispatch(tx: Tx, opts: { allowLocked?: ReadonlySet<number> } = {}): Result {
+  /** Человек отправляет промпт и помечает, что Claude можно менять. */
+  startTask(o: { prompt: string; marks: string[] }): Result<{ taskId: string }> {
+    if (this.#task) return fail(new CommandError('conflict', `уже идёт задача ${this.#task.id}`));
+    for (const m of o.marks) if (!this.#markExists(m)) return fail(new CommandError('not_found', `нечего пометить: ${m}`));
+    this.#task = { id: this.#nextId('task'), prompt: o.prompt, grants: [...new Set(o.marks)], requests: [] };
+    this.#emit({ type: 'task', task: this.task });
+    return { ok: true, taskId: this.#task.id };
+  }
+
+  /** Claude просит доступ к слою или параметру, который человек не пометил. В редакторе — уведомление. */
+  requestAccess(o: { path: string; reason: string }): Result<{ request: AccessRequest }> {
+    const task = this.#task;
+    if (!task) return fail(new CommandError('no_task', 'нет активной задачи'));
+    if (!this.#markExists(o.path)) return fail(new CommandError('not_found', `нет такого места: ${o.path}`));
+    const existing = task.requests.find((r) => r.path === o.path && r.status === 'pending');
+    if (existing) return { ok: true, request: { ...existing } };
+    const status = task.grants.some((g) => under(o.path, g)) ? 'allowed' : 'pending';
+    const request: AccessRequest = { id: this.#nextId('req'), taskId: task.id, path: o.path, reason: o.reason, status };
+    task.requests.push(request);
+    if (status === 'pending') this.#emit({ type: 'request', request: { ...request } });
+    return { ok: true, request: { ...request } };
+  }
+
+  answerRequest(id: string, allow: boolean): Result<{ request: AccessRequest }> {
+    const req = this.#task?.requests.find((r) => r.id === id);
+    if (!req || !this.#task) return fail(new CommandError('not_found', `запрос «${id}» не найден`));
+    if (req.status !== 'pending') return fail(new CommandError('conflict', `запрос уже ${req.status}`));
+    req.status = allow ? 'allowed' : 'denied';
+    if (allow && !this.#task.grants.includes(req.path)) this.#task.grants.push(req.path);
+    this.#emit({ type: 'task', task: this.task });
+    return { ok: true, request: { ...req } };
+  }
+
+  /**
+   * Claude закончил задачу. Пометки снимаются, кроме тех, к которым относятся его предложения.
+   * Неотвеченные запросы закрываются — их список возвращается, чтобы Claude сказал, что не доделано.
+   */
+  endTask(o: { suggestions?: Omit<Suggestion, 'id'>[] } = {}): Result<{ expired: AccessRequest[] }> {
+    const task = this.#task;
+    if (!task) return fail(new CommandError('no_task', 'нет активной задачи'));
+    const incoming = o.suggestions ?? [];
+    for (const s of incoming) {
+      if (!s.paths.length) return fail(new CommandError('invalid', 'у предложения нет ни одного слоя или параметра'));
+      for (const p of s.paths) if (!this.#markExists(p)) return fail(new CommandError('not_found', `предложение ссылается на несуществующее: ${p}`));
+      for (const [i, c] of (s.commands ?? []).entries())
+        if (!Command.safeParse(c).success) return fail(new CommandError('invalid', `команда ${i} в предложении некорректна`, i));
+    }
+    const expired = task.requests.filter((r) => r.status === 'pending');
+    for (const r of expired) r.status = 'expired';
+    for (const s of incoming) this.#suggestions.push({ ...structuredClone(s), id: this.#nextId('sug') });
+    this.#task = null;
+    this.#emit({ type: 'task', task: null });
+    if (incoming.length) this.#emit({ type: 'suggestions', suggestions: this.suggestions });
+    return { ok: true, expired: expired.map((r) => ({ ...r })) };
+  }
+
+  /** Человек нажал «Применить» на предложении: его правки идут сразу, в пределах путей предложения. */
+  applySuggestion(id: string): Result {
+    const s = this.#suggestions.find((x) => x.id === id);
+    if (!s) return fail(new CommandError('not_found', `предложение «${id}» не найдено`));
+    if (!s.commands?.length) return fail(new CommandError('empty', 'у предложения нет готовых правок'));
     try {
-      const r = this.#run(tx, { checkOwnership: true, ...(opts.allowLocked ? { allowLocked: opts.allowLocked } : {}) });
-      const rec = this.#commit(r, tx, 'tx');
+      const r = this.#run({ author: 'claude', reason: s.text, commands: s.commands }, [...s.paths]);
+      const rec = this.#commitParts(r.draft, r.parts, { author: 'claude', reason: s.text }, 'tx', r.commands);
+      this.#suggestions = this.#suggestions.filter((x) => x.id !== id);
+      this.#emit({ type: 'suggestions', suggestions: this.suggestions });
       return { ok: true, txId: rec.id };
     } catch (e) {
       return fail(e);
     }
   }
 
+  dismissSuggestion(id: string): Result {
+    const before = this.#suggestions.length;
+    this.#suggestions = this.#suggestions.filter((x) => x.id !== id);
+    if (before === this.#suggestions.length) return fail(new CommandError('not_found', `предложение «${id}» не найдено`));
+    this.#emit({ type: 'suggestions', suggestions: this.suggestions });
+    return { ok: true, txId: id };
+  }
+
+  /* ─── транзакции ─── */
+
+  dispatch(tx: Tx): Result {
+    try {
+      let grants: string[] | null = null;
+      if (tx.author === 'claude') {
+        if (!this.#task) throw new CommandError('no_task', 'Claude меняет проект только в рамках задачи');
+        grants = this.#task.grants;
+      }
+      const r = this.#run(tx, grants);
+      if (this.#task && tx.author === 'claude') for (const g of r.created) if (!this.#task.grants.includes(g)) this.#task.grants.push(g);
+      const rec = this.#commitParts(r.draft, r.parts, tx, 'tx', r.commands);
+      return { ok: true, txId: rec.id };
+    } catch (e) {
+      return fail(e);
+    }
+  }
+
+  /** Обычный Ctrl/Cmd+Z — отменяет последнюю запись целиком. */
   undo(): Result {
     const rec = this.#done.pop();
     if (!rec) return fail(new CommandError('empty', 'нечего отменять'));
-    this.#doc = this.#applied(rec.inverse);
+    const inverse = [...rec.parts].reverse().map((x) => x.inv);
+    this.#doc = this.#applied(inverse);
     this.#undone.push(rec);
-    this.#journal({ kind: 'undo', txId: rec.id, author: rec.author, patches: rec.inverse });
+    this.#journal({ kind: 'undo', txId: rec.id, author: rec.author, patches: inverse });
     return { ok: true, txId: rec.id };
   }
 
   redo(): Result {
     const rec = this.#undone.pop();
     if (!rec) return fail(new CommandError('empty', 'нечего повторять'));
-    this.#doc = this.#applied(rec.patches);
+    const forward = rec.parts.map((x) => x.p);
+    this.#doc = this.#applied(forward);
     this.#done.push(rec);
-    this.#journal({ kind: 'redo', txId: rec.id, author: rec.author, patches: rec.patches });
+    this.#journal({ kind: 'redo', txId: rec.id, author: rec.author, patches: forward });
     return { ok: true, txId: rec.id };
   }
 
+  /* ─── откат по слою и параметру ─── */
+
+  /** История с фильтром: записи, которые меняли этот слой, параметр, шот (или что-то внутри). */
+  historyFor(path: string): TxRecord[] {
+    return this.#done.filter((r) => this.#subset(r, path).length > 0);
+  }
+
   /**
-   * Откатить одну запись истории, даже не последнюю — если после неё никто не трогал те же пути.
-   * Сам откат — новая запись, его тоже можно отменить.
+   * Откатить в записи только то, что относится к `path` (слой или параметр). Остальное в той же записи остаётся.
+   * Если после неё это же место меняли — ошибка conflict со списком мешающих записей;
+   * с cascade: true откатываются и они (сначала самые новые), и место возвращается к состоянию до записи.
    */
-  revert(txId: string, author: AuthorT = 'user'): Result {
+  revertPart(txId: string, path: string, opts: { cascade?: boolean } = {}): Result {
     const i = this.#done.findIndex((r) => r.id === txId);
     if (i < 0) return fail(new CommandError('not_found', `запись «${txId}» не найдена в истории`));
     const rec = this.#done[i]!;
-    const after = this.#done.slice(i + 1);
-    if (after.some((r) => r.revertOf === rec.id)) return fail(new CommandError('conflict', `«${txId}» уже откатан`));
-    // Пара «правка + её откат» после записи ничего не меняет — её не считаем конфликтом.
-    const cancelled = new Set(after.flatMap((r) => (r.revertOf && after.some((x) => x.id === r.revertOf) ? [r.id, r.revertOf] : [])));
-    for (const later of after.filter((r) => !cancelled.has(r.id)))
-      for (const a of rec.footprint)
-        if (later.footprint.some((b) => overlaps(a, b)))
-          return fail(new CommandError('conflict', `после «${txId}» те же данные менял «${later.id}» — сначала откати его`));
-    try {
-      const draft = this.#applied(rec.inverse);
-      const revert: TxRecord = {
-        id: this.#nextTxId(), kind: 'revert', revertOf: rec.id, author, reason: `откат ${rec.id}`, commands: [],
-        patches: rec.inverse, inverse: rec.patches, footprint: rec.footprint,
-      };
-      this.#doc = draft;
-      this.#done.push(revert);
-      this.#undone = [];
-      this.#journal({ kind: 'revert', txId: revert.id, author, reason: revert.reason!, patches: revert.patches });
-      return { ok: true, txId: revert.id };
-    } catch (e) {
-      return fail(e);
-    }
+    if (!this.#subset(rec, path).length) return fail(new CommandError('empty', `запись «${txId}» не меняла ${path}`));
+    const later = this.#done.slice(i + 1).filter((r) => this.#subset(r, path).length);
+    if (later.length && !opts.cascade)
+      return fail(new StoreError('conflict', `после этой записи ${path} меняли ещё ${later.length} раз(а)`, later.map((r) => r.id)));
+    return this.#revertParts([...later].reverse().concat(rec).map((r) => this.#subset(r, path)), `откат ${path} в ${txId}`);
   }
 
-  /** Откатить все правки автора, начиная с последних. Останавливается на первом конфликте. */
-  revertAllBy(author: AuthorT): Result<{ reverted: string[] }> {
-    const reverted: string[] = [];
+  /** Лента версий: от текущей к самой ранней. Для слоя — снимок слоя целиком. */
+  versions(path: string): Version[] {
+    const segs = path.split('/');
+    const draft = structuredClone(this.#doc);
+    const out: Version[] = [];
+    let current: unknown = structuredClone(getAt(draft, segs));
     for (const rec of [...this.#done].reverse()) {
-      if (rec.author !== author || rec.kind !== 'tx') continue;
-      if (this.#done.some((r) => r.revertOf === rec.id)) continue;
-      const r = this.revert(rec.id);
-      if (!r.ok) return reverted.length ? { ok: true, reverted } : r;
-      reverted.push(rec.id);
+      const subset = this.#subset(rec, path);
+      if (!subset.length) continue;
+      out.push({ txId: rec.id, author: rec.author, ...(rec.reason ? { reason: rec.reason } : {}), value: current });
+      try {
+        for (const part of [...subset].reverse()) applyPatch(draft, rebaseRemove(draft, part));
+      } catch {
+        return out; // раньше это место удаляли или заменяли целиком — дальше версий нет
+      }
+      current = structuredClone(getAt(draft, segs));
     }
-    return { ok: true, reverted };
+    out.push({ txId: null, author: null, value: current });
+    return out;
   }
 
-  /* ─── предложения Claude ─── */
-
-  propose(tx: Tx): Result<{ proposalId: string; conflicts: number[] }> {
-    if (tx.author !== 'claude') return fail(new CommandError('invalid', 'предлагать может только Claude'));
-    try {
-      const r = this.#run(tx, { checkOwnership: false });
-      const id = `p${this.#proposals.size + 1}_${this.#seq}`;
-      this.#proposals.set(id, { id, tx: tx as Proposal['tx'], commands: r.commands, conflicts: r.conflicts, baseSeq: this.#seq });
-      this.#emit({ type: 'proposals', proposals: this.proposals });
-      return { ok: true, proposalId: id, conflicts: r.conflicts };
-    } catch (e) {
-      return fail(e);
-    }
-  }
-
-  /** Документ «после» — для сравнения до/после. Ничего не меняет. */
-  preview(proposalId: string): Result<{ doc: ProjectDoc }> {
-    const p = this.#proposals.get(proposalId);
-    if (!p) return fail(new CommandError('not_found', `предложение «${proposalId}» не найдено`));
-    try {
-      return { ok: true, doc: this.#run({ ...p.tx, commands: p.commands }, { checkOwnership: false }).draft };
-    } catch (e) {
-      return fail(e);
-    }
+  /** Вернуть слой/параметр к состоянию сразу после записи txId (null — до всей истории). */
+  restoreVersion(path: string, txId: string | null): Result {
+    const i = txId === null ? -1 : this.#done.findIndex((r) => r.id === txId);
+    if (txId !== null && i < 0) return fail(new CommandError('not_found', `запись «${txId}» не найдена в истории`));
+    const later = this.#done.slice(i + 1).filter((r) => this.#subset(r, path).length);
+    if (!later.length) return fail(new CommandError('empty', 'это и есть текущая версия'));
+    return this.#revertParts([...later].reverse().map((r) => this.#subset(r, path)), `возврат ${path} к версии ${txId ?? 'исходной'}`);
   }
 
   /**
-   * Принять предложение целиком или выбранные команды.
-   * По умолчанию принимаются все, кроме конфликтных; конфликтные — только если указаны в allowLocked.
+   * «Откатить только правки Claude»: его изменения убираются, твои остаются.
+   * Место, которое ты менял после Claude, не трогается — твоя правка важнее.
    */
-  accept(proposalId: string, opts: { indices?: number[]; allowLocked?: number[] } = {}): Result {
-    const p = this.#proposals.get(proposalId);
-    if (!p) return fail(new CommandError('not_found', `предложение «${proposalId}» не найдено`));
-    const allow = new Set(opts.allowLocked ?? []);
-    const indices = opts.indices ?? p.commands.map((_, i) => i).filter((i) => !p.conflicts.includes(i) || allow.has(i));
-    if (!indices.length) return fail(new CommandError('empty', 'не выбрано ни одной правки'));
-    const commands = indices.map((i) => p.commands[i]).filter((c): c is CommandT => !!c);
-    const allowed = new Set(indices.flatMap((orig, j) => (allow.has(orig) ? [j] : [])));
-    const tx: Tx = { author: 'claude', reason: p.tx.reason ?? `предложение ${p.id}`, ...(p.tx.scope ? { scope: p.tx.scope } : {}), commands };
-    const r = this.dispatch(tx, { allowLocked: allowed });
-    if (r.ok) {
-      this.#proposals.delete(proposalId);
-      this.#emit({ type: 'proposals', proposals: this.proposals });
-    }
-    return r;
-  }
-
-  reject(proposalId: string): Result {
-    if (!this.#proposals.delete(proposalId)) return fail(new CommandError('not_found', `предложение «${proposalId}» не найдено`));
-    this.#emit({ type: 'proposals', proposals: this.proposals });
-    return { ok: true, txId: proposalId };
+  revertAllBy(author: AuthorT): Result<{ reverted: string[]; kept: string[] }> {
+    const groups: PatchRec[][] = [];
+    const kept = new Set<string>();
+    const reverted: string[] = [];
+    this.#done.forEach((rec, i) => {
+      if (rec.author !== author || rec.kind !== 'tx') return;
+      const laterOthers = this.#done.slice(i + 1).filter((r) => r.author !== author);
+      const parts = rec.parts.filter((x) => {
+        const t = target(x.path);
+        const touchedLater = laterOthers.some((r) => r.parts.some((y) => overlaps(target(y.path), t)));
+        if (touchedLater && !isMeta(x.path)) kept.add(t.replace(/(\/props\/[^/]+)\/.*$/, '$1'));
+        return !touchedLater;
+      });
+      if (parts.length) { groups.unshift(parts); reverted.push(rec.id); }
+    });
+    if (!groups.length) return { ok: true, reverted: [], kept: [...kept] };
+    const r = this.#revertParts(groups, `откат всех правок: ${author}`);
+    return r.ok ? { ok: true, reverted, kept: [...kept] } : r;
   }
 
   /* ─── внутреннее ─── */
 
-  #run(tx: Tx, opts: RunOptions): RunResult {
+  #subset(rec: TxRecord, path: string): PatchRec[] {
+    return rec.parts.filter((x) => under(target(x.path), path));
+  }
+
+  /** groups — части записей от самой новой к самой старой; применяются их обратные патчи. */
+  #revertParts(groups: PatchRec[][], reason: string): Result {
+    try {
+      const draft = structuredClone(this.#doc);
+      const parts: PatchRec[] = [];
+      for (const g of groups) for (const part of [...g].reverse()) parts.push(...applyTracked(draft, [rebaseRemove(draft, part)]));
+      validate(draft);
+      const rec = this.#commitParts(draft, parts, { author: 'user', reason }, 'revert', []);
+      return { ok: true, txId: rec.id };
+    } catch (e) {
+      if (e instanceof CommandError) return fail(e);
+      return fail(new StoreError('conflict', `не получается откатить: место позже удалили или заменили целиком — сначала верни родительский слой или шот (${e instanceof Error ? e.message : String(e)})`));
+    }
+  }
+
+  #markExists(path: string): boolean {
+    if (ROOT_MARKS.has(path)) return true;
+    if (!/^(shots|audio|macros)\//.test(path)) return false;
+    return getAt(this.#doc, path.split('/')) !== undefined;
+  }
+
+  #run(tx: Tx, grants: string[] | null): { draft: ProjectDoc; commands: CommandT[]; parts: PatchRec[]; created: string[] } {
     if (!tx.commands.length) throw new CommandError('empty', 'пустая транзакция');
     const commands = tx.commands.map((c, i) => {
       const r = Command.safeParse(c);
@@ -296,66 +483,58 @@ export class Store {
         return `${prefix}${n}`;
       },
     };
-    const patches: Patch[] = [];
-    let inverse: Patch[] = [];
-    const conflicts: number[] = [];
+    const live = grants ? [...grants] : null;
+    const parts: PatchRec[] = [];
+    const created: string[] = [];
     commands.forEach((cmd, i) => {
       try {
         const c = compile(draft, cmd, ctx);
-        const isClaude = tx.author === 'claude';
-        if (isClaude && tx.scope && !inScope(c.where, tx.scope)) throw new CommandError('out_of_scope', 'команда вне рамок задачи');
-        if (isClaude && ((c.where.layer && this.#editingLayers.has(c.where.layer)) || (c.where.shot && this.#editingShots.has(c.where.shot))))
-          throw new CommandError('locked', 'этот слой или шот сейчас редактирует человек');
-        const owners = draft.meta.owner;
-        const userEdited = (t: string) => Object.entries(owners).some(([k, who]) => who === 'user' && overlaps(k, t));
-        const userOwned = c.touched.some(userEdited) || (c.removed ?? []).some((r) => draft.meta.created[r] === 'user' || userEdited(r));
-        if (isClaude && userOwned) {
-          conflicts.push(i);
-          if (opts.checkOwnership && !opts.allowLocked?.has(i))
-            throw new CommandError('owner_conflict', 'свойство закреплено человеком — нужно предложение и его согласие');
+        if (live) {
+          if ((c.where.layer && this.#editingLayers.has(c.where.layer)) || (c.where.shot && this.#editingShots.has(c.where.shot)))
+            throw new CommandError('locked', 'этот слой или шот сейчас редактирует человек');
+          for (const p of c.patches) {
+            const e = effectivePath(draft, p);
+            if (isMeta(e) || isNote(e)) continue;
+            if (!live.some((g) => under(e, g)))
+              throw new CommandError('not_granted', `нет доступа к «${e}» — пометь его или ответь на запрос доступа`);
+          }
         }
-        const ownerPatches: Patch[] = [];
-        for (const t of c.touched) {
-          const cur = owners[t];
-          if (cur === tx.author || (isClaude && cur === 'user')) continue;
-          ownerPatches.push({ op: 'set', path: ['meta', 'owner', t], value: tx.author });
-        }
-        for (const e of c.created ?? []) ownerPatches.push({ op: 'set', path: ['meta', 'created', e], value: tx.author });
-        const all = [...c.patches, ...ownerPatches];
-        inverse = [...applyPatches(draft, all), ...inverse];
-        patches.push(...all);
+        const meta: Patch[] = [];
+        for (const t of c.touched) if (draft.meta.owner[t] !== tx.author) meta.push({ op: 'set', path: ['meta', 'owner', t], value: tx.author });
+        for (const e of c.created ?? []) meta.push({ op: 'set', path: ['meta', 'created', e], value: tx.author });
+        parts.push(...applyTracked(draft, [...c.patches, ...meta]));
+        for (const e of c.created ?? []) { created.push(e); live?.push(e); }
       } catch (e) {
         if (e instanceof CommandError) { e.index ??= i; throw e; }
         throw new CommandError('invalid', `команда ${i}: ${e instanceof Error ? e.message : String(e)}`, i);
       }
     });
-    const check = Project.safeParse(draft);
-    if (!check.success) throw new CommandError('invalid', `документ после транзакции некорректен: ${check.error.issues.map((x) => x.message).join('; ')}`);
-    return { draft, commands, patches, inverse, conflicts };
+    validate(draft);
+    return { draft, commands, parts, created };
   }
 
-  #commit(r: RunResult, tx: Tx, kind: TxRecord['kind']): TxRecord {
+  #commitParts(draft: ProjectDoc, parts: PatchRec[], tx: Pick<Tx, 'author' | 'reason'>, kind: TxRecord['kind'], commands: CommandT[]): TxRecord {
     const rec: TxRecord = {
-      id: this.#nextTxId(), kind, author: tx.author, ...(tx.reason ? { reason: tx.reason } : {}),
-      commands: r.commands, patches: r.patches, inverse: r.inverse,
-      footprint: [...new Set(r.patches.map((p) => pathKey(p.path)))],
+      id: this.#nextTxId(), kind, author: tx.author,
+      ...(tx.reason ? { reason: tx.reason } : {}),
+      ...(this.#task && tx.author === 'claude' ? { taskId: this.#task.id } : {}),
+      commands, parts,
     };
-    this.#doc = r.draft;
+    this.#doc = draft;
     this.#done.push(rec);
     this.#undone = [];
-    this.#journal({ kind: 'tx', txId: rec.id, author: rec.author, ...(rec.reason ? { reason: rec.reason } : {}), commands: rec.commands, patches: rec.patches });
+    this.#journal({ kind, txId: rec.id, author: rec.author, ...(rec.reason ? { reason: rec.reason } : {}), ...(commands.length ? { commands } : {}), patches: parts.map((x) => x.p) });
     return rec;
   }
 
   #applied(patches: Patch[]): ProjectDoc {
     const draft = structuredClone(this.#doc);
-    applyPatches(draft, patches);
+    for (const p of patches) applyPatch(draft, p);
     return draft;
   }
 
-  #nextTxId() {
-    return `tx${this.#seq + 1}_${++this.#txCounter}`;
-  }
+  #nextTxId() { return `tx${this.#seq + 1}_${++this.#txCounter}`; }
+  #nextId(prefix: string) { return `${prefix}${++this.#idCounter}`; }
 
   #journal(e: Omit<JournalEntry, 'seq'>) {
     const entry: JournalEntry = { seq: ++this.#seq, ...e };

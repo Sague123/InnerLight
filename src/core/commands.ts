@@ -9,7 +9,7 @@ import { keySec } from './time.js';
 
 /* ───────────── Ошибки ───────────── */
 
-export type ErrorCode = 'invalid' | 'not_found' | 'locked' | 'owner_conflict' | 'out_of_scope' | 'conflict' | 'empty';
+export type ErrorCode = 'invalid' | 'not_found' | 'locked' | 'no_task' | 'not_granted' | 'conflict' | 'empty';
 
 export class CommandError extends Error {
   constructor(readonly code: ErrorCode, message: string, public index?: number) {
@@ -88,8 +88,6 @@ export interface Compiled {
   touched: string[];
   /** Созданные сущности (шот, слой, толчок, макрос) — записываются в meta.created. */
   created?: string[];
-  /** Удаляемые сущности — проверяются по meta.created и meta.owner. */
-  removed?: string[];
   where: Where;
 }
 
@@ -163,7 +161,6 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       return {
         patches: [{ op: 'remove', path: P('shots'), index }, ...ownerCleanup(doc, `shots/${cmd.shot}`)],
         touched: [],
-        removed: [`shots/${cmd.shot}`],
         where: where(cmd.shot),
       };
     }
@@ -208,7 +205,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const { shot } = shotOf(doc, cmd.shot);
       const { index } = layerOf(shot, cmd.layer);
       const pre = `shots/${shot.id}/layers/${cmd.layer}`;
-      return { patches: [{ op: 'remove', path: P('shots', shot.id, 'layers'), index }, ...ownerCleanup(doc, pre)], touched: [], removed: [pre], where: where(shot.id, cmd.layer) };
+      return { patches: [{ op: 'remove', path: P('shots', shot.id, 'layers'), index }, ...ownerCleanup(doc, pre)], touched: [], where: where(shot.id, cmd.layer) };
     }
     case 'set_prop': {
       const t = target(doc, cmd.target);
@@ -294,7 +291,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const index = shot.camera.pushes.findIndex((p) => p.id === cmd.push);
       if (index < 0) throw new CommandError('not_found', `толчок «${cmd.push}» не найден`);
       const pre = `shots/${shot.id}/camera/pushes/${cmd.push}`;
-      return { patches: [{ op: 'remove', path: P('shots', shot.id, 'camera', 'pushes'), index }, ...ownerCleanup(doc, pre)], touched: [], removed: [pre], where: where(shot.id) };
+      return { patches: [{ op: 'remove', path: P('shots', shot.id, 'camera', 'pushes'), index }, ...ownerCleanup(doc, pre)], touched: [], where: where(shot.id) };
     }
     case 'set_post': {
       const { shot } = shotOf(doc, cmd.shot);
@@ -346,7 +343,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     case 'remove_macro': {
       const index = doc.macros.findIndex((x) => x.id === cmd.macro);
       if (index < 0) throw new CommandError('not_found', `макрос «${cmd.macro}» не найден`);
-      return { patches: [{ op: 'remove', path: P('macros'), index }, ...ownerCleanup(doc, `macros/${cmd.macro}`)], touched: [], removed: [`macros/${cmd.macro}`], where: { global: true } };
+      return { patches: [{ op: 'remove', path: P('macros'), index }, ...ownerCleanup(doc, `macros/${cmd.macro}`)], touched: [], where: { global: true } };
     }
     case 'add_note': {
       const id = cmd.note.id ?? ctx.newId('n');
