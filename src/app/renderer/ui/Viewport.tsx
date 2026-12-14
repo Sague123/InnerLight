@@ -105,6 +105,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       setFailed(e instanceof Error ? e.message : String(e));
       return;
     }
+    renderer.assets.read = (rel) => window.innerlight.readMedia(model.project!.dir, rel);
+    renderer.assets.onReady = () => { model.cache.clear(); model.renderNow(); };
     const el = canvas.current!;
     const curView = (): ViewKind => (model.mode === 'scene' ? model.panes[index]?.view ?? 'camera' : 'camera');
     // свободная перспектива и ортографические виды

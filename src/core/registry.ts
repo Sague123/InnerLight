@@ -23,7 +23,7 @@ export interface ParamSpec {
   tier?: 'main' | 'all';
 }
 
-export type NodeKind = 'layer' | 'effect' | 'module' | 'animator' | 'behavior' | 'transition';
+export type NodeKind = 'layer' | 'effect' | 'module' | 'animator' | 'material' | 'behavior' | 'transition';
 
 export interface NodeSpec {
   kind: NodeKind;
@@ -125,13 +125,16 @@ register({
 });
 
 register({
-  kind: 'layer', type: 'text3d', label: '3D-текст', stack: ['animator', 'effect'],
+  kind: 'layer', type: 'text3d', label: '3D-текст', stack: ['animator', 'effect', 'material'],
   params: {
     text: txt('Текст', 'ТЕКСТ', { ...main, animatable: false }),
     font: txt('Шрифт', 'Unbounded', { animatable: false }),
     size: n('Кегль', 1, { ...main, min: 0.01 }),
     color: col('Цвет', '#F4F5F7', main),
-    extrude: n('Объём', 0.1, { min: 0 }),
+    geometry: e('Геометрия', ['flat', 'extruded'], 'flat', { ...main, animatable: false }),
+    extrude: n('Глубина объёма', 0.1, { min: 0, animatable: false }),
+    bevel: n('Фаска', 0.015, { min: 0, max: 0.2, animatable: false }),
+    bevelShape: e('Форма фаски', ['round', 'chamfer', 'none'], 'round', { animatable: false }),
     tracking: n('Трекинг', 0),
     align: e('Выравнивание', ['left', 'center', 'right'], 'center', { animatable: false }),
     ...transform,
@@ -164,7 +167,11 @@ register({
     intensity: n('Интенсивность', 1, { ...main, min: 0 }),
     rotation: n('Поворот', 0, { unit: '°' }),
     background: b('Показывать фоном', false, { animatable: false }),
+    backgroundBlur: n('Размытие фона', 0, { min: 0, max: 1 }),
     color: col('Цвет фона', '#0B0B0E'),
+    ground: b('Пол для теней', false, { animatable: false }),
+    groundHeight: n('Высота пола', -0.6, { unit: 'м' }),
+    shadowOpacity: n('Плотность теней', 0.5, { min: 0, max: 1 }),
   },
 });
 
@@ -181,7 +188,7 @@ register({
 });
 
 register({
-  kind: 'layer', type: 'model', label: '3D-модель', stack: ['effect'],
+  kind: 'layer', type: 'model', label: '3D-модель', stack: ['material', 'effect'],
   params: { asset: txt('Модель', '', { ...main, animatable: false }), animation: txt('Анимация', '', { animatable: false }), ...transform },
 });
 
@@ -231,6 +238,36 @@ const effects: [string, string, Record<string, ParamSpec>][] = [
   ['pixelate', 'Пикселизация', { size: n('Размер пикселя', 12, { ...main, min: 1, unit: 'px @1080' }) }],
 ];
 for (const [type, label, params] of effects) register({ kind: 'effect', type, label, params });
+
+/* ───────────── Материал (свойство объекта) ───────────── */
+
+register({
+  kind: 'material', type: 'material', label: 'Материал',
+  params: {
+    slot: e('Где', ['all', 'face', 'bevel'], 'all', na),
+    model: e('Модель', ['pbr', 'unlit', 'toon'], 'pbr', { ...main, animatable: false }),
+    color: col('Цвет', '#F4F5F7', main),
+    metalness: n('Металл', 0, { ...main, min: 0, max: 1 }),
+    roughness: n('Шероховатость', 0.4, { ...main, min: 0, max: 1 }),
+    map: txt('Текстура', '', na),
+    mapScale: n('Масштаб текстуры', 1, { min: 0.01 }),
+    emissive: col('Свечение: цвет', '#000000'),
+    emissiveIntensity: n('Свечение: сила', 0, { min: 0 }),
+    opacity: n('Непрозрачность', 1, { min: 0, max: 1 }),
+    transmission: n('Пропускание (стекло)', 0, { min: 0, max: 1 }),
+    ior: n('Преломление (IOR)', 1.5, { min: 1, max: 2.333 }),
+    thickness: n('Толщина', 0.2, { min: 0 }),
+    dispersion: n('Дисперсия', 0, { min: 0, max: 10 }),
+    clearcoat: n('Лак', 0, { min: 0, max: 1 }),
+    clearcoatRoughness: n('Лак: шероховатость', 0.1, { min: 0, max: 1 }),
+    iridescence: n('Перламутр', 0, { min: 0, max: 1 }),
+    iridescenceIOR: n('Перламутр: IOR', 1.3, { min: 1, max: 2.333 }),
+    bump: n('Рельеф-шум: сила', 0, { min: 0, max: 1 }),
+    bumpScale: n('Рельеф-шум: масштаб', 4, { min: 0.1 }),
+    bumpSpeed: n('Рельеф-шум: скорость', 0),
+    toonSteps: n('Тун: ступеней', 3, { min: 2, max: 8, step: 1, animatable: false }),
+  },
+});
 
 /* ───────────── Аниматоры текста ───────────── */
 

@@ -10,6 +10,8 @@ import { AUTO_MARKER_STYLE, autoMarkers, existingAuto, type AutoMarkerSource } f
 import { loadPref, savePref } from '../model.js';
 import { itemsOf, Picker } from './Picker.js';
 import { LIGHT_PRESETS } from '../light-presets.js';
+import { MATERIAL_PRESETS } from '../../../core/material-presets.js';
+import { BUILTIN_HDRI } from '../render/assets.js';
 
 /** Инспектор строится из реестра: любой новый тип слоя или эффекта сразу получает поля. */
 export function Inspector({ model }: { model: AppModel }) {
@@ -190,7 +192,7 @@ function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: Beh
   );
 }
 
-export function Params({ model, kind, type, base, params, skip = [] }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT>; skip?: string[] }) {
+export function Params({ model, kind, type, base, params, skip = [], before }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT>; skip?: string[]; before?: ReactNode }) {
   const [all, setAll] = useState(false);
   const spec = getSpec(kind, type);
   if (!spec) return <p className="quiet">Неизвестный тип «{type}»</p>;
@@ -200,6 +202,7 @@ export function Params({ model, kind, type, base, params, skip = [] }: { model: 
   const shown = all || focus || !main.length ? entries : main;
   return (
     <>
+      {before}
       {shown.map(([name, p]) => <ParamField key={name} model={model} path={`${base}/params/${name}`} name={name} spec={p} param={params[name]} />)}
       {main.length > 0 && main.length < entries.length && <button className="ghost small" onClick={() => setAll(!all)}>{all ? 'Только основное ▴' : `Все параметры (${entries.length}) ▾`}</button>}
     </>
@@ -307,6 +310,94 @@ const LIGHT_SKIP: Record<string, string[]> = {
   ambient: ['position', 'target', 'range', 'decay', 'angle', 'softness', 'size', 'castShadow', 'shadowSoftness'],
 };
 
+/** Окружение: встроенные HDRI или свой файл (копируется в папку проекта). */
+function HdriRow({ model, base, value }: { model: AppModel; base: string; value: string }) {
+  const set = (v: string) => model.dispatch([{ type: 'set_param', target: `${base}/params/hdri`, value: v }], 'HDRI');
+  return (
+    <div className="kv" style={{ marginBottom: 6 }}>
+      <span className="quiet">HDRI</span>
+      <select aria-label="HDRI" value={value} onChange={async (e) => {
+        const v = e.target.value;
+        if (v !== '__file') return set(v);
+        const rel = await window.innerlight.importAsset(model.project!.dir, 'hdri');
+        if (rel) set(rel);
+      }}>
+        <option value="">— нет (только цвет)</option>
+        {BUILTIN_HDRI.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+        {value && !value.startsWith('builtin:') && <option value={value}>{value.split('/').pop()}</option>}
+        <option value="__file">Свой файл (.hdr, .exr, .jpg)…</option>
+      </select>
+    </div>
+  );
+}
+
+/** Параметры, которых нет у этой модели материала. */
+const MAT_SKIP: Record<string, string[]> = {
+  pbr: ['toonSteps'],
+  unlit: ['metalness', 'roughness', 'emissive', 'emissiveIntensity', 'transmission', 'ior', 'thickness', 'dispersion', 'clearcoat', 'clearcoatRoughness', 'iridescence', 'iridescenceIOR', 'bump', 'bumpScale', 'bumpSpeed', 'toonSteps'],
+  toon: ['metalness', 'roughness', 'transmission', 'ior', 'thickness', 'dispersion', 'clearcoat', 'clearcoatRoughness', 'iridescence', 'iridescenceIOR'],
+};
+
+/** «Материал» объекта: у текста — лицевая сторона и фаска отдельно. Пресеты, текстура из файла, параметры по модели. */
+function MaterialSection({ model, base, layer }: { model: AppModel; base: string; layer: LayerT }) {
+  const text = layer.type === 'text3d';
+  const slots: { slot: 'all' | 'face' | 'bevel'; title: string }[] = text ? [{ slot: 'face', title: 'Лицевая сторона' }, { slot: 'bevel', title: 'Фаска и борта' }] : [{ slot: 'all', title: 'Материал' }];
+  const flat = text && layer.params.geometry?.value !== 'extruded';
+  const mats = layer.stack.filter((i) => i.type === 'material');
+  const add = (slot: string, presetId: string) => {
+    const preset = MATERIAL_PRESETS.find((p) => p.id === presetId);
+    const params = { ...(preset?.params ?? { color: String(layer.params.color?.value ?? '#F4F5F7') }), slot };
+    model.dispatch([
+      { type: 'add_stack', target: base, item: { type: 'material', params } },
+      // материалу нужна объёмная геометрия
+      ...(flat ? [{ type: 'set_param', target: `${base}/params/geometry`, value: 'extruded' }] : []),
+    ], `материал: ${preset?.name.toLowerCase() ?? 'базовый'}`);
+  };
+  return (
+    <div className="section mat-section">
+      <div className="label">Материал</div>
+      {flat && <p className="quiet small" style={{ marginTop: 0 }}>Плоский текст рисуется своим шейдером. Материал включит объём (Геометрия → extruded).</p>}
+      {slots.map(({ slot, title }) => {
+        const it = mats.find((m) => (m.params.slot?.value ?? 'all') === slot) ?? (slot === 'all' ? mats[0] : undefined);
+        const fallback = slot === 'bevel' ? 'как у лица' : 'по умолчанию — матовый цвета слоя';
+        return (
+          <div key={slot} className="stack-item" data-slot={slot}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <span>{title}</span>
+              <span className="row">
+                <select aria-label={`Пресет материала: ${title}`} value="" onChange={(e) => {
+                  const id = e.target.value;
+                  if (!id) return;
+                  if (!it) return add(slot, id);
+                  const p = MATERIAL_PRESETS.find((x) => x.id === id);
+                  if (p) model.dispatch(Object.entries(p.params).map(([k, v]) => ({ type: 'set_param', target: `${base}/stack/${it.id}/params/${k}`, value: v })), `материал: ${p.name.toLowerCase()}`);
+                }}>
+                  <option value="">{it ? 'Пресет…' : '+ материал…'}</option>
+                  {!it && <option value="base">Базовый</option>}
+                  {MATERIAL_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+                {it && <button className="ghost small" aria-label={`Убрать материал: ${title}`} onClick={() => model.dispatch([{ type: 'remove_stack', target: base, item: it.id }], 'материал')}>✕</button>}
+              </span>
+            </div>
+            {!it && <p className="quiet small" style={{ margin: '4px 0 0' }}>{fallback}</p>}
+            {it && <div style={{ marginTop: 6 }}>
+              <div className="kv" style={{ marginBottom: 6 }}>
+                <span className="quiet">Текстура</span>
+                <span className="row">
+                  <span className="small mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 110 }}>{String(it.params.map?.value || '—').split('/').pop()}</span>
+                  <button className="ghost small" onClick={async () => { const rel = await window.innerlight.importAsset(model.project!.dir, 'image'); if (rel) model.dispatch([{ type: 'set_param', target: `${base}/stack/${it.id}/params/map`, value: rel }], 'текстура'); }}>Файл…</button>
+                  {it.params.map?.value ? <button className="ghost small" aria-label="Убрать текстуру" onClick={() => model.dispatch([{ type: 'set_param', target: `${base}/stack/${it.id}/params/map`, value: '' }], 'текстура')}>✕</button> : null}
+                </span>
+              </div>
+              <Params model={model} kind="material" type="material" base={`${base}/stack/${it.id}`} params={it.params} skip={['slot', 'map', ...(MAT_SKIP[String(it.params.model?.value ?? 'pbr')] ?? [])]} />
+            </div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; layer: LayerT }) {
   const base = `shots/${shot}/layers/${layer.id}`;
   const spec = getSpec('layer', layer.type);
@@ -348,15 +439,21 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
           </select>
         </div>
       )}
-      <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={layer.type === 'text3d' && layer.source?.startsWith('lyric:') ? ['text'] : layer.type === 'light' ? LIGHT_SKIP[String(layer.params.kind?.value ?? 'point')] ?? [] : []} />
-      {kinds.some((k) => k !== 'effect') && (
+      <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={[
+        ...(layer.type === 'text3d' && layer.source?.startsWith('lyric:') ? ['text'] : []),
+        ...(layer.type === 'text3d' && layer.params.geometry?.value !== 'extruded' ? ['extrude', 'bevel', 'bevelShape'] : []),
+        ...(layer.type === 'light' ? LIGHT_SKIP[String(layer.params.kind?.value ?? 'point')] ?? [] : []),
+        ...(layer.type === 'environment' ? ['hdri'] : []),
+      ]} before={layer.type === 'environment' ? <HdriRow model={model} base={base} value={String(layer.params.hdri?.value ?? '')} /> : null} />
+      {kinds.includes('material') && <MaterialSection model={model} base={base} layer={layer} />}
+      {kinds.some((k) => k !== 'effect' && k !== 'material') && (
         <div className="section">
           <div className="label">{layer.type === 'emitter' ? 'Модули' : 'Аниматоры'}</div>
           {layer.stack.map((it, i) => {
             const kind = kinds.find((k) => getSpec(k, it.type)) ?? 'effect';
-            return kind === 'effect' ? null : <StackItem key={it.id} model={model} target={base} item={it} kind={kind} layerType={layer.type} index={i} total={layer.stack.length} />;
+            return kind === 'effect' || kind === 'material' ? null : <StackItem key={it.id} model={model} target={base} item={it} kind={kind} layerType={layer.type} index={i} total={layer.stack.length} />;
           })}
-          <Picker label="Добавить в стек" text={layer.type === 'emitter' ? '+ модуль…' : '+ аниматор…'} items={itemsOf(kinds.filter((k) => k !== 'effect'))}
+          <Picker label="Добавить в стек" text={layer.type === 'emitter' ? '+ модуль…' : '+ аниматор…'} items={itemsOf(kinds.filter((k) => k !== 'effect' && k !== 'material'))}
             onPick={(type) => model.dispatch([{ type: 'add_stack', target: base, item: { type } }], 'стек')} />
         </div>
       )}

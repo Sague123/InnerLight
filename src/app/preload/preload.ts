@@ -50,10 +50,11 @@ const api = {
   },
   claudeToolResult: (id: number, result: ToolResult): Promise<void> => ipcRenderer.invoke('claude:toolResult', id, result),
   /* окно экспорта */
-  exportJob: (): Promise<{ doc: ProjectDoc; w: number; h: number; fps: number; frames: number; mb: number; shutter: number } | null> => ipcRenderer.invoke('export:job'),
+  exportJob: (): Promise<{ doc: ProjectDoc; dir: string; w: number; h: number; fps: number; frames: number; mb: number; shutter: number } | null> => ipcRenderer.invoke('export:job'),
   exportFrame: (i: number, data: Uint8Array): Promise<boolean> => ipcRenderer.invoke('export:frame', i, data),
   exportFinish: (error: string | null): Promise<void> => ipcRenderer.invoke('export:finish', error),
   readMedia: (dir: string, rel: string): Promise<Uint8Array> => ipcRenderer.invoke('media:read', dir, rel),
+  importAsset: (dir: string, kind: 'hdri' | 'image', paths?: string[]): Promise<string | null> => ipcRenderer.invoke('media:importAsset', dir, kind, paths),
   reveal: (dir: string): Promise<string> => ipcRenderer.invoke('app:reveal', dir),
   /** Обычное «вырезать/копировать/вставить/выделить всё» браузера — когда дело в поле ввода, а не в ключах. */
   editNative: (cmd: 'cut' | 'copy' | 'paste' | 'selectAll'): void => ipcRenderer.send('edit:native', cmd),

@@ -32,3 +32,15 @@ describe('пресеты эффектов', () => {
     expect(getSpec('effect', 'letterbox')!.params.offset).toBeDefined();
   });
 });
+
+import { MATERIAL_PRESETS } from '../src/core/material-presets.js';
+describe('пресеты материала', () => {
+  it('все 8 есть и проходят проверку реестра', () => {
+    expect(MATERIAL_PRESETS.map((p) => p.id)).toEqual(['chrome', 'gold', 'plastic', 'glass', 'water', 'neon', 'pearl', 'toon']);
+    const spec = getSpec('material', 'material')!;
+    for (const p of MATERIAL_PRESETS) for (const [k, v] of Object.entries(p.params)) {
+      expect(spec.params[k], `${p.id}.${k}`).toBeDefined();
+      expect(checkValue(spec.params[k]!, v), `${p.id}.${k}`).toBeNull();
+    }
+  });
+});

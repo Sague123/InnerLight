@@ -111,6 +111,25 @@ function registerIpc() {
     return out;
   });
 
+  // HDRI и картинки для материалов: копия в media/ проекта, в документе — путь внутри проекта
+  ipcMain.handle('media:importAsset', async (_e, dir: string, kind: 'hdri' | 'image', given?: string[]) => {
+    const exts = kind === 'hdri' ? ['hdr', 'exr', 'jpg', 'jpeg', 'png'] : ['png', 'jpg', 'jpeg', 'webp'];
+    let src = given?.find((p) => exts.includes(path.extname(p).slice(1).toLowerCase()));
+    if (!given) {
+      const r = await dialog.showOpenDialog(win!, { title: kind === 'hdri' ? 'HDRI для окружения' : 'Текстура', properties: ['openFile'], filters: [{ name: kind === 'hdri' ? 'HDRI' : 'Картинки', extensions: exts }] });
+      if (r.canceled) return null;
+      src = r.filePaths[0];
+    }
+    if (!src) return null;
+    const media = path.join(dir, 'media');
+    await fs.mkdir(media, { recursive: true });
+    const ext = path.extname(src), base = path.basename(src, ext);
+    let name = `${base}${ext}`, i = 1;
+    while (await fs.access(path.join(media, name)).then(() => true, () => false)) name = `${base} (${++i})${ext}`;
+    await fs.copyFile(src, path.join(media, name));
+    return `media/${name}`;
+  });
+
   ipcMain.handle('media:read', async (_e, dir: string, rel: string) => {
     const buf = await fs.readFile(inside(dir, rel));
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);

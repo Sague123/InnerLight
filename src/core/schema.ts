@@ -245,7 +245,7 @@ export const Project = z
         checkParams(spec, l.params, where, issue);
         for (const inst of l.stack) {
           claim(inst.id, `stack в ${l.id}`);
-          const kind = (['effect', 'module', 'animator'] as const).find((k) => getSpec(k, inst.type) && spec.stack?.includes(k));
+          const kind = (['effect', 'module', 'animator', 'material'] as const).find((k) => getSpec(k, inst.type) && spec.stack?.includes(k));
           if (!kind) { issue(`${where}: «${inst.type}» нельзя положить в стек слоя «${l.type}»`); continue; }
           checkInstance(kind, inst, `${where}/stack`, issue);
         }

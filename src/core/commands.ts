@@ -401,7 +401,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     /* ─── стек ─── */
     case 'add_stack': {
       const st = stackOf(doc, cmd.target);
-      const kind = stackKindFor(st.layer, cmd.item.type) as 'effect' | 'module' | 'animator';
+      const kind = stackKindFor(st.layer, cmd.item.type) as 'effect' | 'module' | 'animator' | 'material';
       const id = cmd.item.id ?? ctx.newId('fx');
       const item = makeInstance(kind, id, cmd.item.type, cmd.item.params ?? {});
       const index = Math.min(cmd.index ?? st.items.length, st.items.length);
