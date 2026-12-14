@@ -14,6 +14,7 @@ import { handleCommand, handlePoint, keyMoveCommand, PathOverlay, sortedKeys } f
 import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview-cache.js';
 import { shotAt } from '../timeline-math.js';
 import { useModel } from './App.js';
+import { Transport } from './Transport.js';
 
 export const VIEWS: [ViewKind, string, string][] = [['camera', 'Камера', '1'], ['free', 'Свободный', '2'], ['top', 'Сверху', '3'], ['side', 'Сбоку', '4'], ['front', 'Спереди', '5']];
 const v3 = (x: unknown): [number, number, number] => (Array.isArray(x) && x.length === 3 ? (x as [number, number, number]) : [0, 0, 0]);
@@ -76,6 +77,7 @@ export function Viewport({ model }: { model: AppModel }) {
       <div className={`panes panes-${n}`}>
         {Array.from({ length: n }, (_, i) => <ViewPane key={`${n}:${i}`} model={model} index={i} multi={n > 1} />)}
       </div>
+      <Transport model={model} />
     </div>
   );
 }
@@ -366,6 +368,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       const hidden = new Set<string>();
       const shot = FrameRenderer.visibleShot(frame);
       if (model.solo.size && shot) for (const l of shot.layers) if (!model.solo.has(l.id) && l.type !== 'camera' && l.type !== 'light' && l.type !== 'environment') hidden.add(l.id);
+      // скрытые глазом — только во вьюпортах «Сцены», в кадре из камеры в нескольких вьюпортах (превью) — видны
+      if (model.mode === 'scene' && !(multi && v === 'camera')) for (const id of model.hiddenLayers) hidden.add(id);
       if (v === 'top' || v === 'side' || v === 'front') orthoPose();
       const pose = renderer.poseCamera(frame, doc);
       // пилот: пока не летим, свободная камера стоит там же, где камера шота

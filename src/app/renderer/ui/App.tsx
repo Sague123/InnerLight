@@ -11,6 +11,7 @@ import { ExportDialog } from './ExportDialog.js';
 import { Palette } from './Palette.js';
 import { ParticleEditor } from './ParticleEditor.js';
 import { LyricsDialog } from './LyricsDialog.js';
+import { HelpDialog } from './HelpDialog.js';
 import { SceneTimeline } from './SceneTimeline.js';
 import { Timeline } from './Timeline.js';
 import { Viewport } from './Viewport.js';
@@ -39,6 +40,7 @@ export function App({ model }: { model: AppModel }) {
       {model.project && model.particles && <ParticleEditor model={model} />}
       {model.project && model.paletteOpen && <Palette model={model} />}
       {model.project && model.lyricsOpen && <LyricsDialog model={model} />}
+      {model.project && model.helpOpen && <HelpDialog model={model} />}
       {model.project && model.exportOpen && <ExportDialog model={model} onClose={() => { model.exportOpen = false; model.changed(); }} />}
       <div className="toasts" role="status">{model.toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>
     </>
@@ -100,11 +102,6 @@ function Shell({ model }: { model: AppModel }) {
 
 function Header({ model }: { model: AppModel }) {
   const doc = model.doc!;
-  const time = useRef<HTMLSpanElement>(null), bar = useRef<HTMLSpanElement>(null);
-  useEffect(() => model.onTick((t) => {
-    if (time.current) time.current.textContent = formatTime(t);
-    if (bar.current && model.doc) bar.current.textContent = barBeatLabel(model.doc.grid, t);
-  }), [model]);
   return (
     <header className="top">
       <strong>InnerLight</strong>
@@ -116,18 +113,10 @@ function Header({ model }: { model: AppModel }) {
       <div className="grow" />
       <button aria-label="Отменить" title="Отменить (Ctrl/Cmd+Z)" disabled={!model.store?.canUndo} onClick={() => model.undo()}>↶</button>
       <button aria-label="Повторить" title="Повторить (Shift+Ctrl/Cmd+Z)" disabled={!model.store?.canRedo} onClick={() => model.redo()}>↷</button>
-      <span className="transport">
-        <button className="ghost" aria-label="Доля назад" title="Доля назад (Shift+←)" onClick={() => model.stepBeat(-1)}>«</button>
-        <button className="ghost" aria-label="Кадр назад" title="Кадр назад (←)" onClick={() => model.step(-1)}>‹</button>
-        <button className="primary" aria-label={model.playing ? 'Пауза' : 'Воспроизвести'} title="Пробел" onClick={() => model.toggle()} style={{ minWidth: 44 }}>{model.playing ? '❚❚' : '▶'}</button>
-        <button className="ghost" aria-label="Кадр вперёд" title="Кадр вперёд (→)" onClick={() => model.step(1)}>›</button>
-        <button className="ghost" aria-label="Доля вперёд" title="Доля вперёд (Shift+→)" onClick={() => model.stepBeat(1)}>»</button>
-      </span>
-      <span className="timecode" ref={time}>{formatTime(model.time)}</span>
-      <span className="quiet mono small" ref={bar}>{barBeatLabel(doc.grid, model.time)}</span>
       <span className="pill" title={doc.grid.source === 'manual' ? 'сетка задана вручную' : 'сетка из анализа'}>{doc.grid.bpm} BPM</span>
       <div className="grow" />
       <LayoutButtons model={model} />
+      <button className="ghost" aria-label="Справка" title="Справка: управление и клавиши (F1)" onClick={() => { model.helpOpen = true; model.changed(); }}>?</button>
       <button className="ghost" onClick={() => void window.innerlight.reveal(model.project!.dir)} title="Открыть папку проекта">Папка</button>
       <button className="primary" title="Mod+E" onClick={() => { model.exportOpen = true; model.changed(); }}>Экспорт…</button>
     </header>
@@ -139,7 +128,7 @@ function useKeys(model: AppModel) {
     const mac = window.innerlight.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (!model.project || model.paletteOpen || model.exportOpen || model.lyricsOpen) return;
+      if (!model.project || model.paletteOpen || model.exportOpen || model.lyricsOpen || model.helpOpen) return;
       const combo = comboOf(e, mac);
       // в полях ввода работает только палитра
       if (el.closest('input, select, textarea') && combo !== 'Mod+K') return;

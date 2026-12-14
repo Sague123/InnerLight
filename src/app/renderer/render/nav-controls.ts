@@ -132,8 +132,10 @@ export class NavControls {
   #down = (e: PointerEvent) => {
     if (!this.enabled) return;
     let mode: Mode = null;
-    if (e.button === 2) mode = e.altKey ? 'dolly' : 'fly';
-    else if (e.button === 1) mode = 'pan';
+    // на Mac без мыши: ⌃+клик — как правая кнопка, ⌥⇧+клик — как средняя
+    const right = e.button === 2 || (e.button === 0 && e.ctrlKey && navigator.platform.startsWith('Mac'));
+    if (right) mode = e.altKey ? 'dolly' : 'fly';
+    else if (e.button === 1 || (e.button === 0 && e.altKey && e.shiftKey)) mode = 'pan';
     else if (e.button === 0 && e.altKey) mode = 'orbit';
     if (!mode) return;
     e.preventDefault();

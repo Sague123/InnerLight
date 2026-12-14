@@ -378,14 +378,14 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                 const path = r.path;
                 return r.param.keys.map((k) => (
                   <span key={k.id} role="button" aria-label={`Ключ ${r.label}`} aria-pressed={selected.has(kid(path, k.id))} title={`${EASE_LABEL[k.ease]} · ${JSON.stringify(k.v)}`}
-                    className={`kf ${selected.has(kid(path, k.id)) ? 'sel' : ''} ${k.ease === 'hold' ? 'hold' : ''}`}
+                    className={`kf ${selected.has(kid(path, k.id)) ? 'sel' : ''} ${k.ease === 'hold' ? 'hold' : k.ease === 'linear' ? 'linear' : 'curve'}`}
                     style={{ left: x(keyT(path, k)), top: top[r.id]! + 5 }}
                     onMouseDown={(e) => startKeyDrag(e, path, k)}
                     onDoubleClick={(e) => { e.stopPropagation(); model.seek(resolveTime(tc, k.time)); }} />
                 ));
               })}
               {graph && graphData && gref && graphData.keys.flatMap(({ k, t, c }) => c.map((cv, ci) => (
-                <span key={`${k.id}:${ci}`} role="button" aria-label={`Ключ на графике ${ci}`} aria-pressed={selected.has(kid(gref.path, k.id))} className={`gk ${selected.has(kid(gref.path, k.id)) ? 'sel' : ''}`}
+                <span key={`${k.id}:${ci}`} role="button" aria-label={`Ключ на графике ${ci}`} aria-pressed={selected.has(kid(gref.path, k.id))} className={`gk ${selected.has(kid(gref.path, k.id)) ? 'sel' : ''} ${k.ease === 'hold' ? 'hold' : k.ease === 'linear' ? 'linear' : 'curve'}`}
                   style={{ left: x(t), top: vy(cv), borderColor: c.length > 1 ? AXIS[ci] : undefined }}
                   title={`${EASE_LABEL[k.ease]} · ${cv.toFixed(3)}`}
                   onMouseDown={(e) => startKeyDrag(e, gref.path, k, ci)}

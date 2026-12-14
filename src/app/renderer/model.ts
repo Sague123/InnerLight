@@ -103,6 +103,8 @@ export class AppModel {
   paletteOpen = false;
   /** Окно экспорта. */
   exportOpen = false;
+  /** Окно справки. */
+  helpOpen = false;
   /** Окно текста песни. */
   lyricsOpen = false;
   /** Claude в приложении (ставится в main.tsx). */
@@ -347,6 +349,9 @@ export class AppModel {
   endPreview() { if (this.dragDoc) { this.dragDoc = null; this.renderNow(); } }
 
   setView(v: ViewKind) { this.view = v; savePref('panes', this.panes); this.changed(); }
+  /** Скрытые во вьюпорте слои (только вид: в кадр и экспорт попадают). */
+  hiddenLayers = new Set<string>();
+  toggleHidden(id: string) { const s = new Set(this.hiddenLayers); s.has(id) ? s.delete(id) : s.add(id); this.hiddenLayers = s; this.changed(); }
   toggleSolo(id: string) { this.solo.has(id) ? this.solo.delete(id) : this.solo.add(id); this.solo = new Set(this.solo); this.changed(); }
   setMode(m: AppModel['mode']) { this.mode = m; this.changed(); }
 

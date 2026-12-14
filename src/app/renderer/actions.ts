@@ -62,6 +62,7 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'layout.focus', label: 'Только превью (скрыть панели)', group: 'Окно', run: (m) => { const all = m.layout.leftOpen || m.layout.rightOpen; m.setLayout({ leftOpen: !all, rightOpen: !all }); } },
     { id: 'layout.reset', label: 'Сбросить раскладку окна', group: 'Окно', run: (m) => m.resetLayout() },
     { id: 'particles.open', label: 'Редактор частиц', group: 'Сцена', when: (m) => { const s = m.selection; return s?.kind === 'layer' && m.doc?.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id)?.type === 'emitter'; }, run: (m) => { const s = m.selection; if (s?.kind === 'layer') m.openParticles(s.shot, s.id); } },
+    { id: 'help.open', label: 'Справка: управление и клавиши', group: 'Общее', run: (m) => { m.helpOpen = true; m.changed(); } },
     { id: 'lyrics.open', label: 'Текст песни…', group: 'Монтаж', run: (m) => { m.lyricsOpen = true; m.changed(); } },
     { id: 'preview.prerender', label: 'Пререндер шота (или клипа) в память', group: 'Превью', run: (m) => (m.prerender ? m.stopPrerender() : m.startPrerender()) },
     { id: 'preview.auto', label: 'Качество превью: авто', group: 'Превью', run: (m) => m.setPreviewQuality('auto') },

@@ -180,6 +180,37 @@ describe('сцена', () => {
     await M(`m.undo();`);
   });
 
+  it('панель объектов: глаз скрывает только во вьюпорте, фильтр по типу, поиск; форма ключей', async () => {
+    const row = page.locator('.layers .item', { hasText: 'Ключевой' });
+    await row.getByRole('button', { name: 'Скрыть во вьюпорте' }).click();
+    expect(await M<string[]>(`return [...m.hiddenLayers];`)).toEqual(['key']);
+    expect(await M<boolean>(`return m.doc.shots[0].layers.find((l) => l.id === 'key').enabled;`)).toBe(true);
+    await row.getByRole('button', { name: 'Скрыть во вьюпорте' }).click();
+    await page.getByRole('group', { name: 'Фильтр по типу' }).getByRole('button', { name: /Камера/ }).click();
+    expect(await page.locator('.layers .item').count()).toBe(1);
+    await page.getByRole('group', { name: 'Фильтр по типу' }).getByRole('button', { name: /Камера/ }).click();
+    expect(await page.locator('.timeline.scene .kf.curve, .timeline.scene .kf.linear, .timeline.scene .kf.hold').count()).toBeGreaterThan(0);
+    await shot('scene-objects');
+  });
+
+  it('плеер под вьюпортом и справка F1 (Mac/Windows, поиск)', async () => {
+    expect(await page.locator('header .transport').count()).toBe(0);
+    await page.getByRole('toolbar', { name: 'Плеер' }).getByRole('button', { name: 'Кадр вперёд' }).click();
+    await page.locator('.viewport').first().click({ position: { x: 5, y: 5 }, button: 'middle' }).catch(() => {});
+    await page.keyboard.press('F1');
+    const dlg = page.getByRole('dialog', { name: 'Справка' });
+    await dlg.waitFor();
+    await dlg.getByRole('button', { name: 'macOS' }).click();
+    expect(await dlg.locator('kbd', { hasText: '⌘Z' }).count()).toBeGreaterThan(0);
+    await dlg.getByRole('button', { name: 'Windows' }).click();
+    expect(await dlg.locator('kbd', { hasText: 'Ctrl+Z' }).count()).toBeGreaterThan(0);
+    await shot('help');
+    await dlg.getByRole('searchbox').fill('копир');
+    expect(await dlg.locator('.help-row').count()).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    expect(await M<boolean>(`return m.helpOpen;`)).toBe(false);
+  });
+
   it('частицы: слой с рабочим набором модулей, порядок модулей меняется', async () => {
     await page.getByRole('button', { name: 'Добавить слой' }).click();
     await page.getByRole('option', { name: 'Частицы' }).click();
