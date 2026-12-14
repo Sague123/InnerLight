@@ -86,6 +86,11 @@ export class AppModel {
   /** Идёт пререндер: кадры [from, to] и следующий. */
   prerender: { from: number; to: number; next: number } | null = null;
 
+  /** Открытое окно редактора частиц: какой слой. */
+  particles: { shot: string; layer: string } | null = null;
+  openParticles(shot: string, layer: string) { this.particles = { shot, layer }; this.select({ kind: 'layer', shot, id: layer }); this.changed(); }
+  closeParticles() { this.particles = null; this.changed(); }
+
   /** Раскладка окна: размеры и видимость панелей. */
   layout: LayoutState = { ...DEFAULT_LAYOUT, ...loadPref<Partial<LayoutState>>('layout', {}) };
   setLayout(p: Partial<LayoutState>) { this.layout = { ...this.layout, ...p }; savePref('layout', this.layout); this.changed(); }

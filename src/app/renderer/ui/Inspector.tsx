@@ -176,7 +176,7 @@ function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: Beh
   );
 }
 
-function Params({ model, kind, type, base, params }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT> }) {
+export function Params({ model, kind, type, base, params }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT> }) {
   const [all, setAll] = useState(false);
   const spec = getSpec(kind, type);
   if (!spec) return <p className="quiet">Неизвестный тип «{type}»</p>;
@@ -297,6 +297,7 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
         <span className="quiet">Название</span><Text label="Название слоя" value={layer.name} onCommit={(v) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, name: v }])} />
         <span className="quiet">Включён</span><input type="checkbox" aria-label="Слой включён" checked={layer.enabled} onChange={(e) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, enabled: e.target.checked }])} />
       </div>
+      {layer.type === 'emitter' && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
       <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} />
       {kinds.length > 0 && (
         <div className="section">
@@ -310,8 +311,8 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
   );
 }
 
-function StackItem({ model, target, item, kind, layerType, index, total }: { model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string; index?: number; total?: number }) {
-  const [open, setOpen] = useState(false);
+export function StackItem({ model, target, item, kind, layerType, index, total, defaultOpen = false }: { model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string; index?: number; total?: number; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const spec = getSpec(kind, item.type);
   const note = kind !== 'effect' ? null
     : layerType === 'text3d' ? (TEXT_FX_SUPPORTED.has(item.type) ? null : 'На тексте этот эффект пока не рисуется в превью — положи его в пост шота или на корректирующий слой.')

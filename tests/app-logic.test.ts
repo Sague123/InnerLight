@@ -4,6 +4,7 @@ import { cameraPose } from '../src/core/camera.js';
 import { createProject } from '../src/core/defaults.js';
 import type { LayerFrame } from '../src/core/evaluate.js';
 import { Store } from '../src/core/store.js';
+import { PARTICLE_PRESETS, presetCommands } from '../src/app/renderer/particle-presets.js';
 import { autoScale, PreviewCache } from '../src/app/renderer/render/preview-cache.js';
 import { arrangeShot, barBeatLabel, formatTime, gridTicks, newShotRange, retime, shotAt, snapTime, zoomAt, ZOOM_MAX } from '../src/app/renderer/timeline-math.js';
 
@@ -90,6 +91,25 @@ describe('пререндер и качество превью', () => {
     expect(autoScale(0.5, 30, 30, true, 2)).toBe(0.5);
     expect(autoScale(0.5, 30, 30, true, 9)).toBe(1);
     expect(autoScale(0.25, 5, 30, false, 0)).toBe(1);
+  });
+});
+
+describe('пресеты частиц', () => {
+  it('каждый пресет ставится на слой частиц одной записью и заменяет модули, эффекты слоя остаются', () => {
+    const s = new Store(createProject());
+    expect(s.dispatch({ author: 'user', commands: [
+      { type: 'add_shot', id: 'a', name: 'A', start: { s: 0 }, end: { s: 4 } },
+      { type: 'add_layer', shot: 'a', layer: { id: 'fx', type: 'emitter', name: 'Ч' } },
+      { type: 'add_stack', target: 'shots/a/layers/fx', item: { type: 'spawnRate' } },
+      { type: 'add_stack', target: 'shots/a/layers/fx', item: { type: 'glow' } },
+    ] }).ok).toBe(true);
+    for (const p of PARTICLE_PRESETS) {
+      const layer = () => s.doc.shots[0]!.layers.find((l) => l.id === 'fx')!;
+      const mods = layer().stack.filter((i) => i.type !== 'glow').map((i) => i.id);
+      const r = s.dispatch({ author: 'user', commands: presetCommands('shots/a/layers/fx', mods, p) as never });
+      expect(r.ok, `${p.id}: ${!r.ok ? r.error.message : ''}`).toBe(true);
+      expect(layer().stack.map((i) => i.type)).toEqual([...p.stack.map(([t]) => t), 'glow']);
+    }
   });
 });
 

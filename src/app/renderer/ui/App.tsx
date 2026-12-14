@@ -9,6 +9,7 @@ import { actionForCombo, comboOf } from '../actions.js';
 import { ClaudePanel } from './ClaudePanel.js';
 import { ExportDialog } from './ExportDialog.js';
 import { Palette } from './Palette.js';
+import { ParticleEditor } from './ParticleEditor.js';
 import { SceneTimeline } from './SceneTimeline.js';
 import { Timeline } from './Timeline.js';
 import { Viewport } from './Viewport.js';
@@ -30,6 +31,7 @@ export function App({ model }: { model: AppModel }) {
   return (
     <>
       {model.project ? <Shell model={model} /> : <Welcome model={model} />}
+      {model.project && model.particles && <ParticleEditor model={model} />}
       {model.project && model.paletteOpen && <Palette model={model} />}
       {model.project && model.exportOpen && <ExportDialog model={model} onClose={() => { model.exportOpen = false; model.changed(); }} />}
       <div className="toasts" role="status">{model.toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>

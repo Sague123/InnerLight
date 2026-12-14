@@ -3,6 +3,7 @@ import { loadPref, savePref, type AppModel } from '../model.js';
 import { targetShot } from '../actions.js';
 import { starterParams, uniqueLayerId } from '../params.js';
 import { newShotRange } from '../timeline-math.js';
+import { PARTICLE_PRESETS } from '../particle-presets.js';
 
 type Cat = 'Шоты' | 'Текст' | 'Свет и фон' | 'Реакции' | 'Частицы' | 'Переходы';
 const CATS: Cat[] = ['Шоты', 'Текст', 'Свет и фон', 'Реакции', 'Частицы', 'Переходы'];
@@ -62,18 +63,12 @@ const TILES: Tile[] = [
   { name: 'Реакция на бочку', mark: 'KICK', bg: '#2C2618', cat: 'Реакции', words: 'kick drum удар бас-бочка', run: (m) => pulse(m, 'kick', 0.2, 0.25, 'реакция на бочку') },
   { name: 'Искры на бочку', mark: 'SPARK', bg: '#2E2216', cat: 'Частицы', words: 'sparks particles kick частицы огонь', run: (m) => {
     if (!m.doc!.audio.some((a) => a.analysis)) return m.toast('Сначала проанализируй музыкальную дорожку — искры летят на удары бочки', 'error');
-    emitter(m, 'Искры', 'sparks', {}, [
-      ['spawnBurst', { count: 160, on: 'kick' }], ['shape', { kind: 'sphere', size: [0.4, 0.4, 0.4] }],
-      ['init', { life: 0.9, speed: 3, speedVar: 0.6, spread: 180, size: 0.025, color: '#FFB36B' }],
-      ['gravity', { strength: -3 }], ['drag', { amount: 1.2 }], ['overLife', { sizeEnd: 0.3, fadeIn: 0, fadeOut: 0.6, colorEnd: '#FF4D2E', colorShift: 0.7 }],
-      ['render', { mode: 'streak', stretch: 1.2 }],
-    ]);
+    const p = PARTICLE_PRESETS.find((x) => x.id === 'sparks')!;
+    emitter(m, 'Искры', 'sparks', p.params ?? {}, p.stack);
   } },
-  { name: 'Пыль в воздухе', mark: 'DUST', bg: '#1C1F26', cat: 'Частицы', words: 'dust particles атмосфера пылинки', run: (m) => emitter(m, 'Пыль', 'dust', { prewarm: 4 }, [
-    ['spawnRate', { rate: 120 }], ['shape', { kind: 'box', size: [9, 5, 5] }],
-    ['init', { life: 4, lifeVar: 0.4, speed: 0.05, spread: 180, size: 0.018, sizeVar: 0.6, color: '#D8E2FF' }],
-    ['curl', { strength: 0.25, scale: 0.6, speed: 0.2 }], ['overLife', { sizeEnd: 1, fadeIn: 0.3, fadeOut: 0.3 }], ['render', { softness: 0.8 }],
-  ]) },
+  { name: 'Пыль в воздухе', mark: 'DUST', bg: '#1C1F26', cat: 'Частицы', words: 'dust particles атмосфера пылинки', run: (m) => { const p = PARTICLE_PRESETS.find((x) => x.id === 'dust')!; emitter(m, 'Пыль', 'dust', p.params ?? {}, p.stack); } },
+  { name: 'Снег', mark: 'SNOW', bg: '#1E242C', cat: 'Частицы', words: 'snow снег зима хлопья', run: (m) => { const p = PARTICLE_PRESETS.find((x) => x.id === 'snow')!; emitter(m, 'Снег', 'snow', p.params ?? {}, p.stack); } },
+  { name: 'Угли вверх', mark: 'EMBERS', bg: '#2C1C16', cat: 'Частицы', words: 'embers fire огонь искры угли', run: (m) => { const p = PARTICLE_PRESETS.find((x) => x.id === 'embers')!; emitter(m, 'Угли', 'embers', p.params ?? {}, p.stack); } },
   { name: 'Текст рассыпается', mark: 'DISSOLVE', bg: '#2A1E2A', cat: 'Частицы', words: 'dissolve disintegrate текст частицы распад', run: (m) => {
     const s = m.selection;
     const layer = s?.kind === 'layer' ? m.doc!.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id) : undefined;
