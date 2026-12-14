@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { EASES, evalContext, evaluateParam } from '../../../core/evaluate.js';
+import { evalContext, evaluateParam } from '../../../core/evaluate.js';
 import { getSpec, type ParamSpec } from '../../../core/registry.js';
 import type { KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
-import { clampZoom, gridTicks, retime, snapTime, valueRange } from '../timeline-math.js';
+import { clampZoom, gridTicks, snapTime, valueRange } from '../timeline-math.js';
+import { addKeyCommand, comps, dragHandleCommands, easeCommands, findKeys, handleGeoms, moveKeysCommands, PRESETS, scaleAround, shiftBy, type HandleGeom, type KeyRef } from '../keys-edit.js';
 import { useModel } from './App.js';
 import { sceneShot } from './Layers.js';
 import { useWheelZoom, ZoomSlider } from './Zoom.js';
@@ -36,8 +37,25 @@ function paramRows(shot: ShotT, layer: LayerT, graphPath: string | null): Row[] 
   return out;
 }
 
-const comps = (v: ValueT): number[] => typeof v === 'number' ? [v] : Array.isArray(v) ? v : typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16) / 255) : [];
-const fromComps = (orig: ValueT, c: number[]): ValueT => typeof orig === 'number' ? c[0]! : Array.isArray(orig) ? c : '#' + c.map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+type Cmd = Record<string, unknown>;
+const kid = (path: string, id: string) => `${path}|${id}`;
+
+/** Ключи параметра с применёнными (ещё не отправленными) set_key — для предпросмотра перетаскивания. */
+function applyPending(param: ParamT, path: string, pending: Cmd[] | null): ParamT {
+  if (!pending) return param;
+  let keys = param.keys;
+  for (const c of pending) {
+    if (c.type !== 'set_key' || c.target !== path) continue;
+    const k = c.key as Partial<KeyT> & { id: string } & Record<string, unknown>;
+    keys = keys.map((x) => {
+      if (x.id !== k.id) return x;
+      const n: Record<string, unknown> = { ...x };
+      for (const [f, val] of Object.entries(k)) { if (val === null) delete n[f]; else if (val !== undefined) n[f] = val; }
+      return n as KeyT;
+    });
+  }
+  return { ...param, keys };
+}
 
 /** Таймлайн «Сцены»: слои шота, их ключи, поведения и выражения; переключается в graph editor. */
 export function SceneTimeline({ model }: { model: AppModel }) {
@@ -46,7 +64,10 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const shot = sceneShot(model);
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
   useWheelZoom(scroller, model);
-  const [drag, setDrag] = useState<{ path: string; id: string; t: number; v?: ValueT } | null>(null);
+  /** Команды перетаскивания, ещё не отправленные: по ним рисуется предпросмотр. */
+  const [pending, setPending] = useState<Cmd[] | null>(null);
+  /** Рамка выделения (в координатах контента). */
+  const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [bodyH, setBodyH] = useState(200);
   const graph = model.graphOpen;
   const tc = timeContext(doc);
@@ -62,14 +83,18 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const top: Record<string, number> = {};
   let y = 0;
   for (const r of rows) { top[r.id] = y; y += r.h; }
-  const height = graph ? Math.max(bodyH, 120) : y;
+  const height = graph ? Math.max(bodyH, 120) : Math.max(y, bodyH);
   const width = Math.max(1, doc.comp.duration * model.zoom);
   const x = (t: number) => t * model.zoom;
   const span = shot ? [resolveTime(tc, shot.start), resolveTime(tc, shot.end)] as const : null;
+  const selected = new Set(model.selectedKeys.map((k) => kid(k.path, k.id)));
+  const pendingTime = new Map<string, number>();
+  for (const c of pending ?? []) if (c.type === 'set_key') { const k = c.key as KeyT; if (k.time) pendingTime.set(kid(c.target as string, k.id), resolveTime(tc, k.time)); }
+  const keyT = (path: string, k: KeyT) => pendingTime.get(kid(path, k.id)) ?? resolveTime(tc, k.time);
 
-  // graph editor: данные выбранного параметра
+  // graph editor: данные выбранного параметра (с предпросмотром перетаскивания)
   const gref = graph && model.graphPath ? paramRef(doc, model.graphPath) : null;
-  const gparam = gref?.param;
+  const gparam = gref?.param ? applyPending(gref.param, gref.path, pending) : undefined;
   const GTOP = 24, GH = height - GTOP - 10;
   const graphData = (() => {
     if (!gref || !gparam || !span) return null;
@@ -79,8 +104,11 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     const vals = keys.flatMap((k) => k.c);
     const t0 = Math.min(span[0], ...keys.map((k) => k.t)), t1 = Math.max(span[1], ...keys.map((k) => k.t));
     for (let i = 0; i <= 80; i++) vals.push(...comps(evaluateParam(ctx, bare, t0 + ((t1 - t0) * i) / 80, gref.path)));
+    // ручки выделенных ключей тоже должны помещаться
+    const geoms = gref.param ? findKeys(doc, model.selectedKeys.filter((r) => r.path === gref.path), { path: gref.path, param: gparam }).flatMap((f) => comps(f.key.v).flatMap((_, ci) => handleGeoms(f, ci).map((g) => ({ g, ci })))) : [];
+    vals.push(...geoms.map(({ g }) => g.v));
     const [lo, hi] = valueRange(vals);
-    return { ctx, bare, keys, lo, hi };
+    return { ctx, bare, keys, lo, hi, geoms };
   })();
   const vy = (v: number) => (graphData ? GTOP + (1 - (v - graphData.lo) / (graphData.hi - graphData.lo)) * GH : 0);
   const yv = (py: number) => (graphData ? graphData.lo + (1 - (py - GTOP) / GH) * (graphData.hi - graphData.lo) : 0);
@@ -137,7 +165,13 @@ export function SceneTimeline({ model }: { model: AppModel }) {
         }
         g.stroke();
       }
+      // ручки выделенных ключей: линия от ключа к ручке
       g.lineWidth = 1;
+      g.strokeStyle = '#8A8F98';
+      for (const { g: h, ci } of graphData.geoms) {
+        const kv = comps(h.key.key.v)[ci] ?? 0;
+        g.beginPath(); g.moveTo(X(h.key.t), vy(kv)); g.lineTo(X(h.t), vy(h.v)); g.stroke();
+      }
     }
   }, [doc, model, model.zoom, rows, top, height, graph, graphData, gref, span]);
 
@@ -162,7 +196,9 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     if (sc && span && (x(span[0]) < sc.scrollLeft || x(span[1]) > sc.scrollLeft + sc.clientWidth)) sc.scrollLeft = Math.max(0, x(span[0]) - 40);
   }, [shotId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const timeAt = (clientX: number) => { const sc = scroller.current!; return (clientX - sc.getBoundingClientRect().left + sc.scrollLeft) / model.zoom; };
+  /** Координаты мыши в контенте таймлайна. */
+  const at = (ev: { clientX: number; clientY: number }) => { const sc = scroller.current!, r = sc.getBoundingClientRect(); return { px: ev.clientX - r.left + sc.scrollLeft, py: ev.clientY - r.top + sc.scrollTop }; };
+  const timeAt = (clientX: number) => at({ clientX, clientY: 0 }).px / model.zoom;
   const scrub = (e: React.MouseEvent) => {
     model.seek(timeAt(e.clientX));
     const move = (ev: MouseEvent) => model.seek(timeAt(ev.clientX));
@@ -171,53 +207,129 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     window.addEventListener('mouseup', up);
   };
   const snap = (t: number, free: boolean) => (free || !model.snap ? Math.round(t * 1000) / 1000 : snapTime(doc.grid, t, 4));
-
-  /** Перетаскивание ключа: по времени (таймлайн) или по времени и значению (graph editor, компонента ci). */
-  const startKeyDrag = (e: React.MouseEvent, path: string, k: KeyT, ci?: number) => {
-    e.stopPropagation();
-    e.preventDefault();
-    model.selectedKey = { path, id: k.id };
-    model.changed();
-    const t0 = resolveTime(tc, k.time), x0 = e.clientX, y0 = e.clientY;
-    const c0 = comps(k.v);
-    let cur: { t: number; v?: ValueT } = { t: t0 };
-    const move = (ev: MouseEvent) => {
-      const t = snap(t0 + (ev.clientX - x0) / model.zoom, ev.shiftKey);
-      let v: ValueT | undefined;
-      if (ci !== undefined && graphData) {
-        const c = [...c0];
-        c[ci] = Math.round((yv(vy(c0[ci]!) + (ev.clientY - y0))) * 1000) / 1000;
-        v = fromComps(k.v, c);
-      }
-      cur = { t, ...(v !== undefined ? { v } : {}) };
-      setDrag({ path, id: k.id, ...cur });
-    };
+  const setSel = (refs: KeyRef[]) => { model.selectedKeys = refs; model.changed(); };
+  /** Общий жест: пока тянут — pending, отпустили — одна запись истории. */
+  const gesture = (onMove: (ev: MouseEvent) => Cmd[] | null, label: string) => {
+    let last: Cmd[] | null = null;
+    const move = (ev: MouseEvent) => { last = onMove(ev); setPending(last); };
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
-      setDrag(null);
-      const moved = Math.abs(cur.t - t0) > 1e-6;
-      if (cur.v !== undefined) model.dispatch([{ type: 'set_key', target: path, key: { id: k.id, time: moved ? retime(doc, k.time, cur.t) : k.time, v: cur.v } }], 'ключ');
-      else if (moved) model.dispatch([{ type: 'move_key', target: path, key: k.id, time: retime(doc, k.time, cur.t) }], 'сдвиг ключа');
+      setPending(null);
+      if (last?.length) model.dispatch(last, label);
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
   };
-  const keyX = (path: string, k: KeyT) => x(drag && drag.path === path && drag.id === k.id ? drag.t : resolveTime(tc, k.time));
+
+  /**
+   * Ключ под мышью: выделить (Shift — добавить/убрать), потом тянуть всю группу по времени (и по значению в graph editor).
+   * Alt за крайний ключ группы — растянуть/сжать её во времени от другого края.
+   */
+  const startKeyDrag = (e: React.MouseEvent, path: string, k: KeyT, ci?: number) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const me = { path, id: k.id };
+    let refs = model.selectedKeys;
+    if (e.shiftKey) {
+      refs = selected.has(kid(path, k.id)) ? refs.filter((r) => !(r.path === path && r.id === k.id)) : [...refs, me];
+      setSel(refs);
+      if (!refs.some((r) => r.path === path && r.id === k.id)) return;
+    } else if (!selected.has(kid(path, k.id))) { refs = [me]; setSel(refs); }
+    else { refs = [...refs.filter((r) => !(r.path === path && r.id === k.id)), me]; setSel(refs); }
+    const t0 = resolveTime(tc, k.time), x0 = e.clientX, y0 = e.clientY;
+    const times = findKeys(doc, refs).map((f) => f.t);
+    const lo = Math.min(...times), hi = Math.max(...times);
+    const scale = e.altKey && refs.length > 1 && hi - lo > 1e-6 && (Math.abs(t0 - lo) < 1e-6 || Math.abs(t0 - hi) < 1e-6);
+    const pivot = Math.abs(t0 - lo) < 1e-6 ? hi : lo;
+    const c0 = comps(k.v);
+    gesture((ev) => {
+      if (Math.abs(ev.clientX - x0) < 2 && Math.abs(ev.clientY - y0) < 2) return null;
+      const nt = snap(t0 + (ev.clientX - x0) / model.zoom, ev.shiftKey);
+      const map = scale ? scaleAround(pivot, (nt - pivot) / (t0 - pivot)) : shiftBy(nt - t0);
+      const dv = ci !== undefined && graphData ? { path, ci, dv: yv(vy(c0[ci]!) + (ev.clientY - y0)) - c0[ci]! } : undefined;
+      return moveKeysCommands(doc, refs, map, dv);
+    }, scale ? 'растянуть ключи' : refs.length > 1 ? 'сдвиг ключей' : 'ключ');
+  };
+
+  /** Ручка скорости в graph editor; Alt — разорвать с парной ручкой. */
+  const startHandleDrag = (e: React.MouseEvent, h: HandleGeom, ci: number) => {
+    e.stopPropagation();
+    e.preventDefault();
+    gesture((ev) => {
+      const p = at(ev);
+      return dragHandleCommands(doc, h, ci, p.px / model.zoom, yv(p.py), ev.altKey);
+    }, 'ручка ключа');
+  };
+
+  /** Рамка по пустому месту: выделить ключи внутри (Shift — добавить). Щелчок без рамки — снять выделение. */
+  const startBox = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const p0 = at(e);
+    const add = e.shiftKey;
+    let b = { x0: p0.px, y0: p0.py, x1: p0.px, y1: p0.py };
+    const move = (ev: MouseEvent) => { const p = at(ev); b = { ...b, x1: p.px, y1: p.py }; setBox(b); };
+    const up = () => {
+      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      setBox(null);
+      const [xa, xb] = [Math.min(b.x0, b.x1), Math.max(b.x0, b.x1)], [ya, yb] = [Math.min(b.y0, b.y1), Math.max(b.y0, b.y1)];
+      if (xb - xa < 3 && yb - ya < 3) { if (!add && model.selectedKeys.length) setSel([]); return; }
+      const inside: KeyRef[] = [];
+      if (graph && graphData && gref) {
+        for (const { k, t, c } of graphData.keys) if (x(t) >= xa && x(t) <= xb && c.some((v) => vy(v) >= ya && vy(v) <= yb)) inside.push({ path: gref.path, id: k.id });
+      } else for (const r of rows) {
+        if (r.kind !== 'param' || !r.param || !r.path) continue;
+        const cy = top[r.id]! + r.h / 2;
+        if (cy < ya || cy > yb) continue;
+        for (const k of r.param.keys) { const kx = x(resolveTime(tc, k.time)); if (kx >= xa && kx <= xb) inside.push({ path: r.path, id: k.id }); }
+      }
+      const cur = add ? model.selectedKeys : [];
+      setSel([...cur, ...inside.filter((r) => !cur.some((c) => c.path === r.path && c.id === r.id))]);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+
+  /** Двойной клик по пустому месту: ключ на этой строке параметра (или на кривой graph editor) в этот момент. */
+  const addKeyAt = (e: React.MouseEvent) => {
+    const p = at(e);
+    const t = snap(p.px / model.zoom, e.shiftKey);
+    let path: string | undefined;
+    if (graph) path = gref?.path;
+    else path = rows.find((r) => r.kind === 'param' && p.py >= top[r.id]! && p.py < top[r.id]! + r.h)?.path;
+    if (!path) return;
+    const cmd = addKeyCommand(doc, path, t);
+    if (!cmd) return;
+    const before = new Set(paramRef(doc, path)?.param?.keys.map((k) => k.id) ?? []);
+    if (model.dispatch([cmd], 'ключ')) {
+      const added = paramRef(model.doc!, path)?.param?.keys.find((k) => !before.has(k.id));
+      if (added) setSel([{ path, id: added.id }]);
+    }
+  };
 
   const sel = model.selectedKey;
   const selKey = sel ? paramRef(doc, sel.path)?.param?.keys.find((k) => k.id === sel.id) : undefined;
+  const selFound = findKeys(doc, model.selectedKeys);
+  const eases = new Set(selFound.map((f) => f.key.ease));
+  const commonEase = eases.size === 1 ? [...eases][0]! : '';
+  const anyBroken = selFound.some((f) => f.key.broken);
   return (
     <section className="timeline scene" aria-label="Таймлайн слоёв">
       <div className="toolbar">
         <strong className="small">{shot ? shot.name : 'Нет шота под плейхедом'}</strong>
         <button className={graph ? 'on' : ''} title="Graph editor · G" onClick={() => { model.graphOpen = !graph; if (!model.graphPath && sel) model.graphPath = sel.path; model.changed(); }}>Graph editor</button>
-        {selKey && sel && <>
-          <span className="quiet small">Ключ:</span>
-          <select aria-label="Кривая ключа" value={selKey.ease} title="Кривая до следующего ключа" onChange={(e) => model.dispatch([{ type: 'set_key', target: sel.path, key: { id: selKey.id, time: selKey.time, v: selKey.v, ease: e.target.value as KeyT['ease'] } }], 'кривая')}>
-            {(Object.keys(EASES) as KeyT['ease'][]).map((k) => <option key={k} value={k}>{EASE_LABEL[k]}</option>)}
+        {selFound.length > 0 && <>
+          <span className="quiet small">{selFound.length > 1 ? `Ключей: ${selFound.length}` : 'Ключ:'}</span>
+          <select aria-label="Кривая ключа" value={commonEase} title="Кривая до следующего ключа (у всех выделенных)" onChange={(e) => model.dispatch(easeCommands(doc, model.selectedKeys, e.target.value as KeyT['ease']), 'кривая')}>
+            {!commonEase && <option value="">разные</option>}
+            {commonEase === 'bezier' && <option value="bezier">{EASE_LABEL.bezier}</option>}
+            {PRESETS.map((k) => <option key={k} value={k}>{EASE_LABEL[k]}</option>)}
           </select>
-          <button className="ghost" onClick={() => model.seek(resolveTime(tc, selKey.time))}>К ключу</button>
-          <button className="ghost" aria-label="Удалить ключ" title="Delete" onClick={() => { model.dispatch([{ type: 'delete_key', target: sel.path, key: selKey.id }], 'удалить ключ'); model.selectedKey = null; }}>Удалить</button>
+          <button className={`ghost ${anyBroken ? 'on' : ''}`} title="Связанные ручки двигаются вместе и держат кривую гладкой; разорванные — по отдельности (или Alt при перетаскивании)"
+            onClick={() => model.dispatch(selFound.map((f) => ({ type: 'set_key', target: f.path, key: { id: f.key.id, time: f.key.time, v: f.key.v, broken: anyBroken ? null : true } })), anyBroken ? 'связать ручки' : 'разорвать ручки')}>
+            {anyBroken ? 'Ручки разорваны' : 'Ручки связаны'}
+          </button>
+          {selKey && <button className="ghost" onClick={() => model.seek(resolveTime(tc, selKey.time))}>К ключу</button>}
+          <button className="ghost" aria-label="Удалить ключ" title="Delete" onClick={() => model.deleteSelected()}>Удалить</button>
         </>}
         <button className={model.snap ? 'on' : ''} title="Shift при перетаскивании — без снапа" onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап ¼ доли</button>
         <div className="grow" />
@@ -233,7 +345,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                 <div className="small" style={{ fontWeight: 600 }}>{gref.layer?.name}</div>
                 <div className="small">{gref.spec?.label}</div>
                 {comps(gref.param?.value ?? 0).length > 1 && comps(gref.param!.value).map((_, i) => <div key={i} className="small mono" style={{ color: AXIS[i] }}>{gref.spec?.type === 'color' ? 'RGB'[i] : 'XYZ'[i]}</div>)}
-                {!gparam?.keys.length && <div className="small quiet">нет ключей</div>}
+                {!gparam?.keys.length && <div className="small quiet">нет ключей — двойной клик по графику</div>}
               </> : <div className="small quiet" style={{ whiteSpace: 'normal' }}>Выбери параметр: клик по строке параметра или ⋯ → «Открыть в graph editor».</div>}
             </div>
           ) : rows.map((r) => (
@@ -253,6 +365,9 @@ export function SceneTimeline({ model }: { model: AppModel }) {
             <canvas className="bg" ref={canvas} />
             <div className="layer" style={{ width, height }}>
               <div style={{ position: 'absolute', left: 0, top: 0, width, height: 24, cursor: 'ew-resize' }} onMouseDown={scrub} aria-label="Линейка тактов" />
+              {/* пустое место: рамка выделения, двойной клик — ключ */}
+              <div className="keys-bg" style={{ position: 'absolute', left: 0, top: 24, width, height: height - 24 }} onMouseDown={startBox} onDoubleClick={addKeyAt}
+                aria-label="Ключи" title="Рамка — выделить ключи (Shift — добавить), двойной клик — новый ключ" />
               {!graph && rows.map((r) => {
                 if (r.kind === 'layer' && r.layer && shot) {
                   // сводка ключей слоя
@@ -262,21 +377,27 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                 if (r.kind !== 'param' || !r.param || !r.path) return null;
                 const path = r.path;
                 return r.param.keys.map((k) => (
-                  <span key={k.id} role="button" aria-label={`Ключ ${r.label}`} title={`${EASE_LABEL[k.ease]} · ${JSON.stringify(k.v)}`}
-                    className={`kf ${sel?.path === path && sel.id === k.id ? 'sel' : ''} ${k.ease === 'hold' ? 'hold' : ''}`}
-                    style={{ left: keyX(path, k), top: top[r.id]! + 5 }}
+                  <span key={k.id} role="button" aria-label={`Ключ ${r.label}`} aria-pressed={selected.has(kid(path, k.id))} title={`${EASE_LABEL[k.ease]} · ${JSON.stringify(k.v)}`}
+                    className={`kf ${selected.has(kid(path, k.id)) ? 'sel' : ''} ${k.ease === 'hold' ? 'hold' : ''}`}
+                    style={{ left: x(keyT(path, k)), top: top[r.id]! + 5 }}
                     onMouseDown={(e) => startKeyDrag(e, path, k)}
-                    onDoubleClick={() => model.seek(resolveTime(tc, k.time))} />
+                    onDoubleClick={(e) => { e.stopPropagation(); model.seek(resolveTime(tc, k.time)); }} />
                 ));
               })}
-              {graph && graphData && gref && graphData.keys.flatMap(({ k, c }) => c.map((cv, ci) => {
-                const dragging = drag && drag.path === gref.path && drag.id === k.id;
-                const v = dragging && drag.v !== undefined ? comps(drag.v)[ci]! : cv;
-                return <span key={`${k.id}:${ci}`} role="button" aria-label={`Ключ на графике ${ci}`} className={`gk ${sel?.path === gref.path && sel.id === k.id ? 'sel' : ''}`}
-                  style={{ left: keyX(gref.path, k), top: vy(v), borderColor: c.length > 1 ? AXIS[ci] : undefined }}
-                  title={`${EASE_LABEL[k.ease]} · ${v.toFixed(3)}`}
-                  onMouseDown={(e) => startKeyDrag(e, gref.path, k, ci)} />;
-              }))}
+              {graph && graphData && gref && graphData.keys.flatMap(({ k, t, c }) => c.map((cv, ci) => (
+                <span key={`${k.id}:${ci}`} role="button" aria-label={`Ключ на графике ${ci}`} aria-pressed={selected.has(kid(gref.path, k.id))} className={`gk ${selected.has(kid(gref.path, k.id)) ? 'sel' : ''}`}
+                  style={{ left: x(t), top: vy(cv), borderColor: c.length > 1 ? AXIS[ci] : undefined }}
+                  title={`${EASE_LABEL[k.ease]} · ${cv.toFixed(3)}`}
+                  onMouseDown={(e) => startKeyDrag(e, gref.path, k, ci)}
+                  onDoubleClick={(e) => { e.stopPropagation(); model.seek(t); }} />
+              )))}
+              {graph && graphData && graphData.geoms.map(({ g: h, ci }) => (
+                <span key={`${h.key.key.id}:${h.kind}:${ci}`} role="button" aria-label={`Ручка ${h.kind === 'in' ? 'входа' : 'выхода'} ${ci}`} className="gh"
+                  style={{ left: x(h.t), top: vy(h.v), borderColor: comps(h.key.key.v).length > 1 ? AXIS[ci] : undefined }}
+                  title="Тянуть — форма кривой; Alt — разорвать с парной ручкой"
+                  onMouseDown={(e) => startHandleDrag(e, h, ci)} />
+              ))}
+              {box && <div className="select-box" style={{ left: Math.min(box.x0, box.x1), top: Math.min(box.y0, box.y1), width: Math.abs(box.x1 - box.x0), height: Math.abs(box.y1 - box.y0) }} />}
               <div className="playhead" ref={head} style={{ left: x(model.time) }} />
             </div>
           </div>

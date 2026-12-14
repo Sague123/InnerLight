@@ -11,6 +11,7 @@ import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
 import { newShotRange, shotAt, shotSpans, snapTime } from './timeline-math.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
+import { copyKeys, deleteKeysCommands, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
 import { DEFAULT_LAYOUT, type LayoutState } from './ui/Layout.js';
 
 /** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
@@ -56,7 +57,12 @@ export class AppModel {
   solo = new Set<string>();
   safeZones = false;
   /** Выделенный ключ (путь параметра + id) — для таймлайна слоёв и graph editor. */
-  selectedKey: { path: string; id: string } | null = null;
+  /** Выделенные ключи (в «Сцене»). Последний — основной: его кривая в списке, к нему «К ключу». */
+  selectedKeys: KeyRef[] = [];
+  get selectedKey(): KeyRef | null { return this.selectedKeys.at(-1) ?? null; }
+  set selectedKey(k: KeyRef | null) { this.selectedKeys = k ? [k] : []; }
+  /** Скопированные ключи (Mod+C) — живут, пока открыто окно. */
+  keyClip: KeyClip | null = null;
   /** Параметр, открытый в graph editor. */
   graphPath: string | null = null;
   /** Развёрнутые слои на таймлайне сцены. */
@@ -334,14 +340,52 @@ export class AppModel {
   }
   /** Delete: сначала выделенный ключ, потом выделенный объект. */
   deleteSelected() {
-    const k = this.selectedKey;
-    if (k && this.mode === 'scene' && paramRef(this.doc!, k.path)?.param?.keys.some((x) => x.id === k.id)) {
-      this.dispatch([{ type: 'delete_key', target: k.path, key: k.id }], 'удалить ключ');
-      this.selectedKey = null;
-      return;
+    if (this.mode === 'scene' && this.selectedKeys.length) {
+      const cmds = deleteKeysCommands(this.doc!, this.selectedKeys);
+      this.selectedKeys = [];
+      if (cmds.length) { this.dispatch(cmds, cmds.length > 1 ? `удалить ключи (${cmds.length})` : 'удалить ключ'); return; }
     }
     this.deleteSelection();
   }
+  /* ─── ключи: группа ─── */
+  /** Все ключи выделенного слоя (Mod+A в «Сцене»). */
+  selectAllKeys() {
+    const doc = this.doc, s = this.selection;
+    if (!doc || s?.kind !== 'layer') return false;
+    const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id);
+    if (!layer) return false;
+    const base = `shots/${s.shot}/layers/${layer.id}`;
+    this.selectedKeys = [
+      ...Object.entries(layer.params).flatMap(([n, p]) => p.keys.map((k) => ({ path: `${base}/params/${n}`, id: k.id }))),
+      ...layer.stack.flatMap((it) => Object.entries(it.params).flatMap(([n, p]) => p.keys.map((k) => ({ path: `${base}/stack/${it.id}/params/${n}`, id: k.id })))),
+    ];
+    this.changed();
+    return true;
+  }
+  copyKeys() {
+    const clip = this.doc && this.selectedKeys.length ? copyKeys(this.doc, this.selectedKeys) : null;
+    if (!clip) return false;
+    this.keyClip = clip;
+    this.toast(`Скопировано ключей: ${clip.items.length}`);
+    return true;
+  }
+  pasteKeys() {
+    const doc = this.doc, clip = this.keyClip;
+    if (!doc || !clip) return false;
+    const s = this.selection;
+    const cmds = pasteCommands(doc, clip, this.time, s?.kind === 'layer' ? { shot: s.shot, layer: s.id } : undefined);
+    if (!cmds.length) { this.toast('Некуда вставить ключи: у выделенного слоя нет таких параметров', 'error'); return true; }
+    this.dispatch(cmds, `вставка ключей (${cmds.length})`);
+    return true;
+  }
+  /** Сдвиг выделенных ключей на n кадров. */
+  nudgeKeys(frames: number) {
+    const doc = this.doc;
+    if (!doc || !this.selectedKeys.length) return false;
+    this.dispatch(moveKeysCommands(doc, this.selectedKeys, shiftBy(frames / doc.comp.fps)), 'сдвиг ключей');
+    return true;
+  }
+
   /** Ключ в текущем кадре с текущим значением. */
   addKeyHere(path: string) {
     const v = this.paramValue(path);

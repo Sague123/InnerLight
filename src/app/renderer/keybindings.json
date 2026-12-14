@@ -27,5 +27,12 @@
   "graph.toggle": ["G"],
   "preview.prerender": ["Mod+Enter"],
   "layout.focus": ["Mod+\\"],
-  "key.add": ["Alt+K"]
+  "key.add": ["Alt+K"],
+  "keys.selectAll": ["Mod+A"],
+  "keys.copy": ["Mod+C"],
+  "keys.cut": ["Mod+X"],
+  "keys.paste": ["Mod+V"],
+  "keys.nudgeLeft": ["Alt+ArrowLeft"],
+  "keys.nudgeRight": ["Alt+ArrowRight"],
+  "keys.deselect": ["Escape"]
 }

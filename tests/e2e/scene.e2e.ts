@@ -88,6 +88,64 @@ describe('сцена', () => {
     expect(await M<boolean>(`return m.graphOpen;`)).toBe(false);
   });
 
+  it('ключи: двойной клик — новый, рамка — выделение, Alt+→ — на кадр, копировать/вставить, ручки в graph editor', async () => {
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    const cam = await M<string>(`return m.doc.shots[0].layers.find((l) => l.type === 'camera').id;`);
+    const keysOf = () => M<{ id: string; t: number; ease: string }[]>(`const T = (r) => ('s' in r ? r.s : m.doc.grid.downbeat + r.beat * 60 / m.doc.grid.bpm); return m.doc.shots[0].layers.find((l) => l.id === '${cam}').params.position.keys.map((k) => ({ id: k.id, t: T(k.time), ease: k.ease }));`);
+    const before = await keysOf();
+    const row = page.locator('.timeline.scene .n-param', { hasText: 'Позиция' });
+    const rb = (await row.boundingBox())!;
+    const sc = (await page.locator('.timeline.scene .scroller').boundingBox())!;
+    const { zoom, left } = await M<{ zoom: number; left: number }>(`return { zoom: m.zoom, left: document.querySelector('.timeline.scene .scroller').scrollLeft };`);
+    const X = (t: number) => sc.x + t * zoom - left;
+    // двойной клик между ключами — новый ключ
+    const tNew = (before[0]!.t + before[1]!.t) / 2;
+    await page.mouse.dblclick(X(tNew), rb.y + rb.height / 2);
+    const after = await keysOf();
+    expect(after).toHaveLength(before.length + 1);
+    expect(await M<number>(`return m.selectedKeys.length;`)).toBe(1);
+    // рамка по строке — все ключи позиции, кроме первого (он на самом краю); Shift+клик — добавить и его
+    const sorted = [...after].sort((p, q) => p.t - q.t);
+    await page.mouse.move((X(sorted[0]!.t) + X(sorted[1]!.t)) / 2, rb.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(X(sorted.at(-1)!.t) + 12, rb.y + rb.height - 2, { steps: 5 });
+    await page.mouse.up();
+    expect(await M<number>(`return m.selectedKeys.length;`)).toBe(after.length - 1);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(X(sorted[0]!.t) + 3, rb.y + 10.5);
+    await page.keyboard.up('Shift');
+    expect(await M<number>(`return m.selectedKeys.length;`)).toBe(after.length);
+    // Alt+→ — все на кадр вперёд одной записью
+    await page.keyboard.press('Alt+ArrowRight');
+    const fps = await M<number>(`return m.doc.comp.fps;`);
+    const nudged = await keysOf();
+    nudged.forEach((k, i) => expect(k.t).toBeCloseTo(after[i]!.t + 1 / fps, 3));
+    await M(`m.undo();`);
+    // копировать и вставить в плейхед
+    await page.keyboard.press(`${mod}+C`);
+    await M(`m.seek(3);`);
+    await page.keyboard.press(`${mod}+V`);
+    expect(await keysOf()).toHaveLength(after.length * 2);
+    await M(`m.undo();`);
+    // graph editor: выделить средний ключ — видны ручки; тянем ручку выхода — отрезок «по ручкам»
+    await row.dblclick();
+    await page.keyboard.press('Escape');
+    expect(await M<number>(`return m.selectedKeys.length;`)).toBe(0);
+    const gb = (await page.locator('.gk').nth(3).boundingBox())!; // второй ключ, X
+    await page.mouse.click(gb.x + gb.width / 2, gb.y + gb.height / 2);
+    const out = page.getByRole('button', { name: 'Ручка выхода 0' }).first();
+    await expect.poll(() => out.count()).toBe(1);
+    const hb = (await out.boundingBox())!;
+    await page.mouse.move(hb.x + 4, hb.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + 30, hb.y - 30, { steps: 4 });
+    await page.mouse.up();
+    const mid = (await keysOf()).find((k) => k.id === after[1]!.id)!;
+    expect(mid.ease).toBe('bezier');
+    await shot('scene-handles');
+    await page.keyboard.press('g');
+  });
+
   it('палитра Mod+K: вид сверху и bloom в пост — по названию', async () => {
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
     await page.getByRole('textbox', { name: 'Что сделать?' }).fill('вид сверху');

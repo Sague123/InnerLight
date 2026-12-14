@@ -55,6 +55,8 @@ const api = {
   exportFinish: (error: string | null): Promise<void> => ipcRenderer.invoke('export:finish', error),
   readMedia: (dir: string, rel: string): Promise<Uint8Array> => ipcRenderer.invoke('media:read', dir, rel),
   reveal: (dir: string): Promise<string> => ipcRenderer.invoke('app:reveal', dir),
+  /** Обычное «вырезать/копировать/вставить/выделить всё» браузера — когда дело в поле ввода, а не в ключах. */
+  editNative: (cmd: 'cut' | 'copy' | 'paste' | 'selectAll'): void => ipcRenderer.send('edit:native', cmd),
   onMenu: (fn: (cmd: string) => void) => {
     const h = (_e: unknown, cmd: string) => fn(cmd);
     ipcRenderer.on('menu', h);

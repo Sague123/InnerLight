@@ -77,6 +77,13 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'view.safe', label: 'Safe zones вкл/выкл', group: 'Вьюпорт', when: scene, run: (m) => { m.safeZones = !m.safeZones; m.changed(); } },
     { id: 'layer.solo', label: 'Solo выделенного слоя', group: 'Слои', when: (m) => m.selection?.kind === 'layer', run: (m) => { if (m.selection?.kind === 'layer') m.toggleSolo(m.selection.id); } },
     { id: 'graph.toggle', label: 'Graph editor', group: 'Сцена', when: scene, run: (m) => { m.graphOpen = !m.graphOpen; m.changed(); } },
+    { id: 'keys.selectAll', label: 'Выделить все ключи слоя', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selection?.kind === 'layer', run: (m) => { m.selectAllKeys(); } },
+    { id: 'keys.copy', label: 'Копировать ключи', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.copyKeys(); } },
+    { id: 'keys.cut', label: 'Вырезать ключи', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { if (m.copyKeys()) m.deleteSelected(); } },
+    { id: 'keys.paste', label: 'Вставить ключи в плейхед', group: 'Сцена', when: (m) => m.mode === 'scene' && !!m.keyClip, run: (m) => { m.pasteKeys(); } },
+    { id: 'keys.nudgeLeft', label: 'Ключи на кадр назад', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.nudgeKeys(-1); } },
+    { id: 'keys.nudgeRight', label: 'Ключи на кадр вперёд', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.nudgeKeys(1); } },
+    { id: 'keys.deselect', label: 'Снять выделение ключей', group: 'Сцена', when: (m) => m.selectedKeys.length > 0, run: (m) => { m.selectedKeys = []; m.changed(); } },
     { id: 'key.add', label: 'Ключ на параметре graph editor в этом кадре', group: 'Сцена', when: (m) => !!m.graphPath, run: (m) => m.addKeyHere(m.graphPath!) },
   ];
 }

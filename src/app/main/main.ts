@@ -20,6 +20,8 @@ const EXPORT_PAGE = () => path.join(__dirname, 'renderer', 'export.html');
 const isMac = process.platform === 'darwin';
 const AUDIO_EXT = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'aif', 'aiff'];
 let win: BrowserWindow | null = null;
+// своя папка настроек (раскладка, недавние проекты) — для тестов, чтобы прогоны не зависели друг от друга
+if (process.env.INNERLIGHT_USER_DATA) app.setPath('userData', process.env.INNERLIGHT_USER_DATA);
 
 const recentFile = () => path.join(app.getPath('userData'), 'recent.json');
 async function readRecent(): Promise<string[]> {
@@ -49,6 +51,9 @@ async function openDir(dir: string) {
 }
 
 function registerIpc() {
+  ipcMain.on('edit:native', (e, cmd: string) => {
+    if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') e.sender[cmd]();
+  });
   ipcMain.handle('project:new', async () => {
     const r = await dialog.showSaveDialog(win!, { title: 'Новый проект', buttonLabel: 'Создать', defaultPath: path.join(app.getPath('documents'), 'Новый клип') });
     if (r.canceled || !r.filePath) return null;
@@ -188,7 +193,11 @@ function buildMenu() {
         { label: 'Отменить', accelerator: 'CmdOrCtrl+Z', click: send('undo') },
         { label: 'Повторить', accelerator: 'Shift+CmdOrCtrl+Z', click: send('redo') },
         { type: 'separator' },
-        { role: 'cut', label: 'Вырезать' }, { role: 'copy', label: 'Копировать' }, { role: 'paste', label: 'Вставить' }, { role: 'selectAll', label: 'Выделить всё' },
+        // своё, а не роли: в полях ввода работает как обычно, а в «Сцене» — с ключами
+        { label: 'Вырезать', accelerator: 'CmdOrCtrl+X', click: send('cut') },
+        { label: 'Копировать', accelerator: 'CmdOrCtrl+C', click: send('copy') },
+        { label: 'Вставить', accelerator: 'CmdOrCtrl+V', click: send('paste') },
+        { label: 'Выделить всё', accelerator: 'CmdOrCtrl+A', click: send('selectAll') },
       ],
     },
     { label: 'Вид', submenu: [{ role: 'reload', label: 'Перезагрузить' }, { role: 'toggleDevTools', label: 'Инструменты разработчика' }, { type: 'separator' }, { role: 'togglefullscreen', label: 'Во весь экран' }] },

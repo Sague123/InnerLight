@@ -27,6 +27,10 @@ export function App({ model }: { model: AppModel }) {
     const typing = !!(document.activeElement as HTMLElement | null)?.closest('input, textarea');
     if (cmd === 'undo') typing ? document.execCommand('undo') : model.undo();
     if (cmd === 'redo') typing ? document.execCommand('redo') : model.redo();
+    if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') {
+      const handled = !typing && model.mode === 'scene' && (cmd === 'copy' ? model.copyKeys() : cmd === 'paste' ? model.pasteKeys() : cmd === 'selectAll' ? model.selectAllKeys() : model.copyKeys() && (model.deleteSelected(), true));
+      if (!handled) window.innerlight.editNative(cmd);
+    }
   }), [model]);
   useKeys(model);
   return (

@@ -229,3 +229,6 @@ input.search { width: 100%; margin-bottom: 8px; }
 .tap-line .next { color: var(--accent); text-decoration: underline; }
 .timeline .word-edit { position: absolute; height: 20px; font-size: 11px; padding: 0 4px; z-index: 3; }
 .marker.auto { font-size: 10px; color: var(--text2); max-width: 64px; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
+.gh { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; background: #16171a; border: 1.5px solid #8a8f98; border-radius: 50%; cursor: move; z-index: 4; }
+.gh:hover { background: var(--accent); }
+.select-box { position: absolute; border: 1px solid var(--accent); background: rgba(76, 141, 255, 0.12); pointer-events: none; z-index: 5; }
