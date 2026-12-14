@@ -259,3 +259,24 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .kf.hold { transform: none; border-radius: 1px; width: 10px; height: 10px; margin-left: -5px; }
 .gk.curve { border-radius: 50%; }
 .gk.linear { transform: rotate(45deg); }
+/* эффекты */
+.stack-item { margin-bottom: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; }
+.stack-item.picked { border-color: var(--accent); }
+.stack-item .ico.off { opacity: 0.35; }
+.fx-section .label { margin-bottom: 6px; }
+.palette.fx-browser { width: 860px; max-height: 82vh; display: flex; flex-direction: column; padding: 16px; }
+.fx-body { overflow: auto; min-height: 0; margin-top: 8px; }
+.fx-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.fx-tile { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+.fx-tile:hover { border-color: #4a4f5a; }
+.fx-main { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; text-align: left; background: none; border: 0; padding: 0; }
+.fx-thumb { width: 100%; aspect-ratio: 16/9; border-radius: 5px; background: #0b0b0e; overflow: hidden; display: block; }
+.fx-thumb img { width: 100%; height: 100%; display: block; }
+.fx-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip-sm { font-size: 11px; padding: 1px 7px; border-radius: 10px; }
+.fx-del { position: absolute; top: 8px; right: 8px; background: rgba(0,0,0,0.5); }
+.stack-item > .row { flex-wrap: nowrap; gap: 4px; }
+.stack-item > .row > label { flex: 1; min-width: 0; }
+.stack-item > .row > label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-item > .row > .row { flex-shrink: 0; gap: 2px; }
+.stack-item > .row button.small { padding: 2px 6px; }

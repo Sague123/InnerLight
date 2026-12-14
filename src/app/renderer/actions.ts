@@ -6,7 +6,6 @@ import { getSpec, listSpecs } from '../../core/registry.js';
 import binds from './keybindings.json';
 import type { AppModel } from './model.js';
 import { addLayerCommands } from './params.js';
-import { POST_SUPPORTED } from './render/post.js';
 import { clampZoom, shotAt } from './timeline-math.js';
 
 export interface Action { id: string; label: string; group: string; keys: string[]; when?: (m: AppModel) => boolean; run: (m: AppModel) => void }
@@ -115,7 +114,7 @@ function registryActions(): Omit<Action, 'keys'>[] {
   }
   for (const sp of listSpecs('effect')) {
     out.push({
-      id: `post.add.${sp.type}`, label: `Пост шота: ${sp.label}${POST_SUPPORTED.has(sp.type) ? '' : ' (пока без превью)'}`, group: 'Пост', when: (m) => !!targetShot(m),
+      id: `post.add.${sp.type}`, label: `Пост шота: ${sp.label}`, group: 'Пост', when: (m) => !!targetShot(m),
       run: (m) => { const shot = targetShot(m)!; if (m.dispatch([{ type: 'add_stack', target: `shots/${shot}`, item: { type: sp.type } }], 'пост')) m.select({ kind: 'shot', id: shot }); },
     });
   }

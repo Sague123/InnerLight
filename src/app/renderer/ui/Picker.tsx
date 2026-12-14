@@ -5,16 +5,21 @@ import { tileMatches } from './Library.js';
 export interface PickItem { value: string; label: string; group: string; note?: string; words?: string }
 
 /** Категории типов из реестра — только для удобства выбора; сам реестр о них не знает. */
+export const FX_CATEGORY: Record<string, string> = {
+  glow: 'Свет', bloom: 'Свет', flash: 'Свет', blur: 'Размытие', zoomBlur: 'Размытие', chromatic: 'Искажение', displace: 'Искажение', goo: 'Искажение', mirror: 'Искажение',
+  glitch: 'Стилизация', pixelate: 'Стилизация', grade: 'Цвет и плёнка', grain: 'Цвет и плёнка', vignette: 'Цвет и плёнка', letterbox: 'Цвет и плёнка', echo: 'Время',
+};
 const GROUPS: Record<string, Record<string, string>> = {
-  effect: { glow: 'Свет', bloom: 'Свет', flash: 'Свет', blur: 'Размытие', zoomBlur: 'Размытие', chromatic: 'Искажение', displace: 'Искажение', goo: 'Искажение', grade: 'Цвет и плёнка', grain: 'Цвет и плёнка', vignette: 'Цвет и плёнка', letterbox: 'Цвет и плёнка' },
+  effect: FX_CATEGORY,
   module: { spawnRate: 'Рождение', spawnBurst: 'Рождение', shape: 'Рождение', init: 'Рождение', gravity: 'Силы', curl: 'Силы', attract: 'Силы', drag: 'Силы', overLife: 'Вид', render: 'Вид' },
   animator: { reveal: 'Текст' },
   layer: { camera: 'Основа', light: 'Основа', environment: 'Основа', text3d: 'Объекты', model: 'Объекты', emitter: 'Объекты', adjustment: 'Обработка' },
 };
-const WORDS: Record<string, string> = {
+export const FX_WORDS: Record<string, string> = {
   glow: 'glow свечение ореол', bloom: 'bloom блум сияние', flash: 'flash вспышка белый', blur: 'blur размытие расфокус', zoomBlur: 'zoom radial радиальное движение',
   chromatic: 'chromatic aberration rgb хроматическая', displace: 'displace distortion искажение волны', goo: 'goo liquid жидкость капли', grade: 'grade color цветокор цвет контраст',
   grain: 'grain noise зерно шум плёнка', vignette: 'vignette виньетка края', letterbox: 'letterbox cinema кашетирование полосы кино',
+  glitch: 'glitch глитч сбой цифровой datamosh', echo: 'echo trails шлейф эхо копии призрак', mirror: 'mirror kaleidoscope зеркало калейдоскоп симметрия', pixelate: 'pixelate pixel пиксели 8bit мозаика',
   spawnRate: 'rate emit поток спавн', spawnBurst: 'burst вспышки удар', shape: 'shape форма объём текст', init: 'init скорость размер цвет жизнь', gravity: 'gravity гравитация падение',
   curl: 'curl noise турбулентность вихрь шум', attract: 'attract притяжение точка', drag: 'drag сопротивление торможение', overLife: 'life fade затухание размер цвет', render: 'render отрисовка вид точки штрихи',
   reveal: 'reveal появление буквы',
@@ -22,7 +27,7 @@ const WORDS: Record<string, string> = {
 };
 
 export function itemsOf(kinds: readonly NodeKind[], filter: (type: string) => boolean = () => true, note: (type: string) => string | undefined = () => undefined): PickItem[] {
-  return kinds.flatMap((k) => listSpecs(k).filter((s) => filter(s.type)).map((s) => ({ value: s.type, label: s.label, group: GROUPS[k]?.[s.type] ?? 'Другое', words: `${s.type} ${WORDS[s.type] ?? ''}`, ...(note(s.type) ? { note: note(s.type)! } : {}) })));
+  return kinds.flatMap((k) => listSpecs(k).filter((s) => filter(s.type)).map((s) => ({ value: s.type, label: s.label, group: GROUPS[k]?.[s.type] ?? 'Другое', words: `${s.type} ${FX_WORDS[s.type] ?? ''}`, ...(note(s.type) ? { note: note(s.type)! } : {}) })));
 }
 
 /**

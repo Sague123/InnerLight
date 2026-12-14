@@ -5,7 +5,6 @@ import { getSpec, isAnimatable, listSpecs, type NodeKind, type ParamSpec } from 
 import type { BehaviorT, InstanceT, LayerT, ParamT, ProjectDoc, TimeRefT, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
-import { POST_SUPPORTED, TEXT_FX_SUPPORTED } from '../render/post.js';
 import { formatTime, shotAt } from '../timeline-math.js';
 import { AUTO_MARKER_STYLE, autoMarkers, existingAuto, type AutoMarkerSource } from '../../../core/auto-markers.js';
 import { loadPref, savePref } from '../model.js';
@@ -251,11 +250,8 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
         <button style={{ marginTop: 6 }} onClick={() => { model.setMode('scene'); }}>Открыть в «Сцене» · Tab</button>
       </div>
       <div className="section">
-        <div className="label">Пост шота</div>
-        {shot.post.map((it, i) => <StackItem key={it.id} model={model} target={`shots/${id}`} item={it} kind="effect" index={i} total={shot.post.length} />)}
-        <Picker label="Добавить в пост" text="+ эффект…" items={itemsOf(['effect'], () => true, (t) => (POST_SUPPORTED.has(t) ? undefined : 'пока без превью'))}
-          onPick={(type) => model.dispatch([{ type: 'add_stack', target: `shots/${id}`, item: { type } }], 'пост')} />
       </div>
+      <EffectsSection model={model} target={`shots/${id}`} items={shot.post} title="Пост шота" where="пост шота" />
     </Panel>
   );
 }
@@ -312,33 +308,48 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
       {layer.type === 'text3d' && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
       {layer.type === 'emitter' && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
       <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={layer.type === 'text3d' && layer.source?.startsWith('lyric:') ? ['text'] : []} />
-      {kinds.length > 0 && (
+      {kinds.some((k) => k !== 'effect') && (
         <div className="section">
-          <div className="label">Стек</div>
-          {layer.stack.map((it, i) => <StackItem key={it.id} model={model} target={base} item={it} kind={kinds.find((k) => getSpec(k, it.type)) ?? 'effect'} layerType={layer.type} index={i} total={layer.stack.length} />)}
-          <Picker label="Добавить в стек" text={layer.type === 'emitter' ? '+ модуль…' : '+ добавить…'} items={itemsOf(kinds)}
+          <div className="label">{layer.type === 'emitter' ? 'Модули' : 'Аниматоры'}</div>
+          {layer.stack.map((it, i) => {
+            const kind = kinds.find((k) => getSpec(k, it.type)) ?? 'effect';
+            return kind === 'effect' ? null : <StackItem key={it.id} model={model} target={base} item={it} kind={kind} layerType={layer.type} index={i} total={layer.stack.length} />;
+          })}
+          <Picker label="Добавить в стек" text={layer.type === 'emitter' ? '+ модуль…' : '+ аниматор…'} items={itemsOf(kinds.filter((k) => k !== 'effect'))}
             onPick={(type) => model.dispatch([{ type: 'add_stack', target: base, item: { type } }], 'стек')} />
         </div>
       )}
+      {kinds.includes('effect') && <EffectsSection model={model} target={base} items={layer.stack.filter((it) => getSpec('effect', it.type) && !getSpec('animator', it.type) && !getSpec('module', it.type))} all={layer.stack} title="Эффекты" where={layer.name} />}
     </Panel>
   );
 }
 
-export function StackItem({ model, target, item, kind, layerType, index, total, defaultOpen = false }: { model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string; index?: number; total?: number; defaultOpen?: boolean }) {
+export function StackItem({ model, target, item, kind, layerType, index, total, defaultOpen = false, up, down, picked, onPick }: {
+  model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string; index?: number; total?: number; defaultOpen?: boolean;
+  /** Куда двигать стрелками (индексы во всём стеке); по умолчанию — соседние места. */
+  up?: number | null; down?: number | null;
+  /** Отметка для «Сохранить как пресет». */
+  picked?: boolean; onPick?: (on: boolean) => void;
+}) {
   const [open, setOpen] = useState(defaultOpen);
   const spec = getSpec(kind, item.type);
-  const note = kind !== 'effect' ? null
-    : layerType === 'text3d' ? (TEXT_FX_SUPPORTED.has(item.type) ? null : 'На тексте этот эффект пока не рисуется в превью — положи его в пост шота или на корректирующий слой.')
-    : layerType && layerType !== 'adjustment' ? 'Эффекты на этом типе слоя пока не рисуются в превью — положи эффект в пост шота или на корректирующий слой.'
-    : POST_SUPPORTED.has(item.type) ? null : 'Этот эффект пока не рисуется в превью.';
+  const upTo = up !== undefined ? up : index !== undefined && index > 0 ? index - 1 : null;
+  const downTo = down !== undefined ? down : index !== undefined && index < total! - 1 ? index + 1 : null;
+  const note = kind === 'effect' && item.type === 'echo' ? 'Эхо складывает копии слоя из прошлого до остальных эффектов.'
+    : kind === 'effect' && item.type === 'blur' && layerType && item.params.byDepth?.value === true ? '«По глубине» работает в посте шота и на корректирующем слое.' : null;
+  void layerType;
   return (
-    <div style={{ marginBottom: 6, padding: 6, border: '1px solid var(--line)', borderRadius: 6 }}>
+    <div className={`stack-item ${picked ? 'picked' : ''}`} data-item={item.type}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <label className="row"><input type="checkbox" aria-label="Включить" checked={item.enabled} onChange={(e) => model.dispatch([{ type: 'set_stack', target, item: item.id, enabled: e.target.checked }])} />{spec?.label ?? item.type}</label>
+        <label className="row">
+          {onPick && <input type="checkbox" className="pick" aria-label={`Отметить ${spec?.label ?? item.type} для пресета`} title="Отметить для пресета" checked={!!picked} onChange={(e) => onPick(e.target.checked)} />}
+          <button className={`ico ${item.enabled ? '' : 'off'}`} aria-label="Включить" aria-pressed={item.enabled} title={item.enabled ? 'Выключить' : 'Включить'} onClick={() => model.dispatch([{ type: 'set_stack', target, item: item.id, enabled: !item.enabled }])}>⏻</button>
+          <span>{spec?.label ?? item.type}</span>
+        </label>
         <span className="row">
           {index !== undefined && <>
-            <button className="ghost small" aria-label="Выше в стеке" title="Модули и эффекты работают сверху вниз" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_stack', target, item: item.id, index: index - 1 }])}>↑</button>
-            <button className="ghost small" aria-label="Ниже в стеке" disabled={index >= total! - 1} onClick={() => model.dispatch([{ type: 'move_stack', target, item: item.id, index: index + 1 }])}>↓</button>
+            <button className="ghost small" aria-label="Выше в стеке" title="Модули и эффекты работают сверху вниз" disabled={upTo === null} onClick={() => upTo !== null && model.dispatch([{ type: 'move_stack', target, item: item.id, index: upTo }])}>↑</button>
+            <button className="ghost small" aria-label="Ниже в стеке" disabled={downTo === null} onClick={() => downTo !== null && model.dispatch([{ type: 'move_stack', target, item: item.id, index: downTo }])}>↓</button>
           </>}
           <button className="ghost small" onClick={() => setOpen(!open)}>{open ? '▴' : '▾'}</button><button className="ghost small" aria-label="Удалить" onClick={() => model.dispatch([{ type: 'remove_stack', target, item: item.id }])}>✕</button>
         </span>
@@ -347,6 +358,42 @@ export function StackItem({ model, target, item, kind, layerType, index, total, 
         {note && <p className="quiet small" style={{ marginTop: 0 }}>{note}</p>}
         <Params model={model} kind={kind} type={item.type} base={`${target}/${target.includes('/layers/') ? 'stack' : 'post'}/${item.id}`} params={item.params} />
       </div>}
+    </div>
+  );
+}
+
+/** Эффекты объекта или поста: список по порядку, «+ Эффект» (окно с превью и пресетами), отметки → «Сохранить как пресет». */
+function EffectsSection({ model, target, items, all, title, where }: { model: AppModel; target: string; items: InstanceT[]; all?: InstanceT[]; title: string; where: string }) {
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [naming, setNaming] = useState<string | null>(null);
+  const stack = all ?? items;
+  const sel = items.filter((it) => picked.has(it.id));
+  const save = () => {
+    const presetItems = sel.map((it) => ({ type: it.type, params: Object.fromEntries(Object.entries(it.params).map(([k, p]) => [k, p.value])) }));
+    model.saveFxPreset(naming ?? '', presetItems);
+    setNaming(null);
+    setPicked(new Set());
+  };
+  return (
+    <div className="section fx-section">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <div className="label" style={{ margin: 0 }}>{title}{items.length ? ` · ${items.length}` : ''}</div>
+        <button className="primary small" aria-label={`Добавить эффект: ${where}`} onClick={() => { model.fxBrowser = { target, title: where }; model.changed(); }}>+ Эффект</button>
+      </div>
+      {!items.length && <p className="quiet small">Эффектов нет. Работают сверху вниз; пресеты — в окне «+ Эффект».</p>}
+      {items.map((it, i) => {
+        const at = stack.indexOf(it);
+        return <StackItem key={it.id} model={model} target={target} item={it} kind="effect" layerType={target.includes('/layers/') ? 'layer' : undefined}
+          index={at} total={stack.length} up={i > 0 ? stack.indexOf(items[i - 1]!) : null} down={i < items.length - 1 ? stack.indexOf(items[i + 1]!) : null}
+          picked={picked.has(it.id)} onPick={(on) => { const n = new Set(picked); on ? n.add(it.id) : n.delete(it.id); setPicked(n); }} />;
+      })}
+      {sel.length > 0 && (naming === null
+        ? <button className="small" onClick={() => setNaming(sel.length > 1 ? 'Мой набор' : (getSpec('effect', sel[0]!.type)?.label ?? 'Мой пресет'))}>☆ Сохранить как пресет ({sel.length})</button>
+        : <div className="row" style={{ gap: 6 }}>
+            <input autoFocus aria-label="Название пресета" value={naming} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') save(); if (e.key === 'Escape') setNaming(null); }} />
+            <button className="primary small" onClick={save}>Сохранить</button>
+            <button className="ghost small" onClick={() => setNaming(null)}>Отмена</button>
+          </div>)}
     </div>
   );
 }

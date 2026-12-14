@@ -103,6 +103,23 @@ export class AppModel {
   paletteOpen = false;
   /** Окно экспорта. */
   exportOpen = false;
+  /** Окно выбора эффекта: куда кладём (стек слоя или пост шота). */
+  fxBrowser: { target: string; title: string } | null = null;
+  /** Пресеты эффектов пользователя (общие для всех проектов). */
+  fxPresets: import('../../core/effect-presets.js').FxPreset[] = loadPref('fxPresets', []);
+  saveFxPreset(name: string, items: import('../../core/effect-presets.js').FxPresetItem[]) {
+    const id = `my-${Date.now().toString(36)}`;
+    this.fxPresets = [...this.fxPresets, { id, name: name.trim() || 'Мой пресет', items }];
+    savePref('fxPresets', this.fxPresets);
+    this.toast(`Пресет «${name.trim() || 'Мой пресет'}» сохранён — он в «Мои»`);
+    this.changed();
+  }
+  deleteFxPreset(id: string) { this.fxPresets = this.fxPresets.filter((p) => p.id !== id); savePref('fxPresets', this.fxPresets); this.changed(); }
+  /** Положить эффекты (один или набор из пресета) в стек одной записью истории. */
+  addEffects(target: string, items: { type: string; params?: Record<string, unknown> }[], reason = 'эффект') {
+    return this.dispatch(items.map((it) => ({ type: 'add_stack', target, item: { type: it.type, ...(it.params && Object.keys(it.params).length ? { params: it.params } : {}) } })), reason);
+  }
+
   /** Окно справки. */
   helpOpen = false;
   /** Окно текста песни. */

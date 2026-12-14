@@ -190,19 +190,41 @@ register({ kind: 'layer', type: 'code', label: 'Код-слой', stack: ['effec
 
 /* ───────────── Эффекты (на слое и в посте шота) ───────────── */
 
+const na = { animatable: false };
 const effects: [string, string, Record<string, ParamSpec>][] = [
-  ['glow', 'Свечение', { intensity: n('Сила', 0.8, { ...main, min: 0 }), radius: n('Радиус', 0.4, { min: 0 }), threshold: n('Порог', 0.6, { min: 0, max: 1 }), color: col('Цвет', '#FFFFFF') }],
-  ['blur', 'Размытие', { amount: n('Сила', 0.2, { ...main, min: 0 }), angle: n('Направление', 0, { unit: '°' }), directional: b('Направленное', false, { animatable: false }) }],
+  ['glow', 'Свечение', { intensity: n('Сила', 0.8, { ...main, min: 0 }), radius: n('Радиус', 0.4, { min: 0 }), threshold: n('Порог', 0.6, { min: 0, max: 1 }), color: col('Цвет', '#FFFFFF'), blend: e('Наложение', ['add', 'screen', 'lighten'], 'add', na) }],
+  ['blur', 'Размытие', {
+    amount: n('Сила', 0.2, { ...main, min: 0 }), angle: n('Направление', 0, { unit: '°' }), directional: b('Направленное', false, na),
+    falloff: n('Спад от центра', 0, { min: 0, max: 1 }), center: v2('Центр спада', [0.5, 0.5]),
+    byDepth: b('По глубине (в посте)', false, na), focus: n('Дистанция резкости', 5, { min: 0.01, unit: 'м' }),
+  }],
   ['zoomBlur', 'Радиальное размытие', { amount: n('Сила', 0.2, { ...main, min: 0 }), center: v2('Центр', [0.5, 0.5]) }],
-  ['chromatic', 'Хром. аберрация', { amount: n('Сила', 0.1, { ...main, min: 0 }) }],
+  ['chromatic', 'Хром. аберрация', { amount: n('Сила', 0.1, { ...main, min: 0 }), mode: e('Тип', ['radial', 'horizontal', 'vertical'], 'radial', na), center: v2('Центр', [0.5, 0.5]) }],
   ['goo', 'Жидкость', { viscosity: n('Вязкость', 0.4, { ...main, min: 0, max: 1 }), threshold: n('Порог', 0.5, { min: 0, max: 1 }) }],
-  ['displace', 'Искажение', { amount: n('Сила', 0.1, { ...main, min: 0 }), scale: n('Масштаб шума', 1, { min: 0.01 }), speed: n('Скорость', 0.5) }],
+  ['displace', 'Искажение', {
+    amount: n('Сила', 0.1, { ...main, min: 0 }), scale: n('Масштаб шума', 1, { min: 0.01 }), speed: n('Скорость', 0.5),
+    noise: e('Шум', ['smooth', 'turbulent', 'ridged', 'waves'], 'smooth', na), direction: e('Направление', ['both', 'horizontal', 'vertical'], 'both', na),
+  }],
   ['flash', 'Вспышка', { amount: n('Сила', 0, { ...main, min: 0 }), color: col('Цвет', '#FFFFFF') }],
-  ['grade', 'Цветокор', { exposure: n('Экспозиция', 0, main), contrast: n('Контраст', 1, { ...main, min: 0 }), saturation: n('Насыщенность', 1, { min: 0 }), temperature: n('Температура', 0), tint: n('Оттенок', 0), lut: txt('LUT', '', { animatable: false }) }],
-  ['bloom', 'Bloom', { intensity: n('Сила', 0.6, { ...main, min: 0 }), threshold: n('Порог', 0.8, { min: 0 }), radius: n('Радиус', 0.5, { min: 0 }) }],
-  ['grain', 'Зерно', { amount: n('Сила', 0.15, { ...main, min: 0 }), size: n('Размер', 1, { min: 0.1 }) }],
-  ['vignette', 'Виньетка', { amount: n('Сила', 0.3, { ...main, min: 0, max: 1 }), softness: n('Мягкость', 0.5, { min: 0, max: 1 }) }],
-  ['letterbox', 'Кашетирование', { ratio: n('Соотношение', 2.39, { ...main, min: 1 }) }],
+  ['grade', 'Цветокор', {
+    exposure: n('Экспозиция', 0, main), contrast: n('Контраст', 1, { ...main, min: 0 }), saturation: n('Насыщенность', 1, { min: 0 }), temperature: n('Температура', 0), tint: n('Оттенок', 0),
+    lift: n('Тени (lift)', 0, { min: -1, max: 1 }), gamma: n('Средние (gamma)', 1, { min: 0.1, max: 4 }), gain: n('Света (gain)', 1, { min: 0 }),
+    lut: txt('LUT', '', na),
+  }],
+  ['bloom', 'Bloom', { intensity: n('Сила', 0.6, { ...main, min: 0 }), threshold: n('Порог', 0.8, { min: 0 }), radius: n('Радиус', 0.5, { min: 0 }), tint: col('Оттенок', '#FFFFFF') }],
+  ['grain', 'Зерно', { amount: n('Сила', 0.15, { ...main, min: 0 }), size: n('Размер', 1, { min: 0.1 }), animated: b('Живое (меняется по кадрам)', true, na) }],
+  ['vignette', 'Виньетка', { amount: n('Сила', 0.3, { ...main, min: 0, max: 1 }), softness: n('Мягкость', 0.5, { min: 0, max: 1 }), color: col('Цвет', '#000000') }],
+  ['letterbox', 'Кашетирование', { ratio: n('Соотношение', 2.39, { ...main, min: 1 }), color: col('Цвет полос', '#000000'), offset: n('Сдвиг', 0, { min: -1, max: 1 }) }],
+  ['glitch', 'Глитч', {
+    strength: n('Сила', 0.5, { ...main, min: 0, max: 1 }), blockSize: n('Размер блоков', 0.08, { min: 0.005, max: 1 }), frequency: n('Частота', 8, { min: 0, unit: 'раз/с' }),
+    rgbShift: n('Сдвиг RGB', 0.3, { min: 0 }), seed: n('Зерно случайности', 1, { min: 0, step: 1, animatable: false }),
+  }],
+  ['echo', 'Эхо / шлейф', {
+    copies: n('Копий', 4, { ...main, min: 1, max: 8, step: 1, animatable: false }), delay: n('Задержка', 0.05, { ...main, min: 0.005, max: 2, unit: 'с' }),
+    decay: n('Затухание', 0.6, { min: 0, max: 1 }), blend: e('Наложение', ['add', 'screen', 'over', 'max'], 'add', na),
+  }],
+  ['mirror', 'Зеркало / калейдоскоп', { segments: n('Сегментов', 2, { ...main, min: 2, max: 24, step: 1 }), angle: n('Угол', 0, { unit: '°' }), center: v2('Центр', [0.5, 0.5]) }],
+  ['pixelate', 'Пикселизация', { size: n('Размер пикселя', 12, { ...main, min: 1, unit: 'px @1080' }) }],
 ];
 for (const [type, label, params] of effects) register({ kind: 'effect', type, label, params });
 
