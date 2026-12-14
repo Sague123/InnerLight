@@ -6,6 +6,7 @@ import { migrateWithReport } from '../../core/migrate.js';
 import type { ProjectDoc } from '../../core/schema.js';
 import type { JournalEntry } from '../../core/store.js';
 import { appendJournal, loadProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
+import { registerClaudeIpc } from './claude.js';
 import { cancelExport, parseExportArgs, registerExportIpc, runExport, type ExportRequest } from './export.js';
 
 const PRELOAD = () => path.join(__dirname, 'preload.cjs');
@@ -140,6 +141,7 @@ function registerIpc() {
     }
   });
   ipcMain.handle('export:cancel', () => cancelExport());
+  registerClaudeIpc(() => win);
 }
 
 function createWindow() {

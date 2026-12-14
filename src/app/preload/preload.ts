@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { ProjectDoc } from '../../core/schema.js';
+import type { ClaudeEvent } from '../../node/claude-cli.js';
+import type { ToolResult } from '../../node/mcp-http.js';
 import type { JournalEntry } from '../../core/store.js';
 
 export interface OpenedProject {
@@ -31,6 +33,22 @@ const api = {
     ipcRenderer.on('export:progress', h);
     return () => { ipcRenderer.off('export:progress', h); };
   },
+  /* Claude */
+  claudeStatus: (force?: boolean): Promise<{ found: boolean; version?: string; path?: string; error?: string }> => ipcRenderer.invoke('claude:status', force),
+  claudeSettings: (patch?: { path?: string | null; model?: string | null }): Promise<{ path: string | null; model: string | null }> => ipcRenderer.invoke('claude:settings', patch),
+  claudeSend: (req: { prompt: string; resume?: string | null }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('claude:send', req),
+  claudeStop: (): Promise<void> => ipcRenderer.invoke('claude:stop'),
+  onClaudeEvent: (cb: (e: ClaudeEvent) => void) => {
+    const h = (_e: unknown, ev: ClaudeEvent) => cb(ev);
+    ipcRenderer.on('claude:event', h);
+    return () => { ipcRenderer.off('claude:event', h); };
+  },
+  onClaudeTool: (cb: (call: { id: number; name: string; args: Record<string, unknown> }) => void) => {
+    const h = (_e: unknown, c: { id: number; name: string; args: Record<string, unknown> }) => cb(c);
+    ipcRenderer.on('claude:tool', h);
+    return () => { ipcRenderer.off('claude:tool', h); };
+  },
+  claudeToolResult: (id: number, result: ToolResult): Promise<void> => ipcRenderer.invoke('claude:toolResult', id, result),
   /* окно экспорта */
   exportJob: (): Promise<{ doc: ProjectDoc; w: number; h: number; fps: number; frames: number; mb: number; shutter: number } | null> => ipcRenderer.invoke('export:job'),
   exportFrame: (i: number, data: Uint8Array): Promise<boolean> => ipcRenderer.invoke('export:frame', i, data),

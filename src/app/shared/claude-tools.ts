@@ -1,0 +1,102 @@
+/**
+ * Инструменты InnerLight для Claude (MCP) и инструкция, которую Claude Code получает вместе с ними.
+ * Описания — для основного процесса (tools/list), выполнение — в окне редактора (там живёт Store).
+ */
+import type { ToolDef } from '../../node/mcp-http.js';
+
+export const SERVER_NAME = 'innerlight';
+
+const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
+const num = (description: string) => ({ type: 'number', description });
+const str = (description: string) => ({ type: 'string', description });
+
+export const TOOLS: ToolDef[] = [
+  {
+    name: 'get_project',
+    description: 'Обзор проекта: клип (длина, fps, размер), сетка (BPM, первая доля), дорожки и итог анализа, метки, шоты со слоями (id, тип, имя, что анимировано), пост шотов, текущая задача и что тебе можно менять. Начинай с него.',
+    inputSchema: obj({}),
+  },
+  {
+    name: 'get_layer',
+    description: 'Слой целиком: все параметры (значение, ключи, поведения, выражение), стек эффектов/модулей/аниматоров и справка по каждому параметру (тип, диапазон, варианты). Нужен перед правкой слоя.',
+    inputSchema: obj({ shot: str('id шота'), layer: str('id слоя') }, ['shot', 'layer']),
+  },
+  {
+    name: 'list_types',
+    description: 'Справочник реестра: типы слоёв, эффектов, модулей частиц, аниматоров, поведений, переходов и их параметры. kind — фильтр.',
+    inputSchema: obj({ kind: { type: 'string', enum: ['layer', 'effect', 'module', 'animator', 'behavior', 'transition'] } }),
+  },
+  {
+    name: 'apply',
+    description: 'Применить команды одной записью истории (сразу видно в редакторе, человек может откатить по слою). Команды — как в справке из инструкции. Ошибка not_granted — места нет в пометках: попроси доступ через request_access.',
+    inputSchema: obj({ commands: { type: 'array', items: { type: 'object' }, minItems: 1, maxItems: 200 }, reason: str('коротко, что и зачем (видно в истории)') }, ['commands']),
+  },
+  {
+    name: 'request_access',
+    description: 'Попросить доступ к слою, шоту или параметру, который человек не пометил. В редакторе появится уведомление; инструмент ждёт ответа до wait_seconds (по умолчанию 120). Ответ: allowed / denied / pending.',
+    inputSchema: obj({ path: str('например shots/s1/layers/cam1 или shots/s1/layers/txt1/params/color'), reason: str('зачем — человек увидит это в уведомлении'), wait_seconds: num('сколько ждать ответа, 0…600') }, ['path', 'reason']),
+  },
+  {
+    name: 'render_frame',
+    description: 'Кадр клипа в момент t (секунды) — PNG, как в экспорте (с постом и частицами). Смотри результат после правок.',
+    inputSchema: obj({ t: num('время, с'), width: num('ширина картинки, 160…1280, по умолчанию 768') }, ['t']),
+  },
+  {
+    name: 'render_strip',
+    description: 'Раскадровка: count кадров (2…16) равномерно от from до to (с) одной картинкой с подписями времени. Удобно проверить движение и ритм.',
+    inputSchema: obj({ from: num('начало, с'), to: num('конец, с'), count: num('кадров, по умолчанию 8') }, ['from', 'to']),
+  },
+  {
+    name: 'measure',
+    description: 'Замер слоя в кадре t: рамка на экране (0…1 по ширине и высоте, с полями под размытие), попадает ли в safe zone 90 %, поза камеры. Для композиции без угадывания.',
+    inputSchema: obj({ t: num('время, с'), shot: str('id шота'), layer: str('id слоя') }, ['t', 'shot', 'layer']),
+  },
+  {
+    name: 'analyze_audio',
+    description: 'Запустить анализ дорожки (темп, доли, удары бочки/снейра/хэтов, части). Только если человек попросил или без анализа задачу не сделать: для SFX он не нужен.',
+    inputSchema: obj({ track: str('id дорожки') }, ['track']),
+  },
+  {
+    name: 'finish_task',
+    description: 'Закончить задачу: коротко что сделано и, по желанию, предложения (идеи с готовыми командами, которые человек применит одной кнопкой). Вызывай в конце.',
+    inputSchema: obj({
+      summary: str('что сделано, 1–3 предложения'),
+      suggestions: { type: 'array', items: obj({ text: str('идея'), paths: { type: 'array', items: { type: 'string' }, minItems: 1 }, commands: { type: 'array', items: { type: 'object' } } }, ['text', 'paths']) },
+    }, ['summary']),
+  },
+];
+
+/** Инструкция Claude: модель документа, команды, порядок работы, правила. */
+export const INSTRUCTIONS = `Ты работаешь внутри InnerLight — движка lyric-моушна под музыку. Человек и ты правите один проект; твои правки появляются в редакторе сразу и откатываются по слою.
+
+ПРАВИЛА
+- Меняй только то, что человек пометил в задаче (get_project → task.grants), и то, что создал сам в этой задаче. Нужно что-то ещё — request_access с понятной причиной; не обходи отказ.
+- Слои, которые человек сейчас держит выделенными (task.editing), не трогай.
+- Не вписывай тексты песен. Слова уже лежат в проекте (words) или их вставит человек; для нового текста — заглушки вроде «ТЕКСТ».
+- Делай правки небольшими осмысленными пачками (apply), после важных — смотри render_frame или render_strip.
+- В конце — finish_task с кратким итогом. Отвечай по-русски, коротко.
+
+ДОКУМЕНТ
+- Клип: шоты на таймлайне; в шоте — слои (camera, text3d, light, environment, emitter, adjustment, model). Порядок слоёв = порядок в списке.
+- Путь параметра: shots/<шот>/layers/<слой>/params/<имя>; у элемента стека: shots/<шот>/layers/<слой>/stack/<id>/params/<имя>; пост шота: shots/<шот>/post/<id>/params/<имя>.
+- Время (TimeRef): {"s": секунды} | {"beat": доля от первой доли, 0 = первая} | {"marker": id, "offset": с}. Под музыку предпочитай доли.
+- Значения: число, вектор [x,y,z], цвет "#RRGGBB", true/false, строка. Углы — в градусах. Камера по умолчанию в [0,0,5] смотрит в [0,0,0]; кегль текста 1 ≈ треть высоты кадра.
+- Параметр = значение → ключи (кривые linear, ease, ease-in, ease-out, anticipate, overshoot, hold) → поведения (trigger: пульс на beat/kick/snare/hat/markers; wiggle) → выражение.
+- Выражения: value, t, local, dur, progress, beat, bar; sin, cos, noise, wiggle(f,a), pulse(release), kick(release), snare(), hat(), marker("имя"), linear(x,x0,x1,y0,y1), smoothstep, clamp, lerp. Пример: value * (1 + kick(0.15) * 0.3).
+
+КОМАНДЫ (apply.commands — массив объектов)
+- {"type":"add_shot","id"?,"name","start":TimeRef,"end":TimeRef} — новый шот (с камерой); set_shot {shot, name?, start?, end?}; remove_shot {shot}; split_shot {shot, at: с}
+- {"type":"set_transition","shot","transition":{"type":"fade|flash|zoom|whip|silhouette","dur":с,"params"?} | null} — переход в конце шота
+- {"type":"add_layer","shot","index"?,"layer":{"id"?,"type","name","params"?:{имя: значение}}}; set_layer {shot, layer, name?, enabled?, parent?}; move_layer {shot, layer, index}; remove_layer {shot, layer}
+- {"type":"set_param","target":путь,"value":значение}
+- {"type":"set_key","target":путь,"key":{"id"?,"time":TimeRef,"v":значение,"ease"?}}; set_keys {target, keys:[...]} (заменяет все ключи); move_key {target, key, time}; delete_key {target, key}
+- {"type":"add_behavior","target":путь,"behavior":{"type":"trigger","params":{"source":"beat|kick|snare|hat|markers","amount","mode":"add|multiply","release"}}}; wiggle — params {freq, amount}; set_behavior {target, behavior, enabled?, params?}; remove_behavior
+- {"type":"set_expr","target":путь,"expr":"…" | null}; {"type":"reset_param","target":путь}
+- {"type":"add_stack","target":"shots/<шот>/layers/<слой>" или "shots/<шот>" (пост),"index"?,"item":{"id"?,"type","params"?}}; move_stack {target, item, index}; set_stack {target, item, enabled}; remove_stack {target, item}
+- {"type":"add_marker","marker":{"time":{"s"}|{"beat"},"name"?}}; set_marker; remove_marker
+- {"type":"set_grid","bpm"?,"downbeat"?,"beatsPerBar"?}; {"type":"set_comp","duration"?,"fps"?,"w"?,"h"?}
+- {"type":"add_note","note":{"t":TimeRef,"text"}} — заметка человеку на таймлайне
+Типы эффектов, модулей частиц, аниматоров и их параметры — list_types. Частицы: слой emitter + стек модулей (spawnRate/spawnBurst, shape, init, gravity, curl, attract, drag, overLife, render) — порядок важен.
+
+ПОРЯДОК РАБОТЫ
+1) get_project (и get_layer по нужным слоям); 2) план в 1–2 фразах; 3) apply пачками; 4) render_strip/render_frame — проверить; поправить; 5) finish_task.`;

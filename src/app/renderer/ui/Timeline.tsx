@@ -189,7 +189,7 @@ export function Timeline({ model }: { model: AppModel }) {
               {shotSpans(doc).map(({ shot, start, end }) => {
                 const a = drag && dragWhat === `${shot.id}:start` ? drag.t : start, b = drag && dragWhat === `${shot.id}:end` ? drag.t : end;
                 return (
-                  <div key={shot.id} className={`clip ${sel?.kind === 'shot' && sel.id === shot.id ? 'sel' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: top.shots! + 4, height: 30 }}
+                  <div key={shot.id} className={`clip ${sel?.kind === 'shot' && sel.id === shot.id ? 'sel' : ''} ${model.claude.isMarked(`shots/${shot.id}`) ? 'claude-marked' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: top.shots! + 4, height: 30 }}
                     onMouseDown={(e) => { e.stopPropagation(); model.select({ kind: 'shot', id: shot.id }); }}
                     onDoubleClick={() => model.setMode('scene')}
                     title={`${shot.name}${shot.transition ? ` → переход ${shot.transition.type}` : ''} · тяни края, Shift — без снапа`}>

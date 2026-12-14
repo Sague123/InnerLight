@@ -5,6 +5,7 @@ import { Inspector } from './Inspector.js';
 import { Layers } from './Layers.js';
 import { Library } from './Library.js';
 import { actionForCombo, comboOf } from '../actions.js';
+import { ClaudePanel } from './ClaudePanel.js';
 import { ExportDialog } from './ExportDialog.js';
 import { Palette } from './Palette.js';
 import { SceneTimeline } from './SceneTimeline.js';
@@ -69,7 +70,15 @@ function Shell({ model }: { model: AppModel }) {
       <div className="workspace">
         <aside className="panel left">{model.mode === 'montage' ? <Library model={model} /> : <Layers model={model} />}</aside>
         <Viewport model={model} />
-        <aside className="panel right"><Inspector model={model} /></aside>
+        <aside className="panel right">
+          <div className="tabs small" role="tablist" aria-label="Правая панель" style={{ marginBottom: 10 }}>
+            <button role="tab" aria-selected={model.rightTab === 'inspector'} className={model.rightTab === 'inspector' ? 'active' : ''} onClick={() => { model.rightTab = 'inspector'; model.changed(); }}>Инспектор</button>
+            <button role="tab" aria-selected={model.rightTab === 'claude'} className={model.rightTab === 'claude' ? 'active' : ''} onClick={() => { model.rightTab = 'claude'; model.changed(); }}>
+              Claude{model.claude.pending.length ? ` · ${model.claude.pending.length}` : model.claude.running ? ' ●' : ''}
+            </button>
+          </div>
+          {model.rightTab === 'inspector' ? <Inspector model={model} /> : <ClaudePanel model={model} />}
+        </aside>
         {model.mode === 'montage' ? <Timeline model={model} /> : <SceneTimeline model={model} />}
       </div>
     </div>
