@@ -10,6 +10,7 @@ import { paramRef } from '../params.js';
 import { FrameRenderer } from '../render/frame-renderer.js';
 import { Grid, type GridPlane } from '../render/grid.js';
 import { NavControls, OrthoNav } from '../render/nav-controls.js';
+import { handleCommand, handlePoint, keyMoveCommand, PathOverlay, sortedKeys } from '../render/path-edit.js';
 import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview-cache.js';
 import { shotAt } from '../timeline-math.js';
 import { useModel } from './App.js';
@@ -65,6 +66,8 @@ export function Viewport({ model }: { model: AppModel }) {
           <button className={model.pilotPane !== null ? 'on' : ''} disabled={active?.view !== 'free' && model.pilotPane === null}
             title="Пилот: лететь камерой шота в свободном виде (ПКМ + WASD), K — ключ позиции и цели в этом кадре"
             onClick={() => { model.pilotPane = model.pilotPane === null ? model.activePane : null; model.changed(); }}>Пилот</button>
+          <button className={model.pathEdit ? 'on' : ''} title="Правка пути · P: ключи позиции выделенного объекта и их ручки тянутся прямо во вьюпорте (Alt — разорвать ручки)"
+            onClick={() => { model.pathEdit = !model.pathEdit; model.pathPick = null; model.changed(); }}>Путь</button>
           <button className={model.showGrid ? 'on' : ''} title="Сетка координат в свободных видах" onClick={() => model.toggleGrid()}>Сетка</button>
           <button className={model.safeZones ? 'on' : ''} onClick={() => { model.safeZones = !model.safeZones; model.changed(); }}>Safe zones</button>
           {model.solo.size > 0 && <button className="on" onClick={() => { model.solo = new Set(); model.changed(); }}>Solo · {model.solo.size} ✕</button>}
@@ -125,16 +128,39 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const camHelper = new THREE.CameraHelper(camBody);
     const icons = new THREE.Group();
     const selBox = new THREE.BoxHelper(new THREE.Object3D(), 0x4c8dff);
-    overlay.add(pathLine, camHelper, icons, selBox);
-    let gizmoTarget: { path: string; kind: 'position' | 'rotation' } | null = null;
+    const pathOv = new PathOverlay();
+    overlay.add(pathLine, camHelper, icons, selBox, pathOv.group);
+    let gizmoTarget: { path: string; kind: 'position' | 'rotation' | 'pathKey' | 'pathHandle' } | null = null;
+    let pathCmd: Record<string, unknown> | null = null;
+    let alt = false;
+    const onAlt = (e: KeyboardEvent) => { alt = e.altKey; };
+    window.addEventListener('keydown', onAlt);
+    window.addEventListener('keyup', onAlt);
     let pathKey = '';
 
     gizmo.addEventListener('dragging-changed', (e) => {
       const dragging = (e as unknown as { value: boolean }).value;
       if (dragging) { nav.enabled = orthoNav.enabled = false; } else syncControls();
+      if (!dragging && gizmoTarget && (gizmoTarget.kind === 'pathKey' || gizmoTarget.kind === 'pathHandle')) {
+        const cmd = pathCmd;
+        pathCmd = null;
+        model.dragDoc = null;
+        if (cmd) model.dispatch([cmd], gizmoTarget.kind === 'pathKey' ? 'ключ пути' : 'ручка пути');
+        else model.renderNow();
+        return;
+      }
       if (!dragging && gizmoTarget && model.dragDoc) model.commitParam(gizmoTarget.path, valueOfProxy(), gizmoTarget.kind === 'rotation' ? 'поворот' : 'перемещение');
     });
-    gizmo.addEventListener('objectChange', () => { if (gizmoTarget && gizmo.dragging) model.previewParam(gizmoTarget.path, valueOfProxy()); });
+    gizmo.addEventListener('objectChange', () => {
+      if (!gizmoTarget || !gizmo.dragging) return;
+      const pick = model.pathPick, doc = model.doc;
+      if ((gizmoTarget.kind === 'pathKey' || gizmoTarget.kind === 'pathHandle') && pick && doc) {
+        pathCmd = gizmoTarget.kind === 'pathKey' ? keyMoveCommand(doc, pick, proxy.position) : handleCommand(doc, pick, proxy.position, alt);
+        if (pathCmd) model.previewCommands([pathCmd]);
+        return;
+      }
+      model.previewParam(gizmoTarget.path, valueOfProxy());
+    });
     const round = (x: number) => Math.round(x * 1000) / 1000;
     const valueOfProxy = (): ValueT => gizmoTarget?.kind === 'rotation'
       ? [proxy.rotation.x, proxy.rotation.y, proxy.rotation.z].map((r) => round(THREE.MathUtils.radToDeg(r)))
@@ -249,6 +275,32 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         m.position.set(...v3(l.params.position));
         m.userData.layer = l.id;
         icons.add(m);
+      }
+      // траектория выделенного объекта; в правке пути — ключи и ручки
+      const selLayer = sel?.kind === 'layer' && shot && sel.shot === shot.id ? doc.shots.find((x) => x.id === shot.id)?.layers.find((l) => l.id === sel.id) : undefined;
+      const posPath = selLayer ? `shots/${shot!.id}/layers/${selLayer.id}/params/position` : null;
+      const posParam = posPath ? paramRef(doc, posPath)?.param : undefined;
+      const animated = !!posParam && (posParam.keys.length > 0 || posParam.behaviors.some((b) => b.enabled) || !!posParam.expr);
+      const sdoc = doc.shots.find((x) => x.id === shot?.id);
+      const tcx = timeContext(doc);
+      const span: [number, number] | null = sdoc ? [resolveTime(tcx, sdoc.start), resolveTime(tcx, sdoc.end)] : null;
+      const pick = model.pathEdit && model.pathPick && model.pathPick.path === posPath ? model.pathPick : null;
+      pathOv.update(animated ? doc : null, posPath, span, model.pathEdit, pick?.keyId ?? (model.selectedKey?.path === posPath ? model.selectedKey.id : null),
+        free ?? renderer.camera, el.clientHeight, model.dragDoc ? String(performance.now()) : `${model.store?.seq}`);
+      if (pick && !gizmo.dragging) {
+        const keys = sortedKeys(doc, pick.path), i = keys.findIndex((k) => k.key.id === pick.keyId);
+        const p = i < 0 ? null : pick.side ? handlePoint(keys, i, pick.side) : new THREE.Vector3(...v3(keys[i]!.key.v));
+        if (p) proxy.position.copy(p);
+        proxy.rotation.set(0, 0, 0);
+      }
+      if (pick || (model.pathEdit && animated)) {
+        if (pick) {
+          gizmoTarget = { path: pick.path, kind: pick.side ? 'pathHandle' : 'pathKey' };
+          gizmo.setMode('translate');
+          gizmo.camera = free ?? renderer.camera;
+          if (gizmo.object !== proxy) gizmo.attach(proxy);
+        } else { gizmoTarget = null; if (gizmo.object) gizmo.detach(); }
+        return;
       }
       // выделение и гизмо
       const target = gizmoParam(model, doc, curView());
@@ -446,9 +498,17 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       const moved = !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
       down = null;
       if (moved || e.button !== 0 || gizmo.dragging || (gizmo as unknown as { axis: string | null }).axis) return;
+      // правка пути: ключ или ручка под мышью
+      if (model.mode === 'scene' && model.pathEdit) {
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(ndc(e), viewCam() ?? renderer.camera);
+        const pp = pathOv.pick(ray);
+        if (pp) { model.pathPick = pp; model.selectedKeys = [{ path: pp.path, id: pp.keyId }]; model.changed(); return; }
+        if (model.pathPick) { model.pathPick = null; model.changed(); }
+      }
       const hit = pickAt(e);
       if (hit) model.select({ kind: 'layer', shot: hit.shot, id: hit.id });
-      else if (model.mode === 'scene' && model.selection?.kind === 'layer') model.select(null);
+      else if (model.mode === 'scene' && model.selection?.kind === 'layer' && !model.pathEdit) model.select(null);
     };
     /** Двойной клик: в свободных видах — подлететь к объекту (мимо — ко всей сцене), в виде из камеры — править текст. */
     const onDbl = (e: MouseEvent) => {
@@ -488,7 +548,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       cancelAnimationFrame(raf); ro.disconnect(); unsub();
       cubeEl?.removeEventListener('click', onCube);
       el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl);
-      gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose();
+      gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose(); pathOv.dispose();
+      window.removeEventListener('keydown', onAlt); window.removeEventListener('keyup', onAlt);
       model.renderHooks.delete(draw);
       if (model.paneApi.get(index) === api) model.paneApi.delete(index);
       renderer.dispose();

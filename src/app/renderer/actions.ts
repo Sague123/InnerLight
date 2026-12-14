@@ -79,6 +79,7 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'view.panes2', label: 'Два вьюпорта: правка и камера', group: 'Вьюпорт', when: scene, run: (m) => m.setPaneLayout(2) },
     { id: 'view.panes4', label: 'Четыре вьюпорта', group: 'Вьюпорт', when: scene, run: (m) => m.setPaneLayout(4) },
     { id: 'view.pilot', label: 'Пилот камеры вкл/выкл', group: 'Вьюпорт', when: scene, run: (m) => { m.pilotPane = m.pilotPane === null ? m.activePane : null; if (m.pilotPane !== null && m.view !== 'free') m.setView('free'); m.changed(); } },
+    { id: 'view.path', label: 'Правка пути вкл/выкл', group: 'Вьюпорт', when: scene, run: (m) => { m.pathEdit = !m.pathEdit; m.pathPick = null; m.changed(); } },
     { id: 'view.grid', label: 'Сетка вкл/выкл', group: 'Вьюпорт', when: scene, run: (m) => m.toggleGrid() },
     { id: 'pilot.key', label: 'Пилот: ключ позиции и цели камеры в этом кадре', group: 'Вьюпорт', when: (m) => m.mode === 'scene' && m.pilotPane !== null, run: (m) => { m.paneApi.get(m.pilotPane!)?.keyPilot(); } },
     { id: 'gizmo.translate', label: 'Гизмо: перемещение', group: 'Вьюпорт', when: scene, run: (m) => { m.gizmo = 'translate'; m.changed(); } },

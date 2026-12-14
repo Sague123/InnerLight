@@ -24,6 +24,7 @@
   "view.side": ["4"],
   "view.front": ["5"],
   "view.focus": ["F"],
+  "view.path": ["P"],
   "view.panes1": ["Alt+1"],
   "view.panes2": ["Alt+2"],
   "view.panes4": ["Alt+4"],

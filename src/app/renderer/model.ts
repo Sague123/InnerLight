@@ -11,6 +11,8 @@ import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
 import { newShotRange, shotAt, shotSpans, snapTime } from './timeline-math.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
+import { Command, compile } from '../../core/commands.js';
+import { applyPatches } from '../../core/patch.js';
 import { copyKeys, deleteKeysCommands, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
 import { DEFAULT_LAYOUT, type LayoutState } from './ui/Layout.js';
 
@@ -308,6 +310,25 @@ export class AppModel {
     });
     return cmds.length > 0 && this.dispatch(cmds, reason);
   }
+  /**
+   * Предпросмотр команд без записи в историю (правка пути во вьюпорте): копия документа, к ней те же патчи, что дала бы команда.
+   * Неприменимая команда просто не показывается.
+   */
+  previewCommands(cmds: unknown[]) {
+    const doc = this.doc;
+    if (!doc) return;
+    const copy = structuredClone(doc);
+    let n = 0;
+    try {
+      for (const c of cmds) applyPatches(copy, compile(copy, Command.parse(c), { author: 'user', newId: (p) => `${p}_pv${++n}` }).patches);
+    } catch { return; }
+    this.dragDoc = copy;
+    this.renderNow();
+  }
+  /** Правка пути во вьюпорте: ключи позиции и их пространственные ручки тянутся гизмо. */
+  pathEdit = false;
+  /** Что тянем в правке пути: ключ или его ручка (in — к предыдущему ключу, out — к следующему). */
+  pathPick: { path: string; keyId: string; side?: 'in' | 'out' } | null = null;
   /** Предпросмотр нескольких значений сразу (пилот камеры двигает позицию и цель). */
   previewParams(entries: { path: string; value: ValueT }[]) {
     let d = this.doc;

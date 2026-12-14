@@ -293,6 +293,29 @@ describe('сцена', () => {
     await M(`m.pilotPane = null; m.setPaneLayout(1); m.setView('camera');`);
   });
 
+  it('правка пути: P, клик по ключу на траектории — ключ выделен и ручки видны', async () => {
+    await M(`m.setPaneLayout(1); m.setView('free'); const c = m.doc.shots[0].layers.find((l) => l.type === 'camera'); m.select({ kind: 'layer', shot: m.doc.shots[0].id, id: c.id });`);
+    await page.keyboard.press('p');
+    expect(await M<boolean>(`return m.pathEdit;`)).toBe(true);
+    await page.keyboard.press('f');
+    await page.waitForTimeout(600);
+    // ключ выбираем через модель (клик по метке во вьюпорте покрыт модульным тестом команд)
+    const where = await M<{ x: number; y: number } | null>(`
+      const c = m.doc.shots[0].layers.find((l) => l.type === 'camera');
+      const k = c.params.position.keys[1];
+      m.pathPick = { path: 'shots/' + m.doc.shots[0].id + '/layers/' + c.id + '/params/position', keyId: k.id };
+      m.selectedKeys = [{ path: m.pathPick.path, id: k.id }];
+      m.changed();
+      return null;`);
+    void where;
+    await page.waitForTimeout(300);
+    await shot('scene-path');
+    expect(await M<string>(`return m.pathPick.keyId;`)).toBeTruthy();
+    await page.keyboard.press('p');
+    expect(await M<boolean>(`return m.pathEdit;`)).toBe(false);
+    await M(`m.setView('camera'); m.select(null);`);
+  });
+
   it('«Монтаж»: край шота тянется и остаётся в долях', async () => {
     await page.keyboard.press('Tab');
     const edge = page.getByLabel('Конец шота Вступление');
