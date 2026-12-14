@@ -4,7 +4,7 @@ import { getAt, type Patch, type Path } from './patch.js';
 import { checkExpr } from './expr.js';
 import { getSpec, isAnimatable, type NodeKind, type ParamSpec } from './registry.js';
 import {
-  Analysis, Ease, NumList, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
+  Analysis, Ease, Handle, NumList, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
   type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
 } from './schema.js';
 import { resolveTime, shiftTime, timeContext } from './time.js';
@@ -30,7 +30,22 @@ const ParamTarget = z.string().regex(
 /** Владелец стека: слой (shots/<шот>/layers/<слой>) или пост шота (shots/<шот>). */
 const StackTarget = z.string().regex(/^shots\/[^/]+(\/layers\/[^/]+)?$/, 'target: шот (пост) или слой');
 const Values = z.record(z.string(), Value);
-const NewKey = z.object({ id: Id.optional(), time: TimeRef, v: Value, ease: Ease.optional() }).strict();
+/** Ручки ключа: не указаны — остаются прежние, null — убрать. */
+const NewKey = z.object({
+  id: Id.optional(), time: TimeRef, v: Value, ease: Ease.optional(),
+  in: Handle.nullable().optional(), out: Handle.nullable().optional(), broken: z.boolean().nullable().optional(),
+  sIn: z.array(z.number()).max(4).nullable().optional(), sOut: z.array(z.number()).max(4).nullable().optional(),
+}).strict();
+type NewKeyT = z.infer<typeof NewKey>;
+/** Ключ из NewKey поверх прежнего (если был). */
+function mergeKey(id: string, k: NewKeyT, prev: KeyT | undefined): KeyT {
+  const key: KeyT = { id, time: k.time, v: k.v, ease: k.ease ?? prev?.ease ?? 'ease' };
+  for (const f of ['in', 'out', 'broken', 'sIn', 'sOut'] as const) {
+    const val = k[f] === undefined ? prev?.[f] : k[f];
+    if (val !== null && val !== undefined) (key as Record<string, unknown>)[f] = val;
+  }
+  return key;
+}
 const NewTransition = z.object({ type: z.string().min(1), dur: z.number().positive(), params: Values.optional() }).strict();
 const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 
@@ -437,12 +452,12 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       let keys = param.keys;
       const id = cmd.key.id ?? ctx.newId('k');
       const existing = keys.findIndex((k) => k.id === id);
-      const prevEase = existing >= 0 ? keys[existing]!.ease : undefined;
+      const prev = existing >= 0 ? keys[existing] : undefined;
       if (existing >= 0) {
         patches.push({ op: 'remove', path: [...info.segs, 'keys'], index: existing });
         keys = keys.filter((_, i) => i !== existing);
       }
-      const key: KeyT = { id, time: cmd.key.time, v: cmd.key.v, ease: cmd.key.ease ?? prevEase ?? 'ease' };
+      const key = mergeKey(id, cmd.key, prev);
       patches.push({ op: 'insert', path: [...info.segs, 'keys'], index: keyIndex(doc, keys, key.time), value: key });
       return { patches, touched: [cmd.target], where: where(info.shot, info.layer) };
     }
@@ -469,7 +484,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const info = paramOf(doc, cmd.target);
       const tc = at(doc);
       const keys: KeyT[] = cmd.keys
-        .map((k) => ({ id: k.id ?? ctx.newId('k'), time: k.time, v: k.v, ease: k.ease ?? 'ease' }))
+        .map((k) => mergeKey(k.id ?? ctx.newId('k'), k, undefined))
         .sort((a, b) => resolveTime(tc, a.time) - resolveTime(tc, b.time));
       if (new Set(keys.map((k) => k.id)).size !== keys.length) throw new CommandError('invalid', 'повторяющиеся id ключей');
       const { patches } = ensureParam(info, keys[0]?.v ?? 0);

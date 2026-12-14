@@ -23,9 +23,25 @@ export const TimeRef = z.union([
 /** Время метки не может ссылаться на другую метку — так не бывает циклов. */
 export const MarkerTime = z.union([z.object({ s: z.number().min(0) }).strict(), z.object({ beat: z.number() }).strict()]);
 
-export const Ease = z.enum(['linear', 'ease', 'ease-in', 'ease-out', 'anticipate', 'overshoot', 'hold']);
+/** Кривая от ключа до следующего: пресет, 'bezier' (по ручкам) или ступенька. */
+export const Ease = z.enum(['linear', 'ease', 'ease-in', 'ease-out', 'anticipate', 'overshoot', 'hold', 'bezier']);
 
-export const Key = z.object({ id: Id, time: TimeRef, v: Value, ease: Ease }).strict();
+/**
+ * Ручка скорости в долях отрезка между ключами: x — доля времени (0…1), y — доля пути значения (может выходить за 0…1 — замах, перелёт).
+ * out — у ключа в начале отрезка, in — у ключа в конце; работают, когда у начального ключа ease = 'bezier'.
+ */
+export const Handle = z.tuple([z.number().min(0).max(1), z.number().min(-10).max(10)]);
+
+/**
+ * Ключ. in/out — ручки скорости (graph editor), broken — ручки ключа разорваны (иначе двигаются вместе).
+ * sIn/sOut — пространственные ручки пути (для векторов: смещение от значения ключа), путь между ключами — кривая Безье.
+ * Всё это добавлено позже и необязательно: старые ключи без ручек считаются как раньше.
+ */
+export const Key = z.object({
+  id: Id, time: TimeRef, v: Value, ease: Ease,
+  in: Handle.optional(), out: Handle.optional(), broken: z.boolean().optional(),
+  sIn: z.array(z.number()).max(4).optional(), sOut: z.array(z.number()).max(4).optional(),
+}).strict();
 
 export const Behavior = z
   .object({ id: Id, type: z.string().min(1), enabled: z.boolean(), params: z.record(z.string(), Value) })

@@ -9,20 +9,12 @@ import { evalExpr, type ExprScope } from './expr.js';
 import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
 import type { BehaviorT, InstanceT, KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
 import { lyricText } from './lyrics.js';
+import { pathPoint, segmentProgress } from './curves.js';
 import { beatLength, resolveTime, timeContext, type TimeContext } from './time.js';
 
 /* ───────────── Кривые ───────────── */
 
-const C1 = 1.70158, C3 = C1 + 1;
-export const EASES: Record<KeyT['ease'], (x: number) => number> = {
-  linear: (x) => x,
-  ease: (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2),
-  'ease-in': (x) => x * x * x,
-  'ease-out': (x) => 1 - (1 - x) ** 3,
-  anticipate: (x) => C3 * x * x * x - C1 * x * x,
-  overshoot: (x) => 1 + C3 * (x - 1) ** 3 + C1 * (x - 1) ** 2,
-  hold: (x) => (x >= 1 ? 1 : 0),
-};
+export { EASES } from './curves.js';
 
 /* ───────────── Интерполяция ───────────── */
 
@@ -168,7 +160,11 @@ export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: 
       while (keys[i + 1]!.s <= t) i++;
       const a = keys[i]!, b = keys[i + 1]!;
       const u = b.s > a.s ? (t - a.s) / (b.s - a.s) : 1;
-      v = lerpValue(a.k.v, b.k.v, EASES[a.k.ease](u));
+      const p = segmentProgress(a.k, b.k, u);
+      // путь в пространстве: у векторов с пространственными ручками — по кривой, иначе по прямой
+      v = Array.isArray(a.k.v) && Array.isArray(b.k.v) && (a.k.sOut || b.k.sIn) && a.k.v.length === b.k.v.length
+        ? pathPoint(a.k.v, b.k.v, a.k.sOut, b.k.sIn, p)
+        : lerpValue(a.k.v, b.k.v, p);
     }
   }
   for (const b of param.behaviors) if (b.enabled) v = applyBehavior(ctx, b, v, t, path);

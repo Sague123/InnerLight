@@ -12,7 +12,7 @@ import { useWheelZoom, ZoomSlider } from './Zoom.js';
 
 interface Row { id: string; kind: 'ruler' | 'layer' | 'param' | 'hint'; h: number; label: string; layer?: LayerT; path?: string; param?: ParamT; spec?: ParamSpec }
 
-const EASE_LABEL: Record<KeyT['ease'], string> = { linear: 'Линейно', ease: 'Плавно', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом', hold: 'Ступенька' };
+const EASE_LABEL: Record<KeyT['ease'], string> = { bezier: 'По ручкам', linear: 'Линейно', ease: 'Плавно', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом', hold: 'Ступенька' };
 const AXIS = ['#FF6B6B', '#6BD66B', '#4C8DFF'];
 
 /** Параметры слоя, которые показываются на таймлайне: анимированные и открытый в graph editor. */
