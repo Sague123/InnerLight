@@ -125,6 +125,7 @@ function ParamMenu({ model, path, spec, param, shown, onClose, onExpr }: { model
       <button role="menuitem" onClick={behave('wiggle', { freq: 2, amount: 0.1 }, 'дрожание')}>∿ Дрожание (wiggle)</button>
       <button role="menuitem" onClick={go(onExpr)}>ƒ Выражение…</button>
       <div className="menu-sep" />
+      <button role="menuitem" onClick={go(() => model.claude.toggleMark(path))}>{model.claude.marks.includes(path) ? 'Снять пометку для Claude' : 'Отдать Claude этот параметр'}</button>
       <button role="menuitem" disabled={!param} onClick={go(() => model.dispatch([{ type: 'reset_param', target: path }], `сброс «${spec.label}»`))}>Сбросить к умолчанию</button>
     </div>
   );

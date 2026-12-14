@@ -436,6 +436,43 @@ export class Store {
     return r.ok ? { ok: true, reverted, kept: [...kept] } : r;
   }
 
+  /**
+   * «Откатить правки Claude в этом слое/параметре»: как revertAllBy, но только внутри path.
+   * Места, которые после Claude менял человек, остаются — они возвращаются в kept.
+   */
+  revertAuthorOn(author: AuthorT, path: string): Result<{ reverted: string[]; kept: string[] }> {
+    const groups: PatchRec[][] = [];
+    const kept = new Set<string>();
+    const reverted: string[] = [];
+    this.#done.forEach((rec, i) => {
+      if (rec.author !== author || rec.kind !== 'tx') return;
+      const laterOthers = this.#done.slice(i + 1).filter((r) => r.author !== author);
+      const parts = this.#subset(rec, path).filter((x) => {
+        const t = target(x.path);
+        const touchedLater = laterOthers.some((r) => r.parts.some((y) => overlaps(target(y.path), t)));
+        if (touchedLater && !isMeta(x.path)) kept.add(t.replace(/(\/params\/[^/]+)\/.*$/, '$1'));
+        return !touchedLater;
+      });
+      if (parts.length) { groups.unshift(parts); reverted.push(rec.id); }
+    });
+    if (!groups.length) return { ok: true, reverted: [], kept: [...kept] };
+    const r = this.#revertParts(groups, `откат правок ${author} в ${path}`);
+    return r.ok ? { ok: true, reverted, kept: [...kept] } : r;
+  }
+
+  /** Слои и шоты, которые меняли записи автора (для значков «правил Claude»). */
+  touchedBy(author: AuthorT): Set<string> {
+    const out = new Set<string>();
+    for (const rec of this.#done) {
+      if (rec.author !== author || rec.kind !== 'tx') continue;
+      for (const x of rec.parts) {
+        const m = /^shots\/[^/]+(\/layers\/[^/]+)?/.exec(target(x.path));
+        if (m) out.add(m[0]);
+      }
+    }
+    return out;
+  }
+
   /* ─── внутреннее ─── */
 
   #subset(rec: TxRecord, path: string): PatchRec[] {

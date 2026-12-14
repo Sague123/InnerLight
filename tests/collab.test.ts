@@ -256,3 +256,26 @@ describe('откат по слою и параметру', () => {
     expect(r.ok && r.kept).toContain(SCALE);
   });
 });
+
+describe('откат правок Claude в одном слое', () => {
+  it('убирает правки Claude только в этом слое; правка человека после Claude остаётся', () => {
+    const s = fixtureStore();
+    s.startTask({ prompt: 'оживи', marks: [TXT3, CAM3] });
+    expect(s.dispatch({ author: 'claude', commands: [
+      { type: 'set_param', target: SCALE, value: 2 },
+      { type: 'set_param', target: POS, value: [1, 1, 0] },
+      { type: 'set_param', target: `${CAM3}/params/fov`, value: 50 },
+    ] }).ok).toBe(true);
+    s.endTask();
+    expect(s.touchedBy('claude')).toEqual(new Set(['shots/s3/layers/txt3', 'shots/s3/layers/cam3']));
+    s.dispatch({ author: 'user', commands: [{ type: 'set_param', target: POS, value: [5, 5, 5] }] });
+    const r = s.revertAuthorOn('claude', TXT3);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.kept).toEqual([POS]);
+    expect(L(s.doc, 'txt3').params.scale?.value).toBe(1);
+    expect(L(s.doc, 'txt3').params.position?.value).toEqual([5, 5, 5]);
+    expect(L(s.doc, 'cam3').params.fov?.value).toBe(50); // другой слой не тронут
+    s.undo();
+    expect(L(s.doc, 'txt3').params.scale?.value).toBe(2);
+  });
+});

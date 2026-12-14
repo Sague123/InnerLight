@@ -6,6 +6,7 @@ import { AudioEngine } from './audio.js';
 import { evalContext, evaluateParam } from '../../core/evaluate.js';
 import { resolveTime, timeContext } from '../../core/time.js';
 import type { ValueT } from '../../core/schema.js';
+import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
 import { newShotRange, shotAt, snapTime } from './timeline-math.js';
 
@@ -55,6 +56,10 @@ export class AppModel {
   paletteOpen = false;
   /** Окно экспорта. */
   exportOpen = false;
+  /** Claude в приложении (ставится в main.tsx). */
+  claude!: ClaudeSession;
+  /** Правая панель: инспектор или Claude. */
+  rightTab: 'inspector' | 'claude' = 'inspector';
   /** Параметр, к которому перейти в инспекторе (из палитры). */
   focusPath: string | null = null;
   /** Документ предпросмотра во время перетаскивания (гизмо, ключи) — до отпускания мыши. */
@@ -109,7 +114,7 @@ export class AppModel {
     this.#time = 0;
     this.#unsub = this.store.subscribe((e) => {
       if (e.type === 'journal') { this.#pending.push(e.entry); this.#scheduleSave(); }
-      if (e.type === 'change') this.changed();
+      if (e.type === 'change' || e.type === 'task' || e.type === 'request' || e.type === 'suggestions') this.changed();
     });
     this.changed();
     for (const w of p.warnings) this.toast(`Проект обновлён до новой версии: ${w}`);
@@ -177,8 +182,8 @@ export class AppModel {
 
   select(s: Selection) {
     this.selection = s;
-    // пока человек держит слой выделенным в «Сцене», Claude его не трогает
-    this.store?.setEditing(s?.kind === 'layer' ? [s.id] : [], s?.kind === 'shot' ? [s.id] : []);
+    // пока человек держит слой выделенным, Claude его не трогает; выделенный шот (например, чтобы пометить) не блокируется
+    this.store?.setEditing(s?.kind === 'layer' ? [s.id] : []);
     this.changed();
   }
 

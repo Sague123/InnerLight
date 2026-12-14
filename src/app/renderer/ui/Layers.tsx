@@ -22,6 +22,7 @@ export function Layers({ model }: { model: AppModel }) {
   const [rename, setRename] = useState<string | null>(null);
   if (!shot) return <div><h3>Слои</h3><p className="quiet small">Поставь плейхед в шот или выдели шот на таймлайне.</p></div>;
   const s = model.selection;
+  const touched = model.store!.touchedBy('claude');
   /** Дубль слоя со всей анимацией — одной записью истории. */
   const duplicate = (l: LayerT) => {
     const doc = model.doc!;
@@ -65,6 +66,8 @@ export function Layers({ model }: { model: AppModel }) {
             <span className="tools" onClick={(e) => e.stopPropagation()}>
               <button className={`ico ${l.enabled ? '' : 'off'}`} aria-label="Видимость" title="Видимость (в проекте)" onClick={() => model.dispatch([{ type: 'set_layer', shot: shot.id, layer: l.id, enabled: !l.enabled }])}>{l.enabled ? '●' : '○'}</button>
               <button className={`ico ${model.solo.has(l.id) ? 'on' : ''}`} aria-label="Solo" title="Solo — только во вьюпорте" onClick={() => model.toggleSolo(l.id)}>S</button>
+              <button className={`ico ${model.claude.isMarked(`shots/${shot.id}/layers/${l.id}`) ? 'claude-mark' : ''}`} aria-label="Пометить для Claude" title="Claude можно менять этот слой" onClick={() => model.claude.toggleMark(`shots/${shot.id}/layers/${l.id}`)}>C</button>
+              {touched.has(`shots/${shot.id}/layers/${l.id}`) && <button className="ico claude-mark" aria-label="Откатить правки Claude в слое" title="Откатить правки Claude в этом слое (твои правки останутся)" onClick={() => { const r = model.store!.revertAuthorOn('claude', `shots/${shot.id}/layers/${l.id}`); if (!r.ok) model.toast(r.error.message, 'error'); else if (r.kept.length) model.toast(`Оставил то, что ты менял после Claude: ${r.kept.length}`); }}>↺</button>}
               {sel && <>
                 <button className="ico" aria-label="Выше" disabled={i === 0} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i - 1 }])}>↑</button>
                 <button className="ico" aria-label="Ниже" disabled={i === shot.layers.length - 1} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i + 1 }])}>↓</button>
