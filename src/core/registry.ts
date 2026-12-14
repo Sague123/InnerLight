@@ -141,15 +141,19 @@ register({
 register({
   kind: 'layer', type: 'light', label: 'Свет',
   params: {
-    kind: e('Тип', ['directional', 'point', 'spot', 'area'], 'point', { ...main, animatable: false }),
+    kind: e('Тип', ['directional', 'point', 'spot', 'area', 'ambient'], 'point', { ...main, animatable: false }),
     color: col('Цвет', '#FFFFFF', main),
+    temperature: n('Температура', 6500, { min: 1000, max: 20000, step: 100, unit: 'K' }),
     intensity: n('Интенсивность', 1, { ...main, min: 0 }),
     position: v3('Позиция', [2, 3, 4], main),
     target: v3('Цель', [0, 0, 0]),
+    range: n('Дальность (0 — без края)', 0, { min: 0, unit: 'м' }),
+    decay: n('Затухание', 2, { min: 0, max: 4 }),
     angle: n('Угол конуса', 30, { min: 1, max: 179, unit: '°' }),
-    softness: n('Мягкость', 0.3, { min: 0, max: 1 }),
+    softness: n('Мягкость края', 0.3, { min: 0, max: 1 }),
     size: v2('Размер (area)', [1, 1]),
     castShadow: b('Тени', true, { animatable: false }),
+    shadowSoftness: n('Мягкость теней', 0.4, { min: 0, max: 1 }),
   },
 });
 

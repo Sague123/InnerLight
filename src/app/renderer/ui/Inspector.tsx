@@ -9,6 +9,7 @@ import { formatTime, shotAt } from '../timeline-math.js';
 import { AUTO_MARKER_STYLE, autoMarkers, existingAuto, type AutoMarkerSource } from '../../../core/auto-markers.js';
 import { loadPref, savePref } from '../model.js';
 import { itemsOf, Picker } from './Picker.js';
+import { LIGHT_PRESETS } from '../light-presets.js';
 
 /** Инспектор строится из реестра: любой новый тип слоя или эффекта сразу получает поля. */
 export function Inspector({ model }: { model: AppModel }) {
@@ -31,6 +32,18 @@ export function Inspector({ model }: { model: AppModel }) {
   if (s?.kind === 'marker') { const m = doc.markers.find((x) => x.id === s.id); if (m) return <MarkerPanel model={model} id={m.id} />; }
   return <ProjectPanel model={model} />;
 }
+
+/** Подписи значений списков (в документе остаются английские ключи). */
+const OPTION_LABEL: Record<string, string> = {
+  directional: 'Направленный', point: 'Точечный', spot: 'Прожектор', area: 'Площадной', ambient: 'Общий (ambient)',
+  add: 'Сложение', screen: 'Экран', lighten: 'Светлее', over: 'Поверх', max: 'Максимум', alpha: 'Обычное', multiply: 'Умножение',
+  radial: 'Радиальная', horizontal: 'По горизонтали', vertical: 'По вертикали', both: 'Обе оси',
+  smooth: 'Плавный', turbulent: 'Турбулентный', ridged: 'Гребни', waves: 'Волны',
+  letter: 'Буквы', word: 'Слова', line: 'Строки', sprite: 'Точки', streak: 'Штрихи', mesh: 'Меши', box: 'Куб', sphere: 'Сфера', text: 'Текст',
+  beat: 'Доля', kick: 'Бочка', snare: 'Снейр', hat: 'Хэт', bass: 'Бас', markers: 'Метки', times: 'Моменты',
+  linear: 'Линейно', ease: 'Плавно', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом',
+  left: 'Влево', right: 'Вправо', up: 'Вверх', down: 'Вниз', center: 'По центру',
+};
 
 function Num({ value, onCommit, step = 0.01, min, max, label }: { value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; label: string }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -63,7 +76,7 @@ function ValueEditor({ spec, value, onCommit, label }: { spec: ParamSpec; value:
     }
     case 'color': return <input type="color" aria-label={label} defaultValue={String(value)} key={String(value)} onBlur={(e) => e.target.value.toUpperCase() !== String(value).toUpperCase() && onCommit(e.target.value.toUpperCase())} />;
     case 'bool': return <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onCommit(e.target.checked)} />;
-    case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}</select>;
+    case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{OPTION_LABEL[o] ?? o}</option>)}</select>;
     case 'text': return <Text label={label} value={String(value)} onCommit={onCommit} />;
     default: return <span className="mono small quiet">{Array.isArray(value) ? value.join(', ') || '—' : String(value)}</span>;
   }
@@ -285,6 +298,15 @@ function TimeField({ model, value, onCommit, label }: { model: AppModel; value: 
   );
 }
 
+/** Параметры, которых у этого типа света нет (прячем, чтобы не путали). */
+const LIGHT_SKIP: Record<string, string[]> = {
+  directional: ['range', 'decay', 'angle', 'softness', 'size'],
+  point: ['target', 'angle', 'softness', 'size'],
+  spot: ['size'],
+  area: ['range', 'decay', 'angle', 'softness', 'castShadow', 'shadowSoftness'],
+  ambient: ['position', 'target', 'range', 'decay', 'angle', 'softness', 'size', 'castShadow', 'shadowSoftness'],
+};
+
 function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; layer: LayerT }) {
   const base = `shots/${shot}/layers/${layer.id}`;
   const spec = getSpec('layer', layer.type);
@@ -307,7 +329,26 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
       </div>
       {layer.type === 'text3d' && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
       {layer.type === 'emitter' && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
-      <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={layer.type === 'text3d' && layer.source?.startsWith('lyric:') ? ['text'] : []} />
+      {layer.type === 'light' && (
+        <div className="kv" style={{ marginBottom: 10 }}>
+          <span className="quiet">Пресет</span>
+          <select aria-label="Пресет света" value="" onChange={(e) => {
+            const p = LIGHT_PRESETS.find((x) => x.id === e.target.value);
+            if (!p) return;
+            // первая лампа пресета ложится на этот слой (позиция остаётся), остальные — новыми слоями
+            const [first, ...rest] = p.lights;
+            const { position: _pos, ...params } = first!.params;
+            model.dispatch([
+              ...Object.entries(params).map(([k, v]) => ({ type: 'set_param', target: `${base}/params/${k}`, value: v })),
+              ...rest.map((l) => ({ type: 'add_layer', shot, layer: { type: 'light', name: l.name, params: l.params } })),
+            ], `пресет света: ${p.name.toLowerCase()}`);
+          }}>
+            <option value="">— выбрать…</option>
+            {LIGHT_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}{p.lights.length > 1 ? ` (+${p.lights.length - 1})` : ''}</option>)}
+          </select>
+        </div>
+      )}
+      <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={layer.type === 'text3d' && layer.source?.startsWith('lyric:') ? ['text'] : layer.type === 'light' ? LIGHT_SKIP[String(layer.params.kind?.value ?? 'point')] ?? [] : []} />
       {kinds.some((k) => k !== 'effect') && (
         <div className="section">
           <div className="label">{layer.type === 'emitter' ? 'Модули' : 'Аниматоры'}</div>

@@ -4,6 +4,7 @@ import { targetShot } from '../actions.js';
 import { starterParams, uniqueLayerId } from '../params.js';
 import { newShotRange } from '../timeline-math.js';
 import { PARTICLE_PRESETS } from '../particle-presets.js';
+import { LIGHT_PRESETS } from '../light-presets.js';
 
 type Cat = 'Шоты' | 'Текст' | 'Свет и фон' | 'Реакции' | 'Частицы' | 'Переходы';
 const CATS: Cat[] = ['Шоты', 'Текст', 'Свет и фон', 'Реакции', 'Частицы', 'Переходы'];
@@ -60,8 +61,10 @@ const TILES: Tile[] = [
     if (!layer || layer.type !== 'text3d' || s?.kind !== 'layer') return m.toast('Выдели слой с текстом', 'error');
     m.dispatch([{ type: 'add_stack', target: `shots/${s.shot}/layers/${layer.id}`, item: { type: 'reveal' } }], 'появление');
   } },
-  { name: 'Ключевой свет', mark: 'KEY', bg: '#2A2718', cat: 'Свет и фон', words: 'light key освещение лампа', run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'light', name: 'Ключевой', params: { kind: 'directional', intensity: 1.2, position: [3, 4, 5] } } }], 'свет') },
-  { name: 'Неон-контровой', mark: 'NEON', bg: '#2C1E2A', cat: 'Свет и фон', words: 'light rim neon контур розовый', run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'light', name: 'Неон-контровой', params: { kind: 'point', color: '#FF5FA2', intensity: 2, position: [-2, 1.5, -2] } } }], 'неон') },
+  ...LIGHT_PRESETS.map((p): Tile => ({
+    name: p.lights.length > 1 ? `Свет: ${p.name}` : p.id === 'key' ? 'Ключевой свет' : p.name, mark: p.id.toUpperCase(), bg: p.id === 'rim' ? '#2C1E2A' : '#2A2718', cat: 'Свет и фон', words: `light свет лампа ${p.words}`,
+    run: (m) => withShot(m, (shot) => p.lights.map((l) => ({ type: 'add_layer', shot, layer: { type: 'light', name: l.name, params: l.params } })), `свет: ${p.name.toLowerCase()}`),
+  })),
   { name: 'Фон', mark: 'BG', bg: '#1C1C22', cat: 'Свет и фон', words: 'background environment цвет фона окружение', run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'environment', name: 'Фон', params: { background: true, color: '#14121C' } } }], 'фон') },
   { name: 'Пульс на долю', mark: 'PULSE', bg: '#1F2A26', cat: 'Реакции', words: 'beat pulse бит ритм', run: (m) => pulse(m, 'beat', 0.12, 0.2, 'пульс на долю') },
   { name: 'Реакция на бочку', mark: 'KICK', bg: '#2C2618', cat: 'Реакции', words: 'kick drum удар бас-бочка', run: (m) => pulse(m, 'kick', 0.2, 0.25, 'реакция на бочку') },

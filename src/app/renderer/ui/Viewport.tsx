@@ -15,6 +15,7 @@ import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview
 import { shotAt } from '../timeline-math.js';
 import { useModel } from './App.js';
 import { Transport } from './Transport.js';
+import { iconPosition, iconSprite, lightGizmo } from '../render/scene-icons.js';
 
 export const VIEWS: [ViewKind, string, string][] = [['camera', 'Камера', '1'], ['free', 'Свободный', '2'], ['top', 'Сверху', '3'], ['side', 'Сбоку', '4'], ['front', 'Спереди', '5']];
 const v3 = (x: unknown): [number, number, number] => (Array.isArray(x) && x.length === 3 ? (x as [number, number, number]) : [0, 0, 0]);
@@ -129,9 +130,11 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const camBody = new THREE.PerspectiveCamera(35, 16 / 9, 0.3, 1.2);
     const camHelper = new THREE.CameraHelper(camBody);
     const icons = new THREE.Group();
+    const lightViz = new THREE.Group();
+    let hiddenNow: ReadonlySet<string> = new Set();
     const selBox = new THREE.BoxHelper(new THREE.Object3D(), 0x4c8dff);
     const pathOv = new PathOverlay();
-    overlay.add(pathLine, camHelper, icons, selBox, pathOv.group);
+    overlay.add(pathLine, camHelper, lightViz, icons, selBox, pathOv.group);
     let gizmoTarget: { path: string; kind: 'position' | 'rotation' | 'pathKey' | 'pathHandle' } | null = null;
     let pathCmd: Record<string, unknown> | null = null;
     let alt = false;
@@ -264,19 +267,18 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
         }
       }
-      // значки света и эмиттеров (в виде из камеры тоже — по ним выбирают)
-      for (const c of icons.children) (c as THREE.Mesh).geometry.dispose();
+      // значки объектов (спрайты, в виде из камеры тоже — по ним выбирают) и схемы света
+      for (const c of [...icons.children, ...lightViz.children]) { (c as THREE.Mesh).geometry?.dispose(); ((c as THREE.Mesh).material as THREE.Material)?.dispose(); }
       icons.clear();
+      lightViz.clear();
       const sel = model.selection;
       if (shot) for (const l of shot.layers) {
-        if (l.type !== 'light' && l.type !== 'emitter') continue;
+        if (hiddenNow.has(l.id)) continue;
         const selected = sel?.kind === 'layer' && sel.id === l.id;
-        const geo = l.type === 'light' ? new THREE.OctahedronGeometry(0.12) : new THREE.IcosahedronGeometry(0.1, 0);
-        const color = selected ? '#4C8DFF' : l.type === 'light' ? String(l.params.color ?? '#FFFFFF') : '#FF9F43';
-        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, wireframe: true, depthTest: false }));
-        m.position.set(...v3(l.params.position));
-        m.userData.layer = l.id;
-        icons.add(m);
+        const pos = l.type === 'camera' ? (free && renderer.lastPose && !piloting() ? renderer.lastPose.position : null) : iconPosition(l);
+        if (pos) icons.add(iconSprite(l, selected, pos));
+        // схема света: в свободных видах — у всех ламп (выделенная ярче), в виде из камеры — только у выделенной
+        if (l.type === 'light' && (free || selected)) { const g = lightGizmo(l, selected); if (g) lightViz.add(g); }
       }
       // траектория выделенного объекта; в правке пути — ключи и ручки
       const selLayer = sel?.kind === 'layer' && shot && sel.shot === shot.id ? doc.shots.find((x) => x.id === shot.id)?.layers.find((l) => l.id === sel.id) : undefined;
@@ -378,6 +380,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       const free = viewCam();
       // в раскладке из нескольких вьюпортов вид из камеры — чистое превью, как в экспорте: без гизмо и значков
       const sceneMode = model.mode === 'scene' && !(multi && v === 'camera');
+      hiddenNow = hidden;
       if (sceneMode) syncOverlay(frame, doc);
       else if (gizmo.object) gizmo.detach();
       const helpers: THREE.Object3D[] = [];

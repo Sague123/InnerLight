@@ -7,6 +7,8 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { evaluate } from '../../../core/evaluate.js';
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
+import { attenuation, kelvinTint, spotFactor } from '../../../core/light.js';
 import { CHAIN_FX, FxChain, POST_CHAIN_ONLY, type ChainItem } from './fx-chain.js';
 import { cameraPose, type CameraPose } from '../../../core/camera.js';
 import { ParticleSim, type ParticleFrame } from '../../../core/particles.js';
@@ -148,6 +150,7 @@ export class FrameRenderer {
   #t = 0;
   #view: THREE.Camera | null = null;
   #textPts = new Map<string, Float32Array>();
+  #hiddenNow: ReadonlySet<string> | undefined;
   #chain: FxChain;
   #layerPass: FnPass;
   #postChainPass: FnPass;
@@ -162,6 +165,9 @@ export class FrameRenderer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.autoClear = false;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    RectAreaLightUniformsLib.init();
     const size = new THREE.Vector2(16, 9);
     this.#composer = new EffectComposer(this.renderer);
     this.#renderPass = new RenderPass(this.#empty, this.camera, null, new THREE.Color(0x0b0b0e), 1);
@@ -222,6 +228,7 @@ export class FrameRenderer {
     const cam = o.view ?? this.camera;
     this.#t = frame.t;
     this.#view = cam;
+    this.#hiddenNow = o.hidden;
     const scene = shot ? this.#build(shot, doc, o.hidden).scene : this.#empty;
     if (shot) this.#lightText(shot, scene);
     this.#ctx = shot ? { doc, shot, hidden: o.hidden, t: frame.t, cam } : null;
@@ -427,9 +434,11 @@ export class FrameRenderer {
 
   #create(l: LayerFrame): THREE.Object3D {
     switch (kindOf(l)) {
-      case 'directional': { const d = new THREE.DirectionalLight(); d.add(d.target); return d; }
-      case 'spot': { const s = new THREE.SpotLight(); s.add(s.target); return s; }
-      case 'point': case 'area': return new THREE.PointLight();
+      case 'directional': { const d = new THREE.DirectionalLight(); d.add(d.target); d.layers.enableAll(); return d; }
+      case 'spot': { const s = new THREE.SpotLight(); s.add(s.target); s.layers.enableAll(); return s; }
+      case 'point': { const p = new THREE.PointLight(); p.layers.enableAll(); return p; }
+      case 'area': { const a = new THREE.RectAreaLight(); a.layers.enableAll(); return a; }
+      case 'ambient': { const a = new THREE.AmbientLight(); a.layers.enableAll(); return a; }
       default: return new THREE.Group();
     }
   }
@@ -444,11 +453,22 @@ export class FrameRenderer {
     }
     if (l.type === 'light') {
       const light = obj as THREE.Light;
-      light.color.set(str(p.color, '#FFFFFF'));
-      light.intensity = num(p.intensity, 1) * (l.params.kind === 'directional' ? 2 : 20);
-      light.position.set(...v3(p.position, [2, 3, 4]));
+      light.color.copy(lightColor(l));
+      const kind = str(p.kind, 'point');
+      const pos = v3(p.position, [2, 3, 4]);
+      light.intensity = num(p.intensity, 1) * ({ directional: 2, ambient: 0.6, area: 6 } as Record<string, number>)[kind]! || num(p.intensity, 1) * 20;
+      light.position.set(...pos);
+      if (light instanceof THREE.PointLight || light instanceof THREE.SpotLight) { light.distance = num(p.range, 0); light.decay = num(p.decay, 2); }
       if (light instanceof THREE.SpotLight) { light.angle = deg(num(p.angle, 30)) / 2; light.penumbra = num(p.softness, 0.3); }
-      if (light instanceof THREE.DirectionalLight || light instanceof THREE.SpotLight) light.target.position.set(...v3(p.target).map((x, i) => x - v3(p.position, [2, 3, 4])[i]!) as [number, number, number]);
+      if (light instanceof THREE.DirectionalLight || light instanceof THREE.SpotLight) light.target.position.set(...v3(p.target).map((x, i) => x - pos[i]!) as [number, number, number]);
+      if (light instanceof THREE.RectAreaLight) { const sz = (Array.isArray(p.size) ? p.size : [1, 1]) as number[]; light.width = sz[0] ?? 1; light.height = sz[1] ?? 1; light.lookAt(...v3(p.target)); }
+      if (light instanceof THREE.DirectionalLight || light instanceof THREE.SpotLight || light instanceof THREE.PointLight) {
+        light.castShadow = p.castShadow !== false;
+        light.shadow.mapSize.set(1024, 1024);
+        light.shadow.radius = 1 + num(p.shadowSoftness, 0.4) * 8;
+        light.shadow.bias = -0.0005;
+        if (light instanceof THREE.DirectionalLight) { const c = light.shadow.camera; c.left = c.bottom = -6; c.right = c.top = 6; c.near = 0.1; c.far = 40; c.updateProjectionMatrix(); }
+      }
       return;
     }
     if (l.type === 'text3d') {
@@ -616,7 +636,7 @@ export class FrameRenderer {
 
   /** Освещение текста на CPU: окружение + ламберт от слоёв света, с учётом стороны, к которой повёрнут текст. */
   #lightText(shot: ShotFrame, scene: THREE.Scene) {
-    const lights = shot.layers.filter((l) => l.type === 'light');
+    const lights = shot.layers.filter((l) => l.type === 'light' && !this.#hiddenNow?.has(l.id));
     scene.traverse((o) => {
       if (!o.userData.textColor) return;
       const g = o as THREE.Group;
@@ -625,13 +645,21 @@ export class FrameRenderer {
       const normal = new THREE.Vector3(0, 0, 1).transformDirection(g.matrixWorld);
       const light = new THREE.Color(0.8, 0.8, 0.8);
       for (const l of lights) {
+        const kind = str(l.params.kind, 'point');
+        const I = num(l.params.intensity, 1);
+        const c = lightColor(l);
+        if (kind === 'ambient') { light.add(c.multiplyScalar(I * 0.6)); continue; }
         const lp = new THREE.Vector3(...v3(l.params.position, [2, 3, 4]));
-        const dir = l.params.kind === 'directional' ? lp.clone().sub(new THREE.Vector3(...v3(l.params.target))).normalize() : lp.clone().sub(pos);
+        const tp = new THREE.Vector3(...v3(l.params.target));
+        const dir = kind === 'directional' ? lp.clone().sub(tp).normalize() : lp.clone().sub(pos);
         const d = dir.length();
         dir.normalize();
-        const att = l.params.kind === 'directional' ? 1 : 1 / (1 + 0.04 * d * d);
+        // мягче физики у самой лампы: текст плоский и должен читаться; дальность и степень затухания — как у ламп three.js
+        let att = kind === 'directional' ? 1 : Math.min(1, attenuation(d, num(l.params.range, 0), num(l.params.decay, 2)) * Math.pow(3.5, num(l.params.decay, 2)));
+        if (kind === 'spot') att *= spotFactor(tp.clone().sub(lp).normalize().dot(dir.clone().negate()), num(l.params.angle, 30), num(l.params.softness, 0.3));
+        if (kind === 'area') att *= Math.max(0, tp.clone().sub(lp).normalize().dot(dir.clone().negate()));
         const lambert = Math.abs(normal.dot(dir)) * (normal.dot(dir) >= 0 ? 1 : 0.15); // сзади — лёгкий контровой
-        light.add(new THREE.Color(str(l.params.color, '#FFFFFF')).multiplyScalar(num(l.params.intensity, 1) * lambert * att));
+        light.add(c.multiplyScalar(I * lambert * att));
       }
       const tint = (g.userData.textColor as THREE.Color).clone().multiply(light).add(g.userData.flash as THREE.Color);
       for (const c of g.children) {
@@ -653,6 +681,13 @@ function postChainItems(shot: ShotFrame): ChainItem[] {
 function disposeText(t: TextCache) {
   t.texture.dispose();
   for (const m of [...t.units, ...t.glows]) { m.geometry.dispose(); m.material.dispose(); }
+}
+
+/** Цвет лампы с учётом температуры. */
+function lightColor(l: LayerFrame): THREE.Color {
+  const k = kelvinTint(num(l.params.temperature, 6500));
+  const c = new THREE.Color(str(l.params.color, '#FFFFFF'));
+  return c.setRGB(c.r * k[0], c.g * k[1], c.b * k[2]);
 }
 
 function kindOf(l: LayerFrame): string {
