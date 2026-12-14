@@ -156,6 +156,18 @@ describe('приложение', () => {
     expect(await withModel<number>(`return m.time;`)).toBeCloseTo(1 + 1 / fps, 4);
   });
 
+  it('пререндер шота: все кадры в памяти, полоска на таймлайне, любая правка сбрасывает', async () => {
+    if (!gl) return;
+    await withModel(`m.setPreviewQuality('half'); m.select({ kind: 'shot', id: m.doc.shots[0].id });`);
+    await page.getByRole('button', { name: 'Пререндер', exact: true }).click();
+    await until(`!m.prerender && m.cache.size > 0`, 120000);
+    const st = await withModel<{ size: number; want: number }>(`const T = (r) => ('s' in r ? r.s : m.doc.grid.downbeat + r.beat * 60 / m.doc.grid.bpm); const s = m.doc.shots[0]; const fps = m.doc.comp.fps; return { size: m.cache.size, want: Math.ceil(T(s.end) * fps - 1e-6) - Math.floor(T(s.start) * fps + 1e-6) };`);
+    expect(st.size).toBe(st.want);
+    await withModel(`m.dispatch([{ type: 'set_shot', shot: m.doc.shots[0].id, name: 'переименован' }]);`);
+    await until(`m.cache.size === 0`);
+    await withModel(`m.undo(); m.setPreviewQuality('auto');`);
+  });
+
   it('пробел запускает воспроизведение, Tab переключает режим', async () => {
     await page.locator('.viewport').click();
     await page.keyboard.press('Space');

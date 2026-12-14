@@ -174,3 +174,6 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 
 .transport { display: inline-flex; gap: 2px; align-items: center; }
 .transport .ghost { min-width: 26px; padding-left: 4px; padding-right: 4px; font-size: 15px; }
+.viewport canvas.cached { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+.viewport .previewbar { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 6px; align-items: center; opacity: 0.85; }
+.viewport .previewbar select, .viewport .previewbar button { font-size: 11px; padding: 2px 8px; height: 24px; background: rgba(11,11,14,0.72); }

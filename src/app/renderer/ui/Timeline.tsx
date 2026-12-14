@@ -66,6 +66,12 @@ export function Timeline({ model }: { model: AppModel }) {
       g.fillRect(Math.round(X(k.t)), 0, 1, height);
       if (k.major && (beatPx * doc.grid.beatsPerBar > 26 || k.bar % 4 === 1)) { g.fillStyle = '#9AA0AA'; g.fillText(String(k.bar), Math.round(X(k.t)) + 4, 15); }
     }
+    // готовые кадры пререндера — зелёная полоска под линейкой
+    if (model.cache.size) {
+      const fps = doc.comp.fps;
+      g.fillStyle = '#3DDC84';
+      for (const [a, b] of model.cache.ranges()) g.fillRect(X(a / fps), 21, Math.max(1, ((b + 1 - a) / fps) * model.zoom), 3);
+    }
     g.fillStyle = 'rgba(0,0,0,0.35)';
     if (X(doc.comp.duration) < w) g.fillRect(X(doc.comp.duration), 0, w, height);
     // части трека

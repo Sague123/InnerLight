@@ -9,7 +9,16 @@ import { resolveTime, timeContext } from '../../core/time.js';
 import type { ValueT } from '../../core/schema.js';
 import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
-import { newShotRange, shotAt, snapTime } from './timeline-math.js';
+import { newShotRange, shotAt, shotSpans, snapTime } from './timeline-math.js';
+import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
+
+/** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
+export function loadPref<T>(key: string, fallback: T): T {
+  try { const v = localStorage.getItem(`innerlight.${key}`); return v === null ? fallback : (JSON.parse(v) as T); } catch { return fallback; }
+}
+export function savePref(key: string, v: unknown) {
+  try { localStorage.setItem(`innerlight.${key}`, JSON.stringify(v)); } catch { /* нет хранилища — не страшно */ }
+}
 
 declare global { interface Window { innerlight: InnerlightApi } }
 
@@ -67,6 +76,29 @@ export class AppModel {
   dragDoc: ProjectDoc | null = null;
   /** Перерисовать превью сейчас (ставит Viewport). */
   renderHook: (() => void) | null = null;
+  /** Качество превью: полное, ½, ¼ разрешения или авто (снижает, когда не успевает играть). */
+  previewQuality: PreviewQuality = loadPref<PreviewQuality>('previewQuality', 'auto');
+  /** Фактический масштаб превью сейчас (для «авто» меняется на ходу). */
+  previewScale = 1;
+  /** Пререндер: готовые кадры в памяти. */
+  readonly cache = new PreviewCache();
+  /** Идёт пререндер: кадры [from, to] и следующий. */
+  prerender: { from: number; to: number; next: number } | null = null;
+
+  setPreviewQuality(q: PreviewQuality) { this.previewQuality = q; savePref('previewQuality', q); this.changed(); }
+  /** Пререндер выделенного шота (или всего клипа) в память — потом играет без рывков. */
+  startPrerender() {
+    const doc = this.doc;
+    if (!doc) return;
+    if (this.playing) this.pause();
+    const sel = this.selection;
+    const span = sel?.kind === 'shot' ? shotSpans(doc).find((s) => s.shot.id === sel.id) : sel?.kind === 'layer' ? shotSpans(doc).find((s) => s.shot.id === sel.shot) : undefined;
+    const a = span ? span.start : 0, b = span ? span.end : doc.comp.duration;
+    const from = Math.floor(a * doc.comp.fps + 1e-6), to = Math.max(from, Math.ceil(b * doc.comp.fps - 1e-6) - 1);
+    this.prerender = { from, to, next: from };
+    this.changed();
+  }
+  stopPrerender() { if (this.prerender) { this.prerender = null; this.changed(); } }
 
   #listeners = new Set<() => void>();
   #tick = new Set<(t: number) => void>();

@@ -4,6 +4,7 @@ import { cameraPose } from '../src/core/camera.js';
 import { createProject } from '../src/core/defaults.js';
 import type { LayerFrame } from '../src/core/evaluate.js';
 import { Store } from '../src/core/store.js';
+import { autoScale, PreviewCache } from '../src/app/renderer/render/preview-cache.js';
 import { arrangeShot, barBeatLabel, formatTime, gridTicks, newShotRange, retime, shotAt, snapTime, zoomAt, ZOOM_MAX } from '../src/app/renderer/timeline-math.js';
 
 const grid = { bpm: 120, downbeat: 0.25, beatsPerBar: 4, source: 'manual' as const };
@@ -63,6 +64,31 @@ describe('таймлайн', () => {
     expect(r.zoom).toBeGreaterThan(100);
     expect((r.scrollLeft + 200) / r.zoom).toBeCloseTo((500 + 200) / 100, 6);
     expect(zoomAt(ZOOM_MAX, 0, 0, -500).zoom).toBe(ZOOM_MAX);
+  });
+});
+
+describe('пререндер и качество превью', () => {
+  const bmp = (w = 100, h = 50) => ({ width: w, height: h, closed: false, close() { this.closed = true; } }) as unknown as ImageBitmap & { closed: boolean };
+  it('кэш кадров: отрезки, бюджет памяти, сброс по ключу', () => {
+    const c = new PreviewCache(100 * 50 * 4 * 3);
+    c.sync('a');
+    for (const i of [0, 1, 2]) expect(c.put(i, bmp())).toBe(true);
+    const extra = bmp();
+    expect(c.put(10, extra)).toBe(false); // не влезло — закрыт, не хранится
+    expect(extra.closed).toBe(true);
+    expect(c.ranges()).toEqual([[0, 2]]);
+    expect(c.sync('a')).toBe(false);
+    const b1 = c.get(1) as ImageBitmap & { closed: boolean };
+    expect(c.sync('b')).toBe(true);
+    expect(b1.closed).toBe(true);
+    expect(c.size).toBe(0);
+  });
+  it('авто-качество: снижает, когда не успевает, поднимает не сразу, на паузе — полное', () => {
+    expect(autoScale(1, 20, 30, true, 0)).toBe(0.5);
+    expect(autoScale(0.25, 10, 30, true, 0)).toBe(0.25);
+    expect(autoScale(0.5, 30, 30, true, 2)).toBe(0.5);
+    expect(autoScale(0.5, 30, 30, true, 9)).toBe(1);
+    expect(autoScale(0.25, 5, 30, false, 0)).toBe(1);
   });
 });
 
