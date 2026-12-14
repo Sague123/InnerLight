@@ -50,6 +50,10 @@ const TILES: Tile[] = [
     name: '3D-текст', mark: 'TEXT', bg: '#2E2420', cat: 'Текст', words: 'text title надпись слово',
     run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'text3d', name: 'Текст', params: { ...starterParams('text3d'), text: 'ТЕКСТ' } } }], 'текст'),
   },
+  { name: 'Строка песни', mark: 'LYRIC', bg: '#2E2420', cat: 'Текст', words: 'lyrics текст песни строка караоке слова', run: (m) => {
+    if (!m.doc!.words.length) { m.lyricsOpen = true; m.changed(); return m.toast('Сначала вставь текст песни и разложи по долям'); }
+    withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'text3d', name: 'Строка песни', source: 'lyric:build', params: { ...starterParams('text3d'), text: 'ТЕКСТ' } } }], 'строка песни');
+  } },
   { name: 'Появление текста', mark: 'REVEAL', bg: '#2E2420', cat: 'Текст', words: 'reveal animate появление анимация буквы', run: (m) => {
     const s = m.selection;
     const layer = s?.kind === 'layer' ? m.doc!.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id) : undefined;

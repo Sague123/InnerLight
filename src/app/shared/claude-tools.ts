@@ -95,6 +95,7 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
 - {"type":"add_stack","target":"shots/<шот>/layers/<слой>" или "shots/<шот>" (пост),"index"?,"item":{"id"?,"type","params"?}}; move_stack {target, item, index}; set_stack {target, item, enabled}; remove_stack {target, item}
 - {"type":"add_marker","marker":{"time":{"s"}|{"beat"},"name"?}}; set_marker; remove_marker
 - {"type":"set_grid","bpm"?,"downbeat"?,"beatsPerBar"?}; {"type":"set_comp","duration"?,"fps"?,"w"?,"h"?}
+- Слова песни (их вставляет человек): move_word {word, t: TimeRef, d?}; set_word {word, text?, accent?, d?}; remove_word {word}. Текстовый слой берёт слова через set_layer {shot, layer, source}: "lyric:line" — строка целиком, "lyric:build" — слова по мере пения, "lyric:<id слова>" — одно слово.
 - {"type":"set_onsets","track","band":"kick|bass|snare|hat","times":[с от начала файла]} — поправить удары полосы (весь список)
 - {"type":"add_note","note":{"t":TimeRef,"text"}} — заметка человеку на таймлайне
 Типы эффектов, модулей частиц, аниматоров и их параметры — list_types. Частицы: слой emitter + стек модулей (spawnRate/spawnBurst, shape, init, gravity, curl, attract, drag, overLife, render) — порядок важен.

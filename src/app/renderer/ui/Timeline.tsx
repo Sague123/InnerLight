@@ -36,6 +36,7 @@ export function Timeline({ model }: { model: AppModel }) {
   const [drag, setDrag] = useState<{ t: number } | null>(null);
   const [dragWhat, setDragWhat] = useState<string | null>(null);
   const [onsetEdit, setOnsetEdit] = useState<OnsetEdit | null>(null);
+  const [wordEdit, setWordEdit] = useState<string | null>(null);
   /** Предпросмотр перестановки шотов при перетаскивании шота целиком. */
   const [arrange, setArrange] = useState<Map<string, SpanPos> | null>(null);
   const top: Record<string, number> = {};
@@ -154,14 +155,14 @@ export function Timeline({ model }: { model: AppModel }) {
   const tc = timeContext(doc);
   const sel = model.selection;
   /** Перетаскивание края шота или метки: предпросмотр локально, команда — на отпускании. Shift — без снапа. */
-  const dragTime = (e: React.MouseEvent, from: number, onDone: (t: number) => void) => {
+  const dragTime = (e: React.MouseEvent, from: number, onDone: (t: number) => void, division = 2) => {
     e.stopPropagation();
     e.preventDefault();
     const x0 = e.clientX;
     let cur = from;
     const move = (ev: MouseEvent) => {
       const raw = from + (ev.clientX - x0) / model.zoom;
-      cur = Math.max(0, model.snap && !ev.shiftKey ? snapTime(doc.grid, raw, 2) : Math.round(raw * 1000) / 1000);
+      cur = Math.max(0, model.snap && !ev.shiftKey ? snapTime(doc.grid, raw, division) : Math.round(raw * 1000) / 1000);
       setDrag({ t: cur });
     };
     const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setDrag(null); if (Math.abs(cur - from) > 1e-6) onDone(cur); };
@@ -244,6 +245,7 @@ export function Timeline({ model }: { model: AppModel }) {
         <button onClick={() => model.addShot(1)}>+ Шот</button>
         <button onClick={() => model.splitShot()} title="S">Разрезать · S</button>
         <button onClick={() => model.addMarker()} title="M">Метка · M</button>
+        <button onClick={() => { model.lyricsOpen = true; model.changed(); }} title="Вставить текст песни и разложить по долям или тапом">Текст песни…</button>
         <button className={model.snap ? 'on' : ''} onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап к долям</button>
         {analyzedTrack && <button className="primary" disabled={model.analysis[analyzedTrack.id]?.status === 'running' || !analyzedTrack.file || !model.audio.has(analyzedTrack.file)} onClick={() => void model.analyze(analyzedTrack.id)}>{model.analysis[analyzedTrack.id]?.status === 'running' ? 'Анализ…' : 'Анализ аудио…'}</button>}
         <div className="grow" />
@@ -281,7 +283,26 @@ export function Timeline({ model }: { model: AppModel }) {
               })}
               {top.words !== undefined && doc.words.map((w) => {
                 const t = resolveTime(tc, w.t);
-                return <div key={w.id} className={`clip word ${w.accent ? 'accent' : ''}`} style={{ left: x(t), width: Math.max(4, w.d * model.zoom), top: top.words! + 3, height: 18 }}>{w.text}</div>;
+                const shown = drag && dragWhat === `w:${w.id}` ? drag.t : t;
+                const d = drag && dragWhat === `wd:${w.id}` ? Math.max(0.05, drag.t - t) : w.d;
+                if (wordEdit === w.id) {
+                  return <input key={w.id} className="word-edit" autoFocus aria-label="Слово" defaultValue={w.text} style={{ left: x(t), top: top.words! + 2, width: Math.max(80, w.d * model.zoom) }}
+                    onBlur={(e) => { const v = e.target.value.trim(); setWordEdit(null); if (v && v !== w.text) model.dispatch([{ type: 'set_word', word: w.id, text: v, accent: /^\*.+\*/.test(v) }], 'слово'); }}
+                    onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setWordEdit(null); }} />;
+                }
+                return (
+                  <div key={w.id} className={`clip word ${w.accent ? 'accent' : ''}`} style={{ left: x(shown), width: Math.max(4, d * model.zoom), top: top.words! + 3, height: 18 }}
+                    title="Тяни — сдвинуть (снап к ¼ доли, Shift — без), край — длина, двойной клик — править, Alt+клик — удалить"
+                    onMouseDown={(e) => {
+                      if (e.altKey) { e.stopPropagation(); model.dispatch([{ type: 'remove_word', word: w.id }], 'слово удалено'); return; }
+                      setDragWhat(`w:${w.id}`);
+                      dragTime(e, t, (nt) => model.dispatch([{ type: 'move_word', word: w.id, t: retime(doc, w.t, nt) }], 'сдвиг слова'), 4);
+                    }}
+                    onDoubleClick={() => setWordEdit(w.id)}>
+                    {w.text.replace(/\*/g, '')}
+                    <span className="edge r" aria-label={`Длина слова ${w.text}`} onMouseDown={(e) => { setDragWhat(`wd:${w.id}`); dragTime(e, t + w.d, (end) => model.dispatch([{ type: 'set_word', word: w.id, d: Math.max(0.05, Math.round((end - t) * 10000) / 10000) }], 'длина слова'), 8); }} />
+                  </div>
+                );
               })}
               {doc.audio.map((tr) => (
                 <div key={tr.id} className={`clip track ${sel?.kind === 'audio' && sel.id === tr.id ? 'sel' : ''}`} style={{ left: 0, width, top: top[`audio:${tr.id}`]! + 1, height: 40 }}

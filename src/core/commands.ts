@@ -90,7 +90,10 @@ export const Command = z.discriminatedUnion('type', [
   /** detach: привязанное к метке переводится в секунды. Без него удаление привязанной метки — ошибка. */
   z.object({ type: z.literal('remove_marker'), marker: Id, detach: z.boolean().optional() }).strict(),
   // слова
-  z.object({ type: z.literal('set_words'), words: z.array(z.object({ id: Id.optional(), t: TimeRef, d: z.number().positive(), text: z.string().max(200), accent: z.boolean().optional() }).strict()).max(5000) }).strict(),
+  z.object({ type: z.literal('set_words'), words: z.array(z.object({ id: Id.optional(), t: TimeRef, d: z.number().positive(), text: z.string().max(200), accent: z.boolean().optional(), line: z.number().int().min(0).optional() }).strict()).max(5000) }).strict(),
+  /** Поправить одно слово: текст, акцент, длину. */
+  z.object({ type: z.literal('set_word'), word: Id, text: z.string().max(200).optional(), accent: z.boolean().optional(), d: z.number().positive().optional() }).strict(),
+  z.object({ type: z.literal('remove_word'), word: Id }).strict(),
   z.object({ type: z.literal('move_word'), word: Id, t: TimeRef, d: z.number().positive().optional() }).strict(),
   // макросы и заметки
   z.object({ type: z.literal('set_macro'), macro: z.object({ id: Id.optional(), name: z.string().max(100).optional(), value: z.number().min(0).max(1).optional(), drives: z.array(MacroDrive).optional() }).strict() }).strict(),
@@ -578,9 +581,21 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     case 'set_words': {
       const tc = at(doc);
       const words = cmd.words
-        .map((w) => ({ id: w.id ?? ctx.newId('w'), t: w.t, d: w.d, text: w.text, accent: w.accent ?? false }))
+        .map((w) => ({ id: w.id ?? ctx.newId('w'), t: w.t, d: w.d, text: w.text, accent: w.accent ?? false, ...(w.line !== undefined ? { line: w.line } : {}) }))
         .sort((a, b) => resolveTime(tc, a.t) - resolveTime(tc, b.t));
       return { patches: [{ op: 'set', path: P('words'), value: words }], touched: ['words'], where: { global: true } };
+    }
+    case 'set_word': {
+      if (!doc.words.some((w) => w.id === cmd.word)) throw new CommandError('not_found', `слово «${cmd.word}» не найдено`);
+      const patches: Patch[] = [];
+      for (const k of ['text', 'accent', 'd'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('words', cmd.word, k), value: cmd[k] });
+      if (!patches.length) throw new CommandError('empty', 'set_word без изменений');
+      return { patches, touched: [`words/${cmd.word}`], where: { global: true } };
+    }
+    case 'remove_word': {
+      const index = doc.words.findIndex((w) => w.id === cmd.word);
+      if (index < 0) throw new CommandError('not_found', `слово «${cmd.word}» не найдено`);
+      return { patches: [{ op: 'remove', path: P('words'), index }], touched: [`words/${cmd.word}`], where: { global: true } };
     }
     case 'move_word': {
       if (!doc.words.some((w) => w.id === cmd.word)) throw new CommandError('not_found', `слово «${cmd.word}» не найдено`);

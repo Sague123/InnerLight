@@ -67,6 +67,8 @@ export class AppModel {
   paletteOpen = false;
   /** Окно экспорта. */
   exportOpen = false;
+  /** Окно текста песни. */
+  lyricsOpen = false;
   /** Claude в приложении (ставится в main.tsx). */
   claude!: ClaudeSession;
   /** Правая панель: инспектор или Claude. */

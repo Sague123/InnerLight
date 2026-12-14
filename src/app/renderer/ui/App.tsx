@@ -10,6 +10,7 @@ import { ClaudePanel } from './ClaudePanel.js';
 import { ExportDialog } from './ExportDialog.js';
 import { Palette } from './Palette.js';
 import { ParticleEditor } from './ParticleEditor.js';
+import { LyricsDialog } from './LyricsDialog.js';
 import { SceneTimeline } from './SceneTimeline.js';
 import { Timeline } from './Timeline.js';
 import { Viewport } from './Viewport.js';
@@ -33,6 +34,7 @@ export function App({ model }: { model: AppModel }) {
       {model.project ? <Shell model={model} /> : <Welcome model={model} />}
       {model.project && model.particles && <ParticleEditor model={model} />}
       {model.project && model.paletteOpen && <Palette model={model} />}
+      {model.project && model.lyricsOpen && <LyricsDialog model={model} />}
       {model.project && model.exportOpen && <ExportDialog model={model} onClose={() => { model.exportOpen = false; model.changed(); }} />}
       <div className="toasts" role="status">{model.toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>
     </>
@@ -133,7 +135,7 @@ function useKeys(model: AppModel) {
     const mac = window.innerlight.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (!model.project || model.paletteOpen || model.exportOpen) return;
+      if (!model.project || model.paletteOpen || model.exportOpen || model.lyricsOpen) return;
       const combo = comboOf(e, mac);
       // в полях ввода работает только палитра
       if (el.closest('input, select, textarea') && combo !== 'Mod+K') return;

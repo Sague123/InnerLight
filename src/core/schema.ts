@@ -118,7 +118,8 @@ export const Marker = z
   .object({ id: Id, time: MarkerTime, name: z.string().max(100), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), kind: z.enum(['user', 'section']) })
   .strict();
 
-export const Word = z.object({ id: Id, t: TimeRef, d: z.number().positive(), text: z.string().max(200), accent: z.boolean() }).strict();
+/** Слово текста песни. line — номер строки (добавлено позже: в старых проектах его нет). */
+export const Word = z.object({ id: Id, t: TimeRef, d: z.number().positive(), text: z.string().max(200), accent: z.boolean(), line: z.number().int().min(0).optional() }).strict();
 
 export const MacroDrive = z.object({ path: z.string().min(1), min: z.number(), max: z.number() }).strict();
 export const Macro = z.object({ id: Id, name: z.string().max(100), value: z.number().min(0).max(1), drives: z.array(MacroDrive) }).strict();
@@ -255,6 +256,7 @@ export type ProjectDoc = z.infer<typeof Project>;
 export type ShotT = z.infer<typeof Shot>;
 export type LayerT = z.infer<typeof Layer>;
 export type ParamT = z.infer<typeof Param>;
+export type WordT = z.infer<typeof Word>;
 export type InstanceT = z.infer<typeof Instance>;
 export type BehaviorT = z.infer<typeof Behavior>;
 export type KeyT = z.infer<typeof Key>;

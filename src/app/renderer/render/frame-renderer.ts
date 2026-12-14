@@ -311,7 +311,6 @@ export class FrameRenderer {
   #text(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
     const p = l.params;
     let text = str(p.text, '');
-    if (l.source?.startsWith('lyric:')) text = doc.words.find((w) => w.id === l.source!.slice(6))?.text.replace(/\*/g, '') ?? text;
     const reveal = l.stack.find((i) => i.type === 'reveal');
     const range = str(reveal?.params.range, 'word') as 'letter' | 'word' | 'line';
     const font = str(p.font, 'Unbounded'), align = str(p.align, 'center'), tracking = num(p.tracking, 0);

@@ -176,11 +176,11 @@ function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: Beh
   );
 }
 
-export function Params({ model, kind, type, base, params }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT> }) {
+export function Params({ model, kind, type, base, params, skip = [] }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT>; skip?: string[] }) {
   const [all, setAll] = useState(false);
   const spec = getSpec(kind, type);
   if (!spec) return <p className="quiet">Неизвестный тип «{type}»</p>;
-  const entries = Object.entries(spec.params);
+  const entries = Object.entries(spec.params).filter(([n]) => !skip.includes(n));
   const main = entries.filter(([, p]) => p.tier === 'main');
   const focus = entries.some(([n]) => `${base}/params/${n}` === model.focusPath);
   const shown = all || focus || !main.length ? entries : main;
@@ -296,9 +296,20 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
       <div className="kv" style={{ marginBottom: 10 }}>
         <span className="quiet">Название</span><Text label="Название слоя" value={layer.name} onCommit={(v) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, name: v }])} />
         <span className="quiet">Включён</span><input type="checkbox" aria-label="Слой включён" checked={layer.enabled} onChange={(e) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, enabled: e.target.checked }])} />
+        {layer.type === 'text3d' && <>
+          <span className="quiet">Текст берётся</span>
+          <select aria-label="Откуда текст" value={layer.source?.startsWith('lyric:') ? (['lyric:line', 'lyric:build'].includes(layer.source) ? layer.source : 'lyric:word') : ''}
+            onChange={(e) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, source: e.target.value || null }], 'источник текста')}>
+            <option value="">из поля «Текст»</option>
+            <option value="lyric:line">строка песни целиком</option>
+            <option value="lyric:build">строка — слова по мере пения</option>
+            {layer.source?.startsWith('lyric:') && !['lyric:line', 'lyric:build'].includes(layer.source) && <option value="lyric:word" disabled>одно слово песни</option>}
+          </select>
+        </>}
       </div>
+      {layer.type === 'text3d' && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
       {layer.type === 'emitter' && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
-      <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} />
+      <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={layer.type === 'text3d' && layer.source?.startsWith('lyric:') ? ['text'] : []} />
       {kinds.length > 0 && (
         <div className="section">
           <div className="label">Стек</div>

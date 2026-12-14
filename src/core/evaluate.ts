@@ -8,6 +8,7 @@
 import { evalExpr, type ExprScope } from './expr.js';
 import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
 import type { BehaviorT, InstanceT, KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
+import { lyricText } from './lyrics.js';
 import { beatLength, resolveTime, timeContext, type TimeContext } from './time.js';
 
 /* ───────────── Кривые ───────────── */
@@ -279,9 +280,13 @@ function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
   const base = `shots/${shot.id}`;
   const layer = (l: LayerT): LayerFrame => {
     const lb = `${base}/layers/${l.id}`;
+    const params = evalParams(ctx, 'layer', l.type, l.params, t, lb);
+    // текст из слов песни (одно слово, строка или строка по мере пения)
+    const lyric = l.type === 'text3d' ? lyricText(ctx.doc, ctx.time, l.source, t) : null;
+    if (lyric !== null) params.text = lyric;
     return {
       id: l.id, type: l.type, name: l.name, parent: l.parent, source: l.source,
-      params: evalParams(ctx, 'layer', l.type, l.params, t, lb),
+      params,
       stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, t, `${lb}/stack`)),
     };
   };

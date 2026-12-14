@@ -215,11 +215,55 @@ describe('приложение', () => {
     await page.screenshot({ path: path.join(out, 'scene.png') });
   });
 
+  it('текст песни: вставить, разложить по долям, слой берёт строку, слово правится на таймлайне, тап', async () => {
+    if (await withModel<string>(`return m.mode;`) !== 'montage') await withModel(`m.setMode('montage');`);
+    await withModel(`m.seek(0.25); m.select(null);`);
+    await page.getByRole('button', { name: 'Текст песни…' }).click();
+    // заглушки, а не настоящий текст
+    await page.getByRole('textbox', { name: 'Текст песни' }).fill('раз два *три*\nчетыре пять');
+    await page.getByRole('combobox', { name: 'Шаг слова' }).selectOption('1');
+    await page.getByRole('button', { name: 'Разложить' }).click();
+    const ws = await withModel<{ text: string; line: number; t: { beat: number } }[]>(`return m.doc.words.map((w) => ({ text: w.text, line: w.line, t: w.t }));`);
+    expect(ws.map((w) => w.text)).toEqual(['раз', 'два', '*три*', 'четыре', 'пять']);
+    expect(ws.map((w) => w.line)).toEqual([0, 0, 0, 1, 1]);
+    expect(ws[3]!.t.beat - ws[2]!.t.beat).toBeCloseTo(2, 6); // доля + пауза между строками
+    // слой «строка песни» в шоте под плейхедом
+    await withModel(`m.seek(1.3);`);
+    await page.locator('.tile', { hasText: 'Строка песни' }).click();
+    const src = await withModel<string>(`const s = m.selection; return m.doc.shots.find((x) => x.id === s.shot).layers.find((l) => l.id === s.id).source;`);
+    expect(src).toBe('lyric:build');
+    await withModel(`m.seek(1.9);`);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(out, 'lyrics.png') });
+    // двойной клик по слову — правка; Alt+клик — удалить; undo возвращает
+    const word = page.locator('.timeline .clip.word', { hasText: 'пять' });
+    await word.dblclick();
+    const edit = page.getByRole('textbox', { name: 'Слово' });
+    await edit.fill('ПЯТЬ');
+    await edit.press('Enter');
+    expect(await withModel<string>(`return m.doc.words[4].text;`)).toBe('ПЯТЬ');
+    await page.locator('.timeline .clip.word', { hasText: 'ПЯТЬ' }).click({ modifiers: ['Alt'] });
+    expect(await withModel<number>(`return m.doc.words.length;`)).toBe(4);
+    await withModel(`m.undo();`);
+    // тап: трек играет, клавиши ставят начала слов
+    await withModel(`m.seek(2);`);
+    await page.getByRole('button', { name: 'Текст песни…' }).click();
+    await page.getByRole('button', { name: 'Начать тап с плейхеда' }).click();
+    for (let i = 0; i < 5; i++) { await page.waitForTimeout(250); await page.keyboard.press('KeyJ'); }
+    await until(`!m.lyricsOpen`);
+    const taps = await withModel<number[]>(`return m.doc.words.map((w) => w.t.s);`);
+    expect(taps).toHaveLength(5);
+    expect(taps[0]).toBeGreaterThan(2);
+    for (let i = 1; i < 5; i++) expect(taps[i]!).toBeGreaterThan(taps[i - 1]!);
+    expect(await withModel<boolean>(`return m.playing;`)).toBe(false);
+  });
+
   it('всё сохранено на диск и открывается заново', async () => {
     await withModel(`await m.flush();`);
     const { doc } = await loadProject(dir);
     expect(doc.audio).toHaveLength(1);
-    expect(doc.shots.find((s) => s.layers.length === 3)?.layers.map((l) => l.type)).toEqual(['camera', 'text3d', 'light']);
+    expect(doc.shots.find((s) => s.layers.some((l) => l.type === 'light'))?.layers.map((l) => l.type)).toEqual(['camera', 'text3d', 'light', 'text3d']);
+    expect(doc.words).toHaveLength(5);
     expect(doc.grid.source).toBe(doc.audio[0]?.id);
   });
 });
