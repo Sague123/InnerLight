@@ -168,6 +168,18 @@ describe('приложение', () => {
     await withModel(`m.undo(); m.setPreviewQuality('auto');`);
   });
 
+  it('библиотека: категории и поиск', async () => {
+    const names = () => page.locator('.tiles .tile .small').allTextContents();
+    await page.getByRole('button', { name: 'Переходы', exact: true }).click();
+    expect((await names()).every((n) => n.startsWith('Переход'))).toBe(true);
+    await page.getByRole('searchbox', { name: 'Поиск в библиотеке' }).fill('бочк');
+    expect(await names()).toEqual(['Реакция на бочку', 'Искры на бочку']);
+    await page.getByRole('searchbox', { name: 'Поиск в библиотеке' }).fill('kick');
+    expect(await names()).toContain('Реакция на бочку');
+    await page.getByRole('button', { name: 'Все', exact: true }).click();
+    expect((await names()).length).toBeGreaterThan(14);
+  });
+
   it('раскладка: панели тянутся, сворачиваются двойным кликом, запоминаются, сбрасываются', async () => {
     const sp = (await page.getByRole('separator', { name: 'Граница левой панели' }).boundingBox())!;
     await page.mouse.move(sp.x + 3, sp.y + 100);

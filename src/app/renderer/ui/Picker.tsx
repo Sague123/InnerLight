@@ -1,0 +1,88 @@
+import { useEffect, useRef, useState } from 'react';
+import { listSpecs, type NodeKind } from '../../../core/registry.js';
+import { tileMatches } from './Library.js';
+
+export interface PickItem { value: string; label: string; group: string; note?: string; words?: string }
+
+/** Категории типов из реестра — только для удобства выбора; сам реестр о них не знает. */
+const GROUPS: Record<string, Record<string, string>> = {
+  effect: { glow: 'Свет', bloom: 'Свет', flash: 'Свет', blur: 'Размытие', zoomBlur: 'Размытие', chromatic: 'Искажение', displace: 'Искажение', goo: 'Искажение', grade: 'Цвет и плёнка', grain: 'Цвет и плёнка', vignette: 'Цвет и плёнка', letterbox: 'Цвет и плёнка' },
+  module: { spawnRate: 'Рождение', spawnBurst: 'Рождение', shape: 'Рождение', init: 'Рождение', gravity: 'Силы', curl: 'Силы', attract: 'Силы', drag: 'Силы', overLife: 'Вид', render: 'Вид' },
+  animator: { reveal: 'Текст' },
+  layer: { camera: 'Основа', light: 'Основа', environment: 'Основа', text3d: 'Объекты', model: 'Объекты', emitter: 'Объекты', adjustment: 'Обработка' },
+};
+const WORDS: Record<string, string> = {
+  glow: 'glow свечение ореол', bloom: 'bloom блум сияние', flash: 'flash вспышка белый', blur: 'blur размытие расфокус', zoomBlur: 'zoom radial радиальное движение',
+  chromatic: 'chromatic aberration rgb хроматическая', displace: 'displace distortion искажение волны', goo: 'goo liquid жидкость капли', grade: 'grade color цветокор цвет контраст',
+  grain: 'grain noise зерно шум плёнка', vignette: 'vignette виньетка края', letterbox: 'letterbox cinema кашетирование полосы кино',
+  spawnRate: 'rate emit поток спавн', spawnBurst: 'burst вспышки удар', shape: 'shape форма объём текст', init: 'init скорость размер цвет жизнь', gravity: 'gravity гравитация падение',
+  curl: 'curl noise турбулентность вихрь шум', attract: 'attract притяжение точка', drag: 'drag сопротивление торможение', overLife: 'life fade затухание размер цвет', render: 'render отрисовка вид точки штрихи',
+  reveal: 'reveal появление буквы',
+  camera: 'camera камера', light: 'light свет', environment: 'hdri environment окружение фон', text3d: 'text текст надпись', model: 'model модель gltf glb', emitter: 'particles частицы эмиттер', adjustment: 'adjustment корректирующий',
+};
+
+export function itemsOf(kinds: readonly NodeKind[], filter: (type: string) => boolean = () => true, note: (type: string) => string | undefined = () => undefined): PickItem[] {
+  return kinds.flatMap((k) => listSpecs(k).filter((s) => filter(s.type)).map((s) => ({ value: s.type, label: s.label, group: GROUPS[k]?.[s.type] ?? 'Другое', words: `${s.type} ${WORDS[s.type] ?? ''}`, ...(note(s.type) ? { note: note(s.type)! } : {}) })));
+}
+
+/**
+ * Кнопка «+ …» с выпадающим списком: поиск сверху, разбивка по категориям, стрелки и Enter.
+ * Заменяет длинные select'ы эффектов, модулей и слоёв.
+ */
+export function Picker({ label, text, items, onPick }: { label: string; text: string; items: PickItem[]; onPick: (value: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const [hi, setHi] = useState(0);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number }>({ left: 0, top: 0 });
+  const box = useRef<HTMLDivElement>(null);
+  /** Список — поверх всего окна (панели с прокруткой его бы обрезали): под кнопкой, а если внизу тесно — над ней. */
+  const toggle = (e: React.MouseEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left, innerWidth - 258));
+    setPos(innerHeight - r.bottom > 300 ? { left, top: r.bottom + 4 } : { left, bottom: innerHeight - r.top + 4 });
+    setOpen(!open); setHi(0);
+  };
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+  const shown = items.filter((i) => !q || tileMatches({ name: i.label, mark: i.value, words: i.words ?? '' }, q));
+  const groups = [...new Set(shown.map((i) => i.group))];
+  const ordered = groups.flatMap((g) => shown.filter((i) => i.group === g));
+  const pick = (v: string) => { setOpen(false); setQ(''); onPick(v); };
+  return (
+    <div className="picker" ref={box}>
+      <button aria-label={label} aria-haspopup="listbox" aria-expanded={open} onClick={toggle}>{text}</button>
+      {open && (
+        <div className="picker-pop" role="dialog" aria-label={label} style={pos}>
+          <input type="search" autoFocus aria-label={`${label}: поиск`} placeholder="Поиск…" value={q} onChange={(e) => { setQ(e.target.value); setHi(0); }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape') setOpen(false);
+              if (e.key === 'ArrowDown') { e.preventDefault(); setHi(Math.min(ordered.length - 1, hi + 1)); }
+              if (e.key === 'ArrowUp') { e.preventDefault(); setHi(Math.max(0, hi - 1)); }
+              if (e.key === 'Enter' && ordered[hi]) pick(ordered[hi]!.value);
+            }} />
+          <div className="picker-list" role="listbox" aria-label={label}>
+            {!ordered.length && <div className="quiet small" style={{ padding: 8 }}>Ничего не нашлось</div>}
+            {groups.map((g) => (
+              <div key={g}>
+                {groups.length > 1 && <div className="label">{g}</div>}
+                {shown.filter((i) => i.group === g).map((i) => {
+                  const n = ordered.indexOf(i);
+                  return (
+                    <button key={i.value} role="option" aria-selected={n === hi} className={n === hi ? 'hi' : ''} onMouseEnter={() => setHi(n)} onClick={() => pick(i.value)}>
+                      {i.label}{i.note && <span className="quiet small"> · {i.note}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -123,7 +123,8 @@ describe('сцена', () => {
   });
 
   it('частицы: слой с рабочим набором модулей, порядок модулей меняется', async () => {
-    await page.getByRole('combobox', { name: 'Добавить слой' }).selectOption('emitter');
+    await page.getByRole('button', { name: 'Добавить слой' }).click();
+    await page.getByRole('option', { name: 'Частицы' }).click();
     const stack = await M<string[]>(`const s = m.selection; return m.doc.shots.find((x) => x.id === s.shot).layers.find((l) => l.id === s.id).stack.map((i) => i.type);`);
     expect(stack).toEqual(['spawnRate', 'shape', 'init', 'curl', 'overLife']);
     await page.getByRole('button', { name: 'Ниже в стеке' }).first().click();

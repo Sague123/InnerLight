@@ -203,3 +203,14 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 header.top button { white-space: nowrap; }
 header.top > .quiet { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline .toolbar > * { flex-shrink: 0; }
+input.search { width: 100%; margin-bottom: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.chips button { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--raised); border: 1px solid var(--line); color: var(--text2); }
+.chips button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.picker { position: relative; display: inline-block; }
+.picker-pop { position: fixed; z-index: 60; width: 250px; max-height: 360px; display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.45); padding: 6px; }
+.picker-pop input { width: 100%; margin-bottom: 4px; }
+.picker-list { overflow: auto; min-height: 0; }
+.picker-list .label { margin: 8px 4px 4px; }
+.picker-list button[role=option] { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; border-radius: 5px; color: var(--text); }
+.picker-list button.hi { background: var(--accent); color: var(--accent-ink); }

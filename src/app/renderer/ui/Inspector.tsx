@@ -7,6 +7,7 @@ import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { POST_SUPPORTED, TEXT_FX_SUPPORTED } from '../render/post.js';
 import { formatTime } from '../timeline-math.js';
+import { itemsOf, Picker } from './Picker.js';
 
 /** Инспектор строится из реестра: любой новый тип слоя или эффекта сразу получает поля. */
 export function Inspector({ model }: { model: AppModel }) {
@@ -250,10 +251,8 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
       <div className="section">
         <div className="label">Пост шота</div>
         {shot.post.map((it, i) => <StackItem key={it.id} model={model} target={`shots/${id}`} item={it} kind="effect" index={i} total={shot.post.length} />)}
-        <select aria-label="Добавить в пост" value="" onChange={(e) => e.target.value && model.dispatch([{ type: 'add_stack', target: `shots/${id}`, item: { type: e.target.value } }], 'пост')}>
-          <option value="">+ эффект…</option>
-          {listSpecs('effect').map((s) => <option key={s.type} value={s.type}>{s.label}{POST_SUPPORTED.has(s.type) ? '' : ' (пока без превью)'}</option>)}
-        </select>
+        <Picker label="Добавить в пост" text="+ эффект…" items={itemsOf(['effect'], () => true, (t) => (POST_SUPPORTED.has(t) ? undefined : 'пока без превью'))}
+          onPick={(type) => model.dispatch([{ type: 'add_stack', target: `shots/${id}`, item: { type } }], 'пост')} />
       </div>
     </Panel>
   );
@@ -292,7 +291,6 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
   const base = `shots/${shot}/layers/${layer.id}`;
   const spec = getSpec('layer', layer.type);
   const kinds = spec?.stack ?? [];
-  const addable = kinds.flatMap((k) => listSpecs(k).map((s) => ({ kind: k, type: s.type, label: s.label })));
   return (
     <Panel title={layer.name} sub={spec?.label}>
       <div className="kv" style={{ marginBottom: 10 }}>
@@ -304,10 +302,8 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
         <div className="section">
           <div className="label">Стек</div>
           {layer.stack.map((it, i) => <StackItem key={it.id} model={model} target={base} item={it} kind={kinds.find((k) => getSpec(k, it.type)) ?? 'effect'} layerType={layer.type} index={i} total={layer.stack.length} />)}
-          <select aria-label="Добавить в стек" value="" onChange={(e) => e.target.value && model.dispatch([{ type: 'add_stack', target: base, item: { type: e.target.value } }], 'стек')}>
-            <option value="">+ добавить…</option>
-            {addable.map((a) => <option key={`${a.kind}:${a.type}`} value={a.type}>{a.label}</option>)}
-          </select>
+          <Picker label="Добавить в стек" text={layer.type === 'emitter' ? '+ модуль…' : '+ добавить…'} items={itemsOf(kinds)}
+            onPick={(type) => model.dispatch([{ type: 'add_stack', target: base, item: { type } }], 'стек')} />
         </div>
       )}
     </Panel>

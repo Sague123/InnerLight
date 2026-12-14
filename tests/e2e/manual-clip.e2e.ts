@@ -123,9 +123,13 @@ describe('клип руками', () => {
 
   it('пост шота через инспектор: bloom и виньетка', async () => {
     await page.getByRole('button', { name: /^Шот 3$/ }).click();
-    const add = page.getByRole('combobox', { name: 'Добавить в пост' });
-    await add.selectOption('bloom');
-    await add.selectOption('vignette');
+    // поиск по-русски и по-английски, выбор Enter и кликом
+    await page.getByRole('button', { name: 'Добавить в пост' }).click();
+    await page.getByRole('searchbox', { name: 'Добавить в пост: поиск' }).fill('блум');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Добавить в пост' }).click();
+    await page.getByRole('searchbox', { name: 'Добавить в пост: поиск' }).fill('vignet');
+    await page.getByRole('option', { name: 'Виньетка' }).click();
     expect(await read<string[]>(`return m.doc.shots[2].post.map((p) => p.type);`)).toEqual(['bloom', 'vignette']);
     await key('Tab');
   });
