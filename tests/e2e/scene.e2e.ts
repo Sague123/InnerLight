@@ -123,7 +123,8 @@ describe('сцена', () => {
   });
 
   it('частицы: слой с рабочим набором модулей, порядок модулей меняется', async () => {
-    await page.getByRole('combobox', { name: 'Добавить слой' }).selectOption('emitter');
+    await page.getByRole('button', { name: 'Добавить слой' }).click();
+    await page.getByRole('option', { name: 'Частицы' }).click();
     const stack = await M<string[]>(`const s = m.selection; return m.doc.shots.find((x) => x.id === s.shot).layers.find((l) => l.id === s.id).stack.map((i) => i.type);`);
     expect(stack).toEqual(['spawnRate', 'shape', 'init', 'curl', 'overLife']);
     await page.getByRole('button', { name: 'Ниже в стеке' }).first().click();
@@ -133,6 +134,31 @@ describe('сцена', () => {
       await page.waitForTimeout(200);
       await shot('scene-particles');
     }
+  });
+
+  it('редактор частиц: окно, пресет, модуль встаёт в свой этап, окно таскается', async () => {
+    const stackOf = `const s = m.selection; return m.doc.shots.find((x) => x.id === s.shot).layers.find((l) => l.id === s.id).stack.map((i) => i.type);`;
+    await page.getByRole('button', { name: 'Редактор частиц…' }).click();
+    const win = page.getByRole('dialog', { name: 'Редактор частиц' });
+    await expect.poll(() => win.count()).toBe(1);
+    await win.getByRole('button', { name: 'Пресет частиц' }).click();
+    await page.getByRole('option', { name: 'Снег' }).click();
+    expect(await M<string[]>(stackOf)).toEqual(['spawnRate', 'shape', 'init', 'gravity', 'curl', 'drag', 'overLife', 'render']);
+    await win.getByRole('button', { name: 'Модуль: силы' }).click();
+    await page.getByRole('option', { name: 'Притяжение' }).click();
+    expect((await M<string[]>(stackOf))[6]).toBe('attract'); // после последней силы, до «Вида»
+    await M(`m.undo(); m.undo();`);
+    const head = (await win.locator('.floating-head').boundingBox())!;
+    await page.mouse.move(head.x + 200, head.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(head.x + 100, head.y + 60, { steps: 4 });
+    await page.mouse.up();
+    const moved = (await win.boundingBox())!;
+    expect(Math.abs(moved.y - head.y - 50)).toBeLessThan(3);
+    expect(await M<string>(`return localStorage.getItem('innerlight.particleWin');`)).toMatch(/"y":\d+/);
+    if (gl) await shot('particle-editor');
+    await win.getByRole('button', { name: 'Закрыть редактор частиц' }).click();
+    expect(await win.count()).toBe(0);
   });
 
   it('«Монтаж»: край шота тянется и остаётся в долях', async () => {

@@ -163,6 +163,44 @@ describe('команды v2', () => {
     expect(s.doc.grid.source).toBe('manual');
   });
 
+  it('move_shot: шот едет целиком вместе с ключами и заданными моментами; withKeys:false — только шот', () => {
+    const s = fixtureStore();
+    const sh = s.doc.shots.find((x) => x.layers.some((l) => l.id === 'txt3'))!;
+    const next = s.doc.shots[s.doc.shots.indexOf(sh) + 1]!;
+    ok(s.dispatch({ author: 'user', commands: [
+      { type: 'remove_shot', shot: next.id }, // место справа
+      { type: 'set_key', target: SCALE, key: { id: 'k1', time: { s: resolveTime(timeContext(s.doc), sh.start) + 0.5 }, v: 2 } },
+      { type: 'add_behavior', target: SCALE, behavior: { id: 'tm', type: 'trigger', params: { source: 'times', times: [resolveTime(timeContext(s.doc), sh.start) + 0.25] } } },
+    ] }));
+    const tc = timeContext(s.doc), st = resolveTime(tc, sh.start), en = resolveTime(tc, sh.end);
+    const kBefore = resolveTime(tc, L(s.doc, 'txt3').params.scale!.keys[0]!.time);
+    ok(s.dispatch({ author: 'user', commands: [{ type: 'move_shot', shot: sh.id, start: { s: st + 1 }, end: { s: en + 1 } }] }));
+    const p = L(s.doc, 'txt3').params.scale!;
+    expect(resolveTime(timeContext(s.doc), p.keys[0]!.time)).toBeCloseTo(kBefore + 1, 4);
+    expect(p.behaviors.find((b) => b.id === 'tm')!.params.times).toEqual([Math.round((st + 1.25) * 10000) / 10000]);
+    s.undo();
+    ok(s.dispatch({ author: 'user', commands: [{ type: 'move_shot', shot: sh.id, start: { s: st + 1 }, end: { s: en + 1 }, withKeys: false }] }));
+    expect(resolveTime(timeContext(s.doc), L(s.doc, 'txt3').params.scale!.keys[0]!.time)).toBeCloseTo(kBefore, 4);
+  });
+
+  it('удары правятся вручную по полосам, undo возвращает анализ', () => {
+    const s = fixtureStore();
+    ok(s.dispatch({ author: 'user', commands: [
+      { type: 'add_audio', track: { id: 'music', name: 'music.wav', file: 'music.wav', role: 'music' } },
+    ] }));
+    expect(s.dispatch({ author: 'user', commands: [{ type: 'set_onsets', track: 'music', band: 'kick', times: [1] }] }).ok).toBe(false);
+    ok(s.dispatch({ author: 'user', commands: [{ type: 'set_analysis', track: 'music', analysis: { bpm: 120, downbeat: 0, beatsPerBar: 4, onsets: { kick: [0.5, 1], snare: [], hat: [] }, sections: [] } }] }));
+    ok(s.dispatch({ author: 'user', commands: [{ type: 'set_onsets', track: 'music', band: 'bass', times: [2.25, 0.75] }] }));
+    const a = s.doc.audio[0]!.analysis!;
+    expect(a.onsets.bass).toEqual([0.75, 2.25]);
+    expect(a.edited).toEqual(['bass']);
+    ok(s.dispatch({ author: 'user', commands: [{ type: 'set_onsets', track: 'music', band: 'kick', times: [0.5] }] }));
+    expect(s.doc.audio[0]!.analysis!.edited).toEqual(['bass', 'kick']);
+    s.undo(); s.undo();
+    expect(s.doc.audio[0]!.analysis!.onsets.bass).toBeUndefined();
+    expect(s.doc.audio[0]!.analysis!.edited).toBeUndefined();
+  });
+
   it('поведения на параметре: добавить, настроить, выключить, удалить', () => {
     const s = fixtureStore();
     ok(s.dispatch({ author: 'user', commands: [

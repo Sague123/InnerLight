@@ -30,6 +30,14 @@ export const timeContext = (doc: Pick<ProjectDoc, 'grid' | 'markers'>): TimeCont
   markers: new Map(doc.markers.map((m) => [m.id, m])),
 });
 
+/** Сдвинуть момент на delta секунд, не меняя привязки: секунды остаются секундами, доли — долями, метка — меткой со сдвигом. */
+export function shiftTime(ctx: TimeContext, r: TimeRefT, delta: number): TimeRefT {
+  const q = (x: number) => Math.round(x * 10000) / 10000;
+  if ('s' in r) return { s: q(Math.max(0, r.s + delta)) };
+  if ('beat' in r) return { beat: q(r.beat + delta / beatLength(ctx.grid.bpm)) };
+  return { marker: r.marker, offset: q(r.offset + delta) };
+}
+
 /** Ссылка на время → секунды. Несуществующая метка → NaN (документ с такой ссылкой не проходит проверку). */
 export function resolveTime(ctx: TimeContext, r: TimeRefT): number {
   if ('s' in r) return r.s;

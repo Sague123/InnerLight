@@ -1,4 +1,5 @@
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
+import type { Sensitivity } from '../../core/analysis/onsets.js';
 import type { ProjectDoc } from '../../core/schema.js';
 import { Store, type JournalEntry } from '../../core/store.js';
 import type { InnerlightApi, OpenedProject } from '../preload/preload.js';
@@ -8,7 +9,17 @@ import { resolveTime, timeContext } from '../../core/time.js';
 import type { ValueT } from '../../core/schema.js';
 import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
-import { newShotRange, shotAt, snapTime } from './timeline-math.js';
+import { newShotRange, shotAt, shotSpans, snapTime } from './timeline-math.js';
+import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
+import { DEFAULT_LAYOUT, type LayoutState } from './ui/Layout.js';
+
+/** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
+export function loadPref<T>(key: string, fallback: T): T {
+  try { const v = localStorage.getItem(`innerlight.${key}`); return v === null ? fallback : (JSON.parse(v) as T); } catch { return fallback; }
+}
+export function savePref(key: string, v: unknown) {
+  try { localStorage.setItem(`innerlight.${key}`, JSON.stringify(v)); } catch { /* нет хранилища — не страшно */ }
+}
 
 declare global { interface Window { innerlight: InnerlightApi } }
 
@@ -56,6 +67,8 @@ export class AppModel {
   paletteOpen = false;
   /** Окно экспорта. */
   exportOpen = false;
+  /** Окно текста песни. */
+  lyricsOpen = false;
   /** Claude в приложении (ставится в main.tsx). */
   claude!: ClaudeSession;
   /** Правая панель: инспектор или Claude. */
@@ -66,6 +79,39 @@ export class AppModel {
   dragDoc: ProjectDoc | null = null;
   /** Перерисовать превью сейчас (ставит Viewport). */
   renderHook: (() => void) | null = null;
+  /** Качество превью: полное, ½, ¼ разрешения или авто (снижает, когда не успевает играть). */
+  previewQuality: PreviewQuality = loadPref<PreviewQuality>('previewQuality', 'auto');
+  /** Фактический масштаб превью сейчас (для «авто» меняется на ходу). */
+  previewScale = 1;
+  /** Пререндер: готовые кадры в памяти. */
+  readonly cache = new PreviewCache<ImageBitmap>();
+  /** Идёт пререндер: кадры [from, to] и следующий. */
+  prerender: { from: number; to: number; next: number } | null = null;
+
+  /** Открытое окно редактора частиц: какой слой. */
+  particles: { shot: string; layer: string } | null = null;
+  openParticles(shot: string, layer: string) { this.particles = { shot, layer }; this.select({ kind: 'layer', shot, id: layer }); this.changed(); }
+  closeParticles() { this.particles = null; this.changed(); }
+
+  /** Раскладка окна: размеры и видимость панелей. */
+  layout: LayoutState = { ...DEFAULT_LAYOUT, ...loadPref<Partial<LayoutState>>('layout', {}) };
+  setLayout(p: Partial<LayoutState>) { this.layout = { ...this.layout, ...p }; savePref('layout', this.layout); this.changed(); }
+  resetLayout() { this.setLayout({ ...DEFAULT_LAYOUT }); }
+
+  setPreviewQuality(q: PreviewQuality) { this.previewQuality = q; savePref('previewQuality', q); this.changed(); }
+  /** Пререндер выделенного шота (или всего клипа) в память — потом играет без рывков. */
+  startPrerender() {
+    const doc = this.doc;
+    if (!doc) return;
+    if (this.playing) this.pause();
+    const sel = this.selection;
+    const span = sel?.kind === 'shot' ? shotSpans(doc).find((s) => s.shot.id === sel.id) : sel?.kind === 'layer' ? shotSpans(doc).find((s) => s.shot.id === sel.shot) : undefined;
+    const a = span ? span.start : 0, b = span ? span.end : doc.comp.duration;
+    const from = Math.floor(a * doc.comp.fps + 1e-6), to = Math.max(from, Math.ceil(b * doc.comp.fps - 1e-6) - 1);
+    this.prerender = { from, to, next: from };
+    this.changed();
+  }
+  stopPrerender() { if (this.prerender) { this.prerender = null; this.changed(); } }
 
   #listeners = new Set<() => void>();
   #tick = new Set<(t: number) => void>();
@@ -250,7 +296,14 @@ export class AppModel {
     this.tick(clamped);
     this.changed();
   }
-  step(frames: number) { const doc = this.doc; if (doc) this.seek(this.time + frames / doc.comp.fps); }
+  /** На кадр вперёд/назад — точно по сетке кадров (как будет в экспорте), с остановкой. */
+  step(frames: number) {
+    const doc = this.doc;
+    if (!doc) return;
+    if (this.playing) this.toggle();
+    const f = Math.round(this.time * doc.comp.fps + 1e-6);
+    this.seek(Math.max(0, Math.min(doc.comp.duration, (f + frames) / doc.comp.fps)));
+  }
   stepBeat(n: number) { const doc = this.doc; if (doc) this.seek(snapTime(doc.grid, this.time + (n * 60) / doc.grid.bpm)); }
 
   /* ─── монтаж ─── */
@@ -328,25 +381,30 @@ export class AppModel {
   }
 
   /* ─── анализ (только по кнопке) ─── */
-  async analyze(trackId: string) {
+  /** sensitivity — по полосам 0..1; без него берётся та, с которой анализировали в прошлый раз. */
+  async analyze(trackId: string, sensitivity?: Sensitivity) {
     const tr = this.doc?.audio.find((a) => a.id === trackId);
     if (!tr?.file) return;
     const pcm = this.audio.mono(tr.file);
     if (!pcm) return this.toast('Дорожка ещё не загружена', 'error');
+    const sens = { ...tr.analysis?.sensitivity, ...sensitivity };
+    const hadEdits = !!tr.analysis?.edited?.length;
     this.analysis = { ...this.analysis, [trackId]: { status: 'running' } };
     this.changed();
     this.#worker ??= this.#makeWorker();
     const id = ++this.#jobId;
     const res = await new Promise<{ ok: boolean; result?: AnalyzeResult; error?: string }>((resolve) => {
       this.#jobs.set(id, resolve);
-      this.#worker!.postMessage({ id, samples: pcm.samples, sampleRate: pcm.sampleRate }, [pcm.samples.buffer]);
+      this.#worker!.postMessage({ id, samples: pcm.samples, sampleRate: pcm.sampleRate, sensitivity: sens }, [pcm.samples.buffer]);
     });
     if (!res.ok || !res.result) {
       this.analysis = { ...this.analysis, [trackId]: { status: 'error', error: res.error ?? 'неизвестная ошибка' } };
       this.toast(`Анализ не удался: ${res.error}`, 'error');
     } else {
       this.analysis = { ...this.analysis, [trackId]: { status: 'done', result: res.result } };
-      this.dispatch([{ type: 'set_analysis', track: trackId, analysis: res.result.analysis }], `анализ ${tr.name}`);
+      const analysis = Object.keys(sens).length ? { ...res.result.analysis, sensitivity: sens } : res.result.analysis;
+      this.dispatch([{ type: 'set_analysis', track: trackId, analysis }], `анализ ${tr.name}`);
+      if (hadEdits) this.toast('Ручные правки ударов заменены новым анализом — вернуть: Ctrl/Cmd+Z');
       for (const w of res.result.warnings) this.toast(w);
     }
     this.changed();

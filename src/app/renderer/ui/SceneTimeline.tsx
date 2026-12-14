@@ -5,9 +5,10 @@ import type { KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from '../../../c
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
-import { gridTicks, retime, snapTime, valueRange } from '../timeline-math.js';
+import { clampZoom, gridTicks, retime, snapTime, valueRange } from '../timeline-math.js';
 import { useModel } from './App.js';
 import { sceneShot } from './Layers.js';
+import { useWheelZoom, ZoomSlider } from './Zoom.js';
 
 interface Row { id: string; kind: 'ruler' | 'layer' | 'param' | 'hint'; h: number; label: string; layer?: LayerT; path?: string; param?: ParamT; spec?: ParamSpec }
 
@@ -44,6 +45,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const doc = model.doc!;
   const shot = sceneShot(model);
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
+  useWheelZoom(scroller, model);
   const [drag, setDrag] = useState<{ path: string; id: string; t: number; v?: ValueT } | null>(null);
   const [bodyH, setBodyH] = useState(200);
   const graph = model.graphOpen;
@@ -219,8 +221,8 @@ export function SceneTimeline({ model }: { model: AppModel }) {
         </>}
         <button className={model.snap ? 'on' : ''} title="Shift при перетаскивании — без снапа" onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап ¼ доли</button>
         <div className="grow" />
-        {span && <button className="ghost" onClick={() => { const sc = scroller.current!; model.zoom = Math.max(10, Math.min(800, (sc.clientWidth - 60) / (span[1] - span[0]))); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
-        <input type="range" aria-label="Масштаб таймлайна" min={10} max={800} value={model.zoom} style={{ width: 140 }} onChange={(e) => { model.zoom = Number(e.target.value); model.changed(); }} />
+        {span && <button className="ghost" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 60) / (span[1] - span[0])); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
+        <ZoomSlider model={model} />
       </div>
       <div className="body">
         <div className="names" ref={names}>

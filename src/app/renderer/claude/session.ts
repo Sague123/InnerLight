@@ -176,7 +176,7 @@ export class ClaudeSession {
         return json({
           comp: doc.comp, grid: doc.grid,
           audio: doc.audio.map((t) => ({ id: t.id, name: t.name, role: t.role, offset: t.offset, gain: t.gain, muted: t.muted,
-            analysis: t.analysis ? { bpm: t.analysis.bpm, downbeat: t.analysis.downbeat, sections: t.analysis.sections, onsets: { kick: t.analysis.onsets.kick.length, snare: t.analysis.onsets.snare.length, hat: t.analysis.onsets.hat.length } } : null })),
+            analysis: t.analysis ? { bpm: t.analysis.bpm, downbeat: t.analysis.downbeat, sections: t.analysis.sections, onsets: { kick: t.analysis.onsets.kick.length, snare: t.analysis.onsets.snare.length, hat: t.analysis.onsets.hat.length, bass: t.analysis.onsets.bass?.length ?? 0 } } : null })),
           markers: doc.markers.map((m) => ({ id: m.id, name: m.name, time: m.time, sec: r3(resolveTime(tc, m.time)) })),
           words: { count: doc.words.length, sample: doc.words.slice(0, 12).map((w) => ({ id: w.id, t: w.t, d: w.d, text: w.text })) },
           shots: doc.shots.map((s) => ({
@@ -245,9 +245,10 @@ export class ClaudeSession {
       case 'analyze_audio': {
         const id = String(a.track ?? '');
         if (!doc.audio.some((t) => t.id === id)) return text(`нет дорожки ${id}`, true);
-        await this.m.analyze(id);
+        const sens = a.sensitivity && typeof a.sensitivity === 'object' ? Object.fromEntries(Object.entries(a.sensitivity as Record<string, unknown>).filter(([k, v]) => ['kick', 'bass', 'snare', 'hat'].includes(k) && typeof v === 'number').map(([k, v]) => [k, Math.min(1, Math.max(0, v as number))])) : undefined;
+        await this.m.analyze(id, sens);
         const t = this.m.doc!.audio.find((x) => x.id === id);
-        return t?.analysis ? json({ bpm: t.analysis.bpm, downbeat: t.analysis.downbeat, sections: t.analysis.sections, onsets: { kick: t.analysis.onsets.kick.length, snare: t.analysis.onsets.snare.length, hat: t.analysis.onsets.hat.length } }) : text('анализ не удался', true);
+        return t?.analysis ? json({ bpm: t.analysis.bpm, downbeat: t.analysis.downbeat, sections: t.analysis.sections, onsets: { kick: t.analysis.onsets.kick.length, snare: t.analysis.onsets.snare.length, hat: t.analysis.onsets.hat.length, bass: t.analysis.onsets.bass?.length ?? 0 } }) : text('анализ не удался', true);
       }
       case 'finish_task': {
         if (!store.task) return text('задача уже закончена');

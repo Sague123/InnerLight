@@ -6,7 +6,10 @@ import type { BehaviorT, InstanceT, LayerT, ParamT, ProjectDoc, TimeRefT, ValueT
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { POST_SUPPORTED, TEXT_FX_SUPPORTED } from '../render/post.js';
-import { formatTime } from '../timeline-math.js';
+import { formatTime, shotAt } from '../timeline-math.js';
+import { AUTO_MARKER_STYLE, autoMarkers, existingAuto, type AutoMarkerSource } from '../../../core/auto-markers.js';
+import { loadPref, savePref } from '../model.js';
+import { itemsOf, Picker } from './Picker.js';
 
 /** Инспектор строится из реестра: любой новый тип слоя или эффекта сразу получает поля. */
 export function Inspector({ model }: { model: AppModel }) {
@@ -175,11 +178,11 @@ function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: Beh
   );
 }
 
-function Params({ model, kind, type, base, params }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT> }) {
+export function Params({ model, kind, type, base, params, skip = [] }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT>; skip?: string[] }) {
   const [all, setAll] = useState(false);
   const spec = getSpec(kind, type);
   if (!spec) return <p className="quiet">Неизвестный тип «{type}»</p>;
-  const entries = Object.entries(spec.params);
+  const entries = Object.entries(spec.params).filter(([n]) => !skip.includes(n));
   const main = entries.filter(([, p]) => p.tier === 'main');
   const focus = entries.some(([n]) => `${base}/params/${n}` === model.focusPath);
   const shown = all || focus || !main.length ? entries : main;
@@ -250,10 +253,8 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
       <div className="section">
         <div className="label">Пост шота</div>
         {shot.post.map((it, i) => <StackItem key={it.id} model={model} target={`shots/${id}`} item={it} kind="effect" index={i} total={shot.post.length} />)}
-        <select aria-label="Добавить в пост" value="" onChange={(e) => e.target.value && model.dispatch([{ type: 'add_stack', target: `shots/${id}`, item: { type: e.target.value } }], 'пост')}>
-          <option value="">+ эффект…</option>
-          {listSpecs('effect').map((s) => <option key={s.type} value={s.type}>{s.label}{POST_SUPPORTED.has(s.type) ? '' : ' (пока без превью)'}</option>)}
-        </select>
+        <Picker label="Добавить в пост" text="+ эффект…" items={itemsOf(['effect'], () => true, (t) => (POST_SUPPORTED.has(t) ? undefined : 'пока без превью'))}
+          onPick={(type) => model.dispatch([{ type: 'add_stack', target: `shots/${id}`, item: { type } }], 'пост')} />
       </div>
     </Panel>
   );
@@ -292,30 +293,39 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
   const base = `shots/${shot}/layers/${layer.id}`;
   const spec = getSpec('layer', layer.type);
   const kinds = spec?.stack ?? [];
-  const addable = kinds.flatMap((k) => listSpecs(k).map((s) => ({ kind: k, type: s.type, label: s.label })));
   return (
     <Panel title={layer.name} sub={spec?.label}>
       <div className="kv" style={{ marginBottom: 10 }}>
         <span className="quiet">Название</span><Text label="Название слоя" value={layer.name} onCommit={(v) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, name: v }])} />
         <span className="quiet">Включён</span><input type="checkbox" aria-label="Слой включён" checked={layer.enabled} onChange={(e) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, enabled: e.target.checked }])} />
+        {layer.type === 'text3d' && <>
+          <span className="quiet">Текст берётся</span>
+          <select aria-label="Откуда текст" value={layer.source?.startsWith('lyric:') ? (['lyric:line', 'lyric:build'].includes(layer.source) ? layer.source : 'lyric:word') : ''}
+            onChange={(e) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, source: e.target.value || null }], 'источник текста')}>
+            <option value="">из поля «Текст»</option>
+            <option value="lyric:line">строка песни целиком</option>
+            <option value="lyric:build">строка — слова по мере пения</option>
+            {layer.source?.startsWith('lyric:') && !['lyric:line', 'lyric:build'].includes(layer.source) && <option value="lyric:word" disabled>одно слово песни</option>}
+          </select>
+        </>}
       </div>
-      <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} />
+      {layer.type === 'text3d' && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
+      {layer.type === 'emitter' && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
+      <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={layer.type === 'text3d' && layer.source?.startsWith('lyric:') ? ['text'] : []} />
       {kinds.length > 0 && (
         <div className="section">
           <div className="label">Стек</div>
           {layer.stack.map((it, i) => <StackItem key={it.id} model={model} target={base} item={it} kind={kinds.find((k) => getSpec(k, it.type)) ?? 'effect'} layerType={layer.type} index={i} total={layer.stack.length} />)}
-          <select aria-label="Добавить в стек" value="" onChange={(e) => e.target.value && model.dispatch([{ type: 'add_stack', target: base, item: { type: e.target.value } }], 'стек')}>
-            <option value="">+ добавить…</option>
-            {addable.map((a) => <option key={`${a.kind}:${a.type}`} value={a.type}>{a.label}</option>)}
-          </select>
+          <Picker label="Добавить в стек" text={layer.type === 'emitter' ? '+ модуль…' : '+ добавить…'} items={itemsOf(kinds)}
+            onPick={(type) => model.dispatch([{ type: 'add_stack', target: base, item: { type } }], 'стек')} />
         </div>
       )}
     </Panel>
   );
 }
 
-function StackItem({ model, target, item, kind, layerType, index, total }: { model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string; index?: number; total?: number }) {
-  const [open, setOpen] = useState(false);
+export function StackItem({ model, target, item, kind, layerType, index, total, defaultOpen = false }: { model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string; index?: number; total?: number; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const spec = getSpec(kind, item.type);
   const note = kind !== 'effect' ? null
     : layerType === 'text3d' ? (TEXT_FX_SUPPORTED.has(item.type) ? null : 'На тексте этот эффект пока не рисуется в превью — положи его в пост шота или на корректирующий слой.')
@@ -361,9 +371,18 @@ function AudioPanel({ model, id }: { model: AppModel; id: string }) {
         {a && (
           <div style={{ marginTop: 10 }}>
             <div className="kv small">
-              <span className="quiet">Темп</span><span className="mono">{a.bpm} BPM</span>
+              <span className="quiet">Темп</span><span className="row" style={{ gap: 4 }}><span className="mono">{a.bpm} BPM</span>
+                {/* 86 и 172, 70 и 140 по ударам часто неотличимы — темп вдвое быстрее или медленнее одной кнопкой */}
+                {([[2, '×2', 'Темп вдвое быстрее'], [0.5, '÷2', 'Темп вдвое медленнее']] as const).map(([k, txt, title]) => (
+                  <button key={txt} className="ghost small" title={title} aria-label={title} disabled={a.bpm * k < 20 || a.bpm * k > 400}
+                    onClick={() => model.dispatch([
+                      { type: 'set_analysis', track: id, analysis: { ...a, bpm: Math.round(a.bpm * k * 100) / 100 } },
+                      ...(doc.grid.source === id ? [{ type: 'apply_analysis_grid', track: id }] : []),
+                    ], k === 2 ? 'темп ×2' : 'темп ÷2')}>{txt}</button>
+                ))}
+              </span>
               <span className="quiet">Первая доля</span><span className="mono">{formatTime(a.downbeat + tr.offset)}</span>
-              <span className="quiet">Удары</span><span>бочка {a.onsets.kick.length} · снейр {a.onsets.snare.length} · хэты {a.onsets.hat.length}</span>
+              <span className="quiet">Удары</span><span>бочка {a.onsets.kick.length} · бас {a.onsets.bass?.length ?? 0} · снейр {a.onsets.snare.length} · хэты {a.onsets.hat.length}</span>
               <span className="quiet">Части</span><span>{a.sections.length}</span>
               {st?.result && <><span className="quiet">Уверенность</span><span>{Math.round(st.result.confidence * 100)} %</span></>}
             </div>
@@ -371,10 +390,84 @@ function AudioPanel({ model, id }: { model: AppModel; id: string }) {
               <button className={doc.grid.source === id ? 'on' : ''} disabled={doc.grid.source === id} onClick={() => model.dispatch([{ type: 'apply_analysis_grid', track: id }], 'сетка из анализа')}>{doc.grid.source === id ? 'Сетка из этой дорожки' : 'Взять сетку из анализа'}</button>
               <button className="ghost" onClick={() => model.dispatch([{ type: 'set_analysis', track: id, analysis: null }], 'сброс анализа')}>Сбросить</button>
             </div>
+            <AutoMarkers model={model} id={id} />
+            <Sensitivity model={model} id={id} busy={st?.status === 'running'} />
+            <p className="quiet small">На дорожках ударов под треком: клик — добавить удар, перетаскивание — сдвинуть, Alt+клик или правый клик — удалить.</p>
           </div>
         )}
       </div>
     </Panel>
+  );
+}
+
+/** Метки по ударам или тактам: каждый N-й, на весь клип или только в шоте под плейхедом. Ставятся заново, заменяя прежние такие же. */
+function AutoMarkers({ model, id }: { model: AppModel; id: string }) {
+  const doc = model.doc!;
+  const [src, setSrc] = useState<AutoMarkerSource>(() => loadPref<AutoMarkerSource>('autoMarkerSrc', 'kick'));
+  const [every, setEvery] = useState(1);
+  const [range, setRange] = useState<'all' | 'shot'>('all');
+  const shot = shotAt(doc, model.time);
+  const span = range === 'shot' && shot ? { from: shot.start, to: shot.end - 1e-6 } : {};
+  const list = autoMarkers(doc, id, src, { ...span, every });
+  const old = existingAuto(doc, src);
+  const place = () => {
+    const ok = model.dispatch([
+      // прежние метки того же вида — долой (то, что к ним привязано, переходит в секунды)
+      ...old.filter((m) => range === 'all' || !shot || (resolveTime(timeContext(doc), m.time) >= shot.start && resolveTime(timeContext(doc), m.time) < shot.end)).map((m) => ({ type: 'remove_marker', marker: m.id, detach: true })),
+      ...list.map((m) => ({ type: 'add_marker', marker: { time: m.time, name: m.name, color: m.color, kind: 'auto' } })),
+    ], `метки: ${AUTO_MARKER_STYLE[src].name.toLowerCase()}`);
+    if (ok && list.length > 200) model.toast(`Поставлено ${list.length} меток. Реже — «каждый 4-й»; вернуть как было — Ctrl/Cmd+Z`);
+  };
+  const allAuto = doc.markers.filter((m) => m.kind === 'auto');
+  return (
+    <div className="section">
+      <h3>Метки из анализа</h3>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+        <select aria-label="Метки по" value={src} onChange={(e) => { setSrc(e.target.value as AutoMarkerSource); savePref('autoMarkerSrc', e.target.value); }}>
+          <option value="kick">по бочке</option><option value="bass">по басу</option><option value="snare">по снейру</option><option value="bar">по тактам</option>
+        </select>
+        <select aria-label="Каждый" value={every} onChange={(e) => setEvery(Number(e.target.value))}>
+          <option value={1}>каждый</option><option value={2}>каждый 2-й</option><option value={4}>каждый 4-й</option><option value={8}>каждый 8-й</option>
+        </select>
+        <select aria-label="Где ставить метки" value={range} onChange={(e) => setRange(e.target.value as 'all' | 'shot')}>
+          <option value="all">весь клип</option><option value="shot" disabled={!shot}>шот под плейхедом</option>
+        </select>
+      </div>
+      <div className="row" style={{ marginTop: 6 }}>
+        <button className="primary" disabled={!list.length} onClick={place}>Поставить {list.length}</button>
+        {allAuto.length > 0 && <button className="ghost" onClick={() => model.dispatch(allAuto.map((m) => ({ type: 'remove_marker', marker: m.id, detach: true })), 'авто-метки убраны')}>Убрать авто-метки ({allAuto.length})</button>}
+      </div>
+      <p className="quiet small">К меткам привязываются ключи, шоты и слова — сдвинешь метку, поедут и они. Повторная расстановка заменяет прежние метки того же вида.</p>
+    </div>
+  );
+}
+
+const BANDS = [['kick', 'Бочка', 'var(--kick)'], ['bass', 'Бас', 'var(--bass)'], ['snare', 'Снейр', 'var(--snare)'], ['hat', 'Хэты', 'var(--hat)']] as const;
+
+/** Чувствительность по полосам: правее — больше ударов. Анализ перезапускается, когда отпускаешь ползунок. */
+function Sensitivity({ model, id, busy }: { model: AppModel; id: string; busy: boolean }) {
+  const saved = model.doc!.audio.find((a) => a.id === id)?.analysis?.sensitivity ?? {};
+  const [draft, setDraft] = useState<Record<string, number>>({});
+  const commit = (band: string, v: number) => { setDraft({}); if (v !== (saved[band as keyof typeof saved] ?? 0.5)) void model.analyze(id, { [band]: v }); };
+  return (
+    <div className="section">
+      <h3>Чувствительность</h3>
+      <div className="kv small">
+        {BANDS.map(([band, label, color]) => {
+          const v = draft[band] ?? saved[band] ?? 0.5;
+          return [
+            <span key={band + 'l'} style={{ color }}>{label}</span>,
+            <span key={band + 's'} className="row" style={{ gap: 6 }}>
+              <input type="range" aria-label={`Чувствительность: ${label}`} min={0} max={1} step={0.05} value={v} disabled={busy}
+                onChange={(e) => setDraft({ ...draft, [band]: Number(e.target.value) })}
+                onPointerUp={(e) => commit(band, Number((e.target as HTMLInputElement).value))}
+                onKeyUp={(e) => commit(band, Number((e.target as HTMLInputElement).value))} />
+              <span className="mono" style={{ width: 32 }}>{Math.round(v * 100)}</span>
+            </span>,
+          ];
+        })}
+      </div>
+    </div>
   );
 }
 

@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { getSpec, listSpecs } from '../../../core/registry.js';
+import { getSpec } from '../../../core/registry.js';
 import type { LayerT } from '../../../core/schema.js';
 import type { AppModel } from '../model.js';
 import { addLayerCommands } from '../params.js';
 import { shotAt } from '../timeline-math.js';
+import { itemsOf, Picker } from './Picker.js';
 
 const TAG: Record<string, string> = { camera: 'CAM', text3d: 'TXT', light: 'LGT', environment: 'ENV', emitter: 'PRT', model: 'MDL', adjustment: 'ADJ', code: 'COD' };
 
@@ -43,15 +44,10 @@ export function Layers({ model }: { model: AppModel }) {
     <div className="layers">
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
         <button className="ghost" style={{ padding: '2px 4px', fontWeight: 600 }} onClick={() => model.select({ kind: 'shot', id: shot.id })} title="Свойства и пост шота">{shot.name}</button>
-        <select aria-label="Добавить слой" value="" onChange={(e) => {
-          const type = e.target.value;
-          if (!type) return;
+        <Picker label="Добавить слой" text="+ Слой" items={itemsOf(['layer'], (t) => t !== 'code')} onPick={(type) => {
           const { id, commands } = addLayerCommands(model.doc!, shot.id, type, getSpec('layer', type)!.label);
           if (model.dispatch(commands, 'слой')) model.select({ kind: 'layer', shot: shot.id, id });
-        }}>
-          <option value="">+ Слой</option>
-          {listSpecs('layer').filter((sp) => sp.type !== 'code').map((sp) => <option key={sp.type} value={sp.type}>{sp.label}</option>)}
-        </select>
+        }} />
       </div>
       {shot.layers.map((l, i) => {
         const sel = s?.kind === 'layer' && s.id === l.id;
@@ -62,7 +58,7 @@ export function Layers({ model }: { model: AppModel }) {
               ? <input type="text" autoFocus aria-label="Имя слоя" defaultValue={l.name} onClick={(e) => e.stopPropagation()}
                   onBlur={(e) => { if (e.target.value && e.target.value !== l.name) model.dispatch([{ type: 'set_layer', shot: shot.id, layer: l.id, name: e.target.value }]); setRename(null); }}
                   onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setRename(null); }} />
-              : <span className="lname" style={{ opacity: l.enabled ? 1 : 0.45 }} onDoubleClick={() => setRename(l.id)} title="Двойной клик — переименовать">{l.name}</span>}
+              : <span className="lname" style={{ opacity: l.enabled ? 1 : 0.45 }} onDoubleClick={() => (l.type === 'emitter' ? model.openParticles(shot.id, l.id) : setRename(l.id))} title={l.type === 'emitter' ? 'Двойной клик — редактор частиц' : 'Двойной клик — переименовать'}>{l.name}</span>}
             <span className="tools" onClick={(e) => e.stopPropagation()}>
               <button className={`ico ${l.enabled ? '' : 'off'}`} aria-label="Видимость" title="Видимость (в проекте)" onClick={() => model.dispatch([{ type: 'set_layer', shot: shot.id, layer: l.id, enabled: !l.enabled }])}>{l.enabled ? '●' : '○'}</button>
               <button className={`ico ${model.solo.has(l.id) ? 'on' : ''}`} aria-label="Solo" title="Solo — только во вьюпорте" onClick={() => model.toggleSolo(l.id)}>S</button>

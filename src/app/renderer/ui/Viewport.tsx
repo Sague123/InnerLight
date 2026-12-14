@@ -9,6 +9,7 @@ import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
 import { FrameRenderer } from '../render/frame-renderer.js';
+import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview-cache.js';
 import { shotAt } from '../timeline-math.js';
 import { useModel } from './App.js';
 
@@ -36,7 +37,7 @@ function gizmoParam(model: AppModel, doc: ProjectDoc): { path: string; kind: 'po
  */
 export function Viewport({ model }: { model: AppModel }) {
   useModel(model);
-  const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
+  const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), cached = useRef<HTMLCanvasElement>(null);
   const [hud, setHud] = useState('');
   const [failed, setFailed] = useState<string | null>(null);
   const [fps, setFps] = useState(0);
@@ -91,6 +92,30 @@ export function Viewport({ model }: { model: AppModel }) {
       : [proxy.position.x, proxy.position.y, proxy.position.z].map(round);
 
     let raf = 0, lastHud = '', frames = 0, since = performance.now();
+    const size = { w: 0, h: 0 };
+    /** Что нарисовано сейчас — чтобы на паузе не перерисовывать один и тот же кадр каждый тик. */
+    let lastKey = '', lastDown = 0, lastCacheNotify = 0;
+    const cache = model.cache;
+    const showCached = (bmp: ImageBitmap | undefined) => {
+      const cc = cached.current;
+      if (!cc) return false;
+      if (!bmp) { cc.style.visibility = 'hidden'; return false; }
+      if (cc.width !== bmp.width || cc.height !== bmp.height) { cc.width = bmp.width; cc.height = bmp.height; }
+      cc.getContext('2d')!.drawImage(bmp, 0, 0);
+      cc.style.visibility = 'visible';
+      return true;
+    };
+    /** Один кадр пререндера в память; true — успели. */
+    const prerenderStep = (doc: ProjectDoc, i: number) => {
+      const frame = evaluate(doc, i / doc.comp.fps);
+      renderer.poseCamera(frame, doc);
+      renderer.render(frame, doc, {});
+      const key = cache.key;
+      void createImageBitmap(canvas.current!).then((bmp) => {
+        if (cache.key !== key) { bmp.close(); return; }
+        if (!cache.put(i, bmp) && model.prerender) { model.prerender = null; model.toast('Пререндер остановлен: кончилась память под кадры (1,5 ГБ). Возьми отрезок короче или качество ½.', 'error'); }
+      });
+    };
     const viewCam = () => (model.mode !== 'scene' || model.view === 'camera' ? undefined : model.view === 'free' ? persp : ortho);
     const fit = () => {
       syncControls();
@@ -99,8 +124,14 @@ export function Viewport({ model }: { model: AppModel }) {
       const aspect = doc.comp.w / doc.comp.h;
       const w = Math.max(1, Math.min(b.clientWidth, b.clientHeight * aspect)), h = w / aspect;
       c.style.width = `${w}px`; c.style.height = `${h}px`;
-      const scale = Math.min(1, (doc.comp.w / 2) / w); // превью — не больше половины разрешения клипа
-      renderer.setSize(Math.round(w * scale * devicePixelRatio), Math.round(h * scale * devicePixelRatio));
+      const cc = cached.current;
+      if (cc) { cc.style.width = `${w}px`; cc.style.height = `${h}px`; }
+      // полное = пиксели экрана, но не больше разрешения клипа; дальше ½ и ¼
+      const q = model.previewQuality;
+      const scale = q === 'auto' ? model.previewScale : QUALITY_SCALE[q];
+      const full = Math.min(w * devicePixelRatio, doc.comp.w);
+      const pw = Math.max(16, Math.round(full * scale)), ph = Math.max(9, Math.round((full * scale) / aspect));
+      if (pw !== size.w || ph !== size.h) { size.w = pw; size.h = ph; renderer.setSize(pw, ph); lastKey = ''; }
       persp.aspect = aspect; persp.updateProjectionMatrix();
       const half = ortho.top;
       ortho.left = -half * aspect; ortho.right = half * aspect; ortho.updateProjectionMatrix();
@@ -168,6 +199,9 @@ export function Viewport({ model }: { model: AppModel }) {
       const doc = model.renderDoc;
       if (!doc) return;
       const t = model.time;
+      // готовый кадр из пререндера — в монтаже и в «Сцене» без оверлея нет, так что только в монтаже
+      if (!model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
+      showCached(undefined);
       const frame = evaluate(doc, t);
       const free = viewCam();
       const hidden = new Set<string>();
@@ -193,14 +227,36 @@ export function Viewport({ model }: { model: AppModel }) {
       if (doc) {
         const t = model.time;
         if (model.playing && t >= doc.comp.duration) model.pause();
-        draw();
+        if (!model.dragDoc && cache.sync(String(model.store?.seq ?? 0))) { model.stopPrerender(); model.changed(); }
+        const pr = model.prerender;
+        if (pr && !model.playing) {
+          // пререндер: сколько успеем за ~30 мс, потом отдаём окну
+          const t0 = performance.now();
+          while (pr.next <= pr.to && performance.now() - t0 < 30) { if (!cache.has(pr.next)) prerenderStep(doc, pr.next); pr.next++; }
+          if (pr.next > pr.to) { model.prerender = null; model.seek(pr.from / doc.comp.fps); }
+          lastKey = '';
+          if (!model.prerender || t0 - lastCacheNotify > 250) { lastCacheNotify = t0; model.changed(); }
+          raf = requestAnimationFrame(loop);
+          return;
+        }
+        // на паузе в монтаже кадр не меняется, пока не поменялись документ, время или размер
+        const key = `${model.store?.seq}|${t}|${model.version}|${size.w}x${size.h}|${model.dragDoc ? Math.random() : ''}`;
+        if (model.playing || model.mode === 'scene' || key !== lastKey) draw();
+        lastKey = key;
         if (model.playing) model.tick(t);
         const s = shotAt(doc, t);
         const next = s ? s.shot.name : '';
         if (next !== lastHud) { lastHud = next; setHud(next); }
         frames++;
         const now = performance.now();
-        if (now - since > 500) { setFps(Math.round((frames * 1000) / (now - since))); frames = 0; since = now; }
+        if (now - since > 500) {
+          const f = Math.round((frames * 1000) / (now - since));
+          setFps(f); frames = 0; since = now;
+          if (model.previewQuality === 'auto') {
+            const s = autoScale(model.previewScale, f, Math.min(doc.comp.fps, 60), model.playing, (now - lastDown) / 1000);
+            if (s !== model.previewScale) { if (s < model.previewScale) lastDown = now; model.previewScale = s; fit(); }
+          }
+        }
       }
       raf = requestAnimationFrame(loop);
     };
@@ -278,8 +334,17 @@ export function Viewport({ model }: { model: AppModel }) {
       )}
       <div className="viewport" ref={box}>
         <canvas ref={canvas} data-testid="viewport" />
+        <canvas ref={cached} className="cached" aria-hidden style={{ visibility: 'hidden' }} />
         {hud && <span className="hud">{hud}{scene && model.view !== 'camera' ? ` · ${VIEWS.find((v) => v[0] === model.view)![1]}` : ''}</span>}
-        <span className="hud fps mono small" title="Кадров в секунду в превью">{fps} fps</span>
+        <span className="hud fps mono small" title="Кадров в секунду в превью">{fps} fps{model.previewQuality === 'auto' && model.previewScale < 1 ? ` · ${model.previewScale === 0.5 ? '½' : '¼'}` : ''}</span>
+        <div className="previewbar">
+          <select aria-label="Качество превью" title="Качество превью. Авто — снижает разрешение, когда превью не успевает играть" value={model.previewQuality} onChange={(e) => model.setPreviewQuality(e.target.value as PreviewQuality)}>
+            <option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option>
+          </select>
+          {model.prerender
+            ? <button className="on" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер {Math.round(((model.prerender.next - model.prerender.from) / (model.prerender.to - model.prerender.from + 1)) * 100)} % ✕</button>
+            : <button onClick={() => model.startPrerender()} title="Отрендерить выделенный шот (или весь клип) в память — играет без рывков. Сбрасывается при любой правке.">Пререндер</button>}
+        </div>
         {model.safeZones && scene && <div className="safe" aria-hidden><div style={{ inset: '5%' }} /><div style={{ inset: '10%' }} /></div>}
         {edit && (
           <input className="text-edit" autoFocus aria-label="Текст слоя" style={{ left: edit.x, top: edit.y }} value={edit.text}

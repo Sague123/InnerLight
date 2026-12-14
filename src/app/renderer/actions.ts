@@ -7,7 +7,7 @@ import binds from './keybindings.json';
 import type { AppModel } from './model.js';
 import { addLayerCommands } from './params.js';
 import { POST_SUPPORTED } from './render/post.js';
-import { shotAt } from './timeline-math.js';
+import { clampZoom, shotAt } from './timeline-math.js';
 
 export interface Action { id: string; label: string; group: string; keys: string[]; when?: (m: AppModel) => boolean; run: (m: AppModel) => void }
 
@@ -53,8 +53,21 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'edit.undo', label: 'Отменить', group: 'Правка', run: (m) => m.undo() },
     { id: 'edit.redo', label: 'Повторить', group: 'Правка', run: (m) => m.redo() },
     { id: 'snap.toggle', label: 'Снап к долям вкл/выкл', group: 'Таймлайн', run: (m) => { m.snap = !m.snap; m.changed(); } },
-    { id: 'zoom.in', label: 'Приблизить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = Math.min(800, m.zoom * 1.25); m.changed(); } },
-    { id: 'zoom.out', label: 'Отдалить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = Math.max(10, m.zoom / 1.25); m.changed(); } },
+    { id: 'zoom.in', label: 'Приблизить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = clampZoom(m.zoom * 1.25); m.changed(); } },
+    { id: 'zoom.out', label: 'Отдалить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = clampZoom(m.zoom / 1.25); m.changed(); } },
+    { id: 'layout.left', label: 'Левая панель: показать/скрыть', group: 'Окно', run: (m) => m.setLayout({ leftOpen: !m.layout.leftOpen }) },
+    { id: 'layout.right', label: 'Правая панель: показать/скрыть', group: 'Окно', run: (m) => m.setLayout({ rightOpen: !m.layout.rightOpen }) },
+    { id: 'layout.timeline', label: 'Таймлайн: развернуть/свернуть', group: 'Окно', run: (m) => m.setLayout({ timelineOpen: !m.layout.timelineOpen }) },
+    { id: 'layout.timelineFull', label: 'Таймлайн во всю ширину / только под превью', group: 'Окно', run: (m) => m.setLayout({ timelineFull: !m.layout.timelineFull }) },
+    { id: 'layout.focus', label: 'Только превью (скрыть панели)', group: 'Окно', run: (m) => { const all = m.layout.leftOpen || m.layout.rightOpen; m.setLayout({ leftOpen: !all, rightOpen: !all }); } },
+    { id: 'layout.reset', label: 'Сбросить раскладку окна', group: 'Окно', run: (m) => m.resetLayout() },
+    { id: 'particles.open', label: 'Редактор частиц', group: 'Сцена', when: (m) => { const s = m.selection; return s?.kind === 'layer' && m.doc?.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id)?.type === 'emitter'; }, run: (m) => { const s = m.selection; if (s?.kind === 'layer') m.openParticles(s.shot, s.id); } },
+    { id: 'lyrics.open', label: 'Текст песни…', group: 'Монтаж', run: (m) => { m.lyricsOpen = true; m.changed(); } },
+    { id: 'preview.prerender', label: 'Пререндер шота (или клипа) в память', group: 'Превью', run: (m) => (m.prerender ? m.stopPrerender() : m.startPrerender()) },
+    { id: 'preview.auto', label: 'Качество превью: авто', group: 'Превью', run: (m) => m.setPreviewQuality('auto') },
+    { id: 'preview.full', label: 'Качество превью: полное', group: 'Превью', run: (m) => m.setPreviewQuality('full') },
+    { id: 'preview.half', label: 'Качество превью: ½', group: 'Превью', run: (m) => m.setPreviewQuality('half') },
+    { id: 'preview.quarter', label: 'Качество превью: ¼', group: 'Превью', run: (m) => m.setPreviewQuality('quarter') },
     { id: 'view.camera', label: 'Вид из камеры', group: 'Вьюпорт', when: scene, run: (m) => m.setView('camera') },
     { id: 'view.free', label: 'Свободный вид', group: 'Вьюпорт', when: scene, run: (m) => m.setView('free') },
     { id: 'view.top', label: 'Вид сверху', group: 'Вьюпорт', when: scene, run: (m) => m.setView('top') },

@@ -4,7 +4,9 @@ import { cameraPose } from '../src/core/camera.js';
 import { createProject } from '../src/core/defaults.js';
 import type { LayerFrame } from '../src/core/evaluate.js';
 import { Store } from '../src/core/store.js';
-import { barBeatLabel, formatTime, gridTicks, newShotRange, shotAt, snapTime } from '../src/app/renderer/timeline-math.js';
+import { PARTICLE_PRESETS, presetCommands } from '../src/app/renderer/particle-presets.js';
+import { autoScale, PreviewCache } from '../src/app/renderer/render/preview-cache.js';
+import { arrangeShot, barBeatLabel, formatTime, gridTicks, newShotRange, retime, shotAt, snapTime, zoomAt, ZOOM_MAX } from '../src/app/renderer/timeline-math.js';
 
 const grid = { bpm: 120, downbeat: 0.25, beatsPerBar: 4, source: 'manual' as const };
 
@@ -35,6 +37,79 @@ describe('таймлайн', () => {
     expect(newShotRange(s.doc, 5.2, 1)).toEqual({ start: 5, end: 7 });
     expect(shotAt(s.doc, 4)?.shot.name).toBe('A');
     expect(shotAt(s.doc, 5)).toBeUndefined();
+  });
+  it('шот целиком: свободно в пустоте, упирается в соседа, за его середину — меняются местами', () => {
+    const s = new Store(createProject());
+    expect(s.dispatch({ author: 'user', commands: [
+      { type: 'set_comp', duration: 20 }, { type: 'set_grid', bpm: 120, downbeat: 0 },
+      { type: 'add_shot', id: 'A', name: 'A', start: { s: 0 }, end: { s: 2 } },
+      { type: 'add_shot', id: 'B', name: 'B', start: { beat: 4 }, end: { beat: 12 } }, // 2…6 с, в долях
+      { type: 'add_shot', id: 'C', name: 'C', start: { s: 8 }, end: { s: 9 } },
+    ] }).ok).toBe(true);
+    expect(arrangeShot(s.doc, 'C', 10)).toEqual([{ id: 'C', start: 10, end: 11 }]); // пустота справа
+    expect(arrangeShot(s.doc, 'C', 5.5)).toEqual([{ id: 'C', start: 6, end: 7 }]); // упёрся в B
+    expect(arrangeShot(s.doc, 'C', 19.5)).toEqual([{ id: 'C', start: 19, end: 20 }]); // не за конец клипа
+    // A за середину B (4 с): меняются, B встаёт на место A, A — в конец бывшего B
+    expect(arrangeShot(s.doc, 'A', 3.5)).toEqual([{ id: 'B', start: 0, end: 4 }, { id: 'A', start: 4, end: 6 }]);
+    // C через двоих влево — в самое начало; каждый сосед сдвигается на его длину, промежуток остаётся
+    expect(arrangeShot(s.doc, 'C', 0)).toEqual([{ id: 'C', start: 0, end: 1 }, { id: 'A', start: 1, end: 3 }, { id: 'B', start: 5, end: 9 }]);
+    // перестановка — одна транзакция: промежуточное пересечение не мешает, привязка в долях остаётся долями
+    const res = arrangeShot(s.doc, 'A', 3.5);
+    const cmds = res.map((r) => { const sh = s.doc.shots.find((x) => x.id === r.id)!; return { type: 'move_shot' as const, shot: r.id, start: retime(s.doc, sh.start, r.start), end: retime(s.doc, sh.end, r.end) }; });
+    expect(s.dispatch({ author: 'user', commands: cmds }).ok).toBe(true);
+    expect(s.doc.shots.find((x) => x.id === 'B')!.start).toEqual({ beat: 0 });
+    expect(shotAt(s.doc, 5)?.shot.id).toBe('A');
+  });
+  it('масштаб щипком: точка под курсором на месте, в пределах', () => {
+    const r = zoomAt(100, 500, 200, -50); // приблизить
+    expect(r.zoom).toBeGreaterThan(100);
+    expect((r.scrollLeft + 200) / r.zoom).toBeCloseTo((500 + 200) / 100, 6);
+    expect(zoomAt(ZOOM_MAX, 0, 0, -500).zoom).toBe(ZOOM_MAX);
+  });
+});
+
+describe('пререндер и качество превью', () => {
+  interface Fake { width: number; height: number; closed: boolean; close(): void }
+  const bmp = (w = 100, h = 50): Fake => ({ width: w, height: h, closed: false, close() { this.closed = true; } });
+  it('кэш кадров: отрезки, бюджет памяти, сброс по ключу', () => {
+    const c = new PreviewCache<Fake>(100 * 50 * 4 * 3);
+    c.sync('a');
+    for (const i of [0, 1, 2]) expect(c.put(i, bmp())).toBe(true);
+    const extra = bmp();
+    expect(c.put(10, extra)).toBe(false); // не влезло — закрыт, не хранится
+    expect(extra.closed).toBe(true);
+    expect(c.ranges()).toEqual([[0, 2]]);
+    expect(c.sync('a')).toBe(false);
+    const b1 = c.get(1)!;
+    expect(c.sync('b')).toBe(true);
+    expect(b1.closed).toBe(true);
+    expect(c.size).toBe(0);
+  });
+  it('авто-качество: снижает, когда не успевает, поднимает не сразу, на паузе — полное', () => {
+    expect(autoScale(1, 20, 30, true, 0)).toBe(0.5);
+    expect(autoScale(0.25, 10, 30, true, 0)).toBe(0.25);
+    expect(autoScale(0.5, 30, 30, true, 2)).toBe(0.5);
+    expect(autoScale(0.5, 30, 30, true, 9)).toBe(1);
+    expect(autoScale(0.25, 5, 30, false, 0)).toBe(1);
+  });
+});
+
+describe('пресеты частиц', () => {
+  it('каждый пресет ставится на слой частиц одной записью и заменяет модули, эффекты слоя остаются', () => {
+    const s = new Store(createProject());
+    expect(s.dispatch({ author: 'user', commands: [
+      { type: 'add_shot', id: 'a', name: 'A', start: { s: 0 }, end: { s: 4 } },
+      { type: 'add_layer', shot: 'a', layer: { id: 'fx', type: 'emitter', name: 'Ч' } },
+      { type: 'add_stack', target: 'shots/a/layers/fx', item: { type: 'spawnRate' } },
+      { type: 'add_stack', target: 'shots/a/layers/fx', item: { type: 'glow' } },
+    ] }).ok).toBe(true);
+    for (const p of PARTICLE_PRESETS) {
+      const layer = () => s.doc.shots[0]!.layers.find((l) => l.id === 'fx')!;
+      const mods = layer().stack.filter((i) => i.type !== 'glow').map((i) => i.id);
+      const r = s.dispatch({ author: 'user', commands: presetCommands('shots/a/layers/fx', mods, p) as never });
+      expect(r.ok, `${p.id}: ${!r.ok ? r.error.message : ''}`).toBe(true);
+      expect(layer().stack.map((i) => i.type)).toEqual([...p.stack.map(([t]) => t), 'glow']);
+    }
   });
 });
 

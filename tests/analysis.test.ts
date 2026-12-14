@@ -9,7 +9,7 @@ import { evaluate } from '../src/core/evaluate.js';
 import { Analysis } from '../src/core/schema.js';
 import { analyzeAudioFile, readAudioFile } from '../src/node/audio-file.js';
 import { fixtureStore, rng, SCALE } from './helpers.js';
-import { matchOnsets, synthSfx, synthTrack } from './synth.js';
+import { matchOnsets, synthModern, synthSfx, synthTrack } from './synth.js';
 
 const FRAME = 1 / 60;
 const tracks = [
@@ -22,6 +22,41 @@ const tracks = [
   { bpm: 160, pattern: 'rock', music: true },
   { bpm: 174, pattern: 'rock', music: true },
 ] as const;
+
+describe('анализ аудио: плотный современный микс (бас, сайдчейн, 16-е хэты, насыщение)', () => {
+  // старый анализ по громкости полос находил здесь 20 % бочек и 0 % снейров
+  it.each([[95, 95, 0], [128, 128, 0], [128, 3, -35]] as const)('%s BPM (сид %s, шум %s дБ): бочка, снейр, хэты, бас', (bpm, seed, noise) => {
+    const s = synthModern({ bpm, duration: 30, seed, ...(noise ? { noiseDb: noise } : {}) });
+    const r = analyzeAudio(s.samples, s.sampleRate);
+    expect(Analysis.safeParse(r.analysis).success).toBe(true);
+    expect(Math.abs(r.analysis.bpm - bpm)).toBeLessThan(0.5);
+    const want = { kick: [0.95, 0.75], snare: [0.95, 0.7], hat: [0.9, 0.95], bass: [0.55, 0.75] } as const;
+    for (const band of ['kick', 'snare', 'hat', 'bass'] as const) {
+      const m = matchOnsets(r.analysis.onsets[band] ?? [], s.truth[band], FRAME);
+      expect(m.recall, `${band}: полнота`).toBeGreaterThanOrEqual(want[band][0]);
+      expect(m.precision, `${band}: точность`).toBeGreaterThanOrEqual(want[band][1]);
+      expect(m.maxError, `${band}: ошибка времени`).toBeLessThan(FRAME);
+    }
+  });
+  it('808 (длинный хвост бочки поверх баса): темп верный с точностью до октавы, бочки — хотя бы две трети', () => {
+    for (const bpm of [86, 140]) {
+      const s = synthModern({ bpm, duration: 30, seed: bpm, longKick: true });
+      const r = analyzeAudio(s.samples, s.sampleRate);
+      // 86 и 172 в трэпе неотличимы на слух по сетке — в интерфейсе для этого есть ×2 / ÷2
+      expect(Math.min(Math.abs(r.analysis.bpm - bpm), Math.abs(r.analysis.bpm - 2 * bpm))).toBeLessThan(0.5);
+      expect(matchOnsets(r.analysis.onsets.kick, s.truth.kick, FRAME).recall).toBeGreaterThanOrEqual(0.6);
+    }
+  });
+  it('чувствительность: выше — ударов больше, ниже — меньше', () => {
+    const s = synthModern({ bpm: 128, duration: 20, seed: 4 });
+    const n = (v: number) => analyzeAudio(s.samples, s.sampleRate, { sensitivity: { kick: v, snare: v, hat: v, bass: v } }).analysis.onsets;
+    const lo = n(0.1), mid = n(0.5), hi = n(0.9);
+    for (const b of ['kick', 'snare', 'hat', 'bass'] as const) {
+      expect(lo[b]!.length).toBeLessThanOrEqual(mid[b]!.length);
+      expect(hi[b]!.length).toBeGreaterThanOrEqual(mid[b]!.length);
+    }
+  });
+});
 
 describe('анализ аудио: критерий этапа 4', () => {
   it.each(tracks)('$bpm BPM, $pattern, музыка: $music — темп ±0.5, удары и первая доля в пределах кадра', ({ bpm, pattern, music }) => {
@@ -58,6 +93,14 @@ describe('анализ аудио: критерий этапа 4', () => {
     expect(r.analysis.sections[0]).toEqual({ t: 0, label: 'Часть 1' });
     const bar = (4 * 60) / 128;
     expect(r.analysis.sections.some((x) => Math.abs(x.t - s.truth.sectionAt!) < bar / 2)).toBe(true);
+  });
+
+  it('трек с первой долей ровно в 0: downbeat = 0, а не через такт', () => {
+    for (const bpm of [100, 120, 140]) {
+      const s = synthTrack({ bpm, duration: 12, downbeat: 0, music: true });
+      const r = analyzeAudio(s.samples, s.sampleRate);
+      expect(r.analysis.downbeat).toBeLessThan(FRAME);
+    }
   });
 
   it('SFX без ритма: низкая уверенность и предупреждение, а не выдуманный бит', () => {

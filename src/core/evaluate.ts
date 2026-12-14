@@ -8,6 +8,7 @@
 import { evalExpr, type ExprScope } from './expr.js';
 import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
 import type { BehaviorT, InstanceT, KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
+import { lyricText } from './lyrics.js';
 import { beatLength, resolveTime, timeContext, type TimeContext } from './time.js';
 
 /* ───────────── Кривые ───────────── */
@@ -89,10 +90,10 @@ export function eventTimes(ctx: EvalContext, params: Record<string, ValueT | und
   if (source === 'beat') {
     const step = beatLength(doc.grid.bpm) * Math.max(0.125, Number(params.division ?? 1));
     for (let t = doc.grid.downbeat; t <= doc.comp.duration + 1e-9; t += step) out.push(t);
-  } else if (source === 'kick' || source === 'snare' || source === 'hat') {
+  } else if (source === 'kick' || source === 'snare' || source === 'hat' || source === 'bass') {
     const trackId = (params.track as string) || doc.grid.source;
     const tr = doc.audio.find((a) => a.id === trackId) ?? doc.audio.find((a) => a.analysis);
-    out = tr?.analysis ? tr.analysis.onsets[source].map((x) => x + tr.offset) : [];
+    out = tr?.analysis ? (tr.analysis.onsets[source] ?? []).map((x) => x + tr.offset) : [];
   } else if (source === 'markers') {
     const ids = String(params.markers ?? '').split(',').map((x) => x.trim()).filter(Boolean);
     out = doc.markers.filter((m) => !ids.length || ids.includes(m.id)).map((m) => resolveTime(ctx.time, m.time));
@@ -279,9 +280,13 @@ function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
   const base = `shots/${shot.id}`;
   const layer = (l: LayerT): LayerFrame => {
     const lb = `${base}/layers/${l.id}`;
+    const params = evalParams(ctx, 'layer', l.type, l.params, t, lb);
+    // текст из слов песни (одно слово, строка или строка по мере пения)
+    const lyric = l.type === 'text3d' ? lyricText(ctx.doc, ctx.time, l.source, t) : null;
+    if (lyric !== null) params.text = lyric;
     return {
       id: l.id, type: l.type, name: l.name, parent: l.parent, source: l.source,
-      params: evalParams(ctx, 'layer', l.type, l.params, t, lb),
+      params,
       stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, t, `${lb}/stack`)),
     };
   };

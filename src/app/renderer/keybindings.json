@@ -25,5 +25,7 @@
   "gizmo.translate": ["W"],
   "gizmo.rotate": ["E"],
   "graph.toggle": ["G"],
+  "preview.prerender": ["Mod+Enter"],
+  "layout.focus": ["Mod+\\"],
   "key.add": ["Alt+K"]
 }

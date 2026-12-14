@@ -1,9 +1,14 @@
-import type { AppModel } from '../model.js';
+import { useState } from 'react';
+import { loadPref, savePref, type AppModel } from '../model.js';
 import { targetShot } from '../actions.js';
 import { starterParams, uniqueLayerId } from '../params.js';
 import { newShotRange } from '../timeline-math.js';
+import { PARTICLE_PRESETS } from '../particle-presets.js';
 
-interface Tile { name: string; mark: string; bg: string; run: (m: AppModel) => void }
+type Cat = 'Шоты' | 'Текст' | 'Свет и фон' | 'Реакции' | 'Частицы' | 'Переходы';
+const CATS: Cat[] = ['Шоты', 'Текст', 'Свет и фон', 'Реакции', 'Частицы', 'Переходы'];
+/** words — слова для поиска (синонимы, по-английски). */
+interface Tile { name: string; mark: string; bg: string; cat: Cat; words?: string; run: (m: AppModel) => void }
 
 function withShot(m: AppModel, fn: (shot: string) => unknown[] | null, reason: string) {
   const shot = targetShot(m);
@@ -39,38 +44,36 @@ function emitter(m: AppModel, name: string, base: string, params: Record<string,
 }
 
 const TILES: Tile[] = [
-  { name: 'Шот · 1 такт', mark: '1 BAR', bg: '#20283A', run: (m) => m.addShot(1) },
-  { name: 'Шот · 2 такта', mark: '2 BARS', bg: '#20283A', run: (m) => m.addShot(2) },
+  { name: 'Шот · 1 такт', mark: '1 BAR', bg: '#20283A', cat: 'Шоты', words: 'shot bar такт клип', run: (m) => m.addShot(1) },
+  { name: 'Шот · 2 такта', mark: '2 BARS', bg: '#20283A', cat: 'Шоты', words: 'shot bars такт клип', run: (m) => m.addShot(2) },
   {
-    name: '3D-текст', mark: 'TEXT', bg: '#2E2420',
+    name: '3D-текст', mark: 'TEXT', bg: '#2E2420', cat: 'Текст', words: 'text title надпись слово',
     run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'text3d', name: 'Текст', params: { ...starterParams('text3d'), text: 'ТЕКСТ' } } }], 'текст'),
   },
-  { name: 'Появление текста', mark: 'REVEAL', bg: '#2E2420', run: (m) => {
+  { name: 'Строка песни', mark: 'LYRIC', bg: '#2E2420', cat: 'Текст', words: 'lyrics текст песни строка караоке слова', run: (m) => {
+    if (!m.doc!.words.length) { m.lyricsOpen = true; m.changed(); return m.toast('Сначала вставь текст песни и разложи по долям'); }
+    withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'text3d', name: 'Строка песни', source: 'lyric:build', params: { ...starterParams('text3d'), text: 'ТЕКСТ' } } }], 'строка песни');
+  } },
+  { name: 'Появление текста', mark: 'REVEAL', bg: '#2E2420', cat: 'Текст', words: 'reveal animate появление анимация буквы', run: (m) => {
     const s = m.selection;
     const layer = s?.kind === 'layer' ? m.doc!.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id) : undefined;
     if (!layer || layer.type !== 'text3d' || s?.kind !== 'layer') return m.toast('Выдели слой с текстом', 'error');
     m.dispatch([{ type: 'add_stack', target: `shots/${s.shot}/layers/${layer.id}`, item: { type: 'reveal' } }], 'появление');
   } },
-  { name: 'Ключевой свет', mark: 'KEY', bg: '#2A2718', run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'light', name: 'Ключевой', params: { kind: 'directional', intensity: 1.2, position: [3, 4, 5] } } }], 'свет') },
-  { name: 'Неон-контровой', mark: 'NEON', bg: '#2C1E2A', run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'light', name: 'Неон-контровой', params: { kind: 'point', color: '#FF5FA2', intensity: 2, position: [-2, 1.5, -2] } } }], 'неон') },
-  { name: 'Фон', mark: 'BG', bg: '#1C1C22', run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'environment', name: 'Фон', params: { background: true, color: '#14121C' } } }], 'фон') },
-  { name: 'Пульс на долю', mark: 'PULSE', bg: '#1F2A26', run: (m) => pulse(m, 'beat', 0.12, 0.2, 'пульс на долю') },
-  { name: 'Реакция на бочку', mark: 'KICK', bg: '#2C2618', run: (m) => pulse(m, 'kick', 0.2, 0.25, 'реакция на бочку') },
-  { name: 'Искры на бочку', mark: 'SPARK', bg: '#2E2216', run: (m) => {
+  { name: 'Ключевой свет', mark: 'KEY', bg: '#2A2718', cat: 'Свет и фон', words: 'light key освещение лампа', run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'light', name: 'Ключевой', params: { kind: 'directional', intensity: 1.2, position: [3, 4, 5] } } }], 'свет') },
+  { name: 'Неон-контровой', mark: 'NEON', bg: '#2C1E2A', cat: 'Свет и фон', words: 'light rim neon контур розовый', run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'light', name: 'Неон-контровой', params: { kind: 'point', color: '#FF5FA2', intensity: 2, position: [-2, 1.5, -2] } } }], 'неон') },
+  { name: 'Фон', mark: 'BG', bg: '#1C1C22', cat: 'Свет и фон', words: 'background environment цвет фона окружение', run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'environment', name: 'Фон', params: { background: true, color: '#14121C' } } }], 'фон') },
+  { name: 'Пульс на долю', mark: 'PULSE', bg: '#1F2A26', cat: 'Реакции', words: 'beat pulse бит ритм', run: (m) => pulse(m, 'beat', 0.12, 0.2, 'пульс на долю') },
+  { name: 'Реакция на бочку', mark: 'KICK', bg: '#2C2618', cat: 'Реакции', words: 'kick drum удар бас-бочка', run: (m) => pulse(m, 'kick', 0.2, 0.25, 'реакция на бочку') },
+  { name: 'Искры на бочку', mark: 'SPARK', bg: '#2E2216', cat: 'Частицы', words: 'sparks particles kick частицы огонь', run: (m) => {
     if (!m.doc!.audio.some((a) => a.analysis)) return m.toast('Сначала проанализируй музыкальную дорожку — искры летят на удары бочки', 'error');
-    emitter(m, 'Искры', 'sparks', {}, [
-      ['spawnBurst', { count: 160, on: 'kick' }], ['shape', { kind: 'sphere', size: [0.4, 0.4, 0.4] }],
-      ['init', { life: 0.9, speed: 3, speedVar: 0.6, spread: 180, size: 0.025, color: '#FFB36B' }],
-      ['gravity', { strength: -3 }], ['drag', { amount: 1.2 }], ['overLife', { sizeEnd: 0.3, fadeIn: 0, fadeOut: 0.6, colorEnd: '#FF4D2E', colorShift: 0.7 }],
-      ['render', { mode: 'streak', stretch: 1.2 }],
-    ]);
+    const p = PARTICLE_PRESETS.find((x) => x.id === 'sparks')!;
+    emitter(m, 'Искры', 'sparks', p.params ?? {}, p.stack);
   } },
-  { name: 'Пыль в воздухе', mark: 'DUST', bg: '#1C1F26', run: (m) => emitter(m, 'Пыль', 'dust', { prewarm: 4 }, [
-    ['spawnRate', { rate: 120 }], ['shape', { kind: 'box', size: [9, 5, 5] }],
-    ['init', { life: 4, lifeVar: 0.4, speed: 0.05, spread: 180, size: 0.018, sizeVar: 0.6, color: '#D8E2FF' }],
-    ['curl', { strength: 0.25, scale: 0.6, speed: 0.2 }], ['overLife', { sizeEnd: 1, fadeIn: 0.3, fadeOut: 0.3 }], ['render', { softness: 0.8 }],
-  ]) },
-  { name: 'Текст рассыпается', mark: 'DISSOLVE', bg: '#2A1E2A', run: (m) => {
+  { name: 'Пыль в воздухе', mark: 'DUST', bg: '#1C1F26', cat: 'Частицы', words: 'dust particles атмосфера пылинки', run: (m) => { const p = PARTICLE_PRESETS.find((x) => x.id === 'dust')!; emitter(m, 'Пыль', 'dust', p.params ?? {}, p.stack); } },
+  { name: 'Снег', mark: 'SNOW', bg: '#1E242C', cat: 'Частицы', words: 'snow снег зима хлопья', run: (m) => { const p = PARTICLE_PRESETS.find((x) => x.id === 'snow')!; emitter(m, 'Снег', 'snow', p.params ?? {}, p.stack); } },
+  { name: 'Угли вверх', mark: 'EMBERS', bg: '#2C1C16', cat: 'Частицы', words: 'embers fire огонь искры угли', run: (m) => { const p = PARTICLE_PRESETS.find((x) => x.id === 'embers')!; emitter(m, 'Угли', 'embers', p.params ?? {}, p.stack); } },
+  { name: 'Текст рассыпается', mark: 'DISSOLVE', bg: '#2A1E2A', cat: 'Частицы', words: 'dissolve disintegrate текст частицы распад', run: (m) => {
     const s = m.selection;
     const layer = s?.kind === 'layer' ? m.doc!.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id) : undefined;
     if (!layer || layer.type !== 'text3d' || s?.kind !== 'layer') return m.toast('Выдели слой с текстом — он рассыплется в момент плейхеда', 'error');
@@ -82,18 +85,39 @@ const TILES: Tile[] = [
       ['curl', { strength: 1.2, scale: 1.5, speed: 0.6 }], ['drag', { amount: 0.4 }], ['overLife', { sizeEnd: 0.4, fadeIn: 0, fadeOut: 0.7 }],
     ], (shot) => [{ type: 'set_keys', target: `shots/${shot}/layers/${layer.id}/params/opacity`, keys: [{ time: { s: Math.max(0, t - 0.02) }, v: 1, ease: 'hold' }, { time: { s: t }, v: 0, ease: 'hold' }] }]);
   } },
-  { name: 'Переход: вспышка', mark: 'FLASH', bg: '#2A2A2A', run: (m) => withShot(m, (shot) => [{ type: 'set_transition', shot, transition: { type: 'flash', dur: 0.3 } }], 'переход') },
-  { name: 'Переход: затемнение', mark: 'FADE', bg: '#18181C', run: (m) => withShot(m, (shot) => [{ type: 'set_transition', shot, transition: { type: 'fade', dur: 0.4 } }], 'переход') },
+  { name: 'Переход: вспышка', mark: 'FLASH', bg: '#2A2A2A', cat: 'Переходы', words: 'transition flash белый', run: (m) => withShot(m, (shot) => [{ type: 'set_transition', shot, transition: { type: 'flash', dur: 0.3 } }], 'переход') },
+  { name: 'Реакция на бас', mark: 'BASS', bg: '#231E2E', cat: 'Реакции', words: 'bass бас низ 808', run: (m) => pulse(m, 'bass', 0.15, 0.3, 'реакция на бас') },
+  { name: 'Реакция на снейр', mark: 'SNARE', bg: '#1E2433', cat: 'Реакции', words: 'snare clap хлопок малый', run: (m) => pulse(m, 'snare', 0.15, 0.2, 'реакция на снейр') },
+  { name: 'Переход: зум', mark: 'ZOOM', bg: '#202830', cat: 'Переходы', words: 'transition zoom приближение', run: (m) => withShot(m, (shot) => [{ type: 'set_transition', shot, transition: { type: 'zoom', dur: 0.35 } }], 'переход') },
+  { name: 'Переход: whip', mark: 'WHIP', bg: '#28222E', cat: 'Переходы', words: 'transition whip pan рывок смаз', run: (m) => withShot(m, (shot) => [{ type: 'set_transition', shot, transition: { type: 'whip', dur: 0.3 } }], 'переход') },
+  { name: 'Переход: затемнение', mark: 'FADE', bg: '#18181C', cat: 'Переходы', words: 'transition fade чёрный', run: (m) => withShot(m, (shot) => [{ type: 'set_transition', shot, transition: { type: 'fade', dur: 0.4 } }], 'переход') },
 ];
+
+/** Подходит ли плитка под поиск: все слова запроса есть в названии, метке или словах для поиска. */
+export function tileMatches(t: { name: string; mark: string; words?: string }, q: string): boolean {
+  const hay = `${t.name} ${t.mark} ${t.words ?? ''}`.toLowerCase().replace(/ё/g, 'е');
+  return q.toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
 
 export function Library({ model }: { model: AppModel }) {
   const doc = model.doc!;
   const room = newShotRange(doc, model.time, 1, model.snap);
+  const [q, setQ] = useState('');
+  const [cat, setCat] = useState<Cat | null>(loadPref<Cat | null>('libraryCat', null));
+  const pick = (c: Cat | null) => { setCat(c); savePref('libraryCat', c); };
+  const shown = TILES.filter((t) => (q ? tileMatches(t, q) : !cat || t.cat === cat));
   return (
     <div>
       <h3>Библиотека</h3>
+      <input type="search" className="search" aria-label="Поиск в библиотеке" placeholder="Поиск: текст, бочка, переход…" value={q} onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape') setQ(''); if (e.key === 'Enter' && shown[0] && !(shown[0].cat === 'Шоты' && !room)) shown[0].run(model); e.stopPropagation(); }} />
+      <div className="chips" role="group" aria-label="Категории">
+        <button className={!cat && !q ? 'on' : ''} aria-pressed={!cat} onClick={() => { pick(null); setQ(''); }}>Все</button>
+        {CATS.map((c) => <button key={c} className={cat === c && !q ? 'on' : ''} aria-pressed={cat === c} onClick={() => { pick(c); setQ(''); }}>{c}</button>)}
+      </div>
+      {!shown.length && <p className="quiet small">Ничего не нашлось по «{q}».</p>}
       <div className="tiles">
-        {TILES.map((t) => (
+        {shown.map((t) => (
           <button key={t.name} className="tile" onClick={() => t.run(model)} disabled={t.name.startsWith('Шот') && !room}>
             <span className="thumb" style={{ background: t.bg }}>{t.mark}</span>
             <span className="small">{t.name}</span>

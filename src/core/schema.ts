@@ -79,8 +79,13 @@ export const Analysis = z
     bpm: z.number().min(20).max(400),
     downbeat: z.number().min(0),
     beatsPerBar: z.number().int().min(1).max(16),
-    onsets: z.object({ kick: NumList, snare: NumList, hat: NumList }).strict(),
+    /** bass — добавлено позже: в старых проектах его нет. */
+    onsets: z.object({ kick: NumList, snare: NumList, hat: NumList, bass: NumList.optional() }).strict(),
     sections: z.array(z.object({ t: z.number().min(0), label: z.string().max(100) }).strict()),
+    /** Чувствительность по полосам 0..1 (0.5 — по умолчанию), с которой запускали анализ. */
+    sensitivity: z.object({ kick: z.number().min(0).max(1), snare: z.number().min(0).max(1), hat: z.number().min(0).max(1), bass: z.number().min(0).max(1) }).partial().strict().optional(),
+    /** Удары, поправленные человеком вручную (полосы), — чтобы повторный анализ предупреждал. */
+    edited: z.array(z.enum(['kick', 'snare', 'hat', 'bass'])).optional(),
   })
   .strict();
 
@@ -110,10 +115,11 @@ export const Grid = z
   .strict();
 
 export const Marker = z
-  .object({ id: Id, time: MarkerTime, name: z.string().max(100), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), kind: z.enum(['user', 'section']) })
+  .object({ id: Id, time: MarkerTime, name: z.string().max(100), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), kind: z.enum(['user', 'section', 'auto']) })
   .strict();
 
-export const Word = z.object({ id: Id, t: TimeRef, d: z.number().positive(), text: z.string().max(200), accent: z.boolean() }).strict();
+/** Слово текста песни. line — номер строки (добавлено позже: в старых проектах его нет). */
+export const Word = z.object({ id: Id, t: TimeRef, d: z.number().positive(), text: z.string().max(200), accent: z.boolean(), line: z.number().int().min(0).optional() }).strict();
 
 export const MacroDrive = z.object({ path: z.string().min(1), min: z.number(), max: z.number() }).strict();
 export const Macro = z.object({ id: Id, name: z.string().max(100), value: z.number().min(0).max(1), drives: z.array(MacroDrive) }).strict();
@@ -250,6 +256,7 @@ export type ProjectDoc = z.infer<typeof Project>;
 export type ShotT = z.infer<typeof Shot>;
 export type LayerT = z.infer<typeof Layer>;
 export type ParamT = z.infer<typeof Param>;
+export type WordT = z.infer<typeof Word>;
 export type InstanceT = z.infer<typeof Instance>;
 export type BehaviorT = z.infer<typeof Behavior>;
 export type KeyT = z.infer<typeof Key>;
