@@ -144,7 +144,7 @@ export function Viewport({ model }: { model: AppModel }) {
       const sel = model.selection;
       const target = gizmoParam(model, doc);
       const obj = sel?.kind === 'layer' && shot ? renderer.objectOf(shot.id, sel.id) : undefined;
-      selBox.visible = !!obj && obj.visible && obj.type === 'Group' && obj.children.length > 0;
+      selBox.visible = !!obj && obj.visible && obj.userData.kind === 'text';
       if (selBox.visible) selBox.setFromObject(obj!);
       if (target && shot && sel?.kind === 'layer' && sel.shot === shot.id) {
         if (!gizmo.dragging) {

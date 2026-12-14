@@ -234,6 +234,7 @@ const modules: [string, string, Record<string, ParamSpec>][] = [
   ['curl', 'Curl-шум', { strength: n('Сила', 0.5, main), scale: n('Масштаб', 1, { min: 0.01 }), speed: n('Скорость', 0.5) }],
   ['attract', 'Притяжение', { target: v3('Точка', [0, 0, 0]), strength: n('Сила', 1, main) }],
   ['drag', 'Сопротивление', { amount: n('Сила', 0.5, { ...main, min: 0 }) }],
+  ['overLife', 'За время жизни', { sizeEnd: n('Размер в конце (×)', 0, { ...main, min: 0 }), fadeIn: n('Появление (доля жизни)', 0.1, { min: 0, max: 1 }), fadeOut: n('Угасание (доля жизни)', 0.4, { min: 0, max: 1 }), colorEnd: col('Цвет в конце', '#FFFFFF'), colorShift: n('Сдвиг к цвету', 0, { min: 0, max: 1 }) }],
   ['render', 'Отрисовка', { mode: e('Вид', ['sprite', 'streak', 'mesh'], 'sprite', { ...main, animatable: false }), blend: e('Смешивание', ['add', 'alpha'], 'add', { animatable: false }), softness: n('Мягкость', 0.5, { min: 0, max: 1 }), stretch: n('Растяжение по скорости', 0, { min: 0 }) }],
 ];
 for (const [type, label, params] of modules) register({ kind: 'module', type, label, params });

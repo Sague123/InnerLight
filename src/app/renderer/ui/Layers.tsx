@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { getSpec, listSpecs } from '../../../core/registry.js';
 import type { LayerT } from '../../../core/schema.js';
 import type { AppModel } from '../model.js';
-import { starterParams } from '../params.js';
+import { addLayerCommands } from '../params.js';
 import { shotAt } from '../timeline-math.js';
 
 const TAG: Record<string, string> = { camera: 'CAM', text3d: 'TXT', light: 'LGT', environment: 'ENV', emitter: 'PRT', model: 'MDL', adjustment: 'ADJ', code: 'COD' };
@@ -44,10 +44,9 @@ export function Layers({ model }: { model: AppModel }) {
         <button className="ghost" style={{ padding: '2px 4px', fontWeight: 600 }} onClick={() => model.select({ kind: 'shot', id: shot.id })} title="Свойства и пост шота">{shot.name}</button>
         <select aria-label="Добавить слой" value="" onChange={(e) => {
           const type = e.target.value;
-          if (type && model.dispatch([{ type: 'add_layer', shot: shot.id, layer: { type, name: getSpec('layer', type)!.label, params: starterParams(type) } }], 'слой')) {
-            const added = model.doc!.shots.find((x) => x.id === shot.id)!.layers.at(-1)!;
-            model.select({ kind: 'layer', shot: shot.id, id: added.id });
-          }
+          if (!type) return;
+          const { id, commands } = addLayerCommands(model.doc!, shot.id, type, getSpec('layer', type)!.label);
+          if (model.dispatch(commands, 'слой')) model.select({ kind: 'layer', shot: shot.id, id });
         }}>
           <option value="">+ Слой</option>
           {listSpecs('layer').filter((sp) => sp.type !== 'code').map((sp) => <option key={sp.type} value={sp.type}>{sp.label}</option>)}

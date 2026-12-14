@@ -11,3 +11,4 @@ export * from './core/analysis/wav.js';
 export * from './core/analysis/analyze.js';
 export * from './core/expr.js';
 export * from './core/camera.js';
+export * from './core/particles.js';

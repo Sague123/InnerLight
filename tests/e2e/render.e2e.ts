@@ -52,7 +52,7 @@ afterAll(async () => {
 });
 
 describe('рендер демо-клипа', () => {
-  const moments: [string, number][] = [['a-letters', 0.6], ['a-full', 3.5], ['flash', 4.0], ['b-words', 5.2], ['b-late', 7.6], ['zoom', 8.05], ['c-hook', 9.0], ['c-beat', 10.53]];
+  const moments: [string, number][] = [['a-letters', 0.6], ['a-full', 3.1], ['a-dissolve', 3.6], ['flash', 4.0], ['b-words', 5.2], ['b-late', 7.6], ['zoom', 8.05], ['c-hook', 9.0], ['c-beat', 10.53]];
   const frames = new Map<string, Buffer>();
 
   it('кадры снимаются и сохраняются', async () => {
@@ -67,15 +67,28 @@ describe('рендер демо-клипа', () => {
 
   it('один и тот же момент даёт тот же кадр (детерминизм, PSNR > 45 дБ)', async () => {
     if (!gl) return;
-    for (const [name, t] of [moments[1]!, moments[6]!]) {
+    for (const [name, t] of [moments[1]!, moments[7]!]) {
       const again = await frameAt(t);
       expect(await psnr(frames.get(name)!, again)).toBeGreaterThan(45);
     }
   });
 
+  it('частицы: кадр при скрабе назад и вперёд = кадр при проигрывании подряд', async () => {
+    if (!gl) return;
+    // подряд кадр за кадром от начала шота «Припев»
+    let played: Buffer = Buffer.alloc(0);
+    for (let i = 0; i <= 39; i++) played = await frameAt(i === 39 ? 9.3 : Math.round((8 + i / 30) * 1000) / 1000);
+    // скраб: далеко вперёд, назад в начало, потом прямо в 9.3
+    await frameAt(11.5); await frameAt(8.1);
+    const scrubbed = await frameAt(9.3);
+    expect(await psnr(played, scrubbed)).toBeGreaterThan(45);
+    await fs.writeFile(path.join(out, 'frame-sparks.png'), scrubbed);
+  });
+
   it('разные моменты различаются: появление, вспышка, пульс', async () => {
     if (!gl) return;
     expect(await psnr(frames.get('a-letters')!, frames.get('a-full')!)).toBeLessThan(35);
+    expect(await psnr(frames.get('a-full')!, frames.get('a-dissolve')!)).toBeLessThan(35);
     expect(await psnr(frames.get('a-full')!, frames.get('flash')!)).toBeLessThan(25);
     expect(await psnr(frames.get('c-hook')!, frames.get('c-beat')!)).toBeLessThan(45);
   });

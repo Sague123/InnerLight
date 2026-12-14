@@ -53,6 +53,28 @@ export function demoStore(): Store {
     { type: 'add_stack', target: 'shots/c', item: { type: 'letterbox', params: { ratio: 2.39 } } },
     { type: 'add_stack', target: 'shots/c', item: { type: 'bloom', params: { intensity: 0.5, threshold: 0.7 } } },
   ]);
+  // частицы: рассыпание заголовка, пыль во втором шоте, искры на доли в припеве
+  run([
+    { type: 'add_layer', shot: 'a', layer: { id: 'dissolve', type: 'emitter', name: 'Рассыпание' } },
+    { type: 'add_stack', target: L('a', 'dissolve'), item: { type: 'spawnBurst', params: { count: 6000, on: 'times', times: [3.2] } } },
+    { type: 'add_stack', target: L('a', 'dissolve'), item: { type: 'shape', params: { kind: 'text', source: 'title' } } },
+    { type: 'add_stack', target: L('a', 'dissolve'), item: { type: 'init', params: { life: 1.5, speed: 0.25, spread: 180, size: 0.012, color: '#FFE2C4' } } },
+    { type: 'add_stack', target: L('a', 'dissolve'), item: { type: 'curl', params: { strength: 1.2, scale: 1.5 } } },
+    { type: 'add_stack', target: L('a', 'dissolve'), item: { type: 'overLife', params: { sizeEnd: 0.4, fadeIn: 0, fadeOut: 0.7 } } },
+    { type: 'set_keys', target: `${L('a', 'title')}/params/opacity`, keys: [{ time: { s: 3.18 }, v: 1, ease: 'hold' }, { time: { s: 3.2 }, v: 0, ease: 'hold' }] },
+    { type: 'add_layer', shot: 'b', layer: { id: 'dust', type: 'emitter', name: 'Пыль', params: { prewarm: 4 } } },
+    { type: 'add_stack', target: L('b', 'dust'), item: { type: 'spawnRate', params: { rate: 150 } } },
+    { type: 'add_stack', target: L('b', 'dust'), item: { type: 'shape', params: { kind: 'box', size: [9, 5, 5] } } },
+    { type: 'add_stack', target: L('b', 'dust'), item: { type: 'init', params: { life: 4, speed: 0.05, spread: 180, size: 0.02, color: '#D8E2FF' } } },
+    { type: 'add_stack', target: L('b', 'dust'), item: { type: 'curl', params: { strength: 0.25, scale: 0.6 } } },
+    { type: 'add_stack', target: L('b', 'dust'), item: { type: 'overLife', params: { sizeEnd: 1, fadeIn: 0.3, fadeOut: 0.3 } } },
+    { type: 'add_layer', shot: 'c', layer: { id: 'sparks', type: 'emitter', name: 'Искры', params: { position: [0, -0.3, 0.5] } } },
+    { type: 'add_stack', target: L('c', 'sparks'), item: { type: 'spawnBurst', params: { count: 300, on: 'beat' } } },
+    { type: 'add_stack', target: L('c', 'sparks'), item: { type: 'init', params: { life: 0.9, speed: 3, spread: 180, size: 0.025, color: '#FFB36B' } } },
+    { type: 'add_stack', target: L('c', 'sparks'), item: { type: 'gravity', params: { strength: -3 } } },
+    { type: 'add_stack', target: L('c', 'sparks'), item: { type: 'drag', params: { amount: 1.2 } } },
+    { type: 'add_stack', target: L('c', 'sparks'), item: { type: 'render', params: { mode: 'streak', stretch: 1.2 } } },
+  ]);
   run([{ type: 'set_param', target: `${L('c', camOf(s, 'c'))}/params/aperture`, value: 0.4 }, { type: 'set_param', target: `${L('c', camOf(s, 'c'))}/params/focusDistance`, value: 5 }]);
   return s;
 }

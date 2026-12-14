@@ -5,7 +5,7 @@
 import { getSpec, listSpecs } from '../../core/registry.js';
 import binds from './keybindings.json';
 import type { AppModel } from './model.js';
-import { starterParams } from './params.js';
+import { addLayerCommands } from './params.js';
 import { POST_SUPPORTED } from './render/post.js';
 import { shotAt } from './timeline-math.js';
 
@@ -76,10 +76,8 @@ function registryActions(): Omit<Action, 'keys'>[] {
       id: `layer.add.${sp.type}`, label: `Добавить слой: ${sp.label}`, group: 'Слои', when: (m) => !!targetShot(m),
       run: (m) => {
         const shot = targetShot(m)!;
-        if (m.dispatch([{ type: 'add_layer', shot, layer: { type: sp.type, name: sp.label, params: starterParams(sp.type) } }], 'слой')) {
-          const l = m.doc!.shots.find((s) => s.id === shot)!.layers.at(-1)!;
-          m.select({ kind: 'layer', shot, id: l.id });
-        }
+        const { id, commands } = addLayerCommands(m.doc!, shot, sp.type, sp.label);
+        if (m.dispatch(commands, 'слой')) m.select({ kind: 'layer', shot, id });
       },
     });
   }

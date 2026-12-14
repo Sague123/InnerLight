@@ -248,7 +248,7 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
       </div>
       <div className="section">
         <div className="label">Пост шота</div>
-        {shot.post.map((it) => <StackItem key={it.id} model={model} target={`shots/${id}`} item={it} kind="effect" />)}
+        {shot.post.map((it, i) => <StackItem key={it.id} model={model} target={`shots/${id}`} item={it} kind="effect" index={i} total={shot.post.length} />)}
         <select aria-label="Добавить в пост" value="" onChange={(e) => e.target.value && model.dispatch([{ type: 'add_stack', target: `shots/${id}`, item: { type: e.target.value } }], 'пост')}>
           <option value="">+ эффект…</option>
           {listSpecs('effect').map((s) => <option key={s.type} value={s.type}>{s.label}{POST_SUPPORTED.has(s.type) ? '' : ' (пока без превью)'}</option>)}
@@ -302,7 +302,7 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
       {kinds.length > 0 && (
         <div className="section">
           <div className="label">Стек</div>
-          {layer.stack.map((it) => <StackItem key={it.id} model={model} target={base} item={it} kind={kinds.find((k) => getSpec(k, it.type)) ?? 'effect'} layerType={layer.type} />)}
+          {layer.stack.map((it, i) => <StackItem key={it.id} model={model} target={base} item={it} kind={kinds.find((k) => getSpec(k, it.type)) ?? 'effect'} layerType={layer.type} index={i} total={layer.stack.length} />)}
           <select aria-label="Добавить в стек" value="" onChange={(e) => e.target.value && model.dispatch([{ type: 'add_stack', target: base, item: { type: e.target.value } }], 'стек')}>
             <option value="">+ добавить…</option>
             {addable.map((a) => <option key={`${a.kind}:${a.type}`} value={a.type}>{a.label}</option>)}
@@ -313,18 +313,24 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
   );
 }
 
-function StackItem({ model, target, item, kind, layerType }: { model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string }) {
+function StackItem({ model, target, item, kind, layerType, index, total }: { model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string; index?: number; total?: number }) {
   const [open, setOpen] = useState(false);
   const spec = getSpec(kind, item.type);
   const note = kind !== 'effect' ? null
     : layerType === 'text3d' ? (TEXT_FX_SUPPORTED.has(item.type) ? null : 'На тексте этот эффект пока не рисуется в превью — положи его в пост шота или на корректирующий слой.')
-    : layerType && layerType !== 'adjustment' ? 'Эффекты на этом типе слоя появятся вместе с ним (этапы 7–8).'
+    : layerType && layerType !== 'adjustment' ? 'Эффекты на этом типе слоя пока не рисуются в превью — положи эффект в пост шота или на корректирующий слой.'
     : POST_SUPPORTED.has(item.type) ? null : 'Этот эффект пока не рисуется в превью.';
   return (
     <div style={{ marginBottom: 6, padding: 6, border: '1px solid var(--line)', borderRadius: 6 }}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <label className="row"><input type="checkbox" aria-label="Включить" checked={item.enabled} onChange={(e) => model.dispatch([{ type: 'set_stack', target, item: item.id, enabled: e.target.checked }])} />{spec?.label ?? item.type}</label>
-        <span className="row"><button className="ghost small" onClick={() => setOpen(!open)}>{open ? '▴' : '▾'}</button><button className="ghost small" aria-label="Удалить" onClick={() => model.dispatch([{ type: 'remove_stack', target, item: item.id }])}>✕</button></span>
+        <span className="row">
+          {index !== undefined && <>
+            <button className="ghost small" aria-label="Выше в стеке" title="Модули и эффекты работают сверху вниз" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_stack', target, item: item.id, index: index - 1 }])}>↑</button>
+            <button className="ghost small" aria-label="Ниже в стеке" disabled={index >= total! - 1} onClick={() => model.dispatch([{ type: 'move_stack', target, item: item.id, index: index + 1 }])}>↓</button>
+          </>}
+          <button className="ghost small" onClick={() => setOpen(!open)}>{open ? '▴' : '▾'}</button><button className="ghost small" aria-label="Удалить" onClick={() => model.dispatch([{ type: 'remove_stack', target, item: item.id }])}>✕</button>
+        </span>
       </div>
       {open && <div style={{ marginTop: 6 }}>
         {note && <p className="quiet small" style={{ marginTop: 0 }}>{note}</p>}
