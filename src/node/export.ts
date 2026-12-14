@@ -1,0 +1,144 @@
+/**
+ * Экспорт: кадры (RGBA снизу вверх, как отдаёт WebGL) → FFmpeg → MP4 (H.264 + AAC) или PNG-секвенция + audio.wav.
+ * Звук сводится из дорожек проекта в FFmpeg с их сдвигом, громкостью и mute — так же, как в плеере.
+ * Флаги bitexact: два экспорта одного проекта на одной машине дают одинаковые файлы.
+ */
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { existsSync, promises as fs } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import type { ProjectDoc } from '../core/schema.js';
+
+export interface AudioInput { path: string; offset: number; gain: number }
+export interface ExportSpec {
+  format: 'mp4' | 'png';
+  /** MP4 — файл; PNG — папка (frame_00001.png …, audio.wav). */
+  out: string;
+  width: number;
+  height: number;
+  fps: number;
+  frames: number;
+  audio: AudioInput[];
+  /** Качество H.264 (меньше — лучше), по умолчанию 16. */
+  crf?: number;
+}
+
+/** Дорожки для сведения: только с файлом и без mute; пути — внутри папки проекта. */
+export function audioInputs(doc: ProjectDoc, projectDir: string): AudioInput[] {
+  return doc.audio
+    .filter((a) => a.file && !a.muted && a.gain > 0)
+    .map((a) => ({ path: path.join(projectDir, ...a.file!.split('/')), offset: a.offset, gain: a.gain }));
+}
+
+export function frameCount(doc: ProjectDoc): number {
+  return Math.max(1, Math.round(doc.comp.duration * doc.comp.fps));
+}
+
+/** Аргументы FFmpeg. Вход 0 — сырые кадры из stdin, входы 1…n — аудиофайлы. */
+export function ffmpegArgs(s: ExportSpec): string[] {
+  const dur = s.frames / s.fps;
+  const a: string[] = ['-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${s.width}x${s.height}`, '-r', String(s.fps), '-i', 'pipe:0'];
+  for (const x of s.audio) a.push('-i', x.path);
+  // звук: обрезка начала при отрицательном сдвиге, задержка при положительном, громкость, сведение, ровно длина клипа
+  const parts: string[] = [];
+  s.audio.forEach((x, i) => {
+    const chain = [`aresample=48000`, 'aformat=channel_layouts=stereo'];
+    if (x.offset < 0) chain.push(`atrim=start=${(-x.offset).toFixed(6)}`, 'asetpts=PTS-STARTPTS');
+    if (x.offset > 0) chain.push(`adelay=delays=${Math.round(x.offset * 1000)}:all=1`);
+    chain.push(`volume=${x.gain}`);
+    parts.push(`[${i + 1}:a]${chain.join(',')}[a${i}]`);
+  });
+  const hasAudio = s.audio.length > 0;
+  if (hasAudio) {
+    // одна дорожка — «[a0]apad,atrim…»; несколько — «[a0][a1]amix…,apad,atrim…» (без нормализации: громкость как в плеере)
+    const inputs = s.audio.map((_, i) => `[a${i}]`).join('');
+    const mix = s.audio.length > 1 ? `amix=inputs=${s.audio.length}:normalize=0:dropout_transition=0,` : '';
+    parts.push(`${inputs}${mix}apad,atrim=0:${dur.toFixed(6)}[aout]`);
+  }
+  const video = s.format === 'mp4' ? 'vflip,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' : 'vflip';
+  parts.push(`[0:v]${video}[vout]`);
+  a.push('-filter_complex', parts.join(';'));
+  const exact = ['-map_metadata', '-1', '-fflags', '+bitexact', '-flags:v', '+bitexact', '-flags:a', '+bitexact'];
+  if (s.format === 'mp4') {
+    a.push('-map', '[vout]');
+    if (hasAudio) a.push('-map', '[aout]');
+    a.push('-c:v', 'libx264', '-preset', 'medium', '-crf', String(s.crf ?? 16), '-pix_fmt', 'yuv420p',
+      '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-x264-params', 'threads=1');
+    if (hasAudio) a.push('-c:a', 'aac', '-b:a', '320k');
+    a.push('-t', dur.toFixed(6), '-movflags', '+faststart', ...exact, s.out);
+  } else {
+    a.push('-map', '[vout]', '-f', 'image2', '-start_number', '1', ...exact, path.join(s.out, 'frame_%05d.png'));
+    if (hasAudio) a.push('-map', '[aout]', '-c:a', 'pcm_s16le', ...exact, path.join(s.out, 'audio.wav'));
+  }
+  return a;
+}
+
+/** Путь к FFmpeg: INNERLIGHT_FFMPEG → ffmpeg-static (в собранном приложении — из app.asar.unpacked) → «ffmpeg» из PATH. */
+export function resolveFfmpeg(): string {
+  const env = process.env.INNERLIGHT_FFMPEG;
+  if (env) return env;
+  try {
+    const p = (createRequire(__filename_())('ffmpeg-static') as string | null) ?? '';
+    const unpacked = p.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+    if (unpacked && existsSync(unpacked)) return unpacked;
+    if (p && existsSync(p)) return p;
+  } catch { /* нет пакета */ }
+  return 'ffmpeg';
+}
+// в CJS-сборке (Electron) — __filename, в ESM (тесты) — import.meta.url
+function __filename_(): string {
+  return typeof __filename === 'string' ? __filename : path.join(process.cwd(), 'package.json');
+}
+
+/** Поток кадров в FFmpeg с учётом заполнения буфера; abort — убить процесс и удалить частичный результат. */
+export class FrameSink {
+  #proc: ChildProcessWithoutNullStreams;
+  #err = '';
+  #done: Promise<void>;
+  #aborted = false;
+  readonly expected: number;
+  written = 0;
+
+  private constructor(readonly spec: ExportSpec, ffmpeg: string) {
+    this.expected = spec.width * spec.height * 4;
+    this.#proc = spawn(ffmpeg, ffmpegArgs(spec), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    this.#proc.stderr.on('data', (d: Buffer) => { this.#err = (this.#err + d.toString()).slice(-4000); });
+    this.#done = new Promise((resolve, reject) => {
+      this.#proc.on('error', (e) => reject(new Error(`FFmpeg не запустился: ${e.message}`)));
+      this.#proc.on('close', (code) => (code === 0 || this.#aborted ? resolve() : reject(new Error(`FFmpeg завершился с кодом ${code}: ${this.#err.trim()}`))));
+    });
+    this.#done.catch(() => {});
+  }
+
+  static async open(spec: ExportSpec, ffmpeg = resolveFfmpeg()): Promise<FrameSink> {
+    if (spec.format === 'png') await fs.mkdir(spec.out, { recursive: true });
+    else await fs.mkdir(path.dirname(spec.out), { recursive: true });
+    return new FrameSink(spec, ffmpeg);
+  }
+
+  async write(frame: Uint8Array): Promise<void> {
+    if (frame.byteLength !== this.expected) throw new Error(`кадр ${frame.byteLength} байт, ожидалось ${this.expected}`);
+    const ok = this.#proc.stdin.write(frame);
+    this.written++;
+    if (!ok) await new Promise<void>((resolve, reject) => {
+      const onDrain = () => { cleanup(); resolve(); };
+      const onClose = () => { cleanup(); reject(new Error(this.#err.trim() || 'FFmpeg закрылся')); };
+      const cleanup = () => { this.#proc.stdin.off('drain', onDrain); this.#proc.off('close', onClose); };
+      this.#proc.stdin.once('drain', onDrain);
+      this.#proc.once('close', onClose);
+    });
+  }
+
+  async finish(): Promise<void> {
+    this.#proc.stdin.end();
+    await this.#done;
+  }
+
+  async abort(): Promise<void> {
+    this.#aborted = true;
+    this.#proc.kill('SIGKILL');
+    await this.#done.catch(() => {});
+    await fs.rm(this.spec.out, { recursive: true, force: true }).catch(() => {});
+  }
+}

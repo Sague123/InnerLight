@@ -1,0 +1,104 @@
+/**
+ * Экспорт в основном процессе: проект читается с диска, кадры рисует скрытое окно export.html
+ * (тот же FrameRenderer, что и превью, но в полном размере), кадры уходят в FFmpeg.
+ * Тот же путь работает без интерфейса: `InnerLight --export <папка проекта> --out <файл>`.
+ */
+import { BrowserWindow, ipcMain, type WebContents } from 'electron';
+import path from 'node:path';
+import type { ProjectDoc } from '../../core/schema.js';
+import { audioInputs, frameCount, FrameSink, resolveFfmpeg } from '../../node/export.js';
+import { loadProject } from '../../node/project-file.js';
+
+export interface ExportRequest {
+  dir: string;
+  out: string;
+  format: 'mp4' | 'png';
+  /** Доля размера клипа: 1, 0.5, 0.25. */
+  scale: number;
+  /** Подкадров на кадр для motion blur (1 — без блюра). */
+  mb: number;
+  /** Угол затвора, ° (180 — как у кино). */
+  shutter: number;
+}
+export interface ExportJob { doc: ProjectDoc; w: number; h: number; fps: number; frames: number; mb: number; shutter: number }
+export interface ExportProgress { frame: number; frames: number }
+
+interface Run {
+  job: ExportJob;
+  sink: FrameSink;
+  win: BrowserWindow;
+  onProgress: (p: ExportProgress) => void;
+  resolve: () => void;
+  reject: (e: Error) => void;
+  cancelled: boolean;
+}
+
+let current: Run | null = null;
+const even = (x: number) => Math.max(2, Math.round(x / 2) * 2);
+
+export function exportRunning() { return !!current; }
+
+/** IPC окна экспорта — регистрируется один раз. */
+export function registerExportIpc() {
+  const runOf = (wc: WebContents) => (current && current.win.webContents.id === wc.id ? current : null);
+  ipcMain.handle('export:job', (e) => runOf(e.sender)?.job ?? null);
+  ipcMain.handle('export:frame', async (e, i: number, data: Uint8Array) => {
+    const r = runOf(e.sender);
+    if (!r || r.cancelled) return false;
+    await r.sink.write(data);
+    r.onProgress({ frame: i + 1, frames: r.job.frames });
+    return true;
+  });
+  ipcMain.handle('export:finish', async (e, error: string | null) => {
+    const r = runOf(e.sender);
+    if (!r) return;
+    current = null;
+    r.win.destroy();
+    if (error) { await r.sink.abort(); r.reject(new Error(error)); return; }
+    try { await r.sink.finish(); r.resolve(); } catch (err) { await r.sink.abort(); r.reject(err as Error); }
+  });
+}
+
+export async function runExport(req: ExportRequest, preload: string, page: string, onProgress: (p: ExportProgress) => void): Promise<void> {
+  if (current) throw new Error('экспорт уже идёт');
+  const { doc } = await loadProject(req.dir);
+  const scale = Math.max(0.1, Math.min(1, req.scale));
+  const job: ExportJob = {
+    doc, w: even(doc.comp.w * scale), h: even(doc.comp.h * scale), fps: doc.comp.fps, frames: frameCount(doc),
+    mb: Math.max(1, Math.min(64, Math.round(req.mb))), shutter: Math.max(0, Math.min(360, req.shutter)),
+  };
+  const sink = await FrameSink.open({ format: req.format, out: path.resolve(req.out), width: job.w, height: job.h, fps: job.fps, frames: job.frames, audio: audioInputs(doc, req.dir) }, resolveFfmpeg());
+  const win = new BrowserWindow({
+    show: false, width: 400, height: 300, paintWhenInitiallyHidden: true,
+    webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+  });
+  return new Promise<void>((resolve, reject) => {
+    current = { job, sink, win, onProgress, resolve, reject, cancelled: false };
+    win.webContents.on('render-process-gone', (_e, d) => { if (current?.win === win) { current = null; void sink.abort(); reject(new Error(`окно экспорта упало: ${d.reason}`)); } });
+    void win.loadFile(page);
+  });
+}
+
+export async function cancelExport() {
+  const r = current;
+  if (!r) return;
+  r.cancelled = true;
+  current = null;
+  r.win.destroy();
+  await r.sink.abort();
+  r.reject(new Error('экспорт отменён'));
+}
+
+/** Аргументы командной строки для экспорта без окна; null — обычный запуск. */
+export function parseExportArgs(argv: string[]): ExportRequest | null {
+  const i = argv.indexOf('--export');
+  if (i < 0 || !argv[i + 1]) return null;
+  const get = (k: string) => { const j = argv.indexOf(k); return j >= 0 ? argv[j + 1] : undefined; };
+  const dir = path.resolve(argv[i + 1]!);
+  const format = get('--format') === 'png' ? 'png' : 'mp4';
+  return {
+    dir, format,
+    out: path.resolve(get('--out') ?? path.join(dir, format === 'png' ? 'export-frames' : 'export.mp4')),
+    scale: Number(get('--scale') ?? 1), mb: Number(get('--mb') ?? 1), shutter: Number(get('--shutter') ?? 180),
+  };
+}

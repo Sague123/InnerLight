@@ -19,9 +19,7 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            target: --win
           - os: macos-latest
-            target: --mac
     runs-on: ${{ matrix.os }}
     env:
       # подписи Apple/Microsoft пока нет: macOS — ad-hoc подпись, Windows — без подписи
@@ -35,7 +33,26 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run app:build
-      - run: npx electron-builder ${{ matrix.target }} --publish never
+      - name: Windows
+        if: runner.os == 'Windows'
+        run: npx electron-builder --win --publish never
+      - name: FFmpeg внутри приложения (Windows)
+        if: runner.os == 'Windows'
+        run: release/win-unpacked/resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe -version
+      # macOS: у каждой архитектуры — свой FFmpeg (ffmpeg-static качает бинарник под npm_config_arch)
+      - name: macOS arm64
+        if: runner.os == 'macOS'
+        run: |
+          npx electron-builder --mac --arm64 --publish never
+          release/mac-arm64/InnerLight.app/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg -version | head -1
+      - name: macOS x64
+        if: runner.os == 'macOS'
+        env:
+          npm_config_arch: x64
+        run: |
+          npm rebuild ffmpeg-static
+          npx electron-builder --mac --x64 --publish never
+          file release/mac/InnerLight.app/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg | grep x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.os }}

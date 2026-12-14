@@ -1,0 +1,84 @@
+import { useEffect, useRef, useState } from 'react';
+import type { AppModel } from '../model.js';
+
+type Format = 'mp4' | 'png';
+interface Opts { format: Format; scale: number; mb: number; shutter: number }
+const KEY = 'innerlight.export';
+const load = (): Opts => {
+  try { return { format: 'mp4', scale: 1, mb: 1, shutter: 180, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Opts>) }; } catch { return { format: 'mp4', scale: 1, mb: 1, shutter: 180 }; }
+};
+
+/** Экспорт: формат, размер, motion blur; прогресс с оценкой времени и отменой. */
+export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () => void }) {
+  const [o, setO] = useState<Opts>(load);
+  const [run, setRun] = useState<{ frame: number; frames: number; started: number } | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; out?: string; error?: string } | null>(null);
+  const started = useRef(0);
+  const doc = model.doc!;
+  useEffect(() => window.innerlight.onExportProgress((p) => setRun({ ...p, started: started.current })), []);
+  const set = (p: Partial<Opts>) => { const n = { ...o, ...p }; setO(n); try { localStorage.setItem(KEY, JSON.stringify(n)); } catch { /* нет хранилища */ } };
+  const w = Math.round((doc.comp.w * o.scale) / 2) * 2, h = Math.round((doc.comp.h * o.scale) / 2) * 2;
+  const frames = Math.round(doc.comp.duration * doc.comp.fps);
+  const start = async (out?: string) => {
+    model.pause();
+    await model.flush();
+    started.current = performance.now();
+    setResult(null);
+    setRun({ frame: 0, frames, started: started.current });
+    const r = await window.innerlight.startExport({ dir: model.project!.dir, ...o, ...(out ? { out } : {}) });
+    setRun(null);
+    if (r.cancelled && !r.error) return;
+    setResult(r);
+    if (r.ok) model.toast(`Экспорт готов: ${r.out}`);
+  };
+  (window as unknown as { __exportStart?: (out: string) => Promise<void> }).__exportStart = start; // для автотестов
+  const eta = run && run.frame > 2 ? ((performance.now() - run.started) / run.frame) * (run.frames - run.frame) / 1000 : null;
+  return (
+    <div className="palette-back" onMouseDown={() => !run && onClose()}>
+      <div className="palette export" role="dialog" aria-label="Экспорт" onMouseDown={(e) => e.stopPropagation()}>
+        <h3 style={{ margin: '0 0 12px' }}>Экспорт</h3>
+        <div className="kv">
+          <span className="quiet">Формат</span>
+          <select aria-label="Формат" value={o.format} disabled={!!run} onChange={(e) => set({ format: e.target.value as Format })}>
+            <option value="mp4">MP4 (H.264 + AAC)</option>
+            <option value="png">PNG-секвенция + audio.wav</option>
+          </select>
+          <span className="quiet">Размер</span>
+          <select aria-label="Размер" value={o.scale} disabled={!!run} onChange={(e) => set({ scale: Number(e.target.value) })}>
+            <option value={1}>100 % — {doc.comp.w}×{doc.comp.h}</option>
+            <option value={0.5}>50 % — черновик</option>
+            <option value={0.25}>25 % — быстрый черновик</option>
+          </select>
+          <span className="quiet">Motion blur</span>
+          <select aria-label="Motion blur" value={o.mb} disabled={!!run} onChange={(e) => set({ mb: Number(e.target.value) })}>
+            <option value={1}>выкл.</option>
+            <option value={4}>4 подкадра</option>
+            <option value={8}>8 подкадров</option>
+            <option value={16}>16 подкадров (медленно)</option>
+          </select>
+          {o.mb > 1 && <><span className="quiet">Затвор, °</span>
+            <input type="number" aria-label="Угол затвора" min={1} max={360} value={o.shutter} disabled={!!run} onChange={(e) => set({ shutter: Math.max(1, Math.min(360, Number(e.target.value) || 180)) })} /></>}
+        </div>
+        <p className="quiet small">{w}×{h}, {doc.comp.fps} к/с, {frames} кадров ({doc.comp.duration.toFixed(1)} с){o.mb > 1 ? ` · рендер ×${o.mb}` : ''}. Звук сводится из дорожек проекта с их сдвигом и громкостью.</p>
+        {run && (
+          <div className="progress" aria-label="Прогресс экспорта">
+            <div className="bar"><div style={{ width: `${(run.frame / run.frames) * 100}%` }} /></div>
+            <div className="row small" style={{ justifyContent: 'space-between' }}>
+              <span>кадр {run.frame} из {run.frames}</span>
+              <span className="quiet">{eta !== null ? `осталось ~${Math.ceil(eta)} с` : 'запуск…'}</span>
+            </div>
+          </div>
+        )}
+        {result && !result.ok && <p className="err small">Не получилось: {result.error}</p>}
+        {result?.ok && <p className="small">Готово: <span className="mono">{result.out}</span></p>}
+        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+          {run ? <button onClick={() => void window.innerlight.cancelExport()}>Отменить</button> : <>
+            {result?.ok && result.out && <button className="ghost" onClick={() => void window.innerlight.showFile(result.out!)}>Показать файл</button>}
+            <button className="ghost" onClick={onClose}>Закрыть</button>
+            <button className="primary" onClick={() => void start()}>Экспортировать…</button>
+          </>}
+        </div>
+      </div>
+    </div>
+  );
+}

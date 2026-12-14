@@ -11,6 +11,7 @@
   "time.prevBeat": ["Shift+ArrowLeft"],
   "mode.toggle": ["Tab"],
   "palette.open": ["Mod+K"],
+  "export.open": ["Mod+E"],
   "shot.split": ["S"],
   "marker.add": ["M"],
   "grid.tap": ["T"],
