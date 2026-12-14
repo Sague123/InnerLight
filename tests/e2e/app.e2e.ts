@@ -93,6 +93,17 @@ describe('приложение', () => {
     expect(await withModel<number>(`return m.doc.audio[0].analysis.onsets.hat.length;`)).toBeLessThanOrEqual(hats);
     await page.getByRole('button', { name: 'Взять сетку из анализа' }).click();
     expect(await withModel<number>(`return m.doc.grid.bpm;`)).toBeCloseTo(a.bpm, 3);
+    // метки по бочке, потом по тактам каждый 2-й; «убрать авто-метки» — разом
+    await page.getByRole('combobox', { name: 'Метки по' }).selectOption('kick');
+    await page.getByRole('button', { name: /^Поставить \d+$/ }).click();
+    expect(await withModel<number>(`return m.doc.markers.filter((x) => x.kind === 'auto').length;`)).toBe(a.kick);
+    await page.getByRole('combobox', { name: 'Метки по' }).selectOption('bar');
+    await page.getByRole('combobox', { name: 'Каждый' }).selectOption('2');
+    await page.getByRole('button', { name: /^Поставить \d+$/ }).click();
+    expect(await withModel<string[]>(`return m.doc.markers.filter((x) => x.name.startsWith('Такт')).map((x) => x.name).slice(0, 2);`)).toEqual(['Такт 1', 'Такт 3']);
+    expect(await page.locator('.timeline .marker.auto').count()).toBeGreaterThan(a.kick);
+    await page.getByRole('button', { name: /^Убрать авто-метки/ }).click();
+    expect(await withModel<number>(`return m.doc.markers.length;`)).toBe(0);
     // темп вдвое — и сетка следом, одной записью истории
     await page.getByRole('button', { name: 'Темп вдвое быстрее' }).click();
     expect(await withModel<number[]>(`return [m.doc.audio[0].analysis.bpm, m.doc.grid.bpm];`)).toEqual([a.bpm * 2, a.bpm * 2]);

@@ -6,7 +6,9 @@ import type { BehaviorT, InstanceT, LayerT, ParamT, ProjectDoc, TimeRefT, ValueT
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { POST_SUPPORTED, TEXT_FX_SUPPORTED } from '../render/post.js';
-import { formatTime } from '../timeline-math.js';
+import { formatTime, shotAt } from '../timeline-math.js';
+import { AUTO_MARKER_STYLE, autoMarkers, existingAuto, type AutoMarkerSource } from '../../../core/auto-markers.js';
+import { loadPref, savePref } from '../model.js';
 import { itemsOf, Picker } from './Picker.js';
 
 /** Инспектор строится из реестра: любой новый тип слоя или эффекта сразу получает поля. */
@@ -388,12 +390,55 @@ function AudioPanel({ model, id }: { model: AppModel; id: string }) {
               <button className={doc.grid.source === id ? 'on' : ''} disabled={doc.grid.source === id} onClick={() => model.dispatch([{ type: 'apply_analysis_grid', track: id }], 'сетка из анализа')}>{doc.grid.source === id ? 'Сетка из этой дорожки' : 'Взять сетку из анализа'}</button>
               <button className="ghost" onClick={() => model.dispatch([{ type: 'set_analysis', track: id, analysis: null }], 'сброс анализа')}>Сбросить</button>
             </div>
+            <AutoMarkers model={model} id={id} />
             <Sensitivity model={model} id={id} busy={st?.status === 'running'} />
             <p className="quiet small">На дорожках ударов под треком: клик — добавить удар, перетаскивание — сдвинуть, Alt+клик или правый клик — удалить.</p>
           </div>
         )}
       </div>
     </Panel>
+  );
+}
+
+/** Метки по ударам или тактам: каждый N-й, на весь клип или только в шоте под плейхедом. Ставятся заново, заменяя прежние такие же. */
+function AutoMarkers({ model, id }: { model: AppModel; id: string }) {
+  const doc = model.doc!;
+  const [src, setSrc] = useState<AutoMarkerSource>(() => loadPref<AutoMarkerSource>('autoMarkerSrc', 'kick'));
+  const [every, setEvery] = useState(1);
+  const [range, setRange] = useState<'all' | 'shot'>('all');
+  const shot = shotAt(doc, model.time);
+  const span = range === 'shot' && shot ? { from: shot.start, to: shot.end - 1e-6 } : {};
+  const list = autoMarkers(doc, id, src, { ...span, every });
+  const old = existingAuto(doc, src);
+  const place = () => {
+    const ok = model.dispatch([
+      // прежние метки того же вида — долой (то, что к ним привязано, переходит в секунды)
+      ...old.filter((m) => range === 'all' || !shot || (resolveTime(timeContext(doc), m.time) >= shot.start && resolveTime(timeContext(doc), m.time) < shot.end)).map((m) => ({ type: 'remove_marker', marker: m.id, detach: true })),
+      ...list.map((m) => ({ type: 'add_marker', marker: { time: m.time, name: m.name, color: m.color, kind: 'auto' } })),
+    ], `метки: ${AUTO_MARKER_STYLE[src].name.toLowerCase()}`);
+    if (ok && list.length > 200) model.toast(`Поставлено ${list.length} меток. Реже — «каждый 4-й»; вернуть как было — Ctrl/Cmd+Z`);
+  };
+  const allAuto = doc.markers.filter((m) => m.kind === 'auto');
+  return (
+    <div className="section">
+      <h3>Метки из анализа</h3>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+        <select aria-label="Метки по" value={src} onChange={(e) => { setSrc(e.target.value as AutoMarkerSource); savePref('autoMarkerSrc', e.target.value); }}>
+          <option value="kick">по бочке</option><option value="bass">по басу</option><option value="snare">по снейру</option><option value="bar">по тактам</option>
+        </select>
+        <select aria-label="Каждый" value={every} onChange={(e) => setEvery(Number(e.target.value))}>
+          <option value={1}>каждый</option><option value={2}>каждый 2-й</option><option value={4}>каждый 4-й</option><option value={8}>каждый 8-й</option>
+        </select>
+        <select aria-label="Где ставить метки" value={range} onChange={(e) => setRange(e.target.value as 'all' | 'shot')}>
+          <option value="all">весь клип</option><option value="shot" disabled={!shot}>шот под плейхедом</option>
+        </select>
+      </div>
+      <div className="row" style={{ marginTop: 6 }}>
+        <button className="primary" disabled={!list.length} onClick={place}>Поставить {list.length}</button>
+        {allAuto.length > 0 && <button className="ghost" onClick={() => model.dispatch(allAuto.map((m) => ({ type: 'remove_marker', marker: m.id, detach: true })), 'авто-метки убраны')}>Убрать авто-метки ({allAuto.length})</button>}
+      </div>
+      <p className="quiet small">К меткам привязываются ключи, шоты и слова — сдвинешь метку, поедут и они. Повторная расстановка заменяет прежние метки того же вида.</p>
+    </div>
   );
 }
 

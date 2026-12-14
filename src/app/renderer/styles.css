@@ -228,3 +228,4 @@ input.search { width: 100%; margin-bottom: 8px; }
 .tap-line .done { color: var(--quiet); }
 .tap-line .next { color: var(--accent); text-decoration: underline; }
 .timeline .word-edit { position: absolute; height: 20px; font-size: 11px; padding: 0 4px; z-index: 3; }
+.marker.auto { font-size: 10px; color: var(--text2); max-width: 64px; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }

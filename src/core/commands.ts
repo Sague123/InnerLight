@@ -85,8 +85,8 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('apply_analysis_grid'), track: Id }).strict(),
   z.object({ type: z.literal('set_grid'), bpm: z.number().min(20).max(400).optional(), downbeat: z.number().min(0).optional(), beatsPerBar: z.number().int().min(1).max(16).optional(), manual: z.boolean().optional() }).strict(),
   // метки
-  z.object({ type: z.literal('add_marker'), marker: z.object({ id: Id.optional(), time: MarkerTime, name: z.string().max(100).optional(), color: Color.optional(), kind: z.enum(['user', 'section']).optional() }).strict() }).strict(),
-  z.object({ type: z.literal('set_marker'), marker: Id, time: MarkerTime.optional(), name: z.string().max(100).optional(), color: Color.optional(), kind: z.enum(['user', 'section']).optional() }).strict(),
+  z.object({ type: z.literal('add_marker'), marker: z.object({ id: Id.optional(), time: MarkerTime, name: z.string().max(100).optional(), color: Color.optional(), kind: z.enum(['user', 'section', 'auto']).optional() }).strict() }).strict(),
+  z.object({ type: z.literal('set_marker'), marker: Id, time: MarkerTime.optional(), name: z.string().max(100).optional(), color: Color.optional(), kind: z.enum(['user', 'section', 'auto']).optional() }).strict(),
   /** detach: привязанное к метке переводится в секунды. Без него удаление привязанной метки — ошибка. */
   z.object({ type: z.literal('remove_marker'), marker: Id, detach: z.boolean().optional() }).strict(),
   // слова

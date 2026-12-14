@@ -115,7 +115,7 @@ export const Grid = z
   .strict();
 
 export const Marker = z
-  .object({ id: Id, time: MarkerTime, name: z.string().max(100), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), kind: z.enum(['user', 'section']) })
+  .object({ id: Id, time: MarkerTime, name: z.string().max(100), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), kind: z.enum(['user', 'section', 'auto']) })
   .strict();
 
 /** Слово текста песни. line — номер строки (добавлено позже: в старых проектах его нет). */
