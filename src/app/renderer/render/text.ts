@@ -118,6 +118,23 @@ export function layoutText(text: string, font: string, tracking: number, align: 
   return { canvas: c, data: packBlurLevels(c), units, pad, anchorX, anchorY: (lineH * lines.length) / 2 };
 }
 
+/**
+ * Точки внутри букв для формы частиц «Текст»: сетка с шагом 3 px атласа по непрозрачным пикселям,
+ * в координатах слоя текста (как у его плоскостей). Порядок стабилен — частицы детерминированы.
+ */
+export function textPoints(text: string, font: string, tracking: number, align: 'left' | 'center' | 'right', size: number): Float32Array {
+  const L = layoutText(text, font, tracking, align, 'all');
+  const W = L.canvas.width, H = L.canvas.height, k = size / TEXT_PX, u = L.units[0]!;
+  const out: number[] = [];
+  for (let y = 0; y < H; y += 3) for (let x = 0; x < W; x += 3) {
+    if (L.data[((H - 1 - y) * W + x) * 4]! < 128) continue;
+    // пиксель атласа → координаты текста → мир слоя
+    const tx = x - u.ax - L.pad + u.x0, ty = y - u.ay - L.pad + u.y0;
+    out.push((tx - L.anchorX) * k, (L.anchorY - ty) * k, 0);
+  }
+  return new Float32Array(out);
+}
+
 /** Состояние фрагмента i из n под аниматором «Появление» в момент local (время шота). */
 export function revealUnit(a: InstanceFrame, local: number, i: number, n: number) {
   const q = a.params;

@@ -122,6 +122,19 @@ describe('сцена', () => {
     await M(`m.undo();`);
   });
 
+  it('частицы: слой с рабочим набором модулей, порядок модулей меняется', async () => {
+    await page.getByRole('combobox', { name: 'Добавить слой' }).selectOption('emitter');
+    const stack = await M<string[]>(`const s = m.selection; return m.doc.shots.find((x) => x.id === s.shot).layers.find((l) => l.id === s.id).stack.map((i) => i.type);`);
+    expect(stack).toEqual(['spawnRate', 'shape', 'init', 'curl', 'overLife']);
+    await page.getByRole('button', { name: 'Ниже в стеке' }).first().click();
+    expect((await M<string[]>(`const s = m.selection; return m.doc.shots.find((x) => x.id === s.shot).layers.find((l) => l.id === s.id).stack.map((i) => i.type);`))[1]).toBe('spawnRate');
+    if (gl) {
+      await M(`m.seek(2.5); m.renderNow();`);
+      await page.waitForTimeout(200);
+      await shot('scene-particles');
+    }
+  });
+
   it('«Монтаж»: край шота тянется и остаётся в долях', async () => {
     await page.keyboard.press('Tab');
     const edge = page.getByLabel('Конец шота Вступление');

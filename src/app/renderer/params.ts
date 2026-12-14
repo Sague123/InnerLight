@@ -57,3 +57,26 @@ export function starterParams(type: string): Record<string, ValueT> {
   if (type === 'light') return { position: [2, 2, 4] };
   return {};
 }
+
+/** Свободный id слоя на основе base (детерминированно, без случайности). */
+export function uniqueLayerId(doc: ProjectDoc, base: string): string {
+  const taken = new Set(doc.shots.flatMap((s) => s.layers.map((l) => l.id)));
+  if (!taken.has(base)) return base;
+  let i = 2;
+  while (taken.has(`${base}${i}`)) i++;
+  return `${base}${i}`;
+}
+
+/** Команды «добавить слой из интерфейса»: стартовые значения и, у частиц, рабочий набор модулей. */
+export function addLayerCommands(doc: ProjectDoc, shot: string, type: string, name: string, index?: number): { id: string; commands: unknown[] } {
+  const id = uniqueLayerId(doc, type === 'emitter' ? 'particles' : type === 'text3d' ? 'text' : type);
+  const commands: unknown[] = [{ type: 'add_layer', shot, ...(index !== undefined ? { index } : {}), layer: { id, type, name, params: starterParams(type) } }];
+  if (type === 'emitter') {
+    const stack: [string, Record<string, ValueT>][] = [
+      ['spawnRate', { rate: 300 }], ['shape', { kind: 'sphere', size: [0.5, 0.5, 0.5] }],
+      ['init', { life: 1.5, speed: 0.8, spread: 180, size: 0.02 }], ['curl', { strength: 0.6 }], ['overLife', { sizeEnd: 0.3 }],
+    ];
+    for (const [t, params] of stack) commands.push({ type: 'add_stack', target: `shots/${shot}/layers/${id}`, item: { type: t, params } });
+  }
+  return { id, commands };
+}

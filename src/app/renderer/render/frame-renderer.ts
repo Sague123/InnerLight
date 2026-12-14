@@ -6,10 +6,11 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { cameraPose, type CameraPose } from '../../../core/camera.js';
+import { ParticleSim, type ParticleFrame } from '../../../core/particles.js';
 import type { Frame, InstanceFrame, LayerFrame, ShotFrame } from '../../../core/evaluate.js';
 import type { ProjectDoc } from '../../../core/schema.js';
 import { collectPost, FINISH_SHADER, type PostState } from './post.js';
-import { layoutText, revealUnit, TEXT_PX, type TextLayout } from './text.js';
+import { layoutText, revealUnit, TEXT_PX, textPoints, type TextLayout } from './text.js';
 
 /**
  * Рисует Frame из evaluate(doc, t). Сам ничего не анимирует: всё, что меняется во времени,
@@ -50,6 +51,33 @@ void main() {
 }`;
 
 const BLACK = new THREE.Color(0x0b0b0e);
+/** Частицы: круглый спрайт с мягким краем, размер — в единицах мира (диаметр). */
+const POINT_VERT = /* glsl */ `
+attribute float psize;
+attribute vec4 pcolor;
+uniform float scale;
+uniform float ortho;
+varying vec4 vColor;
+void main() {
+  vColor = pcolor;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  float px = ortho > 0.0 ? psize * ortho : psize * scale / max(0.001, -mv.z);
+  gl_PointSize = clamp(px, 1.0, 256.0);
+  if (px < 1.0) vColor.a *= px; // мельче пикселя — гаснет, а не мерцает
+}`;
+const POINT_FRAG = /* glsl */ `
+uniform float softness;
+varying vec4 vColor;
+void main() {
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  float a = (1.0 - smoothstep(1.0 - max(0.02, softness), 1.0, d)) * vColor.a;
+  if (a < 0.003) discard;
+  gl_FragColor = vec4(vColor.rgb, a);
+}`;
+
+interface ParticleObjects { points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>; lines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>; cap: number }
+
 type UnitMesh = THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
 interface TextCache { key: string; layout: TextLayout; texture: THREE.DataTexture; units: UnitMesh[]; glows: UnitMesh[] }
 
@@ -87,6 +115,10 @@ export class FrameRenderer {
   #finish: ShaderPass;
   #empty = new THREE.Scene();
   #lastPose: CameraPose | null = null;
+  #sim = new ParticleSim();
+  #t = 0;
+  #view: THREE.Camera | null = null;
+  #textPts = new Map<string, Float32Array>();
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -143,6 +175,8 @@ export class FrameRenderer {
     const shot = FrameRenderer.visibleShot(frame);
     const pose = this.poseCamera(frame, doc);
     const cam = o.view ?? this.camera;
+    this.#t = frame.t;
+    this.#view = cam;
     const scene = shot ? this.#build(shot, doc, o.hidden).scene : this.#empty;
     if (shot) this.#lightText(shot, scene);
     const usePost = o.post ?? !o.view;
@@ -266,6 +300,10 @@ export class FrameRenderer {
       this.#text(obj as THREE.Group, l, shot, doc);
       return;
     }
+    if (l.type === 'emitter') {
+      this.#particles(obj as THREE.Group, l, shot, doc);
+      return;
+    }
     // пока не рисуются: частицы (этап 7), модели, код-слои; корректирующий слой действует через пост
     obj.visible = false;
   }
@@ -346,6 +384,79 @@ export class FrameRenderer {
     group.position.set(...v3(p.position));
     group.rotation.set(...(v3(p.rotation).map(deg) as [number, number, number]), 'YXZ');
     group.scale.setScalar(num(p.scale, 1));
+  }
+
+  /** Частицы: кадр из детерминированной симуляции ядра → буферы GPU (обновляется только живая часть). */
+  #particles(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
+    const f = this.#sim.frame(doc, shot.id, l.id, this.#t, (src) => this.#pointsOf(src));
+    let po = group.userData.particles as ParticleObjects | undefined;
+    const need = f?.count ?? 0;
+    if (!po || po.cap < need) {
+      if (po) { group.remove(po.points, po.lines); po.points.geometry.dispose(); po.points.material.dispose(); po.lines.geometry.dispose(); po.lines.material.dispose(); }
+      const cap = Math.max(1024, 2 ** Math.ceil(Math.log2(Math.max(1, need))));
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      pg.setAttribute('pcolor', new THREE.BufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage));
+      pg.setAttribute('psize', new THREE.BufferAttribute(new Float32Array(cap), 1).setUsage(THREE.DynamicDrawUsage));
+      const pm = new THREE.ShaderMaterial({ vertexShader: POINT_VERT, fragmentShader: POINT_FRAG, transparent: true, depthWrite: false, uniforms: { scale: { value: 1 }, ortho: { value: 0 }, softness: { value: 0.5 } } });
+      const points = new THREE.Points(pg, pm);
+      const lg = new THREE.BufferGeometry();
+      lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cap * 6), 3).setUsage(THREE.DynamicDrawUsage));
+      lg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(cap * 8), 4).setUsage(THREE.DynamicDrawUsage));
+      const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
+      for (const o of [points, lines]) { o.frustumCulled = false; o.userData.layer = l.id; o.renderOrder = 3; }
+      group.add(points, lines);
+      po = { points, lines, cap };
+      group.userData.particles = po;
+    }
+    const streak = f?.mode === 'streak';
+    po.points.visible = !!f && need > 0 && !streak;
+    po.lines.visible = !!f && need > 0 && streak;
+    if (!f || !need) return;
+    const blending = f.blend === 'add' ? THREE.AdditiveBlending : THREE.NormalBlending;
+    if (streak) {
+      const pos = po.lines.geometry.attributes.position as THREE.BufferAttribute, col = po.lines.geometry.attributes.color as THREE.BufferAttribute;
+      const pa = pos.array as Float32Array, ca = col.array as Float32Array;
+      const k = Math.max(0.02, f.stretch * 0.1);
+      for (let i = 0; i < need; i++) {
+        for (let a = 0; a < 3; a++) { pa[i * 6 + a] = f.positions[i * 3 + a]!; pa[i * 6 + 3 + a] = f.positions[i * 3 + a]! - f.velocities[i * 3 + a]! * k; }
+        for (let a = 0; a < 3; a++) { ca[i * 8 + a] = f.colors[i * 4 + a]!; ca[i * 8 + 4 + a] = f.colors[i * 4 + a]!; }
+        ca[i * 8 + 3] = f.colors[i * 4 + 3]!; ca[i * 8 + 7] = 0;
+      }
+      for (const [a, n] of [[pos, 6], [col, 8]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, need * n); a.needsUpdate = true; }
+      po.lines.geometry.setDrawRange(0, need * 2);
+      po.lines.material.blending = blending;
+      return;
+    }
+    const g = po.points.geometry;
+    const pos = g.attributes.position as THREE.BufferAttribute, col = g.attributes.pcolor as THREE.BufferAttribute, siz = g.attributes.psize as THREE.BufferAttribute;
+    (pos.array as Float32Array).set(f.positions.subarray(0, need * 3));
+    (col.array as Float32Array).set(f.colors.subarray(0, need * 4));
+    (siz.array as Float32Array).set(f.sizes.subarray(0, need));
+    for (const [a, n] of [[pos, 3], [col, 4], [siz, 1]] as const) { a.clearUpdateRanges(); a.addUpdateRange(0, need * n); a.needsUpdate = true; }
+    g.setDrawRange(0, need);
+    const m = po.points.material;
+    m.blending = blending;
+    m.uniforms.softness!.value = f.softness;
+    // пиксели на единицу мира: для перспективы — делится на глубину в шейдере
+    const h = this.renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+    const cam = this.#view ?? this.camera;
+    if (cam instanceof THREE.OrthographicCamera) { m.uniforms.ortho!.value = h / ((cam.top - cam.bottom) / cam.zoom); m.uniforms.scale!.value = 1; }
+    else { const fov = (cam as THREE.PerspectiveCamera).fov ?? 35; m.uniforms.ortho!.value = 0; m.uniforms.scale!.value = h / (2 * Math.tan(deg(fov) / 2)); }
+  }
+
+  /** Точки формы «Текст»: непрозрачные пиксели атласа слоя-источника в его координатах. */
+  #pointsOf(src: import('../../../core/schema.js').LayerT): Float32Array | null {
+    if (src.type !== 'text3d') return null;
+    const v = (k: string, d: unknown) => src.params[k]?.value ?? d;
+    const key = JSON.stringify([v('text', ''), v('font', 'Unbounded'), v('tracking', 0), v('align', 'center'), v('size', 1)]);
+    let pts = this.#textPts.get(key);
+    if (!pts) {
+      pts = textPoints(String(v('text', '')), String(v('font', 'Unbounded')), Number(v('tracking', 0)), String(v('align', 'center')) as 'center', Number(v('size', 1)));
+      if (this.#textPts.size > 50) this.#textPts.clear();
+      this.#textPts.set(key, pts);
+    }
+    return pts;
   }
 
   /** Освещение текста на CPU: окружение + ламберт от слоёв света, с учётом стороны, к которой повёрнут текст. */
