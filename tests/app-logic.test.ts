@@ -68,9 +68,10 @@ describe('таймлайн', () => {
 });
 
 describe('пререндер и качество превью', () => {
-  const bmp = (w = 100, h = 50) => ({ width: w, height: h, closed: false, close() { this.closed = true; } }) as unknown as ImageBitmap & { closed: boolean };
+  interface Fake { width: number; height: number; closed: boolean; close(): void }
+  const bmp = (w = 100, h = 50): Fake => ({ width: w, height: h, closed: false, close() { this.closed = true; } });
   it('кэш кадров: отрезки, бюджет памяти, сброс по ключу', () => {
-    const c = new PreviewCache(100 * 50 * 4 * 3);
+    const c = new PreviewCache<Fake>(100 * 50 * 4 * 3);
     c.sync('a');
     for (const i of [0, 1, 2]) expect(c.put(i, bmp())).toBe(true);
     const extra = bmp();
@@ -78,7 +79,7 @@ describe('пререндер и качество превью', () => {
     expect(extra.closed).toBe(true);
     expect(c.ranges()).toEqual([[0, 2]]);
     expect(c.sync('a')).toBe(false);
-    const b1 = c.get(1) as ImageBitmap & { closed: boolean };
+    const b1 = c.get(1)!;
     expect(c.sync('b')).toBe(true);
     expect(b1.closed).toBe(true);
     expect(c.size).toBe(0);

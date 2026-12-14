@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppModel } from '../model.js';
 import { barBeatLabel, formatTime } from '../timeline-math.js';
 import { Inspector } from './Inspector.js';
+import { LayoutButtons, layoutVars, Splitter } from './Layout.js';
 import { Layers } from './Layers.js';
 import { Library } from './Library.js';
 import { actionForCombo, comboOf } from '../actions.js';
@@ -64,13 +65,14 @@ function Welcome({ model }: { model: AppModel }) {
 }
 
 function Shell({ model }: { model: AppModel }) {
+  const l = model.layout;
   return (
     <div className="app">
       <Header model={model} />
-      <div className="workspace">
-        <aside className="panel left">{model.mode === 'montage' ? <Library model={model} /> : <Layers model={model} />}</aside>
+      <div className={`workspace ${l.timelineFull ? 'tl-full' : 'tl-center'} ${l.timelineOpen ? '' : 'tl-collapsed'}`} style={layoutVars(l) as React.CSSProperties}>
+        {l.leftOpen && <aside className="panel left" aria-label={model.mode === 'montage' ? 'Библиотека' : 'Слои'}>{model.mode === 'montage' ? <Library model={model} /> : <Layers model={model} />}</aside>}
         <Viewport model={model} />
-        <aside className="panel right">
+        {l.rightOpen && <aside className="panel right">
           <div className="tabs small" role="tablist" aria-label="Правая панель" style={{ marginBottom: 10 }}>
             <button role="tab" aria-selected={model.rightTab === 'inspector'} className={model.rightTab === 'inspector' ? 'active' : ''} onClick={() => { model.rightTab = 'inspector'; model.changed(); }}>Инспектор</button>
             <button role="tab" aria-selected={model.rightTab === 'claude'} className={model.rightTab === 'claude' ? 'active' : ''} onClick={() => { model.rightTab = 'claude'; model.changed(); }}>
@@ -78,8 +80,11 @@ function Shell({ model }: { model: AppModel }) {
             </button>
           </div>
           {model.rightTab === 'inspector' ? <Inspector model={model} /> : <ClaudePanel model={model} />}
-        </aside>
+        </aside>}
         {model.mode === 'montage' ? <Timeline model={model} /> : <SceneTimeline model={model} />}
+        <Splitter model={model} edge="left" />
+        <Splitter model={model} edge="right" />
+        <Splitter model={model} edge="timeline" />
       </div>
     </div>
   );
@@ -114,7 +119,8 @@ function Header({ model }: { model: AppModel }) {
       <span className="quiet mono small" ref={bar}>{barBeatLabel(doc.grid, model.time)}</span>
       <span className="pill" title={doc.grid.source === 'manual' ? 'сетка задана вручную' : 'сетка из анализа'}>{doc.grid.bpm} BPM</span>
       <div className="grow" />
-      <button className="ghost" onClick={() => void window.innerlight.reveal(model.project!.dir)}>Папка проекта</button>
+      <LayoutButtons model={model} />
+      <button className="ghost" onClick={() => void window.innerlight.reveal(model.project!.dir)} title="Открыть папку проекта">Папка</button>
       <button className="primary" title="Mod+E" onClick={() => { model.exportOpen = true; model.changed(); }}>Экспорт…</button>
     </header>
   );

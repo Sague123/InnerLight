@@ -3,9 +3,12 @@
  * Кэш действителен, пока документ не менялся (ключ — номер записи истории);
  * размер кадра не важен — картинка растягивается на холст превью.
  */
-export class PreviewCache {
+/** Кадр в памяти (ImageBitmap; в тестах — заглушка). */
+export interface Bitmap { readonly width: number; readonly height: number; close(): void }
+
+export class PreviewCache<B extends Bitmap = Bitmap> {
   key = '';
-  #frames = new Map<number, ImageBitmap>();
+  #frames = new Map<number, B>();
   #bytes = 0;
   constructor(public budget = 1.5 * 1024 ** 3) {}
 
@@ -26,7 +29,7 @@ export class PreviewCache {
   get size() { return this.#frames.size; }
   get bytes() { return this.#bytes; }
   /** false — не влезает в бюджет памяти. */
-  put(i: number, bmp: ImageBitmap): boolean {
+  put(i: number, bmp: B): boolean {
     const b = bmp.width * bmp.height * 4;
     const old = this.#frames.get(i);
     if (old) { this.#bytes -= old.width * old.height * 4; old.close(); }

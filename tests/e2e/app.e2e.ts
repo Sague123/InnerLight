@@ -168,6 +168,29 @@ describe('приложение', () => {
     await withModel(`m.undo(); m.setPreviewQuality('auto');`);
   });
 
+  it('раскладка: панели тянутся, сворачиваются двойным кликом, запоминаются, сбрасываются', async () => {
+    const sp = (await page.getByRole('separator', { name: 'Граница левой панели' }).boundingBox())!;
+    await page.mouse.move(sp.x + 3, sp.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(sp.x + 63, sp.y + 100, { steps: 5 });
+    await page.mouse.up();
+    const left = await withModel<number>(`return m.layout.left;`);
+    expect(left).toBeGreaterThan(290);
+    expect(await withModel<number>(`return Math.round(document.querySelector('.panel.left').getBoundingClientRect().width);`)).toBeCloseTo(left, -1);
+    expect(await withModel<string>(`return localStorage.getItem('innerlight.layout');`)).toContain(`"left":${left}`);
+    await page.getByRole('separator', { name: 'Граница таймлайна' }).dblclick();
+    expect(await withModel<boolean>(`return m.layout.timelineOpen;`)).toBe(false);
+    await page.getByRole('button', { name: 'Правая панель' }).click();
+    expect(await page.locator('.panel.right').count()).toBe(0);
+    const vw = await withModel<number>(`await new Promise((r) => setTimeout(r, 200)); return document.querySelector('[data-testid=viewport]').getBoundingClientRect().width;`);
+    expect(vw).toBeGreaterThan(300);
+    await withModel(`m.setLayout({ rightOpen: true, timelineOpen: true, timelineFull: false }); m.seek(1);`);
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(out, 'layout-center.png') });
+    await withModel(`m.resetLayout();`);
+    expect(await withModel<boolean>(`return m.layout.timelineOpen && m.layout.rightOpen && m.layout.left === 250;`)).toBe(true);
+  });
+
   it('пробел запускает воспроизведение, Tab переключает режим', async () => {
     await page.locator('.viewport').click();
     await page.keyboard.press('Space');

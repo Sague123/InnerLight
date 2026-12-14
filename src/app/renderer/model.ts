@@ -11,6 +11,7 @@ import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
 import { newShotRange, shotAt, shotSpans, snapTime } from './timeline-math.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
+import { DEFAULT_LAYOUT, type LayoutState } from './ui/Layout.js';
 
 /** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
 export function loadPref<T>(key: string, fallback: T): T {
@@ -81,9 +82,14 @@ export class AppModel {
   /** Фактический масштаб превью сейчас (для «авто» меняется на ходу). */
   previewScale = 1;
   /** Пререндер: готовые кадры в памяти. */
-  readonly cache = new PreviewCache();
+  readonly cache = new PreviewCache<ImageBitmap>();
   /** Идёт пререндер: кадры [from, to] и следующий. */
   prerender: { from: number; to: number; next: number } | null = null;
+
+  /** Раскладка окна: размеры и видимость панелей. */
+  layout: LayoutState = { ...DEFAULT_LAYOUT, ...loadPref<Partial<LayoutState>>('layout', {}) };
+  setLayout(p: Partial<LayoutState>) { this.layout = { ...this.layout, ...p }; savePref('layout', this.layout); this.changed(); }
+  resetLayout() { this.setLayout({ ...DEFAULT_LAYOUT }); }
 
   setPreviewQuality(q: PreviewQuality) { this.previewQuality = q; savePref('previewQuality', q); this.changed(); }
   /** Пререндер выделенного шота (или всего клипа) в память — потом играет без рывков. */
