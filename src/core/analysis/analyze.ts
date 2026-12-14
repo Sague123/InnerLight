@@ -1,8 +1,7 @@
 /**
  * Анализ аудиодорожки. Запускается только вручную, на выбранной дорожке.
  *
- * 1. Три полосы фильтрами: бочка (< 120 Гц), снейр (1–4 кГц), хэты (> 7 кГц).
- * 2. Огибающая громкости каждой полосы с шагом 1 мс → удары по резкому росту громкости.
+ * 1–2. Удары по полосам — спектральным потоком (onsets.ts): бочка и бас на низу, снейр, хэты; устойчиво к плотному миксу.
  * 3. Темп: по ударам бочки и снейра ищется период, на который они ложатся ровнее всего
  *    (векторная сила фазы); из похожих кандидатов берётся самый медленный — это убирает «удвоение».
  * 4. Первая доля: из четырёх вариантов — тот, где бочка в сумме сильнее.
@@ -11,11 +10,14 @@
  * Чистый TypeScript без Node и DOM: на вход PCM, на выход — объект Analysis для документа.
  */
 import type { AnalysisT } from '../schema.js';
+import { detectBands, type Onset, type Sensitivity } from './onsets.js';
 
 export interface AnalyzeOptions {
   minBpm?: number;
   maxBpm?: number;
   beatsPerBar?: number;
+  /** Чувствительность полос 0…1 (0.5 — по умолчанию). */
+  sensitivity?: Sensitivity;
 }
 
 export interface AnalyzeResult {
@@ -73,48 +75,6 @@ function envelopeDb(x: Float32Array, sr: number, winMs = 5): Float32Array {
 
 /* ───────────── Удары ───────────── */
 
-interface Onset { t: number; strength: number }
-
-/**
- * Удар — резкий рост громкости полосы за 10 мс (не меньше 6 дБ), локальный максимум роста.
- * Затем отсев по уровню: пик удара не должен быть тише громких ударов этой же полосы больше чем на gateDb.
- * Так хэты, протекающие в полосу снейра, и снейр в полосе бочки не считаются ударами.
- */
-function detectOnsets(env: Float32Array, minIntervalMs: number, gateDb: number): Onset[] {
-  const n = env.length, lag = 10;
-  const rise = new Float32Array(n);
-  for (let i = lag; i < n; i++) rise[i] = Math.max(0, env[i]! - env[i - lag]!);
-  const half = Math.floor(minIntervalMs / 2);
-  const cands: (Onset & { peak: number })[] = [];
-  for (let i = lag; i < n - 1; i++) {
-    const r = rise[i]!;
-    if (r < 6) continue;
-    let isMax = true;
-    for (let j = Math.max(lag, i - half); j <= Math.min(n - 1, i + half); j++) if (rise[j]! > r || (rise[j] === r && j < i)) { isMax = false; break; }
-    if (!isMax) continue;
-    // начало удара: первый шаг, где рост уже больше половины пика
-    let start = i;
-    for (let j = i - lag; j <= i; j++) if (j > 0 && env[j]! - env[j - 1]! > 0 && rise[j]! >= r * 0.5) { start = j - 1; break; }
-    const t = Math.max(0, start) / 1000;
-    let peak = -Infinity;
-    for (let j = i; j < Math.min(n, i + 30); j++) peak = Math.max(peak, env[j]!);
-    // удар должен быть заметно громче того, что звучало перед ним (биения баса и хвосты — не удары)
-    let before = -Infinity;
-    for (let j = Math.max(0, start - 100); j < Math.max(0, start - 5); j++) before = Math.max(before, env[j]!);
-    if (peak - before < 6) continue;
-    const prev = cands[cands.length - 1];
-    if (prev && t - prev.t < minIntervalMs / 1000) {
-      if (r > prev.strength) cands[cands.length - 1] = { t, strength: r, peak }; // из двух близких остаётся сильный
-      continue;
-    }
-    cands.push({ t, strength: r, peak });
-  }
-  if (!cands.length) return [];
-  const sorted = cands.map((c) => c.peak).sort((x, y) => x - y);
-  const ref = sorted[Math.floor(sorted.length * 0.95)] ?? sorted[sorted.length - 1]!;
-  return cands.filter((c) => c.peak >= ref - gateDb).map(({ t, strength }) => ({ t, strength }));
-}
-
 /* ───────────── Темп и первая доля ───────────── */
 
 function vectorStrength(on: Onset[], period: number): { r: number; phase: number } {
@@ -141,6 +101,43 @@ function findTempo(on: Onset[], minBpm: number, maxBpm: number): { bpm: number; 
   for (let b = bpm - 0.1; b <= bpm + 0.1; b += 0.002) { const r = score(b).r; if (r > top) { top = r; bpm = b; } }
   const { r, phase } = score(bpm);
   return { bpm: Math.round(bpm * 100) / 100, r, phase };
+}
+
+/**
+ * Темп по автокорреляции общей функции ударов: не зависит от того, правильно ли удар отнесён к бочке или снейру.
+ * Кандидат T оценивается вместе с кратными (2T, 3T, 4T) — так выигрывает период, на котором держится вся сетка;
+ * мягкое предпочтение темпов 80–160. Затем точная подстройка по фазе всех ударов.
+ */
+function acfTempo(odf: Float32Array, hop: number, main: Onset[], all: Onset[], minBpm: number, maxBpm: number): { bpm: number; r: number; phase: number } | null {
+  const n = odf.length;
+  if (n < 400) return null;
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += odf[i]!;
+  mean /= n;
+  const x = Float32Array.from(odf, (v) => v - mean);
+  const maxLag = Math.min(n - 1, Math.round(((60 / minBpm) * 4) / hop) + 2);
+  const acf = new Float32Array(maxLag + 1);
+  for (let lag = 1; lag <= maxLag; lag++) { let s = 0; for (let i = 0; i + lag < n; i++) s += x[i]! * x[i + lag]!; acf[lag] = s / (n - lag); }
+  const at = (sec: number) => { const l = sec / hop, i = Math.floor(l), f = l - i; return i + 1 <= maxLag ? acf[i]! * (1 - f) + acf[i + 1]! * f : 0; };
+  const harm: { bpm: number; h: number }[] = [];
+  for (let bpm = minBpm; bpm <= maxBpm; bpm += 0.1) { const P = 60 / bpm; harm.push({ bpm, h: at(P) + 0.5 * at(2 * P) + 0.33 * at(3 * P) + 0.25 * at(4 * P) }); }
+  const hMax = Math.max(...harm.map((c) => c.h));
+  if (hMax <= 0) return null;
+  // кандидаты — пики автокорреляции; из них тот, на чью сетку лучше ложатся бочка и снейр (бит, а не половина или удвоение)
+  const cands = harm.filter((c, i) => c.h >= hMax * 0.5 && c.h >= (harm[i - 1]?.h ?? -Infinity) && c.h >= (harm[i + 1]?.h ?? -Infinity));
+  const ref = main.length >= 8 ? main : all;
+  let best = { bpm: cands[0]?.bpm ?? 120, score: -Infinity };
+  for (const c of cands) {
+    const r = vectorStrength(ref, 60 / c.bpm).r;
+    const prior = Math.exp(-0.5 * (Math.log2(c.bpm / 115) / 1.5) ** 2);
+    const score = r * Math.sqrt(c.h / hMax) * prior;
+    if (score > best.score) best = { bpm: c.bpm, score };
+  }
+  // точнее — по фазе всех ударов около найденного темпа
+  let bpm = best.bpm, top = vectorStrength(all, 60 / bpm).r;
+  for (let b = best.bpm - 0.6; b <= best.bpm + 0.6; b += 0.002) { const r = vectorStrength(all, 60 / b).r; if (r > top) { top = r; bpm = b; } }
+  const { phase } = vectorStrength(all, 60 / bpm);
+  return { bpm: Math.round(bpm * 100) / 100, r: vectorStrength(ref, 60 / bpm).r, phase };
 }
 
 /* ───────────── Секции ───────────── */
@@ -191,22 +188,18 @@ export function analyzeAudio(samples: Float32Array, sampleRate: number, opts: An
   const duration = samples.length / sampleRate;
   const warnings: string[] = [];
 
-  const kickSig = filter(samples, [biquad('lowpass', 120, 0.707, sampleRate), biquad('lowpass', 120, 0.707, sampleRate)]);
-  const snareSig = filter(samples, [biquad('highpass', 1000, 0.707, sampleRate), biquad('lowpass', 4000, 0.707, sampleRate)]);
-  const hatSig = filter(samples, [biquad('highpass', 7000, 0.707, sampleRate), biquad('highpass', 7000, 0.707, sampleRate)]);
-
-  const kick = detectOnsets(envelopeDb(kickSig, sampleRate), 120, 10);
-  const snare = detectOnsets(envelopeDb(snareSig, sampleRate), 100, 10);
-  const hat = detectOnsets(envelopeDb(hatSig, sampleRate), 50, 14);
+  const { kick, snare, hat, bass, odf, hop } = detectBands(samples, sampleRate, opts.sensitivity);
 
   const main = [...kick, ...snare].sort((a, b) => a.t - b.t);
-  const tempo = findTempo(main.length >= 8 ? main : hat, minBpm, maxBpm);
+  // сила ударов разных полос несравнима — для фазы и подстройки темпа у всех вес 1 (хэты — 0.5)
+  const all = [...main.map((o) => ({ t: o.t, strength: 1 })), ...hat.map((o) => ({ t: o.t, strength: 0.5 }))].sort((a, b) => a.t - b.t);
+  const tempo = main.length + hat.length >= 8 ? acfTempo(odf, hop, main, all, minBpm, maxBpm) ?? findTempo(all, minBpm, maxBpm) : null;
   const round = (xs: Onset[]) => xs.map((o) => Math.round(o.t * 10000) / 10000);
 
   if (!tempo) {
     warnings.push('ритм не найден — похоже на SFX, речь или тишину; сетку лучше задать вручную или tap tempo');
     return {
-      analysis: { bpm: 120, downbeat: 0, beatsPerBar: bpb, onsets: { kick: round(kick), snare: round(snare), hat: round(hat) }, sections: [{ t: 0, label: 'Часть 1' }] },
+      analysis: { bpm: 120, downbeat: 0, beatsPerBar: bpb, onsets: { kick: round(kick), snare: round(snare), hat: round(hat), bass: round(bass) }, sections: [{ t: 0, label: 'Часть 1' }] },
       confidence: 0,
       warnings,
     };
@@ -227,13 +220,13 @@ export function analyzeAudio(samples: Float32Array, sampleRate: number, opts: An
   const barStarts: number[] = [];
   for (let t = downbeat; t < duration; t += P * bpb) barStarts.push(t);
   const envAll = envelopeDb(samples, sampleRate, 20);
-  const sections = findSections([kick, snare, hat], envAll, barStarts, duration);
+  const sections = findSections([kick, snare, hat, bass], envAll, barStarts, duration);
 
-  const confidence = Math.max(0, Math.min(1, tempo.r * Math.min(1, main.length / 32)));
+  const confidence = Math.max(0, Math.min(1, tempo.r * Math.min(1, (main.length + hat.length / 2) / 32)));
   if (confidence < 0.35) warnings.push('ритм найден неуверенно — проверь сетку на слух и поправь downbeat или BPM');
 
   return {
-    analysis: { bpm: tempo.bpm, downbeat, beatsPerBar: bpb, onsets: { kick: round(kick), snare: round(snare), hat: round(hat) }, sections },
+    analysis: { bpm: tempo.bpm, downbeat, beatsPerBar: bpb, onsets: { kick: round(kick), snare: round(snare), hat: round(hat), bass: round(bass) }, sections },
     confidence: Math.round(confidence * 100) / 100,
     warnings,
   };

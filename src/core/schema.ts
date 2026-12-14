@@ -79,7 +79,8 @@ export const Analysis = z
     bpm: z.number().min(20).max(400),
     downbeat: z.number().min(0),
     beatsPerBar: z.number().int().min(1).max(16),
-    onsets: z.object({ kick: NumList, snare: NumList, hat: NumList }).strict(),
+    /** bass — добавлено позже: в старых проектах его нет. */
+    onsets: z.object({ kick: NumList, snare: NumList, hat: NumList, bass: NumList.optional() }).strict(),
     sections: z.array(z.object({ t: z.number().min(0), label: z.string().max(100) }).strict()),
   })
   .strict();
