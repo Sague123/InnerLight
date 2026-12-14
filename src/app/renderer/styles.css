@@ -229,3 +229,54 @@ input.search { width: 100%; margin-bottom: 8px; }
 .tap-line .next { color: var(--accent); text-decoration: underline; }
 .timeline .word-edit { position: absolute; height: 20px; font-size: 11px; padding: 0 4px; z-index: 3; }
 .marker.auto { font-size: 10px; color: var(--text2); max-width: 64px; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; }
+.gh { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; background: #16171a; border: 1.5px solid #8a8f98; border-radius: 50%; cursor: move; z-index: 4; }
+.gh:hover { background: var(--accent); }
+.select-box { position: absolute; border: 1px solid var(--accent); background: rgba(76, 141, 255, 0.12); pointer-events: none; z-index: 5; }
+/* вьюпорты 1 / 2 / 4 */
+.panes { flex: 1; min-height: 0; display: grid; gap: 8px; }
+.panes-1 { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.panes-2 { grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
+.panes-4 { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
+.panes .viewport { min-width: 0; min-height: 0; height: 100%; }
+.viewport.active canvas:not(.cached) { border-color: var(--accent); }
+.viewport .axis-cube { position: absolute; right: 10px; bottom: 8px; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.6)); }
+.viewbar .layouts { display: inline-flex; gap: 2px; }
+.viewbar .layouts button { min-width: 28px; font-size: 14px; padding: 2px 6px; }
+.layers .item { border-left: 3px solid transparent; }
+.layers .item .tag { display: inline-flex; align-items: center; justify-content: center; }
+.type-chips button { display: inline-flex; align-items: center; gap: 4px; }
+.layers .ico svg { display: block; }
+.transport-bar { display: flex; align-items: center; gap: 8px; padding: 2px 4px 0; }
+.transport-bar .timecode { min-width: 96px; }
+.palette.help { width: 720px; max-height: 80vh; display: flex; flex-direction: column; padding: 16px; }
+.help-body { overflow: auto; min-height: 0; }
+.help-body h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text2); }
+.help-row { display: grid; grid-template-columns: 260px 1fr; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.help-row .keys { display: flex; flex-wrap: wrap; gap: 4px; }
+kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--raised); color: var(--text); white-space: nowrap; }
+/* форма ключа по кривой: ромб — линейный, круг — с кривой, квадрат — ступенька */
+.kf.curve { transform: none; border-radius: 50%; }
+.kf.hold { transform: none; border-radius: 1px; width: 10px; height: 10px; margin-left: -5px; }
+.gk.curve { border-radius: 50%; }
+.gk.linear { transform: rotate(45deg); }
+/* эффекты */
+.stack-item { margin-bottom: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; }
+.stack-item.picked { border-color: var(--accent); }
+.stack-item .ico.off { opacity: 0.35; }
+.fx-section .label { margin-bottom: 6px; }
+.palette.fx-browser { width: 860px; max-height: 82vh; display: flex; flex-direction: column; padding: 16px; }
+.fx-body { overflow: auto; min-height: 0; margin-top: 8px; }
+.fx-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.fx-tile { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+.fx-tile:hover { border-color: #4a4f5a; }
+.fx-main { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; text-align: left; background: none; border: 0; padding: 0; }
+.fx-thumb { width: 100%; aspect-ratio: 16/9; border-radius: 5px; background: #0b0b0e; overflow: hidden; display: block; }
+.fx-thumb img { width: 100%; height: 100%; display: block; }
+.fx-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip-sm { font-size: 11px; padding: 1px 7px; border-radius: 10px; }
+.fx-del { position: absolute; top: 8px; right: 8px; background: rgba(0,0,0,0.5); }
+.stack-item > .row { flex-wrap: nowrap; gap: 4px; }
+.stack-item > .row > label { flex: 1; min-width: 0; }
+.stack-item > .row > label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-item > .row > .row { flex-shrink: 0; gap: 2px; }
+.stack-item > .row button.small { padding: 2px 6px; }

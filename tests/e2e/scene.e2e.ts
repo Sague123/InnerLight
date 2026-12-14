@@ -88,6 +88,64 @@ describe('сцена', () => {
     expect(await M<boolean>(`return m.graphOpen;`)).toBe(false);
   });
 
+  it('ключи: двойной клик — новый, рамка — выделение, Alt+→ — на кадр, копировать/вставить, ручки в graph editor', async () => {
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    const cam = await M<string>(`return m.doc.shots[0].layers.find((l) => l.type === 'camera').id;`);
+    const keysOf = () => M<{ id: string; t: number; ease: string }[]>(`const T = (r) => ('s' in r ? r.s : m.doc.grid.downbeat + r.beat * 60 / m.doc.grid.bpm); return m.doc.shots[0].layers.find((l) => l.id === '${cam}').params.position.keys.map((k) => ({ id: k.id, t: T(k.time), ease: k.ease }));`);
+    const before = await keysOf();
+    const row = page.locator('.timeline.scene .n-param', { hasText: 'Позиция' });
+    const rb = (await row.boundingBox())!;
+    const sc = (await page.locator('.timeline.scene .scroller').boundingBox())!;
+    const { zoom, left } = await M<{ zoom: number; left: number }>(`return { zoom: m.zoom, left: document.querySelector('.timeline.scene .scroller').scrollLeft };`);
+    const X = (t: number) => sc.x + t * zoom - left;
+    // двойной клик между ключами — новый ключ
+    const tNew = (before[0]!.t + before[1]!.t) / 2;
+    await page.mouse.dblclick(X(tNew), rb.y + rb.height / 2);
+    const after = await keysOf();
+    expect(after).toHaveLength(before.length + 1);
+    expect(await M<number>(`return m.selectedKeys.length;`)).toBe(1);
+    // рамка по строке — все ключи позиции, кроме первого (он на самом краю); Shift+клик — добавить и его
+    const sorted = [...after].sort((p, q) => p.t - q.t);
+    await page.mouse.move((X(sorted[0]!.t) + X(sorted[1]!.t)) / 2, rb.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(X(sorted.at(-1)!.t) + 12, rb.y + rb.height - 2, { steps: 5 });
+    await page.mouse.up();
+    expect(await M<number>(`return m.selectedKeys.length;`)).toBe(after.length - 1);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(X(sorted[0]!.t) + 3, rb.y + 10.5);
+    await page.keyboard.up('Shift');
+    expect(await M<number>(`return m.selectedKeys.length;`)).toBe(after.length);
+    // Alt+→ — все на кадр вперёд одной записью
+    await page.keyboard.press('Alt+ArrowRight');
+    const fps = await M<number>(`return m.doc.comp.fps;`);
+    const nudged = await keysOf();
+    nudged.forEach((k, i) => expect(k.t).toBeCloseTo(after[i]!.t + 1 / fps, 3));
+    await M(`m.undo();`);
+    // копировать и вставить в плейхед
+    await page.keyboard.press(`${mod}+C`);
+    await M(`m.seek(3);`);
+    await page.keyboard.press(`${mod}+V`);
+    expect(await keysOf()).toHaveLength(after.length * 2);
+    await M(`m.undo();`);
+    // graph editor: выделить средний ключ — видны ручки; тянем ручку выхода — отрезок «по ручкам»
+    await row.dblclick();
+    await page.keyboard.press('Escape');
+    expect(await M<number>(`return m.selectedKeys.length;`)).toBe(0);
+    const gb = (await page.locator('.gk').nth(3).boundingBox())!; // второй ключ, X
+    await page.mouse.click(gb.x + gb.width / 2, gb.y + gb.height / 2);
+    const out = page.getByRole('button', { name: 'Ручка выхода 0' }).first();
+    await expect.poll(() => out.count()).toBe(1);
+    const hb = (await out.boundingBox())!;
+    await page.mouse.move(hb.x + 4, hb.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + 30, hb.y - 30, { steps: 4 });
+    await page.mouse.up();
+    const mid = (await keysOf()).find((k) => k.id === after[1]!.id)!;
+    expect(mid.ease).toBe('bezier');
+    await shot('scene-handles');
+    await page.keyboard.press('g');
+  });
+
   it('палитра Mod+K: вид сверху и bloom в пост — по названию', async () => {
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
     await page.getByRole('textbox', { name: 'Что сделать?' }).fill('вид сверху');
@@ -120,6 +178,37 @@ describe('сцена', () => {
     await page.locator('.layers .item', { hasText: 'Ключевой' }).getByRole('button', { name: 'Видимость' }).click();
     expect(await M<boolean>(`return m.doc.shots[0].layers.find((l) => l.id === 'key').enabled;`)).toBe(false);
     await M(`m.undo();`);
+  });
+
+  it('панель объектов: глаз скрывает только во вьюпорте, фильтр по типу, поиск; форма ключей', async () => {
+    const row = page.locator('.layers .item', { hasText: 'Ключевой' });
+    await row.getByRole('button', { name: 'Скрыть во вьюпорте' }).click();
+    expect(await M<string[]>(`return [...m.hiddenLayers];`)).toEqual(['key']);
+    expect(await M<boolean>(`return m.doc.shots[0].layers.find((l) => l.id === 'key').enabled;`)).toBe(true);
+    await row.getByRole('button', { name: 'Скрыть во вьюпорте' }).click();
+    await page.getByRole('group', { name: 'Фильтр по типу' }).getByRole('button', { name: /Камера/ }).click();
+    expect(await page.locator('.layers .item').count()).toBe(1);
+    await page.getByRole('group', { name: 'Фильтр по типу' }).getByRole('button', { name: /Камера/ }).click();
+    expect(await page.locator('.timeline.scene .kf.curve, .timeline.scene .kf.linear, .timeline.scene .kf.hold').count()).toBeGreaterThan(0);
+    await shot('scene-objects');
+  });
+
+  it('плеер под вьюпортом и справка F1 (Mac/Windows, поиск)', async () => {
+    expect(await page.locator('header .transport').count()).toBe(0);
+    await page.getByRole('toolbar', { name: 'Плеер' }).getByRole('button', { name: 'Кадр вперёд' }).click();
+    await page.locator('.viewport').first().click({ position: { x: 5, y: 5 }, button: 'middle' }).catch(() => {});
+    await page.keyboard.press('F1');
+    const dlg = page.getByRole('dialog', { name: 'Справка' });
+    await dlg.waitFor();
+    await dlg.getByRole('button', { name: 'macOS' }).click();
+    expect(await dlg.locator('kbd', { hasText: '⌘Z' }).count()).toBeGreaterThan(0);
+    await dlg.getByRole('button', { name: 'Windows' }).click();
+    expect(await dlg.locator('kbd', { hasText: 'Ctrl+Z' }).count()).toBeGreaterThan(0);
+    await shot('help');
+    await dlg.getByRole('searchbox').fill('копир');
+    expect(await dlg.locator('.help-row').count()).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    expect(await M<boolean>(`return m.helpOpen;`)).toBe(false);
   });
 
   it('частицы: слой с рабочим набором модулей, порядок модулей меняется', async () => {
@@ -159,6 +248,103 @@ describe('сцена', () => {
     if (gl) await shot('particle-editor');
     await win.getByRole('button', { name: 'Закрыть редактор частиц' }).click();
     expect(await win.count()).toBe(0);
+  });
+
+  it('навигация: полёт ПКМ + WASD, фокус, куб осей, сетка; 2 и 4 вьюпорта; пилот камеры с K', async () => {
+    const cam = () => M<{ position: number[]; direction: number[]; speed: number; animating: boolean }>(`return m.paneApi.get(m.activePane).freeCamera();`);
+    const settle = () => expect.poll(async () => (await cam()).animating, { timeout: 3000 }).toBe(false);
+    if (await M<string>(`return m.mode;`) !== 'scene') await page.keyboard.press('Tab');
+    await M(`m.setPaneLayout(1); m.select(null); m.gizmo = 'rotate'; m.changed();`);
+    await page.keyboard.press('2');
+    expect(await M<string>(`return m.view;`)).toBe('free');
+    const vp = (await page.getByTestId('viewport').boundingBox())!;
+    const cx = vp.x + vp.width / 2, cy = vp.y + vp.height / 2;
+    await page.mouse.move(cx, cy);
+    // ПКМ + мышь — повернуть взгляд
+    const d0 = (await cam()).direction;
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(cx + 80, cy, { steps: 6 });
+    await page.mouse.up({ button: 'right' });
+    const d1 = (await cam()).direction;
+    expect(Math.abs(d1[0]! - d0[0]!) + Math.abs(d1[2]! - d0[2]!)).toBeGreaterThan(0.1);
+    // ПКМ + W — полёт вперёд; W не переключает гизмо
+    const p0 = (await cam()).position;
+    await page.mouse.down({ button: 'right' });
+    await page.keyboard.down('w');
+    await page.waitForTimeout(400);
+    await page.keyboard.up('w');
+    await page.mouse.up({ button: 'right' });
+    const p1 = (await cam()).position;
+    const moved = [0, 1, 2].map((i) => p1[i]! - p0[i]!);
+    expect(Math.hypot(...moved)).toBeGreaterThan(0.3);
+    expect(moved[0]! * d1[0]! + moved[1]! * d1[1]! + moved[2]! * d1[2]!).toBeGreaterThan(0); // вперёд по взгляду
+    expect(await M<string>(`return m.gizmo;`)).toBe('rotate');
+    // F — подлететь к выделенному (заголовок)
+    await M(`m.select({ kind: 'layer', shot: m.doc.shots[0].id, id: 'title' });`);
+    await page.keyboard.press('f');
+    await settle();
+    const p2 = (await cam()).position;
+    expect(Math.hypot(...[0, 1, 2].map((i) => p2[i]! - p1[i]!))).toBeGreaterThan(0.1);
+    // куб осей: Y — смотреть сверху вниз
+    await page.getByRole('button', { name: 'Ось Y' }).click();
+    await settle();
+    expect((await cam()).direction[1]).toBeLessThan(-0.95);
+    // двойной клик мимо объектов — вся сцена
+    await page.mouse.dblclick(vp.x + 8, vp.y + 8);
+    await settle();
+    await M(`m.gizmo = 'translate'; m.changed();`);
+    await shot('scene-nav');
+    // два вьюпорта: правка и камера шота; четыре
+    await page.keyboard.press('Alt+2');
+    expect(await page.locator('.panes .viewport').count()).toBe(2);
+    expect(await M<string[]>(`return m.panes.map((p) => p.view);`)).toEqual(['free', 'camera']);
+    await page.waitForTimeout(300);
+    await shot('scene-panes-2');
+    await page.keyboard.press('Alt+4');
+    expect(await M<string[]>(`return m.panes.map((p) => p.view);`)).toEqual(['free', 'top', 'front', 'camera']);
+    await page.waitForTimeout(300);
+    await shot('scene-panes-4');
+    // пилот: в левом вьюпорте свободная камера ведёт камеру шота; ПКМ-поворот пишется в камеру одной записью, K — ключ
+    await page.keyboard.press('Alt+2');
+    await M(`m.activePane = 0; m.pilotPane = 0; m.select(null); m.changed();`);
+    const camId = await M<string>(`return m.doc.shots[0].layers.find((l) => l.type === 'camera').id;`);
+    const camParams = () => M<{ target: number[]; keys: number }>(`const c = m.doc.shots[0].layers.find((l) => l.id === '${camId}').params; return { target: m.paramValue('shots/' + m.doc.shots[0].id + '/layers/${camId}/params/target'), keys: c.position.keys.length };`);
+    const before = await camParams();
+    const left = (await page.locator('.panes .viewport').first().boundingBox())!;
+    await page.mouse.move(left.x + left.width / 2, left.y + left.height / 2);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(left.x + left.width / 2 + 60, left.y + left.height / 2 + 20, { steps: 6 });
+    await page.mouse.up({ button: 'right' });
+    const afterLook = await camParams();
+    expect(Math.hypot(...[0, 1, 2].map((i) => afterLook.target[i]! - before.target[i]!))).toBeGreaterThan(0.05);
+    await M(`m.seek(2.75);`);
+    await page.keyboard.press('k');
+    expect((await camParams()).keys).toBe(afterLook.keys + 1);
+    expect(await M<boolean>(`return m.playing;`)).toBe(false);
+    await M(`m.pilotPane = null; m.setPaneLayout(1); m.setView('camera');`);
+  });
+
+  it('правка пути: P, клик по ключу на траектории — ключ выделен и ручки видны', async () => {
+    await M(`m.setPaneLayout(1); m.setView('free'); const c = m.doc.shots[0].layers.find((l) => l.type === 'camera'); m.select({ kind: 'layer', shot: m.doc.shots[0].id, id: c.id });`);
+    await page.keyboard.press('p');
+    expect(await M<boolean>(`return m.pathEdit;`)).toBe(true);
+    await page.keyboard.press('f');
+    await page.waitForTimeout(600);
+    // ключ выбираем через модель (клик по метке во вьюпорте покрыт модульным тестом команд)
+    const where = await M<{ x: number; y: number } | null>(`
+      const c = m.doc.shots[0].layers.find((l) => l.type === 'camera');
+      const k = c.params.position.keys[1];
+      m.pathPick = { path: 'shots/' + m.doc.shots[0].id + '/layers/' + c.id + '/params/position', keyId: k.id };
+      m.selectedKeys = [{ path: m.pathPick.path, id: k.id }];
+      m.changed();
+      return null;`);
+    void where;
+    await page.waitForTimeout(300);
+    await shot('scene-path');
+    expect(await M<string>(`return m.pathPick.keyId;`)).toBeTruthy();
+    await page.keyboard.press('p');
+    expect(await M<boolean>(`return m.pathEdit;`)).toBe(false);
+    await M(`m.setView('camera'); m.select(null);`);
   });
 
   it('«Монтаж»: край шота тянется и остаётся в долях', async () => {

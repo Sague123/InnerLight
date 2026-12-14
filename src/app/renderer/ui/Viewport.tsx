@@ -1,23 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { cameraPose } from '../../../core/camera.js';
 import { evalContext, evaluate, type Frame } from '../../../core/evaluate.js';
 import type { ProjectDoc, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
-import type { AppModel } from '../model.js';
+import type { AppModel, ViewKind } from '../model.js';
 import { paramRef } from '../params.js';
 import { FrameRenderer } from '../render/frame-renderer.js';
+import { Grid, type GridPlane } from '../render/grid.js';
+import { NavControls, OrthoNav } from '../render/nav-controls.js';
+import { handleCommand, handlePoint, keyMoveCommand, PathOverlay, sortedKeys } from '../render/path-edit.js';
 import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview-cache.js';
 import { shotAt } from '../timeline-math.js';
 import { useModel } from './App.js';
+import { Transport } from './Transport.js';
+import { iconPosition, iconSprite, lightGizmo } from '../render/scene-icons.js';
 
-const VIEWS: [AppModel['view'], string, string][] = [['camera', 'Камера', '1'], ['free', 'Свободный', '2'], ['top', 'Сверху', '3'], ['side', 'Сбоку', '4']];
+export const VIEWS: [ViewKind, string, string][] = [['camera', 'Камера', '1'], ['free', 'Свободный', '2'], ['top', 'Сверху', '3'], ['side', 'Сбоку', '4'], ['front', 'Спереди', '5']];
 const v3 = (x: unknown): [number, number, number] => (Array.isArray(x) && x.length === 3 ? (x as [number, number, number]) : [0, 0, 0]);
+const AXES: { id: string; dir: [number, number, number]; color: string; label: string }[] = [
+  { id: 'x', dir: [1, 0, 0], color: '#FF5C5C', label: 'X' }, { id: 'y', dir: [0, 1, 0], color: '#6BD66B', label: 'Y' }, { id: 'z', dir: [0, 0, 1], color: '#4C8DFF', label: 'Z' },
+  { id: '-x', dir: [-1, 0, 0], color: '#FF5C5C', label: '' }, { id: '-y', dir: [0, -1, 0], color: '#6BD66B', label: '' }, { id: '-z', dir: [0, 0, -1], color: '#4C8DFF', label: '' },
+];
+
+/** Что умеет вьюпорт для горячих клавиш (F — подлететь, пилот — K). */
+export interface PaneApi {
+  focusSelected(): void; frameAll(): void; keyPilot(): boolean;
+  /** Где свободная камера вида и куда смотрит (для подписи и проверок). */
+  freeCamera(): { position: number[]; direction: number[]; speed: number; animating: boolean };
+}
 
 /** Какой параметр двигает гизмо у выделенного слоя. */
-function gizmoParam(model: AppModel, doc: ProjectDoc): { path: string; kind: 'position' | 'rotation' } | null {
+function gizmoParam(model: AppModel, doc: ProjectDoc, view: ViewKind): { path: string; kind: 'position' | 'rotation' } | null {
   const s = model.selection;
   if (s?.kind !== 'layer') return null;
   const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id);
@@ -26,23 +41,63 @@ function gizmoParam(model: AppModel, doc: ProjectDoc): { path: string; kind: 'po
   if (layer.type === 'environment' || layer.type === 'adjustment' || layer.type === 'code') return null;
   if (model.gizmo === 'rotate' && (layer.type === 'text3d' || layer.type === 'model' || layer.type === 'emitter')) return { path: `${base}/rotation`, kind: 'rotation' };
   // камеру в виде из самой камеры двигать бессмысленно — двигаем её цель
-  if (layer.type === 'camera' && model.view === 'camera') return { path: `${base}/target`, kind: 'position' };
+  if (layer.type === 'camera' && view === 'camera') return { path: `${base}/target`, kind: 'position' };
   if (layer.type === 'light' && model.gizmo === 'rotate') return { path: `${base}/target`, kind: 'position' };
   return { path: `${base}/position`, kind: 'position' };
 }
 
-/**
- * Превью: каждый кадр — evaluate(doc, t) → FrameRenderer. Время — из часов звука.
- * В «Сцене» — виды (камера / свободный / сверху / сбоку), выбор кликом, гизмо, путь камеры, safe zones.
- */
+/** Вьюпорты: один в «Монтаже», 1 / 2 / 4 в «Сцене». Панель видов действует на активный (обведён). */
 export function Viewport({ model }: { model: AppModel }) {
   useModel(model);
-  const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), cached = useRef<HTMLCanvasElement>(null);
+  const scene = model.mode === 'scene';
+  const n = scene ? model.paneLayout : 1;
+  const active = model.panes[model.activePane];
+  return (
+    <div className="viewport-wrap">
+      {scene && (
+        <div className="viewbar" role="toolbar" aria-label="Вид">
+          <span className="layouts" role="group" aria-label="Раскладка вьюпортов">
+            {([1, 2, 4] as const).map((k) => <button key={k} className={model.paneLayout === k ? 'on' : ''} aria-label={`Вьюпортов: ${k}`} title={`Вьюпортов: ${k} · Alt+${k}`} onClick={() => model.setPaneLayout(k)}>{k === 1 ? '▢' : k === 2 ? '◫' : '⊞'}</button>)}
+          </span>
+          <span className="sep" />
+          {VIEWS.map(([v, label, key]) => <button key={v} className={active?.view === v ? 'on' : ''} title={`${label} · ${key}`} onClick={() => model.setView(v)}>{label}</button>)}
+          <span className="sep" />
+          <button className={model.gizmo === 'translate' ? 'on' : ''} title="Перемещение · W" onClick={() => { model.gizmo = 'translate'; model.changed(); }}>Перемещение</button>
+          <button className={model.gizmo === 'rotate' ? 'on' : ''} title="Поворот (у света и камеры — цель) · E" onClick={() => { model.gizmo = 'rotate'; model.changed(); }}>Поворот</button>
+          <span className="sep" />
+          <button className={model.pilotPane !== null ? 'on' : ''} disabled={active?.view !== 'free' && model.pilotPane === null}
+            title="Пилот: лететь камерой шота в свободном виде (ПКМ + WASD), K — ключ позиции и цели в этом кадре"
+            onClick={() => { model.pilotPane = model.pilotPane === null ? model.activePane : null; model.changed(); }}>Пилот</button>
+          <button className={model.pathEdit ? 'on' : ''} title="Правка пути · P: ключи позиции выделенного объекта и их ручки тянутся прямо во вьюпорте (Alt — разорвать ручки)"
+            onClick={() => { model.pathEdit = !model.pathEdit; model.pathPick = null; model.changed(); }}>Путь</button>
+          <button className={model.showGrid ? 'on' : ''} title="Сетка координат в свободных видах" onClick={() => model.toggleGrid()}>Сетка</button>
+          <button className={model.safeZones ? 'on' : ''} onClick={() => { model.safeZones = !model.safeZones; model.changed(); }}>Safe zones</button>
+          {model.solo.size > 0 && <button className="on" onClick={() => { model.solo = new Set(); model.changed(); }}>Solo · {model.solo.size} ✕</button>}
+        </div>
+      )}
+      <div className={`panes panes-${n}`}>
+        {Array.from({ length: n }, (_, i) => <ViewPane key={`${n}:${i}`} model={model} index={i} multi={n > 1} />)}
+      </div>
+      <Transport model={model} />
+    </div>
+  );
+}
+
+/**
+ * Один вьюпорт: каждый кадр — evaluate(doc, t) → свой FrameRenderer. Время — из часов звука.
+ * Первый вьюпорт главный: он ведёт воспроизведение, пререндер и авто-качество.
+ */
+function ViewPane({ model, index, multi }: { model: AppModel; index: number; multi: boolean }) {
+  useModel(model);
+  const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), cached = useRef<HTMLCanvasElement>(null), cube = useRef<SVGSVGElement>(null);
   const [hud, setHud] = useState('');
   const [failed, setFailed] = useState<string | null>(null);
   const [fps, setFps] = useState(0);
   const [edit, setEdit] = useState<{ path: string; text: string; x: number; y: number } | null>(null);
+  const primary = index === 0;
   const scene = model.mode === 'scene';
+  const pane = model.panes[index];
+  const view: ViewKind = scene ? pane?.view ?? 'camera' : 'camera';
 
   useEffect(() => {
     let renderer: FrameRenderer;
@@ -50,20 +105,22 @@ export function Viewport({ model }: { model: AppModel }) {
       setFailed(e instanceof Error ? e.message : String(e));
       return;
     }
+    renderer.assets.read = (rel) => window.innerlight.readMedia(model.project!.dir, rel);
+    renderer.assets.onReady = () => { model.cache.clear(); model.renderNow(); };
     const el = canvas.current!;
-    // свободные виды
-    const persp = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 1000);
-    persp.position.set(6, 4, 9);
-    const ortho = new THREE.OrthographicCamera(-8, 8, 4.5, -4.5, -100, 100);
-    const controls = new OrbitControls(persp, el);
-    controls.enableDamping = false;
-    const orthoControls = new OrbitControls(ortho, el);
-    orthoControls.enableRotate = false;
-    orthoControls.screenSpacePanning = true;
+    const curView = (): ViewKind => (model.mode === 'scene' ? model.panes[index]?.view ?? 'camera' : 'camera');
+    // свободная перспектива и ортографические виды
+    const persp = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 2000);
+    const nav = new NavControls(persp, el);
+    nav.set(new THREE.Vector3(6, 4, 9), new THREE.Vector3(0, 0, 0));
+    const ortho = new THREE.OrthographicCamera(-8, 8, 4.5, -4.5, -500, 500);
+    const orthoCenter = new THREE.Vector3();
+    const orthoNav = new OrthoNav(ortho, el, orthoCenter);
+    const grid = new Grid();
     const syncControls = () => {
-      const free = model.mode === 'scene' && model.view !== 'camera';
-      controls.enabled = free && model.view === 'free';
-      orthoControls.enabled = free && model.view !== 'free';
+      const v = curView();
+      nav.enabled = v === 'free';
+      orthoNav.enabled = v === 'top' || v === 'side' || v === 'front';
     };
     // оверлей: гизмо, путь камеры, значки
     const overlay = new THREE.Scene();
@@ -75,26 +132,76 @@ export function Viewport({ model }: { model: AppModel }) {
     const camBody = new THREE.PerspectiveCamera(35, 16 / 9, 0.3, 1.2);
     const camHelper = new THREE.CameraHelper(camBody);
     const icons = new THREE.Group();
+    const lightViz = new THREE.Group();
+    let hiddenNow: ReadonlySet<string> = new Set();
     const selBox = new THREE.BoxHelper(new THREE.Object3D(), 0x4c8dff);
-    overlay.add(pathLine, camHelper, icons, selBox);
-    let gizmoTarget: { path: string; kind: 'position' | 'rotation' } | null = null;
+    const pathOv = new PathOverlay();
+    overlay.add(pathLine, camHelper, lightViz, icons, selBox, pathOv.group);
+    let gizmoTarget: { path: string; kind: 'position' | 'rotation' | 'pathKey' | 'pathHandle' } | null = null;
+    let pathCmd: Record<string, unknown> | null = null;
+    let alt = false;
+    const onAlt = (e: KeyboardEvent) => { alt = e.altKey; };
+    window.addEventListener('keydown', onAlt);
+    window.addEventListener('keyup', onAlt);
     let pathKey = '';
 
     gizmo.addEventListener('dragging-changed', (e) => {
       const dragging = (e as unknown as { value: boolean }).value;
-      if (dragging) { controls.enabled = orthoControls.enabled = false; } else syncControls();
+      if (dragging) { nav.enabled = orthoNav.enabled = false; } else syncControls();
+      if (!dragging && gizmoTarget && (gizmoTarget.kind === 'pathKey' || gizmoTarget.kind === 'pathHandle')) {
+        const cmd = pathCmd;
+        pathCmd = null;
+        model.dragDoc = null;
+        if (cmd) model.dispatch([cmd], gizmoTarget.kind === 'pathKey' ? 'ключ пути' : 'ручка пути');
+        else model.renderNow();
+        return;
+      }
       if (!dragging && gizmoTarget && model.dragDoc) model.commitParam(gizmoTarget.path, valueOfProxy(), gizmoTarget.kind === 'rotation' ? 'поворот' : 'перемещение');
     });
-    gizmo.addEventListener('objectChange', () => { if (gizmoTarget && gizmo.dragging) model.previewParam(gizmoTarget.path, valueOfProxy()); });
+    gizmo.addEventListener('objectChange', () => {
+      if (!gizmoTarget || !gizmo.dragging) return;
+      const pick = model.pathPick, doc = model.doc;
+      if ((gizmoTarget.kind === 'pathKey' || gizmoTarget.kind === 'pathHandle') && pick && doc) {
+        pathCmd = gizmoTarget.kind === 'pathKey' ? keyMoveCommand(doc, pick, proxy.position) : handleCommand(doc, pick, proxy.position, alt);
+        if (pathCmd) model.previewCommands([pathCmd]);
+        return;
+      }
+      model.previewParam(gizmoTarget.path, valueOfProxy());
+    });
     const round = (x: number) => Math.round(x * 1000) / 1000;
     const valueOfProxy = (): ValueT => gizmoTarget?.kind === 'rotation'
       ? [proxy.rotation.x, proxy.rotation.y, proxy.rotation.z].map((r) => round(THREE.MathUtils.radToDeg(r)))
       : [proxy.position.x, proxy.position.y, proxy.position.z].map(round);
 
+    /* ─── пилот камеры ─── */
+    const camLayer = () => {
+      const doc = model.doc;
+      const s = doc ? shotAt(doc, model.time) : undefined;
+      const l = s?.shot.layers.find((x) => x.type === 'camera');
+      return s && l ? `shots/${s.shot.id}/layers/${l.id}/params` : null;
+    };
+    let pilotDist = 5;
+    const pilotEntries = () => {
+      const base = camLayer();
+      if (!base) return [];
+      const dir = new THREE.Vector3();
+      persp.getWorldDirection(dir);
+      const t = persp.position.clone().addScaledVector(dir, pilotDist);
+      return [{ path: `${base}/position`, value: persp.position.toArray().map(round) }, { path: `${base}/target`, value: t.toArray().map(round) }];
+    };
+    const piloting = () => model.pilotPane === index && curView() === 'free';
+    nav.onStart = () => {
+      if (!piloting()) return;
+      const pose = renderer.lastPose;
+      if (pose) pilotDist = Math.max(0.5, new THREE.Vector3(...pose.target).distanceTo(new THREE.Vector3(...pose.position)));
+    };
+    nav.onChange = () => { if (piloting() && nav.mode) model.previewParams(pilotEntries()); };
+    nav.onEnd = () => { if (piloting() && model.dragDoc) model.commitParams(pilotEntries(), 'пилот камеры'); };
+
     let raf = 0, lastHud = '', frames = 0, since = performance.now();
     const size = { w: 0, h: 0 };
     /** Что нарисовано сейчас — чтобы на паузе не перерисовывать один и тот же кадр каждый тик. */
-    let lastKey = '', lastDown = 0, lastCacheNotify = 0;
+    let lastKey = '', lastDown = 0, lastCacheNotify = 0, scale = 1;
     const cache = model.cache;
     const showCached = (bmp: ImageBitmap | undefined) => {
       const cc = cached.current;
@@ -105,7 +212,7 @@ export function Viewport({ model }: { model: AppModel }) {
       cc.style.visibility = 'visible';
       return true;
     };
-    /** Один кадр пререндера в память; true — успели. */
+    /** Один кадр пререндера в память. */
     const prerenderStep = (doc: ProjectDoc, i: number) => {
       const frame = evaluate(doc, i / doc.comp.fps);
       renderer.poseCamera(frame, doc);
@@ -116,7 +223,8 @@ export function Viewport({ model }: { model: AppModel }) {
         if (!cache.put(i, bmp) && model.prerender) { model.prerender = null; model.toast('Пререндер остановлен: кончилась память под кадры (1,5 ГБ). Возьми отрезок короче или качество ½.', 'error'); }
       });
     };
-    const viewCam = () => (model.mode !== 'scene' || model.view === 'camera' ? undefined : model.view === 'free' ? persp : ortho);
+    const viewCam = () => { const v = curView(); return v === 'camera' ? undefined : v === 'free' ? persp : ortho; };
+    const quality = (): PreviewQuality => (primary ? model.previewQuality : model.panes[index]?.quality ?? 'half');
     const fit = () => {
       syncControls();
       const doc = model.doc, b = box.current, c = canvas.current;
@@ -127,10 +235,10 @@ export function Viewport({ model }: { model: AppModel }) {
       const cc = cached.current;
       if (cc) { cc.style.width = `${w}px`; cc.style.height = `${h}px`; }
       // полное = пиксели экрана, но не больше разрешения клипа; дальше ½ и ¼
-      const q = model.previewQuality;
-      const scale = q === 'auto' ? model.previewScale : QUALITY_SCALE[q];
+      const q = quality();
+      const k = q === 'auto' ? scale : QUALITY_SCALE[q];
       const full = Math.min(w * devicePixelRatio, doc.comp.w);
-      const pw = Math.max(16, Math.round(full * scale)), ph = Math.max(9, Math.round((full * scale) / aspect));
+      const pw = Math.max(16, Math.round(full * k)), ph = Math.max(9, Math.round((full * k) / aspect));
       if (pw !== size.w || ph !== size.h) { size.w = pw; size.h = ph; renderer.setSize(pw, ph); lastKey = ''; }
       persp.aspect = aspect; persp.updateProjectionMatrix();
       const half = ortho.top;
@@ -140,8 +248,8 @@ export function Viewport({ model }: { model: AppModel }) {
     const syncOverlay = (frame: Frame, doc: ProjectDoc) => {
       const shot = FrameRenderer.visibleShot(frame);
       const free = viewCam();
-      // путь и тело камеры — только в свободных видах
-      camHelper.visible = pathLine.visible = !!free && !!shot;
+      // путь и тело камеры — только в свободных видах (в пилоте — тело не мешает)
+      camHelper.visible = pathLine.visible = !!free && !!shot && !piloting();
       if (shot && free && renderer.lastPose) {
         const pose = renderer.lastPose;
         camBody.fov = pose.fov; camBody.position.set(...pose.position); camBody.lookAt(...pose.target); camBody.updateMatrixWorld(); camBody.updateProjectionMatrix();
@@ -161,23 +269,51 @@ export function Viewport({ model }: { model: AppModel }) {
           pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
         }
       }
-      // значки света
-      for (const c of icons.children) { (c as THREE.Mesh).geometry.dispose(); }
+      // значки объектов (спрайты, в виде из камеры тоже — по ним выбирают) и схемы света
+      for (const c of [...icons.children, ...lightViz.children]) { (c as THREE.Mesh).geometry?.dispose(); ((c as THREE.Mesh).material as THREE.Material)?.dispose(); }
       icons.clear();
+      lightViz.clear();
+      const sel = model.selection;
       if (shot) for (const l of shot.layers) {
-        if (l.type !== 'light') continue;
-        const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.12), new THREE.MeshBasicMaterial({ color: String(l.params.color ?? '#FFFFFF'), wireframe: true, depthTest: false }));
-        m.position.set(...v3(l.params.position));
-        m.userData.layer = l.id;
-        icons.add(m);
+        if (hiddenNow.has(l.id)) continue;
+        const selected = sel?.kind === 'layer' && sel.id === l.id;
+        const pos = l.type === 'camera' ? (free && renderer.lastPose && !piloting() ? renderer.lastPose.position : null) : iconPosition(l);
+        if (pos) icons.add(iconSprite(l, selected, pos));
+        // схема света: в свободных видах — у всех ламп (выделенная ярче), в виде из камеры — только у выделенной
+        if (l.type === 'light' && (free || selected)) { const g = lightGizmo(l, selected); if (g) lightViz.add(g); }
+      }
+      // траектория выделенного объекта; в правке пути — ключи и ручки
+      const selLayer = sel?.kind === 'layer' && shot && sel.shot === shot.id ? doc.shots.find((x) => x.id === shot.id)?.layers.find((l) => l.id === sel.id) : undefined;
+      const posPath = selLayer ? `shots/${shot!.id}/layers/${selLayer.id}/params/position` : null;
+      const posParam = posPath ? paramRef(doc, posPath)?.param : undefined;
+      const animated = !!posParam && (posParam.keys.length > 0 || posParam.behaviors.some((b) => b.enabled) || !!posParam.expr);
+      const sdoc = doc.shots.find((x) => x.id === shot?.id);
+      const tcx = timeContext(doc);
+      const span: [number, number] | null = sdoc ? [resolveTime(tcx, sdoc.start), resolveTime(tcx, sdoc.end)] : null;
+      const pick = model.pathEdit && model.pathPick && model.pathPick.path === posPath ? model.pathPick : null;
+      pathOv.update(animated ? doc : null, posPath, span, model.pathEdit, pick?.keyId ?? (model.selectedKey?.path === posPath ? model.selectedKey.id : null),
+        free ?? renderer.camera, el.clientHeight, model.dragDoc ? String(performance.now()) : `${model.store?.seq}`);
+      if (pick && !gizmo.dragging) {
+        const keys = sortedKeys(doc, pick.path), i = keys.findIndex((k) => k.key.id === pick.keyId);
+        const p = i < 0 ? null : pick.side ? handlePoint(keys, i, pick.side) : new THREE.Vector3(...v3(keys[i]!.key.v));
+        if (p) proxy.position.copy(p);
+        proxy.rotation.set(0, 0, 0);
+      }
+      if (pick || (model.pathEdit && animated)) {
+        if (pick) {
+          gizmoTarget = { path: pick.path, kind: pick.side ? 'pathHandle' : 'pathKey' };
+          gizmo.setMode('translate');
+          gizmo.camera = free ?? renderer.camera;
+          if (gizmo.object !== proxy) gizmo.attach(proxy);
+        } else { gizmoTarget = null; if (gizmo.object) gizmo.detach(); }
+        return;
       }
       // выделение и гизмо
-      const sel = model.selection;
-      const target = gizmoParam(model, doc);
+      const target = gizmoParam(model, doc, curView());
       const obj = sel?.kind === 'layer' && shot ? renderer.objectOf(shot.id, sel.id) : undefined;
-      selBox.visible = !!obj && obj.visible && obj.userData.kind === 'text';
+      selBox.visible = !!obj && obj.visible && (obj.userData.kind === 'text' || obj.userData.kind === 'model');
       if (selBox.visible) selBox.setFromObject(obj!);
-      if (target && shot && sel?.kind === 'layer' && sel.shot === shot.id) {
+      if (target && shot && sel?.kind === 'layer' && sel.shot === shot.id && !(piloting() && target.path.includes(camLayer() ?? '\u0000'))) {
         if (!gizmo.dragging) {
           const v = model.paramValue(target.path, frame.t) ?? [0, 0, 0];
           if (target.kind === 'rotation') {
@@ -195,40 +331,121 @@ export function Viewport({ model }: { model: AppModel }) {
       }
     };
 
+    /** Куб осей: направления осей мира на экране из поворота камеры вида. */
+    const syncCube = (cam: THREE.Camera | undefined) => {
+      const svg = cube.current;
+      if (!svg) return;
+      svg.style.display = cam ? '' : 'none';
+      if (!cam) return;
+      const inv = cam.quaternion.clone().invert();
+      for (const a of AXES) {
+        const v = new THREE.Vector3(...a.dir).applyQuaternion(inv);
+        const g = svg.querySelector(`[data-axis="${a.id}"]`) as SVGGElement | null;
+        if (!g) continue;
+        g.setAttribute('transform', `translate(${(v.x * 26).toFixed(1)} ${(-v.y * 26).toFixed(1)})`);
+        // ближние оси — поверх
+        g.style.opacity = v.z > 0.2 ? '1' : v.z < -0.2 ? '0.55' : '0.8';
+        const line = svg.querySelector(`[data-line="${a.id}"]`);
+        line?.setAttribute('x2', (v.x * 26).toFixed(1));
+        line?.setAttribute('y2', (-v.y * 26).toFixed(1));
+      }
+    };
+
+    const orthoPose = () => {
+      const v = curView(), c = orthoCenter;
+      if (v === 'top') { ortho.position.set(c.x, 200, c.z + 0.001); ortho.up.set(0, 0, -1); }
+      else if (v === 'side') { ortho.position.set(200, c.y, c.z); ortho.up.set(0, 1, 0); }
+      else { ortho.position.set(c.x, c.y, 200); ortho.up.set(0, 1, 0); }
+      ortho.lookAt(c);
+      ortho.updateMatrixWorld();
+    };
+
     const draw = () => {
       const doc = model.renderDoc;
       if (!doc) return;
       const t = model.time;
-      // готовый кадр из пререндера — в монтаже и в «Сцене» без оверлея нет, так что только в монтаже
-      if (!model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
+      // готовый кадр из пререндера — только в «Монтаже» (в «Сцене» поверх рисуется гизмо)
+      if (primary && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
       showCached(undefined);
       const frame = evaluate(doc, t);
-      const free = viewCam();
+      const v = curView();
       const hidden = new Set<string>();
       const shot = FrameRenderer.visibleShot(frame);
       if (model.solo.size && shot) for (const l of shot.layers) if (!model.solo.has(l.id) && l.type !== 'camera' && l.type !== 'light' && l.type !== 'environment') hidden.add(l.id);
-      if (free === ortho) {
-        const tg = orthoControls.target;
-        if (model.view === 'top') { ortho.position.set(tg.x, 50, tg.z + 0.001); ortho.up.set(0, 0, -1); }
-        else { ortho.position.set(50, tg.y, tg.z); ortho.up.set(0, 1, 0); }
-        ortho.lookAt(tg);
-        ortho.updateMatrixWorld();
-      }
-      renderer.poseCamera(frame, doc);
-      const sceneMode = model.mode === 'scene';
+      // скрытые глазом — только во вьюпортах «Сцены», в кадре из камеры в нескольких вьюпортах (превью) — видны
+      if (model.mode === 'scene' && !(multi && v === 'camera')) for (const id of model.hiddenLayers) hidden.add(id);
+      if (v === 'top' || v === 'side' || v === 'front') orthoPose();
+      const pose = renderer.poseCamera(frame, doc);
+      // пилот: пока не летим, свободная камера стоит там же, где камера шота
+      if (piloting() && pose && !nav.mode && !nav.animating) nav.set(new THREE.Vector3(...pose.position), new THREE.Vector3(...pose.target));
+      if (pose && piloting()) { persp.fov = pose.fov; persp.updateProjectionMatrix(); }
+      const free = viewCam();
+      // в раскладке из нескольких вьюпортов вид из камеры — чистое превью, как в экспорте: без гизмо и значков
+      const sceneMode = model.mode === 'scene' && !(multi && v === 'camera');
+      hiddenNow = hidden;
       if (sceneMode) syncOverlay(frame, doc);
       else if (gizmo.object) gizmo.detach();
-      renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden });
+      const helpers: THREE.Object3D[] = [];
+      if (sceneMode && free && model.showGrid) {
+        const plane: GridPlane = v === 'side' ? 'yz' : v === 'front' ? 'xy' : 'xz';
+        grid.update(plane, free === persp ? persp.position : orthoCenter, free === persp ? Math.max(40, persp.position.length() * 4) : 1e5);
+        helpers.push(grid.mesh);
+      }
+      syncCube(model.mode === 'scene' ? free : undefined);
+      renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers });
     };
-    model.renderHook = draw;
+    model.renderHooks.add(draw);
+
+    /** Подлететь к объекту слоя (или к значку света/эмиттера). */
+    const focusLayer = (shotId: string, layerId: string) => {
+      const v = curView();
+      const obj = renderer.objectOf(shotId, layerId);
+      const icon = icons.children.find((c) => c.userData.layer === layerId);
+      const b = new THREE.Box3();
+      if (obj && obj.visible) b.setFromObject(obj);
+      if (b.isEmpty() && icon) b.setFromCenterAndSize(icon.position, new THREE.Vector3(0.6, 0.6, 0.6));
+      if (b.isEmpty()) return false;
+      const sph = b.getBoundingSphere(new THREE.Sphere());
+      if (v === 'free') nav.focus(sph.center, sph.radius);
+      else if (v !== 'camera') { orthoCenter.copy(sph.center); ortho.zoom = THREE.MathUtils.clamp(4.5 / Math.max(0.2, sph.radius * 1.4), 0.02, 200); ortho.updateProjectionMatrix(); }
+      return true;
+    };
+    const frameAll = () => {
+      const doc = model.doc;
+      const s = doc ? shotAt(doc, model.time) : undefined;
+      if (!s) return;
+      const b = new THREE.Box3();
+      for (const l of s.shot.layers) {
+        const o = renderer.objectOf(s.shot.id, l.id);
+        if (o?.visible) b.expandByObject(o);
+      }
+      for (const c of icons.children) b.expandByPoint(c.position);
+      if (renderer.lastPose) b.expandByPoint(new THREE.Vector3(...renderer.lastPose.position));
+      if (b.isEmpty()) b.setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(4, 4, 4));
+      const sph = b.getBoundingSphere(new THREE.Sphere());
+      if (curView() === 'free') nav.focus(sph.center, sph.radius);
+      else { orthoCenter.copy(sph.center); ortho.zoom = THREE.MathUtils.clamp(4.5 / Math.max(0.5, sph.radius * 1.2), 0.02, 200); ortho.updateProjectionMatrix(); }
+    };
+    const api: PaneApi = {
+      focusSelected: () => { const s = model.selection; if (!(s?.kind === 'layer' && focusLayer(s.shot, s.id))) frameAll(); },
+      frameAll,
+      freeCamera: () => ({ position: persp.position.toArray(), direction: persp.getWorldDirection(new THREE.Vector3()).toArray(), speed: nav.speed, animating: nav.animating }),
+      keyPilot: () => {
+        if (!piloting()) return false;
+        const e = pilotEntries();
+        if (e.length) model.commitParams(e, 'ключ пилота', true);
+        return true;
+      },
+    };
+    model.paneApi.set(index, api);
 
     const loop = () => {
       const doc = model.doc;
       if (doc) {
         const t = model.time;
-        if (model.playing && t >= doc.comp.duration) model.pause();
-        if (!model.dragDoc && cache.sync(String(model.store?.seq ?? 0))) { model.stopPrerender(); model.changed(); }
-        const pr = model.prerender;
+        if (primary && model.playing && t >= doc.comp.duration) model.pause();
+        if (primary && !model.dragDoc && cache.sync(String(model.store?.seq ?? 0))) { model.stopPrerender(); model.changed(); }
+        const pr = primary ? model.prerender : null;
         if (pr && !model.playing) {
           // пререндер: сколько успеем за ~30 мс, потом отдаём окну
           const t0 = performance.now();
@@ -239,22 +456,25 @@ export function Viewport({ model }: { model: AppModel }) {
           raf = requestAnimationFrame(loop);
           return;
         }
+        const navMoved = nav.update();
         // на паузе в монтаже кадр не меняется, пока не поменялись документ, время или размер
         const key = `${model.store?.seq}|${t}|${model.version}|${size.w}x${size.h}|${model.dragDoc ? Math.random() : ''}`;
-        if (model.playing || model.mode === 'scene' || key !== lastKey) draw();
+        if (model.playing || model.mode === 'scene' || key !== lastKey || navMoved) draw();
         lastKey = key;
-        if (model.playing) model.tick(t);
-        const s = shotAt(doc, t);
-        const next = s ? s.shot.name : '';
-        if (next !== lastHud) { lastHud = next; setHud(next); }
+        if (primary && model.playing) model.tick(t);
+        if (primary) {
+          const s = shotAt(doc, t);
+          const next = s ? s.shot.name : '';
+          if (next !== lastHud) { lastHud = next; setHud(next); }
+        }
         frames++;
         const now = performance.now();
         if (now - since > 500) {
           const f = Math.round((frames * 1000) / (now - since));
           setFps(f); frames = 0; since = now;
-          if (model.previewQuality === 'auto') {
-            const s = autoScale(model.previewScale, f, Math.min(doc.comp.fps, 60), model.playing, (now - lastDown) / 1000);
-            if (s !== model.previewScale) { if (s < model.previewScale) lastDown = now; model.previewScale = s; fit(); }
+          if (quality() === 'auto') {
+            const s = autoScale(scale, f, Math.min(doc.comp.fps, 60), model.playing, (now - lastDown) / 1000);
+            if (s !== scale) { if (s < scale) lastDown = now; scale = s; if (primary) model.previewScale = s; fit(); }
           }
         }
       }
@@ -279,24 +499,52 @@ export function Viewport({ model }: { model: AppModel }) {
       const id = icon ?? renderer.pick(ndc(e), cam, shot.id);
       return id ? { shot: shot.id, id } : null;
     };
-    const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
+    const onDown = (e: PointerEvent) => {
+      if (model.activePane !== index) { model.activePane = index; model.changed(); }
+      down = e.button === 0 && !e.altKey ? { x: e.clientX, y: e.clientY } : null;
+    };
     const onUp = (e: PointerEvent) => {
       const moved = !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
       down = null;
-      if (moved || gizmo.dragging || (gizmo as unknown as { axis: string | null }).axis) return;
+      if (moved || e.button !== 0 || gizmo.dragging || (gizmo as unknown as { axis: string | null }).axis) return;
+      // правка пути: ключ или ручка под мышью
+      if (model.mode === 'scene' && model.pathEdit) {
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(ndc(e), viewCam() ?? renderer.camera);
+        const pp = pathOv.pick(ray);
+        if (pp) { model.pathPick = pp; model.selectedKeys = [{ path: pp.path, id: pp.keyId }]; model.changed(); return; }
+        if (model.pathPick) { model.pathPick = null; model.changed(); }
+      }
       const hit = pickAt(e);
       if (hit) model.select({ kind: 'layer', shot: hit.shot, id: hit.id });
-      else if (model.mode === 'scene' && model.selection?.kind === 'layer') model.select(null);
+      else if (model.mode === 'scene' && model.selection?.kind === 'layer' && !model.pathEdit) model.select(null);
     };
+    /** Двойной клик: в свободных видах — подлететь к объекту (мимо — ко всей сцене), в виде из камеры — править текст. */
     const onDbl = (e: MouseEvent) => {
       const hit = pickAt(e);
       const doc = model.doc;
-      if (!hit || !doc) return;
+      if (!doc) return;
+      if (model.mode === 'scene' && curView() !== 'camera') {
+        if (hit) { model.select({ kind: 'layer', shot: hit.shot, id: hit.id }); focusLayer(hit.shot, hit.id); } else frameAll();
+        return;
+      }
+      if (!hit) return;
       const layer = doc.shots.find((s) => s.id === hit.shot)?.layers.find((l) => l.id === hit.id);
       if (layer?.type !== 'text3d') return;
       const r = box.current!.getBoundingClientRect();
       setEdit({ path: `shots/${hit.shot}/layers/${hit.id}/params/text`, text: String(layer.params.text?.value ?? 'ТЕКСТ'), x: e.clientX - r.left, y: e.clientY - r.top });
     };
+    /** Клик по оси куба: свободный вид смотрит вдоль неё, ортографический переключается на вид с этой стороны. */
+    const onCube = (e: MouseEvent) => {
+      const g = (e.target as Element).closest('[data-axis]');
+      const a = AXES.find((x) => x.id === g?.getAttribute('data-axis'));
+      if (!a) return;
+      e.stopPropagation();
+      if (curView() === 'free') nav.lookAlong(new THREE.Vector3(...a.dir).negate());
+      else { const vk: ViewKind = a.dir[1] ? 'top' : a.dir[0] ? 'side' : 'front'; model.activePane = index; model.setView(vk); }
+    };
+    const cubeEl = cube.current;
+    cubeEl?.addEventListener('click', onCube);
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointerup', onUp);
     el.addEventListener('dblclick', onDbl);
@@ -307,53 +555,55 @@ export function Viewport({ model }: { model: AppModel }) {
     raf = requestAnimationFrame(loop);
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); unsub();
+      cubeEl?.removeEventListener('click', onCube);
       el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl);
-      gizmo.dispose(); controls.dispose(); orthoControls.dispose();
-      model.renderHook = null;
+      gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose(); pathOv.dispose();
+      window.removeEventListener('keydown', onAlt); window.removeEventListener('keyup', onAlt);
+      model.renderHooks.delete(draw);
+      if (model.paneApi.get(index) === api) model.paneApi.delete(index);
       renderer.dispose();
     };
-  }, [model]);
+  }, [model, index, primary, multi]);
 
   const doc = model.doc!;
   const commitText = () => {
     if (edit && paramRef(doc, edit.path)) model.commitParam(edit.path, edit.text, 'текст');
     setEdit(null);
   };
+  const viewName = VIEWS.find((v) => v[0] === view)![1];
+  const q = primary ? model.previewQuality : pane?.quality ?? 'half';
+  const setQ = (v: PreviewQuality) => (primary ? model.setPreviewQuality(v) : model.setPaneQuality(index, v));
   return (
-    <div className="viewport-wrap">
-      {scene && (
-        <div className="viewbar" role="toolbar" aria-label="Вид">
-          {VIEWS.map(([v, label, key]) => <button key={v} className={model.view === v ? 'on' : ''} title={`${label} · ${key}`} onClick={() => model.setView(v)}>{label}</button>)}
-          <span className="sep" />
-          <button className={model.gizmo === 'translate' ? 'on' : ''} title="Перемещение · W" onClick={() => { model.gizmo = 'translate'; model.changed(); }}>Перемещение</button>
-          <button className={model.gizmo === 'rotate' ? 'on' : ''} title="Поворот (у света и камеры — цель) · E" onClick={() => { model.gizmo = 'rotate'; model.changed(); }}>Поворот</button>
-          <span className="sep" />
-          <button className={model.safeZones ? 'on' : ''} onClick={() => { model.safeZones = !model.safeZones; model.changed(); }}>Safe zones</button>
-          {model.solo.size > 0 && <button className="on" onClick={() => { model.solo = new Set(); model.changed(); }}>Solo · {model.solo.size} ✕</button>}
-        </div>
-      )}
-      <div className="viewport" ref={box}>
-        <canvas ref={canvas} data-testid="viewport" />
-        <canvas ref={cached} className="cached" aria-hidden style={{ visibility: 'hidden' }} />
-        {hud && <span className="hud">{hud}{scene && model.view !== 'camera' ? ` · ${VIEWS.find((v) => v[0] === model.view)![1]}` : ''}</span>}
-        <span className="hud fps mono small" title="Кадров в секунду в превью">{fps} fps{model.previewQuality === 'auto' && model.previewScale < 1 ? ` · ${model.previewScale === 0.5 ? '½' : '¼'}` : ''}</span>
-        <div className="previewbar">
-          <select aria-label="Качество превью" title="Качество превью. Авто — снижает разрешение, когда превью не успевает играть" value={model.previewQuality} onChange={(e) => model.setPreviewQuality(e.target.value as PreviewQuality)}>
-            <option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option>
-          </select>
-          {model.prerender
-            ? <button className="on" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер {Math.round(((model.prerender.next - model.prerender.from) / (model.prerender.to - model.prerender.from + 1)) * 100)} % ✕</button>
-            : <button onClick={() => model.startPrerender()} title="Отрендерить выделенный шот (или весь клип) в память — играет без рывков. Сбрасывается при любой правке.">Пререндер</button>}
-        </div>
-        {model.safeZones && scene && <div className="safe" aria-hidden><div style={{ inset: '5%' }} /><div style={{ inset: '10%' }} /></div>}
-        {edit && (
-          <input className="text-edit" autoFocus aria-label="Текст слоя" style={{ left: edit.x, top: edit.y }} value={edit.text}
-            onChange={(e) => setEdit({ ...edit, text: e.target.value })} onBlur={commitText}
-            onKeyDown={(e) => { if (e.key === 'Enter') commitText(); if (e.key === 'Escape') setEdit(null); e.stopPropagation(); }} />
-        )}
-        {failed && <div className="empty">Не удалось включить WebGL — превью недоступно.<br />Обнови драйвер видеокарты. Монтаж и сохранение работают.<br /><span className="small quiet">{failed}</span></div>}
-        {!doc.shots.length && <div className="empty">Шотов пока нет.<br />Поставь плейхед и нажми «+ Шот» внизу или плитку «Шот» слева.</div>}
+    <div className={`viewport ${multi && model.activePane === index ? 'active' : ''}`} ref={box} aria-label={`Вьюпорт ${index + 1}: ${viewName}`}>
+      <canvas ref={canvas} data-testid={primary ? 'viewport' : `viewport-${index}`} />
+      {primary && <canvas ref={cached} className="cached" aria-hidden style={{ visibility: 'hidden' }} />}
+      {(hud || (scene && view !== 'camera') || multi) && <span className="hud">{[primary ? hud : '', scene && (view !== 'camera' || multi) ? viewName : '', model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}
+      <span className="hud fps mono small" title="Кадров в секунду в превью">{fps} fps{q === 'auto' && primary && model.previewScale < 1 ? ` · ${model.previewScale === 0.5 ? '½' : '¼'}` : ''}</span>
+      <svg ref={cube} className="axis-cube" viewBox="-36 -36 72 72" width="72" height="72" role="group" aria-label="Оси: клик — смотреть вдоль оси" style={{ display: 'none' }}>
+        {AXES.filter((a) => a.label).map((a) => <line key={a.id} data-line={a.id} x1="0" y1="0" x2="0" y2="0" stroke={a.color} strokeWidth="2" />)}
+        {AXES.map((a) => (
+          <g key={a.id} data-axis={a.id} role="button" aria-label={`Ось ${a.id.toUpperCase()}`} style={{ cursor: 'pointer' }}>
+            <circle r={a.label ? 8 : 5} fill={a.label ? a.color : '#16171a'} stroke={a.color} strokeWidth="1.5" />
+            {a.label && <text textAnchor="middle" y="3.5" fontSize="9" fontWeight="700" fill="#0b0b0e">{a.label}</text>}
+          </g>
+        ))}
+      </svg>
+      <div className="previewbar">
+        <select aria-label={primary ? 'Качество превью' : `Качество вьюпорта ${index + 1}`} title="Качество превью. Авто — снижает разрешение, когда превью не успевает играть" value={q} onChange={(e) => setQ(e.target.value as PreviewQuality)}>
+          <option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option>
+        </select>
+        {primary && (model.prerender
+          ? <button className="on" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер {Math.round(((model.prerender.next - model.prerender.from) / (model.prerender.to - model.prerender.from + 1)) * 100)} % ✕</button>
+          : <button onClick={() => model.startPrerender()} title="Отрендерить выделенный шот (или весь клип) в память — играет без рывков. Сбрасывается при любой правке.">Пререндер</button>)}
       </div>
+      {model.safeZones && scene && view === 'camera' && <div className="safe" aria-hidden><div style={{ inset: '5%' }} /><div style={{ inset: '10%' }} /></div>}
+      {edit && (
+        <input className="text-edit" autoFocus aria-label="Текст слоя" style={{ left: edit.x, top: edit.y }} value={edit.text}
+          onChange={(e) => setEdit({ ...edit, text: e.target.value })} onBlur={commitText}
+          onKeyDown={(e) => { if (e.key === 'Enter') commitText(); if (e.key === 'Escape') setEdit(null); e.stopPropagation(); }} />
+      )}
+      {failed && <div className="empty">Не удалось включить WebGL — превью недоступно.<br />Обнови драйвер видеокарты. Монтаж и сохранение работают.<br /><span className="small quiet">{failed}</span></div>}
+      {primary && !doc.shots.length && <div className="empty">Шотов пока нет.<br />Поставь плейхед и нажми «+ Шот» внизу или плитку «Шот» слева.</div>}
     </div>
   );
 }

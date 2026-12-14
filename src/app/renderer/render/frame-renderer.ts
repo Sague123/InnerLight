@@ -5,11 +5,19 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+import { evaluate } from '../../../core/evaluate.js';
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
+import { attenuation, kelvinTint, spotFactor } from '../../../core/light.js';
+import { AssetStore, EnvCache } from './assets.js';
+import { buildText3D, glyphFontReady, glyphFontTried, loadGlyphFont } from './glyphs.js';
+import { defaultMaterial, syncMaterial, type AnyMaterial } from './materials.js';
+import { CHAIN_FX, FxChain, POST_CHAIN_ONLY, type ChainItem } from './fx-chain.js';
 import { cameraPose, type CameraPose } from '../../../core/camera.js';
 import { ParticleSim, type ParticleFrame } from '../../../core/particles.js';
 import type { Frame, InstanceFrame, LayerFrame, ShotFrame } from '../../../core/evaluate.js';
 import type { ProjectDoc } from '../../../core/schema.js';
-import { collectPost, FINISH_SHADER, type PostState } from './post.js';
+import { collectPost, FINISH_SHADER, TEXT_FX_NATIVE, type PostState } from './post.js';
 import { layoutText, revealUnit, TEXT_PX, textPoints, type TextLayout } from './text.js';
 
 /**
@@ -51,6 +59,38 @@ void main() {
 }`;
 
 const BLACK = new THREE.Color(0x0b0b0e);
+
+/** Слои, у которых есть картинка — на них работают эффекты. */
+const VISUAL = new Set(['text3d', 'emitter', 'model', 'code']);
+const fxOf = (l: LayerFrame) => l.stack.filter((i) => CHAIN_FX.has(i.type));
+/** Слою нужна цепочка эффектов (рисуется отдельно и кладётся поверх кадра). Текст сам умеет свечение, размытие и вспышку. */
+export function needsChain(l: LayerFrame): boolean {
+  if (!VISUAL.has(l.type)) return false;
+  const fx = fxOf(l);
+  return fx.length > 0 && (l.type !== 'text3d' || l.params.geometry === 'extruded' || fx.some((i) => !TEXT_FX_NATIVE.has(i.type)));
+}
+
+/** Материал слота: у текста лицо и фаска отдельно ('all' — на оба). */
+function materialFor(l: LayerFrame, slot: 'face' | 'bevel'): InstanceFrame | undefined {
+  const mats = l.stack.filter((i) => i.type === 'material');
+  return mats.find((m) => m.params.slot === slot) ?? mats.find((m) => (m.params.slot ?? 'all') === 'all') ?? (slot === 'bevel' ? mats.find((m) => m.params.slot === 'face') : undefined);
+}
+
+interface Text3DState { src: unknown; meshes: THREE.Mesh[]; mats: [AnyMaterial | null, AnyMaterial | null][] }
+
+/** Проход композера, который делает работу колбэком (слои с эффектами, цепочка поста). */
+class FnPass extends Pass {
+  constructor(private fn: (r: THREE.WebGLRenderer, write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) => void) { super(); this.needsSwap = true; }
+  override render(r: THREE.WebGLRenderer, write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) { this.fn(r, write, read); }
+}
+
+/** Канал three.js для объекта слоя и его мешей (не трогая вложенные слои-потомки). */
+function setChannel(obj: THREE.Object3D, ch: number, root = true) {
+  if (!root && obj.userData.kind !== undefined) return;
+  if (obj instanceof THREE.Light) obj.layers.enableAll();
+  else obj.layers.set(ch);
+  for (const c of obj.children) setChannel(c, ch, false);
+}
 /** Частицы: круглый спрайт с мягким краем, размер — в единицах мира (диаметр). */
 const POINT_VERT = /* glsl */ `
 attribute float psize;
@@ -101,6 +141,8 @@ export interface RenderOptions {
   overlay?: THREE.Scene;
   /** Слои, которые не рисуются (solo/скрытие во вьюпорте — только вид, не документ). */
   hidden?: ReadonlySet<string>;
+  /** Рисуется вместе со сценой, с глубиной (сетка): прячется за объектами. Только для вида, не для кадра. */
+  helpers?: THREE.Object3D[];
 }
 
 export class FrameRenderer {
@@ -119,21 +161,43 @@ export class FrameRenderer {
   #t = 0;
   #view: THREE.Camera | null = null;
   #textPts = new Map<string, Float32Array>();
+  #hiddenNow: ReadonlySet<string> | undefined;
+  /** Файлы проекта (HDRI, текстуры); read задаёт тот, кто знает папку проекта. */
+  readonly assets = new AssetStore();
+  #env: EnvCache;
+  #chain: FxChain;
+  #layerPass: FnPass;
+  #postChainPass: FnPass;
+  #iso: THREE.WebGLRenderTarget;
+  /** Слои с эффектами этого кадра и их каналы. */
+  #fxLayers: { l: LayerFrame; ch: number }[] = [];
+  #postChain: ChainItem[] = [];
+  #ctx: { doc: ProjectDoc; shot: ShotFrame; hidden?: ReadonlySet<string>; t: number; cam: THREE.Camera } | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.autoClear = false;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    RectAreaLightUniformsLib.init();
+    this.#env = new EnvCache(this.renderer, this.assets);
     const size = new THREE.Vector2(16, 9);
     this.#composer = new EffectComposer(this.renderer);
     this.#renderPass = new RenderPass(this.#empty, this.camera, null, new THREE.Color(0x0b0b0e), 1);
     this.#bokeh = new BokehPass(this.#empty, this.camera, { focus: 5, aperture: 0, maxblur: 0.012 });
     this.#bloom = new UnrealBloomPass(size, 0, 0.4, 0.8);
     this.#finish = new ShaderPass(FINISH_SHADER);
+    this.#chain = new FxChain(this.renderer);
+    this.#iso = new THREE.WebGLRenderTarget(16, 9, { type: THREE.HalfFloatType, samples: 4 });
+    this.#layerPass = new FnPass((_r, write, read) => this.#composeLayers(write, read));
+    this.#postChainPass = new FnPass((_r, write, read) => this.#runPostChain(write, read));
     this.#composer.addPass(this.#renderPass);
+    this.#composer.addPass(this.#layerPass);
     this.#composer.addPass(this.#bokeh);
     this.#composer.addPass(this.#bloom);
+    this.#composer.addPass(this.#postChainPass);
     this.#composer.addPass(this.#finish);
     this.#composer.addPass(new OutputPass());
   }
@@ -143,6 +207,8 @@ export class FrameRenderer {
     this.renderer.setSize(w, h, false);
     this.#composer.setPixelRatio(pixelRatio);
     this.#composer.setSize(w, h);
+    const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.#iso.setSize(s.x, s.y);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -177,33 +243,51 @@ export class FrameRenderer {
     const cam = o.view ?? this.camera;
     this.#t = frame.t;
     this.#view = cam;
+    this.#hiddenNow = o.hidden;
     const scene = shot ? this.#build(shot, doc, o.hidden).scene : this.#empty;
     if (shot) this.#lightText(shot, scene);
+    this.#ctx = shot ? { doc, shot, hidden: o.hidden, t: frame.t, cam } : null;
+    if (shot) this.#assignChannels(shot);
+    else this.#fxLayers = [];
     const usePost = o.post ?? !o.view;
     const post: PostState = collectPost(shot, frame.transition, frame.t);
+    this.#postChain = usePost && shot ? postChainItems(shot) : [];
+    this.#layerPass.enabled = this.#fxLayers.length > 0;
+    this.#postChainPass.enabled = this.#postChain.length > 0;
     r.setClearColor(0x0b0b0e, 1);
     r.clear();
     this.#renderPass.scene = scene;
     this.#renderPass.camera = cam;
     // DOF — только в виде из камеры
-    const aperture = usePost && !o.view && pose ? pose.aperture : 0;
+    // размытие по глубине из эффекта «Размытие» — тот же DOF, но со своей дистанцией резкости
+    const depth = usePost && !o.view ? post.depthBlur : null;
+    const aperture = depth ? Math.min(1, depth.amount) : usePost && !o.view && pose ? pose.aperture : 0;
     this.#bokeh.enabled = aperture > 0.001;
     if (this.#bokeh.enabled && pose) {
       this.#bokeh.scene = scene;
       this.#bokeh.camera = cam;
       const u = this.#bokeh.uniforms as Record<string, { value: number }>;
-      u.focus!.value = pose.focusDistance;
+      u.focus!.value = depth ? depth.focus : pose.focusDistance;
       u.aperture!.value = aperture * 0.02;
       u.maxblur!.value = 0.006 + aperture * 0.012;
     }
+    for (const v of this.#bloom.bloomTintColors) { const c = new THREE.Color(post.bloom.tint); v.set(c.r, c.g, c.b); }
     this.#bloom.enabled = usePost && post.bloom.strength > 0.001;
     this.#bloom.strength = post.bloom.strength;
     this.#bloom.radius = post.bloom.radius;
     this.#bloom.threshold = post.bloom.threshold;
     this.#finish.enabled = true;
     post.apply(this.#finish.uniforms as Record<string, { value: unknown }>, usePost, this.renderer.getDrawingBufferSize(new THREE.Vector2()));
-    this.#composer.render();
+    for (const h of o.helpers ?? []) scene.add(h);
+    try { this.#composer.render(); } finally { for (const h of o.helpers ?? []) scene.remove(h); }
     if (o.overlay) { r.clearDepth(); r.render(o.overlay, cam); }
+  }
+
+  /** Загрузить всё, что нужно кадрам документа (HDRI, текстуры, шрифты объёмного текста). Экспорт ждёт это до первого кадра. */
+  async prepare(doc: ProjectDoc): Promise<void> {
+    const fonts = new Set<string>();
+    for (const s of doc.shots) for (const l of s.layers) if (l.type === 'text3d' && l.params.geometry?.value === 'extruded') fonts.add(String(l.params.font?.value ?? 'Unbounded'));
+    await Promise.all([this.assets.prepare(doc), ...[...fonts].map(loadGlyphFont)]);
   }
 
   /** Слой под точкой (NDC −1…1) или null. */
@@ -212,6 +296,7 @@ export class FrameRenderer {
     if (!entry) return null;
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, camera);
+    ray.layers.enableAll();
     const hits = ray.intersectObjects([...entry.objects.values()], true).filter((h) => h.object.visible && h.object.userData.layer);
     return (hits[0]?.object.userData.layer as string | undefined) ?? null;
   }
@@ -227,7 +312,105 @@ export class FrameRenderer {
     for (const { scene } of this.#scenes.values()) scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose?.(); });
     for (const t of this.#texts.values()) disposeText(t);
     this.#composer.dispose();
+    this.#chain.dispose();
+    this.#iso.dispose();
+    this.#env.dispose();
     this.renderer.dispose();
+  }
+
+  /* ─── эффекты слоёв и цепочка поста ─── */
+
+  #assignChannels(shot: ShotFrame) {
+    const objects = this.#scenes.get(shot.id)?.objects;
+    this.#fxLayers = [];
+    if (!objects) return;
+    let ch = 1;
+    for (const l of shot.layers) {
+      const obj = objects.get(l.id);
+      if (!obj) continue;
+      const want = needsChain(l) && obj.visible && ch < 32 ? ch++ : 0;
+      setChannel(obj, want);
+      if (want) this.#fxLayers.push({ l, ch: want });
+    }
+  }
+
+  /** Отрисовать только канал ch (или всю сцену при ch = -1) в прозрачную цель → текстура из пула цепочки. */
+  #isolate(ch: number, w: number, h: number): THREE.Texture {
+    const ctx = this.#ctx!;
+    const scene = this.#scenes.get(ctx.shot.id)!.scene;
+    const r = this.renderer;
+    const cam = ctx.cam, mask = cam.layers.mask, bg = scene.background;
+    if (ch < 0) cam.layers.enableAll(); else { cam.layers.set(ch); scene.background = null; }
+    r.setRenderTarget(this.#iso);
+    r.setClearColor(0x0b0b0e, ch < 0 ? 1 : 0);
+    r.clear();
+    r.render(scene, cam);
+    cam.layers.mask = mask;
+    scene.background = bg;
+    const out = this.#chain.rt(w, h);
+    this.#chain.copy(this.#iso.texture, out);
+    return out.texture;
+  }
+
+  /** Кадры из прошлого для эха: собрать сцену на момент t − k·delay и отрисовать слой (или всю сцену). */
+  #echoFrames(layerId: string | null, echo: InstanceFrame, w: number, h: number): THREE.Texture[] {
+    const ctx = this.#ctx!;
+    const copies = Math.max(1, Math.min(8, Math.round(num(echo.params.copies, 4))));
+    const delay = Math.max(0.005, num(echo.params.delay, 0.05));
+    const out: THREE.Texture[] = [];
+    for (let k = 1; k <= copies; k++) {
+      const t = ctx.t - k * delay;
+      const past = t >= 0 ? evaluate(ctx.doc, t).shots.find((s) => s.id === ctx.shot.id) : undefined;
+      if (!past || (layerId && !past.layers.some((l) => l.id === layerId))) { const e = this.#chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
+      this.#t = t;
+      const scene = this.#build(past, ctx.doc, ctx.hidden).scene;
+      this.#lightText(past, scene);
+      this.#assignChannels(past);
+      const ch = layerId ? this.#fxLayers.find((x) => x.l.id === layerId)?.ch : -1;
+      if (ch === undefined) { const e = this.#chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
+      out.push(this.#isolate(ch, w, h));
+    }
+    // вернуть сцену в текущий момент
+    this.#t = ctx.t;
+    const scene = this.#build(ctx.shot, ctx.doc, ctx.hidden).scene;
+    this.#lightText(ctx.shot, scene);
+    this.#assignChannels(ctx.shot);
+    return out;
+  }
+
+  #composeLayers(write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
+    const w = read.width, h = read.height;
+    const layers = [...this.#fxLayers];
+    let base = read.texture;
+    const keep: THREE.WebGLRenderTarget[] = [];
+    layers.forEach(({ l }, i) => {
+      const ch = this.#fxLayers.find((x) => x.l.id === l.id)?.ch;
+      if (!ch) return;
+      let img = this.#isolate(ch, w, h);
+      const echo = l.stack.find((x) => x.type === 'echo');
+      if (echo) img = this.#chain.composeEcho(img, this.#echoFrames(l.id, echo, w, h), w, h, echo);
+      img = this.#chain.run(img, w, h, fxOf(l).map((fx) => ({ fx, w: 1 })), this.#ctx!.t);
+      const out = i === layers.length - 1 ? write : this.#chain.rt(w, h);
+      this.#chain.over(base, img, out);
+      base = out.texture;
+      if (out !== write) keep.push(out);
+    });
+    if (!layers.length) this.#chain.copy(read.texture, write);
+    this.#chain.release();
+  }
+
+  #runPostChain(write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
+    const w = read.width, h = read.height;
+    let img: THREE.Texture = read.texture;
+    const echo = this.#postChain.find((x) => x.fx.type === 'echo');
+    if (echo) {
+      const past = this.#echoFrames(null, echo.fx, w, h);
+      const eco = this.#chain.composeEcho(img, past, w, h, echo.fx);
+      if (echo.w < 0.999) { const m = this.#chain.rt(w, h); this.#chain.pass('mix', eco, m, { base: img, w: echo.w }); img = m.texture; } else img = eco;
+    }
+    img = this.#chain.run(img, w, h, this.#postChain, this.#ctx?.t ?? 0, true);
+    this.#chain.copy(img, write);
+    this.#chain.release();
   }
 
   /* ─── сцена шота ─── */
@@ -236,12 +419,29 @@ export class FrameRenderer {
     let entry = this.#scenes.get(shot.id);
     if (!entry) {
       entry = { scene: new THREE.Scene(), objects: new Map() };
-      entry.scene.add(new THREE.HemisphereLight(0xffffff, 0x202028, 0.35));
+      const hemi = new THREE.HemisphereLight(0xffffff, 0x202028, 0.35);
+      hemi.layers.enableAll();
+      entry.scene.add(hemi);
       this.#scenes.set(shot.id, entry);
     }
     const { scene, objects } = entry;
     const alive = new Set<string>();
     scene.background = BLACK; // фон клипа без слоя окружения
+    // отражения по умолчанию — мягкая студия (иначе металл и стекло без окружения чёрные); слой окружения заменит
+    const def = this.#env.get('builtin:studio');
+    scene.environment = def?.pmrem ?? null;
+    scene.environmentIntensity = 0.6;
+    scene.environmentRotation.set(0, 0, 0);
+    let ground = scene.userData.ground as THREE.Mesh | undefined;
+    if (!ground) {
+      ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.5 }));
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      ground.userData.ground = true;
+      scene.add(ground);
+      scene.userData.ground = ground;
+    }
+    ground.visible = false;
     for (const l of shot.layers) {
       alive.add(l.id);
       let obj = objects.get(l.id);
@@ -272,9 +472,11 @@ export class FrameRenderer {
 
   #create(l: LayerFrame): THREE.Object3D {
     switch (kindOf(l)) {
-      case 'directional': { const d = new THREE.DirectionalLight(); d.add(d.target); return d; }
-      case 'spot': { const s = new THREE.SpotLight(); s.add(s.target); return s; }
-      case 'point': case 'area': return new THREE.PointLight();
+      case 'directional': { const d = new THREE.DirectionalLight(); d.add(d.target); d.layers.enableAll(); return d; }
+      case 'spot': { const s = new THREE.SpotLight(); s.add(s.target); s.layers.enableAll(); return s; }
+      case 'point': { const p = new THREE.PointLight(); p.layers.enableAll(); return p; }
+      case 'area': { const a = new THREE.RectAreaLight(); a.layers.enableAll(); return a; }
+      case 'ambient': { const a = new THREE.AmbientLight(); a.layers.enableAll(); return a; }
       default: return new THREE.Group();
     }
   }
@@ -284,16 +486,42 @@ export class FrameRenderer {
     obj.visible = true;
     obj.userData.layerFrame = l;
     if (l.type === 'environment') {
-      scene.background = p.background === true ? new THREE.Color(str(p.color, '#0B0B0E')).multiplyScalar(Math.max(0, num(p.intensity, 1))) : BLACK;
+      const hdri = str(p.hdri, '');
+      const env = hdri ? this.#env.get(hdri) : null;
+      const rot = deg(num(p.rotation, 0));
+      const I = Math.max(0, num(p.intensity, 1));
+      if (env) { scene.environment = env.pmrem; scene.environmentIntensity = I; scene.environmentRotation.set(0, rot, 0); }
+      if (p.background === true && env) {
+        scene.background = env.source;
+        scene.backgroundBlurriness = num(p.backgroundBlur, 0);
+        scene.backgroundIntensity = I;
+        scene.backgroundRotation.set(0, rot, 0);
+      } else scene.background = p.background === true ? new THREE.Color(str(p.color, '#0B0B0E')).multiplyScalar(I) : BLACK;
+      const ground = scene.userData.ground as THREE.Mesh;
+      ground.visible = p.ground === true;
+      ground.position.y = num(p.groundHeight, -0.6);
+      (ground.material as THREE.ShadowMaterial).opacity = num(p.shadowOpacity, 0.5);
       return;
     }
     if (l.type === 'light') {
       const light = obj as THREE.Light;
-      light.color.set(str(p.color, '#FFFFFF'));
-      light.intensity = num(p.intensity, 1) * (l.params.kind === 'directional' ? 2 : 20);
-      light.position.set(...v3(p.position, [2, 3, 4]));
+      light.color.copy(lightColor(l));
+      const kind = str(p.kind, 'point');
+      const pos = v3(p.position, [2, 3, 4]);
+      light.intensity = num(p.intensity, 1) * ({ directional: 2, ambient: 0.6, area: 6 } as Record<string, number>)[kind]! || num(p.intensity, 1) * 20;
+      light.position.set(...pos);
+      if (light instanceof THREE.PointLight || light instanceof THREE.SpotLight) { light.distance = num(p.range, 0); light.decay = num(p.decay, 2); }
       if (light instanceof THREE.SpotLight) { light.angle = deg(num(p.angle, 30)) / 2; light.penumbra = num(p.softness, 0.3); }
-      if (light instanceof THREE.DirectionalLight || light instanceof THREE.SpotLight) light.target.position.set(...v3(p.target).map((x, i) => x - v3(p.position, [2, 3, 4])[i]!) as [number, number, number]);
+      if (light instanceof THREE.DirectionalLight || light instanceof THREE.SpotLight) light.target.position.set(...v3(p.target).map((x, i) => x - pos[i]!) as [number, number, number]);
+      if (light instanceof THREE.RectAreaLight) { const sz = (Array.isArray(p.size) ? p.size : [1, 1]) as number[]; light.width = sz[0] ?? 1; light.height = sz[1] ?? 1; light.lookAt(...v3(p.target)); }
+      if (light instanceof THREE.DirectionalLight || light instanceof THREE.SpotLight || light instanceof THREE.PointLight) {
+        light.castShadow = p.castShadow !== false;
+        light.shadow.mapSize.set(1024, 1024);
+        light.shadow.radius = 1 + num(p.shadowSoftness, 0.4) * 8;
+        light.shadow.bias = -0.0005;
+        light.shadow.camera.layers.enableAll(); // тени отбрасывают и слои с эффектами (они на своих каналах)
+        if (light instanceof THREE.DirectionalLight) { const c = light.shadow.camera; c.left = c.bottom = -6; c.right = c.top = 6; c.near = 0.1; c.far = 40; c.updateProjectionMatrix(); }
+      }
       return;
     }
     if (l.type === 'text3d') {
@@ -310,6 +538,20 @@ export class FrameRenderer {
 
   #text(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
     const p = l.params;
+    const extruded = p.geometry === 'extruded';
+    if (extruded) {
+      const font = str(p.font, 'Unbounded');
+      if (!glyphFontTried(font)) void loadGlyphFont(font).then(() => this.assets.onReady());
+      else if (glyphFontReady(font)) {
+        // плоский атлас больше не нужен (и не должен попадать в рамку выделения)
+        const flat = this.#texts.get(l.id);
+        if (flat) { for (const m of [...flat.units, ...flat.glows]) group.remove(m); disposeText(flat); this.#texts.delete(l.id); }
+        this.#text3d(group, l, shot);
+        return;
+      }
+    }
+    const t3 = group.userData.text3d as Text3DState | undefined;
+    if (t3) { for (const m of t3.meshes) group.remove(m); for (const pair of t3.mats) for (const x of pair) x?.dispose(); delete group.userData.text3d; }
     let text = str(p.text, '');
     const reveal = l.stack.find((i) => i.type === 'reveal');
     const range = str(reveal?.params.range, 'word') as 'letter' | 'word' | 'line';
@@ -349,7 +591,8 @@ export class FrameRenderer {
     const size = num(p.size, 1);
     const k = size / TEXT_PX; // мир на пиксель атласа
     const color = new THREE.Color(str(p.color, '#F4F5F7'));
-    const fx = l.stack.filter((i) => i.type !== 'reveal');
+    // через цепочку слой рисуется «чистым», а свечение и размытие делает цепочка
+    const fx = needsChain(l) ? [] : l.stack.filter((i) => i.type !== 'reveal');
     const glow = fx.filter((i) => i.type === 'glow');
     const blurFx = fx.filter((i) => i.type === 'blur').reduce((a, i) => a + num(i.params.amount, 0.2), 0);
     const flash = fx.filter((i) => i.type === 'flash');
@@ -368,6 +611,7 @@ export class FrameRenderer {
         mesh.scale.set(b.w * k * st.scale, b.h * k * st.scale, 1);
         mesh.position.set((b.cx - anchorX) * k + st.offset[0], (anchorY - b.cy) * k + st.offset[1], st.offset[2]);
       }
+      m.visible = true;
       m.material.uniforms.blur!.value = blurPx;
       m.material.uniforms.opacity!.value = Math.max(0, Math.min(1, op));
       const g = cache!.glows[i]!;
@@ -379,6 +623,50 @@ export class FrameRenderer {
         g.material.uniforms.opacity!.value = Math.max(0, Math.min(1, op));
         g.material.uniforms.tint!.value.set(str(glow[0]!.params.color, '#FFFFFF')).multiplyScalar(gi);
       }
+    });
+    group.position.set(...v3(p.position));
+    group.rotation.set(...(v3(p.rotation).map(deg) as [number, number, number]), 'YXZ');
+    group.scale.setScalar(num(p.scale, 1));
+  }
+
+  /** Объёмный текст: выдавленные фрагменты с фаской, материалы лица и фаски, «Появление» как у плоского. */
+  #text3d(group: THREE.Group, l: LayerFrame, shot: ShotFrame) {
+    const p = l.params;
+    const reveal = l.stack.find((i) => i.type === 'reveal');
+    const range = reveal ? (str(reveal.params.range, 'word') as 'letter' | 'word' | 'line') : 'all';
+    const size = Math.max(0.01, num(p.size, 1));
+    const geo = buildText3D(str(p.text, ''), str(p.font, 'Unbounded'), num(p.tracking, 0), str(p.align, 'center') as 'center', range,
+      Math.max(0.0001, num(p.extrude, 0.1) / size), num(p.bevel, 0.015) / size, str(p.bevelShape, 'round'));
+    let st = group.userData.text3d as Text3DState | undefined;
+    if (!geo) return;
+    if (!st || st.src !== geo) {
+      if (st) for (const m of st.meshes) group.remove(m);
+      const meshes = geo.units.map((u) => {
+        const m = new THREE.Mesh(u.geometry, []);
+        m.castShadow = m.receiveShadow = true;
+        m.userData.layer = l.id;
+        group.add(m);
+        return m;
+      });
+      st = { src: geo, meshes, mats: meshes.map((_, i) => st?.mats[i] ?? [null, null]) };
+      for (const m of st.mats.slice(meshes.length)) for (const x of m) x?.dispose();
+      group.userData.text3d = st;
+    }
+    delete group.userData.textColor; // освещает three.js, не CPU
+    const color = str(p.color, '#F4F5F7');
+    const face = materialFor(l, 'face') ?? defaultMaterial(color), side = materialFor(l, 'bevel') ?? face;
+    const n = geo.units.length;
+    geo.units.forEach((u, i) => {
+      const mesh = st!.meshes[i]!;
+      const s = reveal ? revealUnit(reveal, shot.local, i, n) : { offset: [0, 0, 0] as [number, number, number], scale: 1, opacity: 1 };
+      const op = Math.max(0, Math.min(1, num(p.opacity, 1) * s.opacity));
+      const pair = st!.mats[i]!;
+      pair[0] = syncMaterial(pair[0], face, this.#t, this.assets, op);
+      pair[1] = syncMaterial(pair[1], side, this.#t, this.assets, op);
+      mesh.material = [pair[0], pair[1]];
+      mesh.visible = op > 0.003;
+      mesh.scale.setScalar(size * s.scale);
+      mesh.position.set((u.cx - geo.anchorX) * size + s.offset[0], (geo.anchorY - u.cy) * size + s.offset[1], s.offset[2]);
     });
     group.position.set(...v3(p.position));
     group.rotation.set(...(v3(p.rotation).map(deg) as [number, number, number]), 'YXZ');
@@ -460,7 +748,7 @@ export class FrameRenderer {
 
   /** Освещение текста на CPU: окружение + ламберт от слоёв света, с учётом стороны, к которой повёрнут текст. */
   #lightText(shot: ShotFrame, scene: THREE.Scene) {
-    const lights = shot.layers.filter((l) => l.type === 'light');
+    const lights = shot.layers.filter((l) => l.type === 'light' && !this.#hiddenNow?.has(l.id));
     scene.traverse((o) => {
       if (!o.userData.textColor) return;
       const g = o as THREE.Group;
@@ -469,13 +757,21 @@ export class FrameRenderer {
       const normal = new THREE.Vector3(0, 0, 1).transformDirection(g.matrixWorld);
       const light = new THREE.Color(0.8, 0.8, 0.8);
       for (const l of lights) {
+        const kind = str(l.params.kind, 'point');
+        const I = num(l.params.intensity, 1);
+        const c = lightColor(l);
+        if (kind === 'ambient') { light.add(c.multiplyScalar(I * 0.6)); continue; }
         const lp = new THREE.Vector3(...v3(l.params.position, [2, 3, 4]));
-        const dir = l.params.kind === 'directional' ? lp.clone().sub(new THREE.Vector3(...v3(l.params.target))).normalize() : lp.clone().sub(pos);
+        const tp = new THREE.Vector3(...v3(l.params.target));
+        const dir = kind === 'directional' ? lp.clone().sub(tp).normalize() : lp.clone().sub(pos);
         const d = dir.length();
         dir.normalize();
-        const att = l.params.kind === 'directional' ? 1 : 1 / (1 + 0.04 * d * d);
+        // мягче физики у самой лампы: текст плоский и должен читаться; дальность и степень затухания — как у ламп three.js
+        let att = kind === 'directional' ? 1 : Math.min(1, attenuation(d, num(l.params.range, 0), num(l.params.decay, 2)) * Math.pow(3.5, num(l.params.decay, 2)));
+        if (kind === 'spot') att *= spotFactor(tp.clone().sub(lp).normalize().dot(dir.clone().negate()), num(l.params.angle, 30), num(l.params.softness, 0.3));
+        if (kind === 'area') att *= Math.max(0, tp.clone().sub(lp).normalize().dot(dir.clone().negate()));
         const lambert = Math.abs(normal.dot(dir)) * (normal.dot(dir) >= 0 ? 1 : 0.15); // сзади — лёгкий контровой
-        light.add(new THREE.Color(str(l.params.color, '#FFFFFF')).multiplyScalar(num(l.params.intensity, 1) * lambert * att));
+        light.add(c.multiplyScalar(I * lambert * att));
       }
       const tint = (g.userData.textColor as THREE.Color).clone().multiply(light).add(g.userData.flash as THREE.Color);
       for (const c of g.children) {
@@ -486,9 +782,24 @@ export class FrameRenderer {
   }
 }
 
+/** Эффекты поста, которых нет в финальном шейдере: из поста шота и корректирующих слоёв (с их силой). */
+function postChainItems(shot: ShotFrame): ChainItem[] {
+  const out: ChainItem[] = [];
+  for (const fx of shot.post) if (POST_CHAIN_ONLY.has(fx.type)) out.push({ fx, w: 1 });
+  for (const l of shot.layers) if (l.type === 'adjustment') for (const fx of l.stack) if (POST_CHAIN_ONLY.has(fx.type)) out.push({ fx, w: Math.max(0, Math.min(1, num(l.params.opacity, 1))) });
+  return out;
+}
+
 function disposeText(t: TextCache) {
   t.texture.dispose();
   for (const m of [...t.units, ...t.glows]) { m.geometry.dispose(); m.material.dispose(); }
+}
+
+/** Цвет лампы с учётом температуры. */
+function lightColor(l: LayerFrame): THREE.Color {
+  const k = kelvinTint(num(l.params.temperature, 6500));
+  const c = new THREE.Color(str(l.params.color, '#FFFFFF'));
+  return c.setRGB(c.r * k[0], c.g * k[1], c.b * k[2]);
 }
 
 function kindOf(l: LayerFrame): string {

@@ -1,5 +1,7 @@
 /** Запуск приложения для сквозных тестов: собранное (INNERLIGHT_EXE) или dist/app через electron из node_modules. */
 import { createRequire } from 'node:module';
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 
@@ -13,7 +15,8 @@ export async function launch(projectDir: string): Promise<{ app: ElectronApplica
   const app = await electron.launch({
     executablePath: packaged ?? (createRequire(import.meta.url)('electron') as unknown as string),
     args: [...(packaged ? [] : [root]), ...gl, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
-    env: { ...process.env, INNERLIGHT_OPEN: projectDir },
+    // чистые настройки окна на каждый запуск: раскладка и окна, сохранённые прошлым прогоном, не мешают
+    env: { ...process.env, INNERLIGHT_OPEN: projectDir, INNERLIGHT_USER_DATA: mkdtempSync(path.join(os.tmpdir(), 'innerlight-ud-')) },
   });
   const page = await app.firstWindow();
   page.on('pageerror', (e) => console.error('[окно]', e.message));

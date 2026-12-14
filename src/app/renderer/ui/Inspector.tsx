@@ -5,11 +5,13 @@ import { getSpec, isAnimatable, listSpecs, type NodeKind, type ParamSpec } from 
 import type { BehaviorT, InstanceT, LayerT, ParamT, ProjectDoc, TimeRefT, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
-import { POST_SUPPORTED, TEXT_FX_SUPPORTED } from '../render/post.js';
 import { formatTime, shotAt } from '../timeline-math.js';
 import { AUTO_MARKER_STYLE, autoMarkers, existingAuto, type AutoMarkerSource } from '../../../core/auto-markers.js';
 import { loadPref, savePref } from '../model.js';
 import { itemsOf, Picker } from './Picker.js';
+import { LIGHT_PRESETS } from '../light-presets.js';
+import { MATERIAL_PRESETS } from '../../../core/material-presets.js';
+import { BUILTIN_HDRI } from '../render/assets.js';
 
 /** Инспектор строится из реестра: любой новый тип слоя или эффекта сразу получает поля. */
 export function Inspector({ model }: { model: AppModel }) {
@@ -32,6 +34,18 @@ export function Inspector({ model }: { model: AppModel }) {
   if (s?.kind === 'marker') { const m = doc.markers.find((x) => x.id === s.id); if (m) return <MarkerPanel model={model} id={m.id} />; }
   return <ProjectPanel model={model} />;
 }
+
+/** Подписи значений списков (в документе остаются английские ключи). */
+const OPTION_LABEL: Record<string, string> = {
+  directional: 'Направленный', point: 'Точечный', spot: 'Прожектор', area: 'Площадной', ambient: 'Общий (ambient)',
+  add: 'Сложение', screen: 'Экран', lighten: 'Светлее', over: 'Поверх', max: 'Максимум', alpha: 'Обычное', multiply: 'Умножение',
+  radial: 'Радиальная', horizontal: 'По горизонтали', vertical: 'По вертикали', both: 'Обе оси',
+  smooth: 'Плавный', turbulent: 'Турбулентный', ridged: 'Гребни', waves: 'Волны',
+  letter: 'Буквы', word: 'Слова', line: 'Строки', sprite: 'Точки', streak: 'Штрихи', mesh: 'Меши', box: 'Куб', sphere: 'Сфера', text: 'Текст',
+  beat: 'Доля', kick: 'Бочка', snare: 'Снейр', hat: 'Хэт', bass: 'Бас', markers: 'Метки', times: 'Моменты',
+  linear: 'Линейно', ease: 'Плавно', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом',
+  left: 'Влево', right: 'Вправо', up: 'Вверх', down: 'Вниз', center: 'По центру',
+};
 
 function Num({ value, onCommit, step = 0.01, min, max, label }: { value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; label: string }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -64,7 +78,7 @@ function ValueEditor({ spec, value, onCommit, label }: { spec: ParamSpec; value:
     }
     case 'color': return <input type="color" aria-label={label} defaultValue={String(value)} key={String(value)} onBlur={(e) => e.target.value.toUpperCase() !== String(value).toUpperCase() && onCommit(e.target.value.toUpperCase())} />;
     case 'bool': return <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onCommit(e.target.checked)} />;
-    case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}</select>;
+    case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{OPTION_LABEL[o] ?? o}</option>)}</select>;
     case 'text': return <Text label={label} value={String(value)} onCommit={onCommit} />;
     default: return <span className="mono small quiet">{Array.isArray(value) ? value.join(', ') || '—' : String(value)}</span>;
   }
@@ -178,7 +192,7 @@ function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: Beh
   );
 }
 
-export function Params({ model, kind, type, base, params, skip = [] }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT>; skip?: string[] }) {
+export function Params({ model, kind, type, base, params, skip = [], before }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT>; skip?: string[]; before?: ReactNode }) {
   const [all, setAll] = useState(false);
   const spec = getSpec(kind, type);
   if (!spec) return <p className="quiet">Неизвестный тип «{type}»</p>;
@@ -188,6 +202,7 @@ export function Params({ model, kind, type, base, params, skip = [] }: { model: 
   const shown = all || focus || !main.length ? entries : main;
   return (
     <>
+      {before}
       {shown.map(([name, p]) => <ParamField key={name} model={model} path={`${base}/params/${name}`} name={name} spec={p} param={params[name]} />)}
       {main.length > 0 && main.length < entries.length && <button className="ghost small" onClick={() => setAll(!all)}>{all ? 'Только основное ▴' : `Все параметры (${entries.length}) ▾`}</button>}
     </>
@@ -251,11 +266,8 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
         <button style={{ marginTop: 6 }} onClick={() => { model.setMode('scene'); }}>Открыть в «Сцене» · Tab</button>
       </div>
       <div className="section">
-        <div className="label">Пост шота</div>
-        {shot.post.map((it, i) => <StackItem key={it.id} model={model} target={`shots/${id}`} item={it} kind="effect" index={i} total={shot.post.length} />)}
-        <Picker label="Добавить в пост" text="+ эффект…" items={itemsOf(['effect'], () => true, (t) => (POST_SUPPORTED.has(t) ? undefined : 'пока без превью'))}
-          onPick={(type) => model.dispatch([{ type: 'add_stack', target: `shots/${id}`, item: { type } }], 'пост')} />
       </div>
+      <EffectsSection model={model} target={`shots/${id}`} items={shot.post} title="Пост шота" where="пост шота" />
     </Panel>
   );
 }
@@ -289,6 +301,103 @@ function TimeField({ model, value, onCommit, label }: { model: AppModel; value: 
   );
 }
 
+/** Параметры, которых у этого типа света нет (прячем, чтобы не путали). */
+const LIGHT_SKIP: Record<string, string[]> = {
+  directional: ['range', 'decay', 'angle', 'softness', 'size'],
+  point: ['target', 'angle', 'softness', 'size'],
+  spot: ['size'],
+  area: ['range', 'decay', 'angle', 'softness', 'castShadow', 'shadowSoftness'],
+  ambient: ['position', 'target', 'range', 'decay', 'angle', 'softness', 'size', 'castShadow', 'shadowSoftness'],
+};
+
+/** Окружение: встроенные HDRI или свой файл (копируется в папку проекта). */
+function HdriRow({ model, base, value }: { model: AppModel; base: string; value: string }) {
+  const set = (v: string) => model.dispatch([{ type: 'set_param', target: `${base}/params/hdri`, value: v }], 'HDRI');
+  return (
+    <div className="kv" style={{ marginBottom: 6 }}>
+      <span className="quiet">HDRI</span>
+      <select aria-label="HDRI" value={value} onChange={async (e) => {
+        const v = e.target.value;
+        if (v !== '__file') return set(v);
+        const rel = await window.innerlight.importAsset(model.project!.dir, 'hdri');
+        if (rel) set(rel);
+      }}>
+        <option value="">— нет (только цвет)</option>
+        {BUILTIN_HDRI.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+        {value && !value.startsWith('builtin:') && <option value={value}>{value.split('/').pop()}</option>}
+        <option value="__file">Свой файл (.hdr, .exr, .jpg)…</option>
+      </select>
+    </div>
+  );
+}
+
+/** Параметры, которых нет у этой модели материала. */
+const MAT_SKIP: Record<string, string[]> = {
+  pbr: ['toonSteps'],
+  unlit: ['metalness', 'roughness', 'emissive', 'emissiveIntensity', 'transmission', 'ior', 'thickness', 'dispersion', 'clearcoat', 'clearcoatRoughness', 'iridescence', 'iridescenceIOR', 'bump', 'bumpScale', 'bumpSpeed', 'toonSteps'],
+  toon: ['metalness', 'roughness', 'transmission', 'ior', 'thickness', 'dispersion', 'clearcoat', 'clearcoatRoughness', 'iridescence', 'iridescenceIOR'],
+};
+
+/** «Материал» объекта: у текста — лицевая сторона и фаска отдельно. Пресеты, текстура из файла, параметры по модели. */
+function MaterialSection({ model, base, layer }: { model: AppModel; base: string; layer: LayerT }) {
+  const text = layer.type === 'text3d';
+  const slots: { slot: 'all' | 'face' | 'bevel'; title: string }[] = text ? [{ slot: 'face', title: 'Лицевая сторона' }, { slot: 'bevel', title: 'Фаска и борта' }] : [{ slot: 'all', title: 'Материал' }];
+  const flat = text && layer.params.geometry?.value !== 'extruded';
+  const mats = layer.stack.filter((i) => i.type === 'material');
+  const add = (slot: string, presetId: string) => {
+    const preset = MATERIAL_PRESETS.find((p) => p.id === presetId);
+    const params = { ...(preset?.params ?? { color: String(layer.params.color?.value ?? '#F4F5F7') }), slot };
+    model.dispatch([
+      { type: 'add_stack', target: base, item: { type: 'material', params } },
+      // материалу нужна объёмная геометрия
+      ...(flat ? [{ type: 'set_param', target: `${base}/params/geometry`, value: 'extruded' }] : []),
+    ], `материал: ${preset?.name.toLowerCase() ?? 'базовый'}`);
+  };
+  return (
+    <div className="section mat-section">
+      <div className="label">Материал</div>
+      {flat && <p className="quiet small" style={{ marginTop: 0 }}>Плоский текст рисуется своим шейдером. Материал включит объём (Геометрия → extruded).</p>}
+      {slots.map(({ slot, title }) => {
+        const it = mats.find((m) => (m.params.slot?.value ?? 'all') === slot) ?? (slot === 'all' ? mats[0] : undefined);
+        const fallback = slot === 'bevel' ? 'как у лица' : 'по умолчанию — матовый цвета слоя';
+        return (
+          <div key={slot} className="stack-item" data-slot={slot}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <span>{title}</span>
+              <span className="row">
+                <select aria-label={`Пресет материала: ${title}`} value="" onChange={(e) => {
+                  const id = e.target.value;
+                  if (!id) return;
+                  if (!it) return add(slot, id);
+                  const p = MATERIAL_PRESETS.find((x) => x.id === id);
+                  if (p) model.dispatch(Object.entries(p.params).map(([k, v]) => ({ type: 'set_param', target: `${base}/stack/${it.id}/params/${k}`, value: v })), `материал: ${p.name.toLowerCase()}`);
+                }}>
+                  <option value="">{it ? 'Пресет…' : '+ материал…'}</option>
+                  {!it && <option value="base">Базовый</option>}
+                  {MATERIAL_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+                {it && <button className="ghost small" aria-label={`Убрать материал: ${title}`} onClick={() => model.dispatch([{ type: 'remove_stack', target: base, item: it.id }], 'материал')}>✕</button>}
+              </span>
+            </div>
+            {!it && <p className="quiet small" style={{ margin: '4px 0 0' }}>{fallback}</p>}
+            {it && <div style={{ marginTop: 6 }}>
+              <div className="kv" style={{ marginBottom: 6 }}>
+                <span className="quiet">Текстура</span>
+                <span className="row">
+                  <span className="small mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 110 }}>{String(it.params.map?.value || '—').split('/').pop()}</span>
+                  <button className="ghost small" onClick={async () => { const rel = await window.innerlight.importAsset(model.project!.dir, 'image'); if (rel) model.dispatch([{ type: 'set_param', target: `${base}/stack/${it.id}/params/map`, value: rel }], 'текстура'); }}>Файл…</button>
+                  {it.params.map?.value ? <button className="ghost small" aria-label="Убрать текстуру" onClick={() => model.dispatch([{ type: 'set_param', target: `${base}/stack/${it.id}/params/map`, value: '' }], 'текстура')}>✕</button> : null}
+                </span>
+              </div>
+              <Params model={model} kind="material" type="material" base={`${base}/stack/${it.id}`} params={it.params} skip={['slot', 'map', ...(MAT_SKIP[String(it.params.model?.value ?? 'pbr')] ?? [])]} />
+            </div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; layer: LayerT }) {
   const base = `shots/${shot}/layers/${layer.id}`;
   const spec = getSpec('layer', layer.type);
@@ -311,34 +420,74 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
       </div>
       {layer.type === 'text3d' && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
       {layer.type === 'emitter' && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
-      <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={layer.type === 'text3d' && layer.source?.startsWith('lyric:') ? ['text'] : []} />
-      {kinds.length > 0 && (
+      {layer.type === 'light' && (
+        <div className="kv" style={{ marginBottom: 10 }}>
+          <span className="quiet">Пресет</span>
+          <select aria-label="Пресет света" value="" onChange={(e) => {
+            const p = LIGHT_PRESETS.find((x) => x.id === e.target.value);
+            if (!p) return;
+            // первая лампа пресета ложится на этот слой (позиция остаётся), остальные — новыми слоями
+            const [first, ...rest] = p.lights;
+            const { position: _pos, ...params } = first!.params;
+            model.dispatch([
+              ...Object.entries(params).map(([k, v]) => ({ type: 'set_param', target: `${base}/params/${k}`, value: v })),
+              ...rest.map((l) => ({ type: 'add_layer', shot, layer: { type: 'light', name: l.name, params: l.params } })),
+            ], `пресет света: ${p.name.toLowerCase()}`);
+          }}>
+            <option value="">— выбрать…</option>
+            {LIGHT_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}{p.lights.length > 1 ? ` (+${p.lights.length - 1})` : ''}</option>)}
+          </select>
+        </div>
+      )}
+      <Params model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={[
+        ...(layer.type === 'text3d' && layer.source?.startsWith('lyric:') ? ['text'] : []),
+        ...(layer.type === 'text3d' && layer.params.geometry?.value !== 'extruded' ? ['extrude', 'bevel', 'bevelShape'] : []),
+        ...(layer.type === 'light' ? LIGHT_SKIP[String(layer.params.kind?.value ?? 'point')] ?? [] : []),
+        ...(layer.type === 'environment' ? ['hdri'] : []),
+      ]} before={layer.type === 'environment' ? <HdriRow model={model} base={base} value={String(layer.params.hdri?.value ?? '')} /> : null} />
+      {kinds.includes('material') && <MaterialSection model={model} base={base} layer={layer} />}
+      {kinds.some((k) => k !== 'effect' && k !== 'material') && (
         <div className="section">
-          <div className="label">Стек</div>
-          {layer.stack.map((it, i) => <StackItem key={it.id} model={model} target={base} item={it} kind={kinds.find((k) => getSpec(k, it.type)) ?? 'effect'} layerType={layer.type} index={i} total={layer.stack.length} />)}
-          <Picker label="Добавить в стек" text={layer.type === 'emitter' ? '+ модуль…' : '+ добавить…'} items={itemsOf(kinds)}
+          <div className="label">{layer.type === 'emitter' ? 'Модули' : 'Аниматоры'}</div>
+          {layer.stack.map((it, i) => {
+            const kind = kinds.find((k) => getSpec(k, it.type)) ?? 'effect';
+            return kind === 'effect' || kind === 'material' ? null : <StackItem key={it.id} model={model} target={base} item={it} kind={kind} layerType={layer.type} index={i} total={layer.stack.length} />;
+          })}
+          <Picker label="Добавить в стек" text={layer.type === 'emitter' ? '+ модуль…' : '+ аниматор…'} items={itemsOf(kinds.filter((k) => k !== 'effect' && k !== 'material'))}
             onPick={(type) => model.dispatch([{ type: 'add_stack', target: base, item: { type } }], 'стек')} />
         </div>
       )}
+      {kinds.includes('effect') && <EffectsSection model={model} target={base} items={layer.stack.filter((it) => getSpec('effect', it.type) && !getSpec('animator', it.type) && !getSpec('module', it.type))} all={layer.stack} title="Эффекты" where={layer.name} />}
     </Panel>
   );
 }
 
-export function StackItem({ model, target, item, kind, layerType, index, total, defaultOpen = false }: { model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string; index?: number; total?: number; defaultOpen?: boolean }) {
+export function StackItem({ model, target, item, kind, layerType, index, total, defaultOpen = false, up, down, picked, onPick }: {
+  model: AppModel; target: string; item: InstanceT; kind: NodeKind; layerType?: string; index?: number; total?: number; defaultOpen?: boolean;
+  /** Куда двигать стрелками (индексы во всём стеке); по умолчанию — соседние места. */
+  up?: number | null; down?: number | null;
+  /** Отметка для «Сохранить как пресет». */
+  picked?: boolean; onPick?: (on: boolean) => void;
+}) {
   const [open, setOpen] = useState(defaultOpen);
   const spec = getSpec(kind, item.type);
-  const note = kind !== 'effect' ? null
-    : layerType === 'text3d' ? (TEXT_FX_SUPPORTED.has(item.type) ? null : 'На тексте этот эффект пока не рисуется в превью — положи его в пост шота или на корректирующий слой.')
-    : layerType && layerType !== 'adjustment' ? 'Эффекты на этом типе слоя пока не рисуются в превью — положи эффект в пост шота или на корректирующий слой.'
-    : POST_SUPPORTED.has(item.type) ? null : 'Этот эффект пока не рисуется в превью.';
+  const upTo = up !== undefined ? up : index !== undefined && index > 0 ? index - 1 : null;
+  const downTo = down !== undefined ? down : index !== undefined && index < total! - 1 ? index + 1 : null;
+  const note = kind === 'effect' && item.type === 'echo' ? 'Эхо складывает копии слоя из прошлого до остальных эффектов.'
+    : kind === 'effect' && item.type === 'blur' && layerType && item.params.byDepth?.value === true ? '«По глубине» работает в посте шота и на корректирующем слое.' : null;
+  void layerType;
   return (
-    <div style={{ marginBottom: 6, padding: 6, border: '1px solid var(--line)', borderRadius: 6 }}>
+    <div className={`stack-item ${picked ? 'picked' : ''}`} data-item={item.type}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <label className="row"><input type="checkbox" aria-label="Включить" checked={item.enabled} onChange={(e) => model.dispatch([{ type: 'set_stack', target, item: item.id, enabled: e.target.checked }])} />{spec?.label ?? item.type}</label>
+        <label className="row">
+          {onPick && <input type="checkbox" className="pick" aria-label={`Отметить ${spec?.label ?? item.type} для пресета`} title="Отметить для пресета" checked={!!picked} onChange={(e) => onPick(e.target.checked)} />}
+          <button className={`ico ${item.enabled ? '' : 'off'}`} aria-label="Включить" aria-pressed={item.enabled} title={item.enabled ? 'Выключить' : 'Включить'} onClick={() => model.dispatch([{ type: 'set_stack', target, item: item.id, enabled: !item.enabled }])}>⏻</button>
+          <span>{spec?.label ?? item.type}</span>
+        </label>
         <span className="row">
           {index !== undefined && <>
-            <button className="ghost small" aria-label="Выше в стеке" title="Модули и эффекты работают сверху вниз" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_stack', target, item: item.id, index: index - 1 }])}>↑</button>
-            <button className="ghost small" aria-label="Ниже в стеке" disabled={index >= total! - 1} onClick={() => model.dispatch([{ type: 'move_stack', target, item: item.id, index: index + 1 }])}>↓</button>
+            <button className="ghost small" aria-label="Выше в стеке" title="Модули и эффекты работают сверху вниз" disabled={upTo === null} onClick={() => upTo !== null && model.dispatch([{ type: 'move_stack', target, item: item.id, index: upTo }])}>↑</button>
+            <button className="ghost small" aria-label="Ниже в стеке" disabled={downTo === null} onClick={() => downTo !== null && model.dispatch([{ type: 'move_stack', target, item: item.id, index: downTo }])}>↓</button>
           </>}
           <button className="ghost small" onClick={() => setOpen(!open)}>{open ? '▴' : '▾'}</button><button className="ghost small" aria-label="Удалить" onClick={() => model.dispatch([{ type: 'remove_stack', target, item: item.id }])}>✕</button>
         </span>
@@ -347,6 +496,42 @@ export function StackItem({ model, target, item, kind, layerType, index, total, 
         {note && <p className="quiet small" style={{ marginTop: 0 }}>{note}</p>}
         <Params model={model} kind={kind} type={item.type} base={`${target}/${target.includes('/layers/') ? 'stack' : 'post'}/${item.id}`} params={item.params} />
       </div>}
+    </div>
+  );
+}
+
+/** Эффекты объекта или поста: список по порядку, «+ Эффект» (окно с превью и пресетами), отметки → «Сохранить как пресет». */
+function EffectsSection({ model, target, items, all, title, where }: { model: AppModel; target: string; items: InstanceT[]; all?: InstanceT[]; title: string; where: string }) {
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [naming, setNaming] = useState<string | null>(null);
+  const stack = all ?? items;
+  const sel = items.filter((it) => picked.has(it.id));
+  const save = () => {
+    const presetItems = sel.map((it) => ({ type: it.type, params: Object.fromEntries(Object.entries(it.params).map(([k, p]) => [k, p.value])) }));
+    model.saveFxPreset(naming ?? '', presetItems);
+    setNaming(null);
+    setPicked(new Set());
+  };
+  return (
+    <div className="section fx-section">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <div className="label" style={{ margin: 0 }}>{title}{items.length ? ` · ${items.length}` : ''}</div>
+        <button className="primary small" aria-label={`Добавить эффект: ${where}`} onClick={() => { model.fxBrowser = { target, title: where }; model.changed(); }}>+ Эффект</button>
+      </div>
+      {!items.length && <p className="quiet small">Эффектов нет. Работают сверху вниз; пресеты — в окне «+ Эффект».</p>}
+      {items.map((it, i) => {
+        const at = stack.indexOf(it);
+        return <StackItem key={it.id} model={model} target={target} item={it} kind="effect" layerType={target.includes('/layers/') ? 'layer' : undefined}
+          index={at} total={stack.length} up={i > 0 ? stack.indexOf(items[i - 1]!) : null} down={i < items.length - 1 ? stack.indexOf(items[i + 1]!) : null}
+          picked={picked.has(it.id)} onPick={(on) => { const n = new Set(picked); on ? n.add(it.id) : n.delete(it.id); setPicked(n); }} />;
+      })}
+      {sel.length > 0 && (naming === null
+        ? <button className="small" onClick={() => setNaming(sel.length > 1 ? 'Мой набор' : (getSpec('effect', sel[0]!.type)?.label ?? 'Мой пресет'))}>☆ Сохранить как пресет ({sel.length})</button>
+        : <div className="row" style={{ gap: 6 }}>
+            <input autoFocus aria-label="Название пресета" value={naming} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') save(); if (e.key === 'Escape') setNaming(null); }} />
+            <button className="primary small" onClick={save}>Сохранить</button>
+            <button className="ghost small" onClick={() => setNaming(null)}>Отмена</button>
+          </div>)}
     </div>
   );
 }

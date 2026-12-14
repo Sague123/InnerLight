@@ -15,6 +15,8 @@ async function main() {
     const canvas = document.createElement('canvas');
     const r = new FrameRenderer(canvas);
     r.setSize(job.w, job.h, 1);
+    r.assets.read = (rel) => api.readMedia(job.dir, rel);
+    await r.prepare(job.doc);
     const gl = r.renderer.getContext();
     const px = job.w * job.h * 4;
     const shot = new Uint8Array(px), out = new Uint8Array(px);

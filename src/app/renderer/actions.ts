@@ -6,7 +6,6 @@ import { getSpec, listSpecs } from '../../core/registry.js';
 import binds from './keybindings.json';
 import type { AppModel } from './model.js';
 import { addLayerCommands } from './params.js';
-import { POST_SUPPORTED } from './render/post.js';
 import { clampZoom, shotAt } from './timeline-math.js';
 
 export interface Action { id: string; label: string; group: string; keys: string[]; when?: (m: AppModel) => boolean; run: (m: AppModel) => void }
@@ -30,7 +29,7 @@ function base(): Omit<Action, 'keys'>[] {
   return [
     { id: 'play.toggle', label: 'Воспроизвести / пауза', group: 'Плеер', run: (m) => m.toggle() },
     { id: 'play.play', label: 'Воспроизвести', group: 'Плеер', run: (m) => m.play() },
-    { id: 'play.stop', label: 'Стоп', group: 'Плеер', run: (m) => m.pause() },
+    { id: 'play.stop', label: 'Стоп', group: 'Плеер', when: (m) => !(m.mode === 'scene' && m.pilotPane !== null), run: (m) => m.pause() },
     { id: 'play.backBar', label: 'Назад на такт', group: 'Плеер', run: (m) => m.stepBeat(-(m.doc?.grid.beatsPerBar ?? 4)) },
     { id: 'time.start', label: 'В начало', group: 'Плеер', run: (m) => m.seek(0) },
     { id: 'time.nextFrame', label: 'Кадр вперёд', group: 'Плеер', run: (m) => m.step(1) },
@@ -62,6 +61,7 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'layout.focus', label: 'Только превью (скрыть панели)', group: 'Окно', run: (m) => { const all = m.layout.leftOpen || m.layout.rightOpen; m.setLayout({ leftOpen: !all, rightOpen: !all }); } },
     { id: 'layout.reset', label: 'Сбросить раскладку окна', group: 'Окно', run: (m) => m.resetLayout() },
     { id: 'particles.open', label: 'Редактор частиц', group: 'Сцена', when: (m) => { const s = m.selection; return s?.kind === 'layer' && m.doc?.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id)?.type === 'emitter'; }, run: (m) => { const s = m.selection; if (s?.kind === 'layer') m.openParticles(s.shot, s.id); } },
+    { id: 'help.open', label: 'Справка: управление и клавиши', group: 'Общее', run: (m) => { m.helpOpen = true; m.changed(); } },
     { id: 'lyrics.open', label: 'Текст песни…', group: 'Монтаж', run: (m) => { m.lyricsOpen = true; m.changed(); } },
     { id: 'preview.prerender', label: 'Пререндер шота (или клипа) в память', group: 'Превью', run: (m) => (m.prerender ? m.stopPrerender() : m.startPrerender()) },
     { id: 'preview.auto', label: 'Качество превью: авто', group: 'Превью', run: (m) => m.setPreviewQuality('auto') },
@@ -72,11 +72,28 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'view.free', label: 'Свободный вид', group: 'Вьюпорт', when: scene, run: (m) => m.setView('free') },
     { id: 'view.top', label: 'Вид сверху', group: 'Вьюпорт', when: scene, run: (m) => m.setView('top') },
     { id: 'view.side', label: 'Вид сбоку', group: 'Вьюпорт', when: scene, run: (m) => m.setView('side') },
+    { id: 'view.front', label: 'Вид спереди', group: 'Вьюпорт', when: scene, run: (m) => m.setView('front') },
+    { id: 'view.focus', label: 'Подлететь к выделенному (или ко всей сцене)', group: 'Вьюпорт', when: scene, run: (m) => m.paneApi.get(m.activePane)?.focusSelected() },
+    { id: 'view.frameAll', label: 'Показать всю сцену', group: 'Вьюпорт', when: scene, run: (m) => m.paneApi.get(m.activePane)?.frameAll() },
+    { id: 'view.panes1', label: 'Один вьюпорт', group: 'Вьюпорт', when: scene, run: (m) => m.setPaneLayout(1) },
+    { id: 'view.panes2', label: 'Два вьюпорта: правка и камера', group: 'Вьюпорт', when: scene, run: (m) => m.setPaneLayout(2) },
+    { id: 'view.panes4', label: 'Четыре вьюпорта', group: 'Вьюпорт', when: scene, run: (m) => m.setPaneLayout(4) },
+    { id: 'view.pilot', label: 'Пилот камеры вкл/выкл', group: 'Вьюпорт', when: scene, run: (m) => { m.pilotPane = m.pilotPane === null ? m.activePane : null; if (m.pilotPane !== null && m.view !== 'free') m.setView('free'); m.changed(); } },
+    { id: 'view.path', label: 'Правка пути вкл/выкл', group: 'Вьюпорт', when: scene, run: (m) => { m.pathEdit = !m.pathEdit; m.pathPick = null; m.changed(); } },
+    { id: 'view.grid', label: 'Сетка вкл/выкл', group: 'Вьюпорт', when: scene, run: (m) => m.toggleGrid() },
+    { id: 'pilot.key', label: 'Пилот: ключ позиции и цели камеры в этом кадре', group: 'Вьюпорт', when: (m) => m.mode === 'scene' && m.pilotPane !== null, run: (m) => { m.paneApi.get(m.pilotPane!)?.keyPilot(); } },
     { id: 'gizmo.translate', label: 'Гизмо: перемещение', group: 'Вьюпорт', when: scene, run: (m) => { m.gizmo = 'translate'; m.changed(); } },
     { id: 'gizmo.rotate', label: 'Гизмо: поворот', group: 'Вьюпорт', when: scene, run: (m) => { m.gizmo = 'rotate'; m.changed(); } },
     { id: 'view.safe', label: 'Safe zones вкл/выкл', group: 'Вьюпорт', when: scene, run: (m) => { m.safeZones = !m.safeZones; m.changed(); } },
     { id: 'layer.solo', label: 'Solo выделенного слоя', group: 'Слои', when: (m) => m.selection?.kind === 'layer', run: (m) => { if (m.selection?.kind === 'layer') m.toggleSolo(m.selection.id); } },
     { id: 'graph.toggle', label: 'Graph editor', group: 'Сцена', when: scene, run: (m) => { m.graphOpen = !m.graphOpen; m.changed(); } },
+    { id: 'keys.selectAll', label: 'Выделить все ключи слоя', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selection?.kind === 'layer', run: (m) => { m.selectAllKeys(); } },
+    { id: 'keys.copy', label: 'Копировать ключи', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.copyKeys(); } },
+    { id: 'keys.cut', label: 'Вырезать ключи', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { if (m.copyKeys()) m.deleteSelected(); } },
+    { id: 'keys.paste', label: 'Вставить ключи в плейхед', group: 'Сцена', when: (m) => m.mode === 'scene' && !!m.keyClip, run: (m) => { m.pasteKeys(); } },
+    { id: 'keys.nudgeLeft', label: 'Ключи на кадр назад', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.nudgeKeys(-1); } },
+    { id: 'keys.nudgeRight', label: 'Ключи на кадр вперёд', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.nudgeKeys(1); } },
+    { id: 'keys.deselect', label: 'Снять выделение ключей', group: 'Сцена', when: (m) => m.selectedKeys.length > 0, run: (m) => { m.selectedKeys = []; m.changed(); } },
     { id: 'key.add', label: 'Ключ на параметре graph editor в этом кадре', group: 'Сцена', when: (m) => !!m.graphPath, run: (m) => m.addKeyHere(m.graphPath!) },
   ];
 }
@@ -97,7 +114,7 @@ function registryActions(): Omit<Action, 'keys'>[] {
   }
   for (const sp of listSpecs('effect')) {
     out.push({
-      id: `post.add.${sp.type}`, label: `Пост шота: ${sp.label}${POST_SUPPORTED.has(sp.type) ? '' : ' (пока без превью)'}`, group: 'Пост', when: (m) => !!targetShot(m),
+      id: `post.add.${sp.type}`, label: `Пост шота: ${sp.label}`, group: 'Пост', when: (m) => !!targetShot(m),
       run: (m) => { const shot = targetShot(m)!; if (m.dispatch([{ type: 'add_stack', target: `shots/${shot}`, item: { type: sp.type } }], 'пост')) m.select({ kind: 'shot', id: shot }); },
     });
   }
@@ -132,8 +149,10 @@ export function comboOf(e: KeyboardEvent, mac: boolean): string {
   return parts.join('+');
 }
 
-export function actionForCombo(combo: string): Action | undefined {
-  return allActions().find((a) => a.keys.includes(combo));
+/** Действие на сочетание: первое, которое сейчас доступно (K — ключ в пилоте, иначе стоп). */
+export function actionForCombo(combo: string, m?: AppModel): Action | undefined {
+  const all = allActions().filter((a) => a.keys.includes(combo));
+  return (m && all.find((a) => !a.when || a.when(m))) ?? all[0];
 }
 
 /** Подпись сочетания для текущей системы. */

@@ -5,8 +5,9 @@ import type { AppModel } from '../model.js';
 import { addLayerCommands } from '../params.js';
 import { shotAt } from '../timeline-math.js';
 import { itemsOf, Picker } from './Picker.js';
+import { Icon, iconKey, TYPE_COLOR, TYPE_NAME } from './type-icons.js';
+import { tileMatches } from './Library.js';
 
-const TAG: Record<string, string> = { camera: 'CAM', text3d: 'TXT', light: 'LGT', environment: 'ENV', emitter: 'PRT', model: 'MDL', adjustment: 'ADJ', code: 'COD' };
 
 /** Шот «Сцены»: выделенный или под плейхедом. */
 export function sceneShot(model: AppModel) {
@@ -21,6 +22,8 @@ export function sceneShot(model: AppModel) {
 export function Layers({ model }: { model: AppModel }) {
   const shot = sceneShot(model);
   const [rename, setRename] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const [types, setTypes] = useState<Set<string>>(new Set());
   if (!shot) return <div><h3>Слои</h3><p className="quiet small">Поставь плейхед в шот или выдели шот на таймлайне.</p></div>;
   const s = model.selection;
   const touched = model.store!.touchedBy('claude');
@@ -49,19 +52,33 @@ export function Layers({ model }: { model: AppModel }) {
           if (model.dispatch(commands, 'слой')) model.select({ kind: 'layer', shot: shot.id, id });
         }} />
       </div>
+      {shot.layers.length > 3 && <input type="search" className="search" aria-label="Поиск слоя" placeholder="Поиск слоя…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') setQ(''); }} />}
+      <div className="chips type-chips" role="group" aria-label="Фильтр по типу">
+        {[...new Set(shot.layers.map((l) => l.type))].map((t) => (
+          <button key={t} className={types.has(t) ? 'on' : ''} aria-pressed={types.has(t)} title={`Только: ${TYPE_NAME[t] ?? t}`}
+            onClick={() => { const n = new Set(types); n.has(t) ? n.delete(t) : n.add(t); setTypes(n); }}>
+            <Icon name={iconKey(t)} color={TYPE_COLOR[t]} size={12} /> {TYPE_NAME[t] ?? t}
+          </button>
+        ))}
+      </div>
       {shot.layers.map((l, i) => {
+        if (types.size && !types.has(l.type)) return null;
+        if (q && !tileMatches({ name: l.name, mark: TYPE_NAME[l.type] ?? l.type, words: l.type }, q)) return null;
         const sel = s?.kind === 'layer' && s.id === l.id;
+        const color = TYPE_COLOR[l.type] ?? '#8A8F98';
+        const hidden = model.hiddenLayers.has(l.id);
         return (
-          <div key={l.id} className={`item ${sel ? 'sel' : ''}`} onClick={() => model.select({ kind: 'layer', shot: shot.id, id: l.id })} data-layer={l.id}>
-            <span className="tag">{TAG[l.type] ?? l.type}</span>
+          <div key={l.id} className={`item ${sel ? 'sel' : ''}`} onClick={() => model.select({ kind: 'layer', shot: shot.id, id: l.id })} data-layer={l.id} style={{ borderLeftColor: color }}>
+            <span className="tag" title={TYPE_NAME[l.type] ?? l.type}><Icon name={iconKey(l.type, l.params.kind?.value)} color={color} size={16} /></span>
             {rename === l.id
               ? <input type="text" autoFocus aria-label="Имя слоя" defaultValue={l.name} onClick={(e) => e.stopPropagation()}
                   onBlur={(e) => { if (e.target.value && e.target.value !== l.name) model.dispatch([{ type: 'set_layer', shot: shot.id, layer: l.id, name: e.target.value }]); setRename(null); }}
                   onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setRename(null); }} />
               : <span className="lname" style={{ opacity: l.enabled ? 1 : 0.45 }} onDoubleClick={() => (l.type === 'emitter' ? model.openParticles(shot.id, l.id) : setRename(l.id))} title={l.type === 'emitter' ? 'Двойной клик — редактор частиц' : 'Двойной клик — переименовать'}>{l.name}</span>}
             <span className="tools" onClick={(e) => e.stopPropagation()}>
-              <button className={`ico ${l.enabled ? '' : 'off'}`} aria-label="Видимость" title="Видимость (в проекте)" onClick={() => model.dispatch([{ type: 'set_layer', shot: shot.id, layer: l.id, enabled: !l.enabled }])}>{l.enabled ? '●' : '○'}</button>
-              <button className={`ico ${model.solo.has(l.id) ? 'on' : ''}`} aria-label="Solo" title="Solo — только во вьюпорте" onClick={() => model.toggleSolo(l.id)}>S</button>
+              <button className={`ico ${hidden ? 'off' : ''}`} aria-label="Скрыть во вьюпорте" aria-pressed={hidden} title="Скрыть во вьюпорте (в кадр и экспорт попадает)" onClick={() => model.toggleHidden(l.id)}><Icon name={hidden ? 'eyeOff' : 'eye'} size={13} /></button>
+              <button className={`ico ${l.enabled ? '' : 'off'}`} aria-label="Видимость" aria-pressed={!l.enabled} title={l.enabled ? 'Выключить слой (из кадра и экспорта)' : 'Включить слой'} onClick={() => model.dispatch([{ type: 'set_layer', shot: shot.id, layer: l.id, enabled: !l.enabled }])}><Icon name="power" size={13} /></button>
+              <button className={`ico ${model.solo.has(l.id) ? 'on' : ''}`} aria-label="Solo" title="Solo — во вьюпорте только этот слой (можно несколько)" onClick={() => model.toggleSolo(l.id)}>S</button>
               <button className={`ico ${model.claude.isMarked(`shots/${shot.id}/layers/${l.id}`) ? 'claude-mark' : ''}`} aria-label="Пометить для Claude" title="Claude можно менять этот слой" onClick={() => model.claude.toggleMark(`shots/${shot.id}/layers/${l.id}`)}>C</button>
               {touched.has(`shots/${shot.id}/layers/${l.id}`) && <button className="ico claude-mark" aria-label="Откатить правки Claude в слое" title="Откатить правки Claude в этом слое (твои правки останутся)" onClick={() => { const r = model.store!.revertAuthorOn('claude', `shots/${shot.id}/layers/${l.id}`); if (!r.ok) model.toast(r.error.message, 'error'); else if (r.kept.length) model.toast(`Оставил то, что ты менял после Claude: ${r.kept.length}`); }}>↺</button>}
               {sel && <>
@@ -74,7 +91,7 @@ export function Layers({ model }: { model: AppModel }) {
           </div>
         );
       })}
-      <p className="quiet small" style={{ marginTop: 10 }}>Клик во вьюпорте — выбрать слой, двойной клик по тексту — править текст. W / E — перемещение / поворот, 1–4 — виды.</p>
+      <p className="quiet small" style={{ marginTop: 10 }}>Клик во вьюпорте — выбрать слой, F — подлететь, W / E — перемещение / поворот, 1–5 — виды. Все клавиши — F1.</p>
     </div>
   );
 }

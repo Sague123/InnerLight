@@ -20,7 +20,7 @@ export interface ExportRequest {
   /** Угол затвора, ° (180 — как у кино). */
   shutter: number;
 }
-export interface ExportJob { doc: ProjectDoc; w: number; h: number; fps: number; frames: number; mb: number; shutter: number }
+export interface ExportJob { doc: ProjectDoc; dir: string; w: number; h: number; fps: number; frames: number; mb: number; shutter: number }
 export interface ExportProgress { frame: number; frames: number }
 
 interface Run {
@@ -64,7 +64,7 @@ export async function runExport(req: ExportRequest, preload: string, page: strin
   const { doc } = await loadProject(req.dir);
   const scale = Math.max(0.1, Math.min(1, req.scale));
   const job: ExportJob = {
-    doc, w: even(doc.comp.w * scale), h: even(doc.comp.h * scale), fps: doc.comp.fps, frames: frameCount(doc),
+    doc, dir: req.dir, w: even(doc.comp.w * scale), h: even(doc.comp.h * scale), fps: doc.comp.fps, frames: frameCount(doc),
     mb: Math.max(1, Math.min(64, Math.round(req.mb))), shutter: Math.max(0, Math.min(360, req.shutter)),
   };
   const sink = await FrameSink.open({ format: req.format, out: path.resolve(req.out), width: job.w, height: job.h, fps: job.fps, frames: job.frames, audio: audioInputs(doc, req.dir) }, resolveFfmpeg());

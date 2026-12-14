@@ -1,0 +1,359 @@
+import * as THREE from 'three';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import type { InstanceFrame } from '../../../core/evaluate.js';
+
+/**
+ * Цепочка 2D-эффектов над картинкой с альфой (premultiplied): эффекты слоя и эффекты поста,
+ * которых нет в финальном шейдере. Каждый эффект — один или несколько проходов шейдера.
+ * Эхо сюда не входит: ему нужны кадры из прошлого — их рисует FrameRenderer, а цепочка их складывает (composeEcho).
+ */
+
+const num = (x: unknown, d: number) => (typeof x === 'number' && Number.isFinite(x) ? x : d);
+const str = (x: unknown, d: string) => (typeof x === 'string' ? x : d);
+const vec2 = (x: unknown, d: [number, number]) => (Array.isArray(x) && x.length === 2 ? (x as [number, number]) : d);
+
+const VERT = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const HEAD = /* glsl */ `
+uniform sampler2D tex; uniform vec2 res; uniform float time;
+varying vec2 vUv;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+`;
+
+const SHADERS = {
+  copy: `void main() { gl_FragColor = texture2D(tex, vUv); }`,
+  /** Смешать результат эффекта с входом (сила корректирующего слоя). */
+  mix: `uniform sampler2D base; uniform float w; void main() { gl_FragColor = mix(texture2D(base, vUv), texture2D(tex, vUv), w); }`,
+  /** Гаусс по направлению; радиус может спадать к центру (tilt-shift). */
+  blur: `uniform vec2 dir; uniform float radius, falloff; uniform vec2 center;
+    void main() {
+      float r = radius;
+      if (falloff > 0.0) { float d = length((vUv - center) * vec2(res.x / res.y, 1.0)); r *= mix(1.0, smoothstep(0.05, 0.6, d), falloff); }
+      vec4 c = vec4(0.0); float ws = 0.0;
+      for (int i = -8; i <= 8; i++) { float f = float(i) / 8.0; float w = exp(-f * f * 2.0); c += texture2D(tex, vUv + dir * f * r / res) * w; ws += w; }
+      gl_FragColor = c / ws;
+    }`,
+  zoomBlur: `uniform float amount; uniform vec2 center;
+    void main() { vec4 c = vec4(0.0); for (int i = 0; i < 16; i++) c += texture2D(tex, mix(vUv, center, float(i) / 15.0 * amount * 0.25)); gl_FragColor = c / 16.0; }`,
+  chromatic: `uniform float amount, mode; uniform vec2 center;
+    void main() {
+      vec2 d = mode < 0.5 ? (vUv - center) * amount * 0.03 : mode < 1.5 ? vec2(amount * 0.01, 0.0) : vec2(0.0, amount * 0.01);
+      vec4 r = texture2D(tex, vUv + d), g = texture2D(tex, vUv), b = texture2D(tex, vUv - d);
+      gl_FragColor = vec4(r.r, g.g, b.b, max(max(r.a, g.a), b.a));
+    }`,
+  /** Яркие места — для свечения и bloom. */
+  bright: `uniform float threshold; uniform vec3 tint;
+    void main() { vec4 c = texture2D(tex, vUv); float k = smoothstep(threshold, threshold + 0.25, luma(c.rgb)); gl_FragColor = vec4(c.rgb * k * tint, luma(c.rgb * k)); }`,
+  /** Наложить свечение: 0 — сложение, 1 — экран, 2 — светлее. */
+  glowMix: `uniform sampler2D glow; uniform float intensity, mode;
+    void main() {
+      vec4 s = texture2D(tex, vUv); vec3 g = texture2D(glow, vUv).rgb * intensity;
+      vec3 c = mode < 0.5 ? s.rgb + g : mode < 1.5 ? s.rgb + g - s.rgb * clamp(g, 0.0, 1.0) : max(s.rgb, g);
+      gl_FragColor = vec4(c, s.a);
+    }`,
+  /** Жидкость: размытая альфа (или яркость для поста) режется порогом — капли сливаются. */
+  gooCut: `uniform float threshold, useLuma;
+    void main() {
+      vec4 c = texture2D(tex, vUv);
+      float a = useLuma > 0.5 ? luma(c.rgb) : c.a;
+      float k = smoothstep(threshold - 0.06, threshold + 0.06, a);
+      gl_FragColor = useLuma > 0.5 ? vec4(c.rgb * k, 1.0) : vec4(c.rgb / max(c.a, 1e-4) * k, k);
+    }`,
+  displace: `uniform float amount, scale, speed, noise, direction;
+    float fbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { v += a * vnoise(p); p *= 2.03; a *= 0.5; } return v; }
+    float field(vec2 p) {
+      if (noise < 0.5) return vnoise(p);
+      if (noise < 1.5) return abs(fbm(p) * 2.0 - 1.0);
+      if (noise < 2.5) return 1.0 - abs(fbm(p) * 2.0 - 1.0);
+      return sin(p.y * 3.0 + sin(p.x * 1.3) * 1.5) * 0.5 + 0.5;
+    }
+    void main() {
+      vec2 q = vUv * 6.0 * scale + time * speed;
+      vec2 o = (vec2(field(q), field(q + 17.3)) - 0.5) * amount * 0.1;
+      if (direction > 0.5 && direction < 1.5) o.y = 0.0;
+      if (direction > 1.5) o.x = 0.0;
+      gl_FragColor = texture2D(tex, vUv + o);
+    }`,
+  /** Цвет: вспышка, цветокор (с lift/gamma/gain), зерно, виньетка, кашетирование. Нейтральные значения ничего не меняют. */
+  color: `uniform float exposure, contrast, saturation, temp, tintv, lift, gamma, gain;
+    uniform float flash; uniform vec3 flashColor;
+    uniform float grain, grainSize, grainAnim;
+    uniform float vignette, vigSoft; uniform vec3 vigColor;
+    uniform float letterbox, lbOffset; uniform vec3 lbColor;
+    void main() {
+      vec4 c = texture2D(tex, vUv);
+      float a = c.a;
+      vec3 col = c.rgb / max(a, 1e-4);
+      col *= exp2(exposure);
+      col *= vec3(1.0 + temp * 0.1 - tintv * 0.02, 1.0 + tintv * 0.05, 1.0 - temp * 0.1 - tintv * 0.02);
+      float l = luma(col);
+      col = mix(vec3(l), col, saturation);
+      col = (col - 0.18) * contrast + 0.18;
+      col = max(col, 0.0);
+      col = gain * (col + lift * (1.0 - min(col, 1.0)));
+      col = pow(max(col, 0.0), vec3(1.0 / gamma));
+      col = mix(col, flashColor * 2.0, flash);
+      if (grain > 0.0) {
+        float n = hash(floor(vUv * res / max(0.5, grainSize)) + (grainAnim > 0.5 ? fract(time * 24.0) * 97.0 : 0.0)) - 0.5;
+        col += n * grain * 0.35 * (0.3 + sqrt(max(l, 0.0)));
+      }
+      if (vignette > 0.0) {
+        float d = length((vUv - 0.5) * vec2(res.x / res.y, 1.0));
+        col = mix(col, vigColor, vignette * smoothstep(0.85 - vigSoft * 0.6, 0.85 + vigSoft * 0.2, d));
+      }
+      vec4 o = vec4(max(col, 0.0) * a, a);
+      if (letterbox > 0.0) {
+        float bar = max(0.0, (1.0 - (res.x / res.y) / letterbox) * 0.5);
+        float y = vUv.y - lbOffset * bar;
+        if (y < bar || y > 1.0 - bar) o = vec4(lbColor, 1.0);
+      }
+      gl_FragColor = o;
+    }`,
+  glitch: `uniform float strength, blockSize, frequency, rgbShift, seed;
+    void main() {
+      float st = floor(time * frequency) + seed * 13.7;
+      vec2 cell = floor(vec2(vUv.x * res.x / res.y, vUv.y) / blockSize);
+      vec2 uv = vUv;
+      if (hash(cell + st * 1.31) < strength * 0.5) uv += (vec2(hash(cell.yx + st), hash(cell + st * 2.7)) - 0.5) * vec2(0.3, 0.05) * strength;
+      float row = floor(vUv.y / (blockSize * 0.35));
+      if (hash(vec2(row, st)) < strength * 0.3) uv.x += (hash(vec2(st, row)) - 0.5) * 0.12 * strength;
+      float s = rgbShift * 0.02 * (0.5 + hash(vec2(st, 3.1)));
+      vec4 r = texture2D(tex, uv + vec2(s, 0.0)), g = texture2D(tex, uv), b = texture2D(tex, uv - vec2(s, 0.0));
+      gl_FragColor = vec4(r.r, g.g, b.b, max(max(r.a, g.a), b.a));
+    }`,
+  mirror: `uniform float segments, angle; uniform vec2 center;
+    void main() {
+      float asp = res.x / res.y;
+      vec2 p = (vUv - center) * vec2(asp, 1.0);
+      float seg = 6.2831853 / segments;
+      float a = atan(p.y, p.x) - angle;
+      a = mod(a, seg); a = min(a, seg - a); a += angle;
+      vec2 uv = vec2(cos(a), sin(a)) * length(p) / vec2(asp, 1.0) + center;
+      gl_FragColor = texture2D(tex, clamp(uv, 0.0, 1.0));
+    }`,
+  pixelate: `uniform float px; void main() { vec2 cell = vec2(px) / res; gl_FragColor = texture2D(tex, (floor(vUv / cell) + 0.5) * cell); }`,
+  /** Эхо: накопить копию с весом. 0 — сложение, 1 — экран, 2 — под текущим, 3 — максимум. */
+  echo: `uniform sampler2D acc; uniform float w, mode;
+    void main() {
+      vec4 a = texture2D(acc, vUv), p = texture2D(tex, vUv) * w;
+      gl_FragColor = mode < 0.5 ? a + p : mode < 1.5 ? a + p - a * clamp(p, 0.0, 1.0) : mode < 2.5 ? a + p * (1.0 - a.a) : max(a, p);
+    }`,
+  /** Положить слой (premultiplied) поверх кадра. */
+  over: `uniform sampler2D top; void main() { vec4 b = texture2D(tex, vUv), t = texture2D(top, vUv); gl_FragColor = t + b * (1.0 - clamp(t.a, 0.0, 1.0)); }`,
+} as const;
+
+type ShaderName = keyof typeof SHADERS;
+
+/** Эффекты, которые цепочка умеет (эхо — вместе с FrameRenderer). */
+export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo']);
+/** Эффекты поста, которых нет в финальном шейдере — их пост прогоняет через цепочку. */
+export const POST_CHAIN_ONLY = new Set(['goo', 'glitch', 'mirror', 'pixelate', 'echo']);
+
+export interface ChainItem { fx: InstanceFrame; w: number }
+
+const NEUTRAL_COLOR = {
+  exposure: 0, contrast: 1, saturation: 1, temp: 0, tintv: 0, lift: 0, gamma: 1, gain: 1,
+  flash: 0, grain: 0, grainSize: 1, grainAnim: 1, vignette: 0, vigSoft: 0.5, letterbox: 0, lbOffset: 0,
+};
+
+export class FxChain {
+  #quad = new FullScreenQuad();
+  #mats = new Map<ShaderName, THREE.ShaderMaterial>();
+  #pool = new Map<string, THREE.WebGLRenderTarget[]>();
+  #used: THREE.WebGLRenderTarget[] = [];
+
+  constructor(readonly renderer: THREE.WebGLRenderer) {}
+
+  #mat(name: ShaderName): THREE.ShaderMaterial {
+    let m = this.#mats.get(name);
+    if (!m) {
+      m = new THREE.ShaderMaterial({
+        vertexShader: VERT, fragmentShader: HEAD + SHADERS[name], depthTest: false, depthWrite: false, transparent: false, blending: THREE.NoBlending,
+        uniforms: {
+          tex: { value: null }, res: { value: new THREE.Vector2(1, 1) }, time: { value: 0 },
+          base: { value: null }, glow: { value: null }, acc: { value: null }, top: { value: null },
+          w: { value: 1 }, mode: { value: 0 }, dir: { value: new THREE.Vector2() }, radius: { value: 0 }, falloff: { value: 0 }, center: { value: new THREE.Vector2(0.5, 0.5) },
+          amount: { value: 0 }, threshold: { value: 0.5 }, tint: { value: new THREE.Color(1, 1, 1) }, intensity: { value: 1 }, useLuma: { value: 0 },
+          scale: { value: 1 }, speed: { value: 0 }, noise: { value: 0 }, direction: { value: 0 },
+          ...Object.fromEntries(Object.entries(NEUTRAL_COLOR).map(([k, v]) => [k, { value: v }])),
+          flashColor: { value: new THREE.Color(1, 1, 1) }, vigColor: { value: new THREE.Color(0, 0, 0) }, lbColor: { value: new THREE.Color(0, 0, 0) },
+          strength: { value: 0 }, blockSize: { value: 0.08 }, frequency: { value: 8 }, rgbShift: { value: 0 }, seed: { value: 0 },
+          segments: { value: 2 }, angle: { value: 0 }, px: { value: 8 },
+        },
+      });
+      this.#mats.set(name, m);
+    }
+    return m;
+  }
+
+  /** Временная цель нужного размера (возвращается в пул после run). */
+  rt(w: number, h: number): THREE.WebGLRenderTarget {
+    const key = `${w}x${h}`;
+    const free = this.#pool.get(key) ?? [];
+    this.#pool.set(key, free);
+    const t = free.pop() ?? new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false });
+    this.#used.push(t);
+    return t;
+  }
+
+  /** Вернуть все временные цели в пул (кроме keep). */
+  release(keep: THREE.WebGLRenderTarget[] = []) {
+    for (const t of this.#used) if (!keep.includes(t)) this.#pool.get(`${t.width}x${t.height}`)!.push(t);
+    this.#used = this.#used.filter((t) => keep.includes(t));
+  }
+
+  /** Один проход: шейдер name над tex → out (null — экран/текущая цель не меняется). */
+  pass(name: ShaderName, tex: THREE.Texture, out: THREE.WebGLRenderTarget | null, u: Record<string, unknown> = {}, time = 0) {
+    const m = this.#mat(name);
+    const size = out ? new THREE.Vector2(out.width, out.height) : this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    m.uniforms.tex!.value = tex;
+    (m.uniforms.res!.value as THREE.Vector2).copy(size);
+    m.uniforms.time!.value = time;
+    for (const [k, v] of Object.entries(NEUTRAL_COLOR)) if (m.uniforms[k]) m.uniforms[k]!.value = v;
+    for (const [k, v] of Object.entries(u)) {
+      const slot = m.uniforms[k];
+      if (!slot) continue;
+      if (slot.value instanceof THREE.Color) slot.value.set(v as string);
+      else if (slot.value instanceof THREE.Vector2) slot.value.set(...(v as [number, number]));
+      else slot.value = v;
+    }
+    this.#quad.material = m;
+    this.renderer.setRenderTarget(out);
+    this.#quad.render(this.renderer);
+  }
+
+  #blur2(tex: THREE.Texture, w: number, h: number, radius: number, falloff = 0, center: [number, number] = [0.5, 0.5]): THREE.WebGLRenderTarget {
+    const a = this.rt(w, h), b = this.rt(w, h);
+    this.pass('blur', tex, a, { dir: [1, 0], radius, falloff, center });
+    this.pass('blur', a.texture, b, { dir: [0, 1], radius, falloff, center });
+    return b;
+  }
+
+  /**
+   * Прогнать эффекты по порядку. input — картинка слоя или кадра (premultiplied), размер w×h.
+   * post — работа над целым кадром (жидкость берёт яркость, а не альфу). Возвращает цель с результатом.
+   */
+  run(input: THREE.Texture, w: number, h: number, items: ChainItem[], t: number, post = false, refH = h): THREE.Texture {
+    let cur = input;
+    for (const { fx, w: weight } of items) {
+      if (weight <= 0.001 || fx.type === 'echo') continue;
+      const out = this.#effect(cur, w, h, fx, t, post, refH);
+      if (!out) continue;
+      if (weight < 0.999) {
+        const m = this.rt(w, h);
+        this.pass('mix', out, m, { base: cur, w: weight });
+        cur = m.texture;
+      } else cur = out;
+    }
+    return cur;
+  }
+
+  #effect(tex: THREE.Texture, w: number, h: number, fx: InstanceFrame, t: number, post: boolean, refH: number): THREE.Texture | null {
+    /** Размеры эффектов (радиусы, пиксели) считаются от этой высоты; превью берёт её крупнее, чтобы было видно. */
+    const sh = refH;
+    const p = fx.params;
+    const out = () => this.rt(w, h);
+    switch (fx.type) {
+      case 'blur': {
+        const amount = num(p.amount, 0.2);
+        if (amount <= 0) return null;
+        const radius = amount * 0.02 * sh;
+        if (p.directional === true) {
+          const a = (num(p.angle, 0) * Math.PI) / 180, o = out();
+          this.pass('blur', tex, o, { dir: [Math.cos(a), Math.sin(a)], radius: radius * 2, falloff: num(p.falloff, 0), center: vec2(p.center, [0.5, 0.5]) });
+          return o.texture;
+        }
+        return this.#blur2(tex, w, h, radius, num(p.falloff, 0), vec2(p.center, [0.5, 0.5])).texture;
+      }
+      case 'glow': case 'bloom': {
+        const bloom = fx.type === 'bloom';
+        const hw = Math.max(1, w >> 1), hh = Math.max(1, h >> 1);
+        const br = this.rt(hw, hh);
+        this.pass('bright', tex, br, { threshold: num(p.threshold, bloom ? 0.8 : 0.6), tint: str(bloom ? p.tint : p.color, '#FFFFFF') });
+        const r = num(p.radius, bloom ? 0.5 : 0.4) * 0.06 * (sh / 2) + 1;
+        const g1 = this.#blur2(br.texture, hw, hh, r);
+        const g2 = this.#blur2(g1.texture, hw, hh, r * 2.5);
+        const o = out();
+        const mode = bloom ? 0 : ['add', 'screen', 'lighten'].indexOf(str(p.blend, 'add'));
+        this.pass('glowMix', tex, o, { glow: g2.texture, intensity: num(p.intensity, bloom ? 0.6 : 0.8), mode: Math.max(0, mode) });
+        return o.texture;
+      }
+      case 'zoomBlur': { const o = out(); this.pass('zoomBlur', tex, o, { amount: num(p.amount, 0.2), center: vec2(p.center, [0.5, 0.5]) }); return o.texture; }
+      case 'chromatic': {
+        const o = out();
+        this.pass('chromatic', tex, o, { amount: num(p.amount, 0.1), mode: Math.max(0, ['radial', 'horizontal', 'vertical'].indexOf(str(p.mode, 'radial'))), center: vec2(p.center, [0.5, 0.5]) });
+        return o.texture;
+      }
+      case 'goo': {
+        const b = this.#blur2(tex, w, h, num(p.viscosity, 0.4) * 0.015 * sh + 1);
+        const o = out();
+        this.pass('gooCut', b.texture, o, { threshold: num(p.threshold, 0.5), useLuma: post ? 1 : 0 });
+        return o.texture;
+      }
+      case 'displace': {
+        const o = out();
+        this.pass('displace', tex, o, {
+          amount: num(p.amount, 0.1), scale: num(p.scale, 1), speed: num(p.speed, 0.5),
+          noise: Math.max(0, ['smooth', 'turbulent', 'ridged', 'waves'].indexOf(str(p.noise, 'smooth'))),
+          direction: Math.max(0, ['both', 'horizontal', 'vertical'].indexOf(str(p.direction, 'both'))),
+        }, t);
+        return o.texture;
+      }
+      case 'flash': { const o = out(); this.pass('color', tex, o, { flash: Math.min(1, num(p.amount, 0)), flashColor: str(p.color, '#FFFFFF') }, t); return o.texture; }
+      case 'grade': {
+        const o = out();
+        this.pass('color', tex, o, {
+          exposure: num(p.exposure, 0), contrast: num(p.contrast, 1), saturation: num(p.saturation, 1), temp: num(p.temperature, 0), tintv: num(p.tint, 0),
+          lift: num(p.lift, 0), gamma: num(p.gamma, 1), gain: num(p.gain, 1),
+        }, t);
+        return o.texture;
+      }
+      case 'grain': { const o = out(); this.pass('color', tex, o, { grain: num(p.amount, 0.15), grainSize: num(p.size, 1), grainAnim: p.animated === false ? 0 : 1 }, t); return o.texture; }
+      case 'vignette': { const o = out(); this.pass('color', tex, o, { vignette: num(p.amount, 0.3), vigSoft: num(p.softness, 0.5), vigColor: str(p.color, '#000000') }, t); return o.texture; }
+      case 'letterbox': { const o = out(); this.pass('color', tex, o, { letterbox: num(p.ratio, 2.39), lbColor: str(p.color, '#000000'), lbOffset: num(p.offset, 0) }, t); return o.texture; }
+      case 'glitch': {
+        const o = out();
+        this.pass('glitch', tex, o, { strength: num(p.strength, 0.5), blockSize: num(p.blockSize, 0.08), frequency: num(p.frequency, 8), rgbShift: num(p.rgbShift, 0.3), seed: num(p.seed, 1) }, t);
+        return o.texture;
+      }
+      case 'mirror': {
+        const o = out();
+        this.pass('mirror', tex, o, { segments: Math.max(2, Math.round(num(p.segments, 2))), angle: (num(p.angle, 0) * Math.PI) / 180, center: vec2(p.center, [0.5, 0.5]) });
+        return o.texture;
+      }
+      case 'pixelate': { const o = out(); this.pass('pixelate', tex, o, { px: Math.max(1, (num(p.size, 12) * sh) / 1080) }); return o.texture; }
+    }
+    return null;
+  }
+
+  /** Сложить копии эха: current и кадры из прошлого (ближние первыми). */
+  composeEcho(current: THREE.Texture, past: THREE.Texture[], w: number, h: number, fx: InstanceFrame): THREE.Texture {
+    const decay = num(fx.params.decay, 0.6);
+    const mode = Math.max(0, ['add', 'screen', 'over', 'max'].indexOf(str(fx.params.blend, 'add')));
+    let acc = current;
+    past.forEach((tex, i) => {
+      const o = this.rt(w, h);
+      this.pass('echo', tex, o, { acc, w: Math.pow(decay, i + 1), mode });
+      acc = o.texture;
+    });
+    return acc;
+  }
+
+  /** Положить top (premultiplied) поверх base → out. */
+  over(base: THREE.Texture, top: THREE.Texture, out: THREE.WebGLRenderTarget | null) {
+    this.pass('over', base, out, { top });
+  }
+
+  copy(tex: THREE.Texture, out: THREE.WebGLRenderTarget | null) { this.pass('copy', tex, out); }
+
+  dispose() {
+    for (const list of this.#pool.values()) for (const t of list) t.dispose();
+    for (const t of this.#used) t.dispose();
+    for (const m of this.#mats.values()) m.dispose();
+    this.#quad.dispose();
+  }
+}
