@@ -93,6 +93,11 @@ describe('приложение', () => {
     expect(await withModel<number>(`return m.doc.audio[0].analysis.onsets.hat.length;`)).toBeLessThanOrEqual(hats);
     await page.getByRole('button', { name: 'Взять сетку из анализа' }).click();
     expect(await withModel<number>(`return m.doc.grid.bpm;`)).toBeCloseTo(a.bpm, 3);
+    // темп вдвое — и сетка следом, одной записью истории
+    await page.getByRole('button', { name: 'Темп вдвое быстрее' }).click();
+    expect(await withModel<number[]>(`return [m.doc.audio[0].analysis.bpm, m.doc.grid.bpm];`)).toEqual([a.bpm * 2, a.bpm * 2]);
+    await withModel(`m.undo();`);
+    expect(await withModel<number>(`return m.doc.grid.bpm;`)).toBeCloseTo(a.bpm, 3);
   });
 
   it('шот, текст, свет, пульс — и кадр рисуется', async () => {

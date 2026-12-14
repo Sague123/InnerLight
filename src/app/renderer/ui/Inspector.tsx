@@ -369,7 +369,16 @@ function AudioPanel({ model, id }: { model: AppModel; id: string }) {
         {a && (
           <div style={{ marginTop: 10 }}>
             <div className="kv small">
-              <span className="quiet">Темп</span><span className="mono">{a.bpm} BPM</span>
+              <span className="quiet">Темп</span><span className="row" style={{ gap: 4 }}><span className="mono">{a.bpm} BPM</span>
+                {/* 86 и 172, 70 и 140 по ударам часто неотличимы — темп вдвое быстрее или медленнее одной кнопкой */}
+                {([[2, '×2', 'Темп вдвое быстрее'], [0.5, '÷2', 'Темп вдвое медленнее']] as const).map(([k, txt, title]) => (
+                  <button key={txt} className="ghost small" title={title} aria-label={title} disabled={a.bpm * k < 20 || a.bpm * k > 400}
+                    onClick={() => model.dispatch([
+                      { type: 'set_analysis', track: id, analysis: { ...a, bpm: Math.round(a.bpm * k * 100) / 100 } },
+                      ...(doc.grid.source === id ? [{ type: 'apply_analysis_grid', track: id }] : []),
+                    ], k === 2 ? 'темп ×2' : 'темп ÷2')}>{txt}</button>
+                ))}
+              </span>
               <span className="quiet">Первая доля</span><span className="mono">{formatTime(a.downbeat + tr.offset)}</span>
               <span className="quiet">Удары</span><span>бочка {a.onsets.kick.length} · бас {a.onsets.bass?.length ?? 0} · снейр {a.onsets.snare.length} · хэты {a.onsets.hat.length}</span>
               <span className="quiet">Части</span><span>{a.sections.length}</span>
