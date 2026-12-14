@@ -143,7 +143,7 @@ function useKeys(model: AppModel) {
       const combo = comboOf(e, mac);
       // в полях ввода работает только палитра
       if (el.closest('input, select, textarea') && combo !== 'Mod+K') return;
-      const a = actionForCombo(combo);
+      const a = actionForCombo(combo, model);
       if (!a || (a.when && !a.when(model))) return;
       e.preventDefault();
       a.run(model);

@@ -15,6 +15,9 @@ import { copyKeys, deleteKeysCommands, moveKeysCommands, pasteCommands, shiftBy,
 import { DEFAULT_LAYOUT, type LayoutState } from './ui/Layout.js';
 
 /** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
+export type ViewKind = 'camera' | 'free' | 'top' | 'side' | 'front';
+export interface Pane { view: ViewKind; quality: PreviewQuality }
+
 export function loadPref<T>(key: string, fallback: T): T {
   try { const v = localStorage.getItem(`innerlight.${key}`); return v === null ? fallback : (JSON.parse(v) as T); } catch { return fallback; }
 }
@@ -52,7 +55,32 @@ export class AppModel {
   readonly audio = new AudioEngine();
 
   /* вид — не документ: не сохраняется и не попадает в историю */
-  view: 'camera' | 'free' | 'top' | 'side' = 'camera';
+  /** Вьюпорты «Сцены»: раскладка 1 / 2 / 4, вид и качество у каждого; активный — тот, где работали последним. */
+  panes: Pane[] = loadPref<Pane[]>('panes', [{ view: 'camera', quality: 'auto' }]);
+  activePane = 0;
+  /** Пилот камеры: в каком вьюпорте свободная камера ведёт камеру шота. */
+  pilotPane: number | null = null;
+  get paneLayout(): 1 | 2 | 4 { return this.panes.length as 1 | 2 | 4; }
+  /** Вид активного вьюпорта (клавиши 1–5 и кнопки вида меняют его). */
+  get view(): ViewKind { return this.panes[this.activePane]?.view ?? 'camera'; }
+  set view(v: ViewKind) { const p = this.panes[this.activePane]; if (p) p.view = v; }
+  setPaneLayout(n: 1 | 2 | 4) {
+    const cur = this.view;
+    const keepQ = (i: number) => this.panes[i]?.quality ?? (i === 0 ? 'auto' : 'half');
+    // 2 — правка слева, камера шота справа (как будет в экспорте); 4 — перспектива, сверху, спереди, камера
+    const views: ViewKind[] = n === 1 ? [cur] : n === 2 ? [cur === 'camera' ? 'free' : cur, 'camera'] : ['free', 'top', 'front', 'camera'];
+    this.panes = views.map((view, i) => ({ view, quality: keepQ(i) }));
+    this.activePane = 0;
+    if (this.pilotPane !== null && this.pilotPane >= n) this.pilotPane = null;
+    savePref('panes', this.panes);
+    this.changed();
+  }
+  /** Сетка координат в свободных видах. */
+  showGrid = loadPref<boolean>('showGrid', true);
+  toggleGrid() { this.showGrid = !this.showGrid; savePref('showGrid', this.showGrid); this.changed(); }
+  /** Что умеет каждый вьюпорт (ставит сам вьюпорт): подлететь, показать всё, ключ пилота. */
+  readonly paneApi = new Map<number, import('./ui/Viewport.js').PaneApi>();
+  setPaneQuality(i: number, q: PreviewQuality) { const p = this.panes[i]; if (p) { p.quality = q; savePref('panes', this.panes); this.changed(); } }
   gizmo: 'translate' | 'rotate' = 'translate';
   solo = new Set<string>();
   safeZones = false;
@@ -83,8 +111,8 @@ export class AppModel {
   focusPath: string | null = null;
   /** Документ предпросмотра во время перетаскивания (гизмо, ключи) — до отпускания мыши. */
   dragDoc: ProjectDoc | null = null;
-  /** Перерисовать превью сейчас (ставит Viewport). */
-  renderHook: (() => void) | null = null;
+  /** Перерисовать превью сейчас (каждый вьюпорт ставит свой). */
+  readonly renderHooks = new Set<() => void>();
   /** Качество превью: полное, ½, ¼ разрешения или авто (снижает, когда не успевает играть). */
   previewQuality: PreviewQuality = loadPref<PreviewQuality>('previewQuality', 'auto');
   /** Фактический масштаб превью сейчас (для «авто» меняется на ходу). */
@@ -144,7 +172,7 @@ export class AppModel {
   get doc(): ProjectDoc | null { return this.store?.doc ?? null; }
   /** Что рисовать: предпросмотр перетаскивания или документ. */
   get renderDoc(): ProjectDoc | null { return this.dragDoc ?? this.doc; }
-  renderNow() { this.renderHook?.(); }
+  renderNow() { for (const h of this.renderHooks) h(); }
   get playing() { return this.audio.playing; }
   get time() { return this.audio.playing ? this.audio.time() : this.#time; }
 
@@ -258,16 +286,35 @@ export class AppModel {
   }
   /** Правка значения как в After Effects: есть ключи — ключ в текущем кадре, нет — само значение. */
   commitParam(path: string, value: ValueT, reason?: string): boolean {
+    return this.commitParams([{ path, value }], reason);
+  }
+  /**
+   * Записать значения одной записью истории: у анимированного параметра — ключ в этом кадре (или правка ключа под плейхедом),
+   * у неанимированного — значение. key: true — ставить ключ всегда (K в пилоте камеры).
+   */
+  commitParams(entries: { path: string; value: ValueT }[], reason?: string, key = false): boolean {
     const doc = this.doc;
-    const r = doc && paramRef(doc, path);
-    if (!doc || !r) return false;
+    if (!doc) return false;
     this.dragDoc = null;
-    if (r.param?.keys.length) {
-      const here = this.keyHere(path);
-      const t = Math.round(this.time * 10000) / 10000;
-      return this.dispatch([{ type: 'set_key', target: path, key: { ...(here ? { id: here.id, time: here.time } : { time: { s: t } }), v: value } }], reason);
-    }
-    return this.dispatch([{ type: 'set_param', target: path, value }], reason);
+    const t = Math.round(this.time * 10000) / 10000;
+    const cmds = entries.flatMap(({ path, value }): Record<string, unknown>[] => {
+      const r = paramRef(doc, path);
+      if (!r) return [];
+      if (key || r.param?.keys.length) {
+        const here = this.keyHere(path);
+        return [{ type: 'set_key', target: path, key: { ...(here ? { id: here.id, time: here.time } : { time: { s: t } }), v: value } }];
+      }
+      return [{ type: 'set_param', target: path, value }];
+    });
+    return cmds.length > 0 && this.dispatch(cmds, reason);
+  }
+  /** Предпросмотр нескольких значений сразу (пилот камеры двигает позицию и цель). */
+  previewParams(entries: { path: string; value: ValueT }[]) {
+    let d = this.doc;
+    if (!d) return;
+    for (const { path, value } of entries) d = previewDoc(d, path, value);
+    this.dragDoc = d;
+    this.renderNow();
   }
   /** Предпросмотр значения без записи в историю (во время перетаскивания). */
   previewParam(path: string, value: ValueT) {
@@ -278,7 +325,7 @@ export class AppModel {
   }
   endPreview() { if (this.dragDoc) { this.dragDoc = null; this.renderNow(); } }
 
-  setView(v: AppModel['view']) { this.view = v; this.changed(); }
+  setView(v: ViewKind) { this.view = v; savePref('panes', this.panes); this.changed(); }
   toggleSolo(id: string) { this.solo.has(id) ? this.solo.delete(id) : this.solo.add(id); this.solo = new Set(this.solo); this.changed(); }
   setMode(m: AppModel['mode']) { this.mode = m; this.changed(); }
 

@@ -219,6 +219,80 @@ describe('сцена', () => {
     expect(await win.count()).toBe(0);
   });
 
+  it('навигация: полёт ПКМ + WASD, фокус, куб осей, сетка; 2 и 4 вьюпорта; пилот камеры с K', async () => {
+    const cam = () => M<{ position: number[]; direction: number[]; speed: number; animating: boolean }>(`return m.paneApi.get(m.activePane).freeCamera();`);
+    const settle = () => expect.poll(async () => (await cam()).animating, { timeout: 3000 }).toBe(false);
+    if (await M<string>(`return m.mode;`) !== 'scene') await page.keyboard.press('Tab');
+    await M(`m.setPaneLayout(1); m.select(null); m.gizmo = 'rotate'; m.changed();`);
+    await page.keyboard.press('2');
+    expect(await M<string>(`return m.view;`)).toBe('free');
+    const vp = (await page.getByTestId('viewport').boundingBox())!;
+    const cx = vp.x + vp.width / 2, cy = vp.y + vp.height / 2;
+    await page.mouse.move(cx, cy);
+    // ПКМ + мышь — повернуть взгляд
+    const d0 = (await cam()).direction;
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(cx + 80, cy, { steps: 6 });
+    await page.mouse.up({ button: 'right' });
+    const d1 = (await cam()).direction;
+    expect(Math.abs(d1[0]! - d0[0]!) + Math.abs(d1[2]! - d0[2]!)).toBeGreaterThan(0.1);
+    // ПКМ + W — полёт вперёд; W не переключает гизмо
+    const p0 = (await cam()).position;
+    await page.mouse.down({ button: 'right' });
+    await page.keyboard.down('w');
+    await page.waitForTimeout(400);
+    await page.keyboard.up('w');
+    await page.mouse.up({ button: 'right' });
+    const p1 = (await cam()).position;
+    const moved = [0, 1, 2].map((i) => p1[i]! - p0[i]!);
+    expect(Math.hypot(...moved)).toBeGreaterThan(0.3);
+    expect(moved[0]! * d1[0]! + moved[1]! * d1[1]! + moved[2]! * d1[2]!).toBeGreaterThan(0); // вперёд по взгляду
+    expect(await M<string>(`return m.gizmo;`)).toBe('rotate');
+    // F — подлететь к выделенному (заголовок)
+    await M(`m.select({ kind: 'layer', shot: m.doc.shots[0].id, id: 'title' });`);
+    await page.keyboard.press('f');
+    await settle();
+    const p2 = (await cam()).position;
+    expect(Math.hypot(...[0, 1, 2].map((i) => p2[i]! - p1[i]!))).toBeGreaterThan(0.1);
+    // куб осей: Y — смотреть сверху вниз
+    await page.getByRole('button', { name: 'Ось Y' }).click();
+    await settle();
+    expect((await cam()).direction[1]).toBeLessThan(-0.95);
+    // двойной клик мимо объектов — вся сцена
+    await page.mouse.dblclick(vp.x + 8, vp.y + 8);
+    await settle();
+    await M(`m.gizmo = 'translate'; m.changed();`);
+    await shot('scene-nav');
+    // два вьюпорта: правка и камера шота; четыре
+    await page.keyboard.press('Alt+2');
+    expect(await page.locator('.panes .viewport').count()).toBe(2);
+    expect(await M<string[]>(`return m.panes.map((p) => p.view);`)).toEqual(['free', 'camera']);
+    await page.waitForTimeout(300);
+    await shot('scene-panes-2');
+    await page.keyboard.press('Alt+4');
+    expect(await M<string[]>(`return m.panes.map((p) => p.view);`)).toEqual(['free', 'top', 'front', 'camera']);
+    await page.waitForTimeout(300);
+    await shot('scene-panes-4');
+    // пилот: в левом вьюпорте свободная камера ведёт камеру шота; ПКМ-поворот пишется в камеру одной записью, K — ключ
+    await page.keyboard.press('Alt+2');
+    await M(`m.activePane = 0; m.pilotPane = 0; m.select(null); m.changed();`);
+    const camId = await M<string>(`return m.doc.shots[0].layers.find((l) => l.type === 'camera').id;`);
+    const camParams = () => M<{ target: number[]; keys: number }>(`const c = m.doc.shots[0].layers.find((l) => l.id === '${camId}').params; return { target: m.paramValue('shots/' + m.doc.shots[0].id + '/layers/${camId}/params/target'), keys: c.position.keys.length };`);
+    const before = await camParams();
+    const left = (await page.locator('.panes .viewport').first().boundingBox())!;
+    await page.mouse.move(left.x + left.width / 2, left.y + left.height / 2);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(left.x + left.width / 2 + 60, left.y + left.height / 2 + 20, { steps: 6 });
+    await page.mouse.up({ button: 'right' });
+    const afterLook = await camParams();
+    expect(Math.hypot(...[0, 1, 2].map((i) => afterLook.target[i]! - before.target[i]!))).toBeGreaterThan(0.05);
+    await M(`m.seek(2.75);`);
+    await page.keyboard.press('k');
+    expect((await camParams()).keys).toBe(afterLook.keys + 1);
+    expect(await M<boolean>(`return m.playing;`)).toBe(false);
+    await M(`m.pilotPane = null; m.setPaneLayout(1); m.setView('camera');`);
+  });
+
   it('«Монтаж»: край шота тянется и остаётся в долях', async () => {
     await page.keyboard.press('Tab');
     const edge = page.getByLabel('Конец шота Вступление');

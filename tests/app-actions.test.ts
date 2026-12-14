@@ -11,7 +11,9 @@ describe('бинды', () => {
     for (const [id, keys] of Object.entries(binds)) {
       if (id.startsWith('$')) continue;
       for (const k of keys as string[]) {
-        expect(seen.has(k), `${k} занято ${seen.get(k)} и ${id}`).toBe(false);
+        // одно сочетание на два действия — только когда они не бывают доступны одновременно (K: стоп / ключ пилота)
+        const shared = k === 'K' && new Set([seen.get(k), id]).has('pilot.key');
+        expect(seen.has(k) && !shared, `${k} занято ${seen.get(k)} и ${id}`).toBe(false);
         seen.set(k, id);
         expect(k).not.toMatch(/(^|\+)[a-z]$/);
       }
@@ -36,3 +38,4 @@ describe('retime: новое время в той же привязке', () => 
     expect(lo).toBeLessThan(3); expect(hi).toBeGreaterThan(3);
   });
 });
+

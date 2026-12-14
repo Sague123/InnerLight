@@ -101,6 +101,8 @@ export interface RenderOptions {
   overlay?: THREE.Scene;
   /** Слои, которые не рисуются (solo/скрытие во вьюпорте — только вид, не документ). */
   hidden?: ReadonlySet<string>;
+  /** Рисуется вместе со сценой, с глубиной (сетка): прячется за объектами. Только для вида, не для кадра. */
+  helpers?: THREE.Object3D[];
 }
 
 export class FrameRenderer {
@@ -202,7 +204,8 @@ export class FrameRenderer {
     this.#bloom.threshold = post.bloom.threshold;
     this.#finish.enabled = true;
     post.apply(this.#finish.uniforms as Record<string, { value: unknown }>, usePost, this.renderer.getDrawingBufferSize(new THREE.Vector2()));
-    this.#composer.render();
+    for (const h of o.helpers ?? []) scene.add(h);
+    try { this.#composer.render(); } finally { for (const h of o.helpers ?? []) scene.remove(h); }
     if (o.overlay) { r.clearDepth(); r.render(o.overlay, cam); }
   }
 
