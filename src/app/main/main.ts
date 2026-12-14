@@ -6,6 +6,10 @@ import { migrateWithReport } from '../../core/migrate.js';
 import type { ProjectDoc } from '../../core/schema.js';
 import type { JournalEntry } from '../../core/store.js';
 import { appendJournal, loadProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
+import { cancelExport, parseExportArgs, registerExportIpc, runExport, type ExportRequest } from './export.js';
+
+const PRELOAD = () => path.join(__dirname, 'preload.cjs');
+const EXPORT_PAGE = () => path.join(__dirname, 'renderer', 'export.html');
 
 /**
  * Основной процесс: окно, диалоги, файлы проекта. Документ живёт в окне (renderer),
@@ -108,12 +112,34 @@ function registerIpc() {
 
   // папка проекта из командной строки (`InnerLight путь/к/проекту`) или INNERLIGHT_OPEN — для автотестов
   ipcMain.handle('app:autoOpen', async () => {
-    const arg = process.env.INNERLIGHT_OPEN ?? process.argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith('-'));
+    const arg = process.env.INNERLIGHT_OPEN ?? process.argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith('-') && a !== '.');
     if (!arg) return null;
     try { await fs.access(path.join(arg, PROJECT_FILE)); return path.resolve(arg); } catch { return null; }
   });
 
   ipcMain.handle('app:reveal', (_e, dir: string) => shell.openPath(dir));
+  ipcMain.handle('app:showFile', (_e, file: string) => shell.showItemInFolder(file));
+
+  // экспорт из окна: без out — диалог сохранения
+  registerExportIpc();
+  ipcMain.handle('export:start', async (e, req: Omit<ExportRequest, 'out'> & { out?: string }) => {
+    let out = req.out;
+    if (!out) {
+      const name = path.basename(req.dir);
+      const r = await dialog.showSaveDialog(win!, req.format === 'png'
+        ? { title: 'Папка для PNG-секвенции', defaultPath: path.join(path.dirname(req.dir), `${name} кадры`), buttonLabel: 'Экспортировать' }
+        : { title: 'Экспорт видео', defaultPath: path.join(path.dirname(req.dir), `${name}.mp4`), filters: [{ name: 'Видео MP4', extensions: ['mp4'] }], buttonLabel: 'Экспортировать' });
+      if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+      out = r.filePath;
+    }
+    try {
+      await runExport({ ...req, out }, PRELOAD(), EXPORT_PAGE(), (p) => { if (!e.sender.isDestroyed()) e.sender.send('export:progress', p); });
+      return { ok: true, out };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message, cancelled: (err as Error).message === 'экспорт отменён' };
+    }
+  });
+  ipcMain.handle('export:cancel', () => cancelExport());
 }
 
 function createWindow() {
@@ -126,7 +152,7 @@ function createWindow() {
     title: 'InnerLight',
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
+      preload: PRELOAD(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -168,11 +194,29 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-void app.whenReady().then(() => {
+const headless = parseExportArgs(process.argv);
+
+void app.whenReady().then(async () => {
   registerIpc();
+  if (headless) {
+    // экспорт без окна: прогресс — в stdout, код выхода — результат
+    let last = -1;
+    try {
+      await runExport(headless, PRELOAD(), EXPORT_PAGE(), ({ frame, frames }) => {
+        const pct = Math.floor((frame / frames) * 100);
+        if (pct !== last) { last = pct; process.stdout.write(`кадр ${frame}/${frames} (${pct}%)\n`); }
+      });
+      process.stdout.write(`готово: ${headless.out}\n`);
+      app.exit(0);
+    } catch (e) {
+      process.stderr.write(`ошибка экспорта: ${(e as Error).message}\n`);
+      app.exit(1);
+    }
+    return;
+  }
   buildMenu();
   createWindow();
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 
-app.on('window-all-closed', () => { if (!isMac) app.quit(); });
+app.on('window-all-closed', () => { if (!isMac && !headless) app.quit(); });

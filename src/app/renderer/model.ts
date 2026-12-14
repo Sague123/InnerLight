@@ -53,6 +53,8 @@ export class AppModel {
   graphOpen = false;
   /** Палитра Mod+K. */
   paletteOpen = false;
+  /** Окно экспорта. */
+  exportOpen = false;
   /** Параметр, к которому перейти в инспекторе (из палитры). */
   focusPath: string | null = null;
   /** Документ предпросмотра во время перетаскивания (гизмо, ключи) — до отпускания мыши. */

@@ -41,6 +41,7 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'mode.montage', label: 'Режим «Монтаж»', group: 'Режим', run: (m) => m.setMode('montage') },
     { id: 'mode.scene', label: 'Режим «Сцена»', group: 'Режим', run: (m) => m.setMode('scene') },
     { id: 'palette.open', label: 'Поиск действий и параметров', group: 'Окно', run: (m) => { m.paletteOpen = true; m.changed(); } },
+    { id: 'export.open', label: 'Экспорт видео…', group: 'Окно', run: (m) => { m.exportOpen = true; m.changed(); } },
     { id: 'shot.add', label: 'Добавить шот (1 такт)', group: 'Монтаж', run: (m) => m.addShot(1) },
     { id: 'shot.add2', label: 'Добавить шот (2 такта)', group: 'Монтаж', run: (m) => m.addShot(2) },
     { id: 'shot.split', label: 'Разрезать шот', group: 'Монтаж', when: hasShot, run: (m) => m.splitShot() },

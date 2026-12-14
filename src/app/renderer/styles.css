@@ -145,8 +145,13 @@ header.top { display: flex; align-items: center; gap: 12px; padding: 0 14px; bac
 .marker { cursor: ew-resize; }
 .palette-back { position: fixed; inset: 0; background: rgba(0,0,0,0.35); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; z-index: 60; }
 .palette { width: 560px; background: var(--panel); border: 1px solid #3a3e46; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,0.5); overflow: hidden; }
-.palette input { width: 100%; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; padding: 12px 14px !important; font-size: 15px !important; outline: none !important; background: var(--panel) !important; }
+.palette > input { width: 100%; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; padding: 12px 14px !important; font-size: 15px !important; outline: none !important; background: var(--panel) !important; }
 .palette .opt { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; cursor: pointer; }
 .palette .opt.on { background: var(--accent-soft); }
 input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .vec input { padding: 5px 5px; }
+.palette.export { padding: 18px; width: 520px; }
+.palette.export select, .palette.export input { width: 100%; }
+.progress { margin-top: 10px; }
+.progress .bar { height: 8px; background: var(--raised); border-radius: 4px; overflow: hidden; margin-bottom: 6px; }
+.progress .bar div { height: 100%; background: var(--accent); transition: width 0.2s; }
