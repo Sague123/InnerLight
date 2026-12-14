@@ -363,7 +363,7 @@ function AudioPanel({ model, id }: { model: AppModel; id: string }) {
             <div className="kv small">
               <span className="quiet">Темп</span><span className="mono">{a.bpm} BPM</span>
               <span className="quiet">Первая доля</span><span className="mono">{formatTime(a.downbeat + tr.offset)}</span>
-              <span className="quiet">Удары</span><span>бочка {a.onsets.kick.length} · снейр {a.onsets.snare.length} · хэты {a.onsets.hat.length}</span>
+              <span className="quiet">Удары</span><span>бочка {a.onsets.kick.length} · бас {a.onsets.bass?.length ?? 0} · снейр {a.onsets.snare.length} · хэты {a.onsets.hat.length}</span>
               <span className="quiet">Части</span><span>{a.sections.length}</span>
               {st?.result && <><span className="quiet">Уверенность</span><span>{Math.round(st.result.confidence * 100)} %</span></>}
             </div>
@@ -371,10 +371,41 @@ function AudioPanel({ model, id }: { model: AppModel; id: string }) {
               <button className={doc.grid.source === id ? 'on' : ''} disabled={doc.grid.source === id} onClick={() => model.dispatch([{ type: 'apply_analysis_grid', track: id }], 'сетка из анализа')}>{doc.grid.source === id ? 'Сетка из этой дорожки' : 'Взять сетку из анализа'}</button>
               <button className="ghost" onClick={() => model.dispatch([{ type: 'set_analysis', track: id, analysis: null }], 'сброс анализа')}>Сбросить</button>
             </div>
+            <Sensitivity model={model} id={id} busy={st?.status === 'running'} />
+            <p className="quiet small">На дорожках ударов под треком: клик — добавить удар, перетаскивание — сдвинуть, Alt+клик или правый клик — удалить.</p>
           </div>
         )}
       </div>
     </Panel>
+  );
+}
+
+const BANDS = [['kick', 'Бочка', 'var(--kick)'], ['bass', 'Бас', 'var(--bass)'], ['snare', 'Снейр', 'var(--snare)'], ['hat', 'Хэты', 'var(--hat)']] as const;
+
+/** Чувствительность по полосам: правее — больше ударов. Анализ перезапускается, когда отпускаешь ползунок. */
+function Sensitivity({ model, id, busy }: { model: AppModel; id: string; busy: boolean }) {
+  const saved = model.doc!.audio.find((a) => a.id === id)?.analysis?.sensitivity ?? {};
+  const [draft, setDraft] = useState<Record<string, number>>({});
+  const commit = (band: string, v: number) => { setDraft({}); if (v !== (saved[band as keyof typeof saved] ?? 0.5)) void model.analyze(id, { [band]: v }); };
+  return (
+    <div className="section">
+      <h3>Чувствительность</h3>
+      <div className="kv small">
+        {BANDS.map(([band, label, color]) => {
+          const v = draft[band] ?? saved[band] ?? 0.5;
+          return [
+            <span key={band + 'l'} style={{ color }}>{label}</span>,
+            <span key={band + 's'} className="row" style={{ gap: 6 }}>
+              <input type="range" aria-label={`Чувствительность: ${label}`} min={0} max={1} step={0.05} value={v} disabled={busy}
+                onChange={(e) => setDraft({ ...draft, [band]: Number(e.target.value) })}
+                onPointerUp={(e) => commit(band, Number((e.target as HTMLInputElement).value))}
+                onKeyUp={(e) => commit(band, Number((e.target as HTMLInputElement).value))} />
+              <span className="mono" style={{ width: 32 }}>{Math.round(v * 100)}</span>
+            </span>,
+          ];
+        })}
+      </div>
+    </div>
   );
 }
 

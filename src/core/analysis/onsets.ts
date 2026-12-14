@@ -10,7 +10,8 @@
  * Снейр — всплеск середины, который не гаснет за 30 мс (щелчок бочки гаснет) и не тонет в верхах (хэты).
  */
 
-export interface Onset { t: number; strength: number }
+/** strength — сила всплеска (для порогов); level — громкость удара (линейно), для поиска первой доли. */
+export interface Onset { t: number; strength: number; level?: number }
 export interface BandOnsets {
   kick: Onset[]; snare: Onset[]; hat: Onset[]; bass: Onset[];
   /** Общая функция ударов (поток полос, нормированный по медиане) с шагом hop — для темпа. */
@@ -193,7 +194,7 @@ export function detectBands(x: Float32Array, sr: number, sens: Sensitivity = {})
 
   const kick: Onset[] = [], bass: Onset[] = [], underSnare: Onset[] = [];
   for (const p of lowCls) {
-    const o = { t: t(rise(f.fLow, p.n)), strength: p.s };
+    const o = { t: t(rise(f.fLow, p.n)), strength: p.s, level: 10 ** (maxIn(f.eLow, p.n, p.n + fr(25)) / 20) };
     const withSnare = snareFrames.some((m) => Math.abs(m - p.n) <= fr(15));
     if (p.isKick) {
       if (p.s < lowRef * 0.12 * scale('kick')) continue;
@@ -203,7 +204,7 @@ export function detectBands(x: Float32Array, sr: number, sens: Sensitivity = {})
   }
   const kickMed = median(kick.map((o) => o.strength));
   for (const o of underSnare as (Onset & { sweep: number })[]) {
-    if (!kick.length || o.strength >= kickMed * 0.85 || (o.sweep < 0.88 && o.strength >= kickMed * 0.7)) kick.push({ t: o.t, strength: o.strength });
+    if (!kick.length || o.strength >= kickMed * 0.85 || (o.sweep < 0.88 && o.strength >= kickMed * 0.7)) kick.push({ t: o.t, strength: o.strength, level: o.level });
   }
   kick.sort((a, b) => a.t - b.t);
 

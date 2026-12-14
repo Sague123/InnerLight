@@ -93,6 +93,17 @@ describe('evaluate: кадр как чистая функция документ
     expect(layerAt(s, 4.001, 'txt3').params.scale as number).toBeGreaterThan(1.9);
   });
 
+  it('реакция на бас и выражение bass() берут удары полосы баса', () => {
+    const s = fixtureStore();
+    ok(s.dispatch({ author: 'user', commands: [
+      { type: 'add_audio', track: { id: 'music', name: 'm', file: 'm.wav', role: 'music' } },
+      { type: 'set_analysis', track: 'music', analysis: { bpm: 129, downbeat: 0, beatsPerBar: 4, onsets: { kick: [], snare: [], hat: [], bass: [4] }, sections: [] } },
+      { type: 'add_behavior', target: SCALE, behavior: { type: 'trigger', params: { source: 'bass', amount: 1, attack: 0, release: 0.05 } } },
+    ] }));
+    expect(layerAt(s, 3.9, 'txt3').params.scale).toBe(1);
+    expect(layerAt(s, 4.001, 'txt3').params.scale as number).toBeGreaterThan(1.9);
+  });
+
   it('wiggle: в пределах силы, разные оси, меняется от сида проекта', () => {
     const s = fixtureStore();
     ok(s.dispatch({ author: 'user', commands: [{ type: 'add_behavior', target: POS, behavior: { id: 'wg', type: 'wiggle', params: { amount: 0.2, freq: 2 } } }] }));

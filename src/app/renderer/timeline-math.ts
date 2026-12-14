@@ -50,8 +50,9 @@ export const shotAt = (doc: ProjectDoc, t: number) => shotSpans(doc).find((s) =>
 export function newShotRange(doc: ProjectDoc, t: number, bars = 1, snap = true): { start: number; end: number } | null {
   const start = snap ? snapTime(doc.grid, t) : t;
   const spans = shotSpans(doc);
-  if (spans.some((s) => start >= s.start - 1e-6 && start < s.end - 1e-6)) return null;
-  const next = spans.find((s) => s.start > start + 1e-6)?.start ?? doc.comp.duration;
+  // допуск 1 мс: границы шотов хранятся с округлением до 0.1 мс
+  if (spans.some((s) => start >= s.start - 1e-3 && start < s.end - 1e-3)) return null;
+  const next = spans.find((s) => s.start > start + 1e-3)?.start ?? doc.comp.duration;
   const end = Math.min(next, doc.comp.duration, start + bars * doc.grid.beatsPerBar * beatLength(doc.grid.bpm));
   return end - start > 0.05 ? { start: round(start), end: round(end) } : null;
 }
@@ -76,4 +77,48 @@ export function valueRange(values: number[]): [number, number] {
   if (hi - lo < 1e-6) { lo -= 0.5; hi += 0.5; }
   const pad = (hi - lo) * 0.12;
   return [lo - pad, hi + pad];
+}
+
+export interface SpanPos { id: string; start: number; end: number }
+
+/**
+ * Куда встанут шоты, если тащить шот id так, чтобы он начинался в desired.
+ * Шот свободно ездит в пустых местах, упирается в соседей, а если его середина
+ * заходит за середину соседа — меняется с ним местами (сосед занимает его место).
+ * Возвращает только изменившиеся шоты.
+ */
+export function arrangeShot(doc: ProjectDoc, id: string, desired: number): SpanPos[] {
+  const spans = shotSpans(doc).map((s) => ({ id: s.shot.id, start: s.start, end: s.end }));
+  const orig = new Map(spans.map((s) => [s.id, { start: s.start, end: s.end }]));
+  let i = spans.findIndex((s) => s.id === id);
+  if (i < 0) return [];
+  const me = spans[i]!, len = me.end - me.start;
+  const c = desired + len / 2, mid = (s: SpanPos) => (s.start + s.end) / 2;
+  while (i + 1 < spans.length && c > mid(spans[i + 1]!)) {
+    const n = spans[i + 1]!, nlen = n.end - n.start, a = me.start, nEnd = n.end;
+    n.start = a; n.end = a + nlen;
+    me.end = nEnd; me.start = nEnd - len;
+    spans[i] = n; spans[i + 1] = me; i++;
+  }
+  while (i > 0 && c < mid(spans[i - 1]!)) {
+    const p = spans[i - 1]!, plen = p.end - p.start, b = me.end, pStart = p.start;
+    p.end = b; p.start = b - plen;
+    me.start = pStart; me.end = pStart + len;
+    spans[i] = p; spans[i - 1] = me; i--;
+  }
+  const lo = spans[i - 1]?.end ?? 0, hi = (spans[i + 1]?.start ?? Math.max(doc.comp.duration, me.end)) - len;
+  if (hi >= lo - 1e-9) { me.start = Math.min(Math.max(desired, lo), Math.max(lo, hi)); me.end = me.start + len; }
+  return spans
+    .map((s) => ({ id: s.id, start: round(s.start), end: round(s.end) }))
+    .filter((s) => { const o = orig.get(s.id)!; return Math.abs(o.start - s.start) > 1e-4 || Math.abs(o.end - s.end) > 1e-4; });
+}
+
+export const ZOOM_MIN = 10, ZOOM_MAX = 3000;
+export const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+
+/** Масштаб колесом/щипком с точкой под курсором на месте: новый zoom и новая прокрутка. */
+export function zoomAt(zoom: number, scrollLeft: number, cursorX: number, deltaY: number): { zoom: number; scrollLeft: number } {
+  const t = (scrollLeft + cursorX) / zoom;
+  const z = clampZoom(zoom * Math.exp(-deltaY * 0.01));
+  return { zoom: z, scrollLeft: Math.max(0, t * z - cursorX) };
 }

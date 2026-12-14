@@ -53,8 +53,8 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'analyze_audio',
-    description: 'Запустить анализ дорожки (темп, доли, удары бочки/снейра/хэтов, части). Только если человек попросил или без анализа задачу не сделать: для SFX он не нужен.',
-    inputSchema: obj({ track: str('id дорожки') }, ['track']),
+    description: 'Запустить анализ дорожки (темп, доли, удары бочки/баса/снейра/хэтов, части). Только если человек попросил или без анализа задачу не сделать: для SFX он не нужен. Повторный анализ заменяет ручные правки ударов.',
+    inputSchema: obj({ track: str('id дорожки'), sensitivity: { type: 'object', description: 'чувствительность по полосам 0…1 (0.5 — обычная; выше — больше ударов)', properties: { kick: { type: 'number' }, bass: { type: 'number' }, snare: { type: 'number' }, hat: { type: 'number' } } } }, ['track']),
   },
   {
     name: 'finish_task',
@@ -81,8 +81,8 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
 - Путь параметра: shots/<шот>/layers/<слой>/params/<имя>; у элемента стека: shots/<шот>/layers/<слой>/stack/<id>/params/<имя>; пост шота: shots/<шот>/post/<id>/params/<имя>.
 - Время (TimeRef): {"s": секунды} | {"beat": доля от первой доли, 0 = первая} | {"marker": id, "offset": с}. Под музыку предпочитай доли.
 - Значения: число, вектор [x,y,z], цвет "#RRGGBB", true/false, строка. Углы — в градусах. Камера по умолчанию в [0,0,5] смотрит в [0,0,0]; кегль текста 1 ≈ треть высоты кадра.
-- Параметр = значение → ключи (кривые linear, ease, ease-in, ease-out, anticipate, overshoot, hold) → поведения (trigger: пульс на beat/kick/snare/hat/markers; wiggle) → выражение.
-- Выражения: value, t, local, dur, progress, beat, bar; sin, cos, noise, wiggle(f,a), pulse(release), kick(release), snare(), hat(), marker("имя"), linear(x,x0,x1,y0,y1), smoothstep, clamp, lerp. Пример: value * (1 + kick(0.15) * 0.3).
+- Параметр = значение → ключи (кривые linear, ease, ease-in, ease-out, anticipate, overshoot, hold) → поведения (trigger: пульс на beat/kick/snare/hat/bass/markers; wiggle) → выражение.
+- Выражения: value, t, local, dur, progress, beat, bar; sin, cos, noise, wiggle(f,a), pulse(release), kick(release), snare(), hat(), bass(), marker("имя"), linear(x,x0,x1,y0,y1), smoothstep, clamp, lerp. Пример: value * (1 + kick(0.15) * 0.3).
 
 КОМАНДЫ (apply.commands — массив объектов)
 - {"type":"add_shot","id"?,"name","start":TimeRef,"end":TimeRef} — новый шот (с камерой); set_shot {shot, name?, start?, end?}; remove_shot {shot}; split_shot {shot, at: с}
@@ -90,11 +90,12 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
 - {"type":"add_layer","shot","index"?,"layer":{"id"?,"type","name","params"?:{имя: значение}}}; set_layer {shot, layer, name?, enabled?, parent?}; move_layer {shot, layer, index}; remove_layer {shot, layer}
 - {"type":"set_param","target":путь,"value":значение}
 - {"type":"set_key","target":путь,"key":{"id"?,"time":TimeRef,"v":значение,"ease"?}}; set_keys {target, keys:[...]} (заменяет все ключи); move_key {target, key, time}; delete_key {target, key}
-- {"type":"add_behavior","target":путь,"behavior":{"type":"trigger","params":{"source":"beat|kick|snare|hat|markers","amount","mode":"add|multiply","release"}}}; wiggle — params {freq, amount}; set_behavior {target, behavior, enabled?, params?}; remove_behavior
+- {"type":"add_behavior","target":путь,"behavior":{"type":"trigger","params":{"source":"beat|kick|snare|hat|bass|markers","amount","mode":"add|multiply","release"}}}; wiggle — params {freq, amount}; set_behavior {target, behavior, enabled?, params?}; remove_behavior
 - {"type":"set_expr","target":путь,"expr":"…" | null}; {"type":"reset_param","target":путь}
 - {"type":"add_stack","target":"shots/<шот>/layers/<слой>" или "shots/<шот>" (пост),"index"?,"item":{"id"?,"type","params"?}}; move_stack {target, item, index}; set_stack {target, item, enabled}; remove_stack {target, item}
 - {"type":"add_marker","marker":{"time":{"s"}|{"beat"},"name"?}}; set_marker; remove_marker
 - {"type":"set_grid","bpm"?,"downbeat"?,"beatsPerBar"?}; {"type":"set_comp","duration"?,"fps"?,"w"?,"h"?}
+- {"type":"set_onsets","track","band":"kick|bass|snare|hat","times":[с от начала файла]} — поправить удары полосы (весь список)
 - {"type":"add_note","note":{"t":TimeRef,"text"}} — заметка человеку на таймлайне
 Типы эффектов, модулей частиц, аниматоров и их параметры — list_types. Частицы: слой emitter + стек модулей (spawnRate/spawnBurst, shape, init, gravity, curl, attract, drag, overLife, render) — порядок важен.
 

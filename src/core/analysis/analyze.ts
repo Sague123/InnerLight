@@ -136,6 +136,9 @@ function acfTempo(odf: Float32Array, hop: number, main: Onset[], all: Onset[], m
   // точнее — по фазе всех ударов около найденного темпа
   let bpm = best.bpm, top = vectorStrength(all, 60 / bpm).r;
   for (let b = best.bpm - 0.6; b <= best.bpm + 0.6; b += 0.002) { const r = vectorStrength(all, 60 / b).r; if (r > top) { top = r; bpm = b; } }
+  // целый BPM, если он почти так же хорошо ложится: треки почти всегда в целом темпе
+  const whole = Math.round(bpm);
+  if (Math.abs(whole - bpm) < 0.08 && vectorStrength(all, 60 / whole).r >= top * 0.97) bpm = whole;
   const { phase } = vectorStrength(all, 60 / bpm);
   return { bpm: Math.round(bpm * 100) / 100, r: vectorStrength(ref, 60 / bpm).r, phase };
 }
@@ -212,10 +215,13 @@ export function analyzeAudio(samples: Float32Array, sampleRate: number, opts: An
   const cls = new Array<number>(bpb).fill(0);
   for (const o of kick) {
     const k = Math.round((o.t - b0) / P);
-    if (Math.abs(o.t - (b0 + k * P)) < P * 0.15) cls[((k % bpb) + bpb) % bpb]! += o.strength;
+    if (Math.abs(o.t - (b0 + k * P)) < P * 0.15) cls[((k % bpb) + bpb) % bpb]! += o.level ?? o.strength;
   }
   const c = cls.indexOf(Math.max(...cls));
-  const downbeat = Math.round((b0 + c * P) * 10000) / 10000;
+  // самая ранняя первая доля; фаза около нуля может завернуться на почти целую долю — тогда чуть ниже нуля значит 0
+  let d = b0 + c * P;
+  while (d - P * bpb > -0.03) d -= P * bpb;
+  const downbeat = Math.round(Math.max(0, d) * 10000) / 10000;
 
   const barStarts: number[] = [];
   for (let t = downbeat; t < duration; t += P * bpb) barStarts.push(t);

@@ -69,7 +69,28 @@ describe('приложение', () => {
     expect(a.kick).toBeGreaterThan(10);
     const names = await page.locator('.timeline .names div').allTextContents();
     const ti = names.findIndex((n) => n.includes('.wav'));
-    expect(names.slice(ti + 1, ti + 4)).toEqual(['Бочка', 'Снейр', 'Хэты']);
+    expect(names.slice(ti + 1, ti + 5)).toEqual(['Бочка', 'Бас', 'Снейр', 'Хэты']);
+    // ручная правка: клик по пустому месту дорожки снейра добавляет удар, Alt+клик по нему — удаляет
+    const lane = page.getByLabel('Удары: Снейр');
+    const before = await withModel<number>(`return m.doc.audio[0].analysis.onsets.snare.length;`);
+    const zoom = await withModel<number>(`return m.zoom;`);
+    const free = await withModel<number>(`const on = m.doc.audio[0].analysis.onsets.snare; for (let t = 0.3; t < 11; t += 0.05) if (on.every((o) => Math.abs(o - t) > 0.2)) return t; return -1;`);
+    expect(free).toBeGreaterThan(0);
+    await withModel(`document.querySelector('.timeline .scroller').scrollLeft = 0;`);
+    await lane.click({ position: { x: free * zoom, y: 8 } });
+    expect(await withModel<number>(`return m.doc.audio[0].analysis.onsets.snare.length;`)).toBe(before + 1);
+    expect(await withModel<string[]>(`return m.doc.audio[0].analysis.edited;`)).toEqual(['snare']);
+    await lane.click({ position: { x: free * zoom, y: 8 }, modifiers: ['Alt'] });
+    expect(await withModel<number>(`return m.doc.audio[0].analysis.onsets.snare.length;`)).toBe(before);
+    // чувствительность хэтов: правее — больше ударов, анализ перезапускается сам
+    await page.locator('.clip.track').first().click({ position: { x: 5, y: 5 } });
+    const hats = await withModel<number>(`return m.doc.audio[0].analysis.onsets.hat.length;`);
+    const slider = page.getByLabel('Чувствительность: Хэты');
+    await slider.focus();
+    for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowLeft');
+    await until(`m.doc.audio[0].analysis.sensitivity?.hat !== undefined && m.analysis[m.doc.audio[0].id].status === 'done'`, 60000);
+    expect(await withModel<number>(`return m.doc.audio[0].analysis.sensitivity.hat;`)).toBeLessThan(0.5);
+    expect(await withModel<number>(`return m.doc.audio[0].analysis.onsets.hat.length;`)).toBeLessThanOrEqual(hats);
     await page.getByRole('button', { name: 'Взять сетку из анализа' }).click();
     expect(await withModel<number>(`return m.doc.grid.bpm;`)).toBeCloseTo(a.bpm, 3);
   });
@@ -101,6 +122,40 @@ describe('приложение', () => {
     expect(await withModel<number>(`return m.doc.shots[0].layers[1].params.size.value;`)).toBe(0.4);
   });
 
+  it('таймлайн: шот тянется целиком и меняется местами с соседом, щипок масштабирует, кадр вперёд — ровно кадр', async () => {
+    await withModel(`m.seek(6); m.select(null);`);
+    await page.getByRole('button', { name: '+ Шот' }).click();
+    await until(`m.doc.shots.length === 2`);
+    const spans = await withModel<{ id: string; a: number; b: number }[]>(`const T = (r) => ('s' in r ? r.s : 'beat' in r ? m.doc.grid.downbeat + r.beat * 60 / m.doc.grid.bpm : NaN); return [...m.doc.shots].map((s) => ({ id: s.id, a: T(s.start), b: T(s.end) })).sort((x, y) => x.a - y.a);`);
+    const [first, second] = spans as [{ id: string; a: number; b: number }, { id: string; a: number; b: number }];
+    await withModel(`document.querySelector('.timeline .scroller').scrollLeft = 0;`);
+    const clip = page.locator('.timeline .clip:not(.track):not(.word)').filter({ hasText: await withModel<string>(`return m.doc.shots.find((s) => s.id === '${first.id}').name;`) }).first();
+    const box = (await clip.boundingBox())!;
+    const zoom = await withModel<number>(`return m.zoom;`);
+    // середина первого шота — за середину второго
+    const dx = ((second.a + second.b) / 2 - (first.a + first.b) / 2 + 0.3) * zoom;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + dx / 2, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const after = await withModel<string[]>(`const T = (r) => ('s' in r ? r.s : 'beat' in r ? m.doc.grid.downbeat + r.beat * 60 / m.doc.grid.bpm : NaN); return [...m.doc.shots].sort((x, y) => T(x.start) - T(y.start)).map((s) => s.id);`);
+    expect(after).toEqual([second.id, first.id]);
+    await withModel(`m.undo();`);
+    // щипок трекпада = wheel с ctrlKey
+    const z0 = await withModel<number>(`return m.zoom;`);
+    const sc = (await page.locator('.timeline .scroller').boundingBox())!;
+    await page.mouse.move(sc.x + 200, sc.y + 60);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -100);
+    await page.keyboard.up('Control');
+    await until(`m.zoom > ${z0} * 1.5`);
+    await withModel(`m.seek(1.0);`);
+    await page.getByRole('button', { name: 'Кадр вперёд' }).click();
+    const fps = await withModel<number>(`return m.doc.comp.fps;`);
+    expect(await withModel<number>(`return m.time;`)).toBeCloseTo(1 + 1 / fps, 4);
+  });
+
   it('пробел запускает воспроизведение, Tab переключает режим', async () => {
     await page.locator('.viewport').click();
     await page.keyboard.press('Space');
@@ -117,7 +172,7 @@ describe('приложение', () => {
     await withModel(`await m.flush();`);
     const { doc } = await loadProject(dir);
     expect(doc.audio).toHaveLength(1);
-    expect(doc.shots[0]?.layers.map((l) => l.type)).toEqual(['camera', 'text3d', 'light']);
+    expect(doc.shots.find((s) => s.layers.length === 3)?.layers.map((l) => l.type)).toEqual(['camera', 'text3d', 'light']);
     expect(doc.grid.source).toBe(doc.audio[0]?.id);
   });
 });

@@ -4,10 +4,10 @@ import { getAt, type Patch, type Path } from './patch.js';
 import { checkExpr } from './expr.js';
 import { getSpec, isAnimatable, type NodeKind, type ParamSpec } from './registry.js';
 import {
-  Analysis, Ease, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
+  Analysis, Ease, NumList, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
   type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
 } from './schema.js';
-import { resolveTime, timeContext } from './time.js';
+import { resolveTime, shiftTime, timeContext } from './time.js';
 
 /* ───────────── Ошибки ───────────── */
 
@@ -41,6 +41,8 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('add_shot'), id: Id.optional(), name: z.string().max(200), start: TimeRef, end: TimeRef, camera: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('remove_shot'), shot: Id }).strict(),
   z.object({ type: z.literal('split_shot'), shot: Id, at: z.number().positive(), newId: Id.optional() }).strict(),
+  /** Передвинуть шот целиком: новые начало и конец; withKeys (по умолчанию да) — ключи и заданные моменты внутри шота едут вместе с ним. */
+  z.object({ type: z.literal('move_shot'), shot: Id, start: TimeRef, end: TimeRef, withKeys: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('set_shot'), shot: Id, name: z.string().max(200).optional(), start: TimeRef.optional(), end: TimeRef.optional() }).strict(),
   z.object({ type: z.literal('set_transition'), shot: Id, transition: NewTransition.nullable() }).strict(),
   // слои
@@ -77,6 +79,8 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('remove_audio'), track: Id }).strict(),
   /** Результат анализа, который человек запустил на дорожке. null — сбросить. */
   z.object({ type: z.literal('set_analysis'), track: Id, analysis: Analysis.nullable() }).strict(),
+  /** Поправить удары одной полосы вручную: полный список моментов (с, время файла). */
+  z.object({ type: z.literal('set_onsets'), track: Id, band: z.enum(['kick', 'snare', 'hat', 'bass']), times: NumList }).strict(),
   /** Взять сетку (BPM, downbeat) из анализа дорожки. */
   z.object({ type: z.literal('apply_analysis_grid'), track: Id }).strict(),
   z.object({ type: z.literal('set_grid'), bpm: z.number().min(20).max(400).optional(), downbeat: z.number().min(0).optional(), beatsPerBar: z.number().int().min(1).max(16).optional(), manual: z.boolean().optional() }).strict(),
@@ -310,6 +314,36 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       if (!patches.length) throw new CommandError('empty', 'set_shot без изменений');
       return { patches, touched: patches.map((p) => p.path.join('/')), where: where(shot.id) };
     }
+    case 'move_shot': {
+      const { shot } = shotOf(doc, cmd.shot);
+      const tc = at(doc);
+      const delta = resolveTime(tc, cmd.start) - resolveTime(tc, shot.start);
+      const patches: Patch[] = [
+        { op: 'set', path: P('shots', shot.id, 'start'), value: cmd.start },
+        { op: 'set', path: P('shots', shot.id, 'end'), value: cmd.end },
+      ];
+      if (cmd.withKeys !== false && Math.abs(delta) > 1e-9) {
+        const shiftNums = (xs: unknown) => Array.isArray(xs) && xs.every((x) => typeof x === 'number') ? xs.map((x: number) => Math.round(Math.max(0, x + delta) * 10000) / 10000) : null;
+        const params = (base: Path, ps: Record<string, ParamT>) => {
+          for (const [name, p] of Object.entries(ps)) {
+            const pp = [...base, 'params', name];
+            if (p.keys.length) patches.push({ op: 'set', path: [...pp, 'keys'], value: p.keys.map((k) => ({ ...k, time: shiftTime(tc, k.time, delta) })) });
+            // заданные моменты (numlist «times») — тоже время клипа
+            if (name === 'times') { const v = shiftNums(p.value); if (v) patches.push({ op: 'set', path: [...pp, 'value'], value: v }); }
+            p.behaviors.forEach((b) => {
+              const v = shiftNums(b.params.times);
+              if (v) patches.push({ op: 'set', path: [...pp, 'behaviors', b.id, 'params', 'times'], value: v });
+            });
+          }
+        };
+        for (const l of shot.layers) {
+          params(P('shots', shot.id, 'layers', l.id), l.params);
+          for (const i of l.stack) params(P('shots', shot.id, 'layers', l.id, 'stack', i.id), i.params);
+        }
+        for (const i of shot.post) params(P('shots', shot.id, 'post', i.id), i.params);
+      }
+      return { patches, touched: [`shots/${shot.id}/start`, `shots/${shot.id}/end`], where: where(shot.id) };
+    }
     case 'set_transition': {
       shotOf(doc, cmd.shot);
       const value = cmd.transition ? { type: cmd.transition.type, dur: cmd.transition.dur, params: cmd.transition.params ?? {} } : null;
@@ -489,6 +523,16 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const patches: Patch[] = [];
       if (!cmd.analysis && doc.grid.source === cmd.track) patches.push({ op: 'set', path: P('grid', 'source'), value: 'manual' });
       patches.push({ op: 'set', path: P('audio', cmd.track, 'analysis'), value: cmd.analysis });
+      return { patches, touched: [`audio/${cmd.track}/analysis`], where: { global: true } };
+    }
+    case 'set_onsets': {
+      const tr = doc.audio.find((a) => a.id === cmd.track);
+      if (!tr) throw new CommandError('not_found', `дорожка «${cmd.track}» не найдена`);
+      if (!tr.analysis) throw new CommandError('invalid', `дорожка «${tr.name}» не анализировалась — сначала запусти анализ`);
+      const times = [...cmd.times].filter((x) => x >= 0).sort((a, b) => a - b).map((x) => Math.round(x * 10000) / 10000);
+      const patches: Patch[] = [{ op: 'set', path: P('audio', cmd.track, 'analysis', 'onsets', cmd.band), value: times }];
+      const edited = tr.analysis.edited ?? [];
+      if (!edited.includes(cmd.band)) patches.push({ op: 'set', path: P('audio', cmd.track, 'analysis', 'edited'), value: [...edited, cmd.band] });
       return { patches, touched: [`audio/${cmd.track}/analysis`], where: { global: true } };
     }
     case 'apply_analysis_grid': {

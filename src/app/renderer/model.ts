@@ -1,4 +1,5 @@
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
+import type { Sensitivity } from '../../core/analysis/onsets.js';
 import type { ProjectDoc } from '../../core/schema.js';
 import { Store, type JournalEntry } from '../../core/store.js';
 import type { InnerlightApi, OpenedProject } from '../preload/preload.js';
@@ -250,7 +251,14 @@ export class AppModel {
     this.tick(clamped);
     this.changed();
   }
-  step(frames: number) { const doc = this.doc; if (doc) this.seek(this.time + frames / doc.comp.fps); }
+  /** На кадр вперёд/назад — точно по сетке кадров (как будет в экспорте), с остановкой. */
+  step(frames: number) {
+    const doc = this.doc;
+    if (!doc) return;
+    if (this.playing) this.toggle();
+    const f = Math.round(this.time * doc.comp.fps + 1e-6);
+    this.seek(Math.max(0, Math.min(doc.comp.duration, (f + frames) / doc.comp.fps)));
+  }
   stepBeat(n: number) { const doc = this.doc; if (doc) this.seek(snapTime(doc.grid, this.time + (n * 60) / doc.grid.bpm)); }
 
   /* ─── монтаж ─── */
@@ -328,25 +336,30 @@ export class AppModel {
   }
 
   /* ─── анализ (только по кнопке) ─── */
-  async analyze(trackId: string) {
+  /** sensitivity — по полосам 0..1; без него берётся та, с которой анализировали в прошлый раз. */
+  async analyze(trackId: string, sensitivity?: Sensitivity) {
     const tr = this.doc?.audio.find((a) => a.id === trackId);
     if (!tr?.file) return;
     const pcm = this.audio.mono(tr.file);
     if (!pcm) return this.toast('Дорожка ещё не загружена', 'error');
+    const sens = { ...tr.analysis?.sensitivity, ...sensitivity };
+    const hadEdits = !!tr.analysis?.edited?.length;
     this.analysis = { ...this.analysis, [trackId]: { status: 'running' } };
     this.changed();
     this.#worker ??= this.#makeWorker();
     const id = ++this.#jobId;
     const res = await new Promise<{ ok: boolean; result?: AnalyzeResult; error?: string }>((resolve) => {
       this.#jobs.set(id, resolve);
-      this.#worker!.postMessage({ id, samples: pcm.samples, sampleRate: pcm.sampleRate }, [pcm.samples.buffer]);
+      this.#worker!.postMessage({ id, samples: pcm.samples, sampleRate: pcm.sampleRate, sensitivity: sens }, [pcm.samples.buffer]);
     });
     if (!res.ok || !res.result) {
       this.analysis = { ...this.analysis, [trackId]: { status: 'error', error: res.error ?? 'неизвестная ошибка' } };
       this.toast(`Анализ не удался: ${res.error}`, 'error');
     } else {
       this.analysis = { ...this.analysis, [trackId]: { status: 'done', result: res.result } };
-      this.dispatch([{ type: 'set_analysis', track: trackId, analysis: res.result.analysis }], `анализ ${tr.name}`);
+      const analysis = Object.keys(sens).length ? { ...res.result.analysis, sensitivity: sens } : res.result.analysis;
+      this.dispatch([{ type: 'set_analysis', track: trackId, analysis }], `анализ ${tr.name}`);
+      if (hadEdits) this.toast('Ручные правки ударов заменены новым анализом — вернуть: Ctrl/Cmd+Z');
       for (const w of res.result.warnings) this.toast(w);
     }
     this.changed();

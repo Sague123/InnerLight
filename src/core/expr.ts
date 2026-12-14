@@ -26,7 +26,7 @@ export interface ExprScope {
   fps: number;
   seed: number;
   /** Моменты событий (доли с делением, удары, метки), отсортированы. */
-  events(kind: 'beat' | 'kick' | 'snare' | 'hat', division: number): number[];
+  events(kind: 'beat' | 'kick' | 'snare' | 'hat' | 'bass', division: number): number[];
   /** Время метки по имени или id; NaN, если нет. */
   marker(name: string): number;
   noise(x: number, seed: number): number;
@@ -233,6 +233,7 @@ const FUNCS: Record<string, Fn> = {
   kick: (s, a) => envelope(s.events('kick', 1), s.t, num(a[0] ?? 0.2, 'kick')),
   snare: (s, a) => envelope(s.events('snare', 1), s.t, num(a[0] ?? 0.2, 'snare')),
   hat: (s, a) => envelope(s.events('hat', 1), s.t, num(a[0] ?? 0.1, 'hat')),
+  bass: (s, a) => envelope(s.events('bass', 1), s.t, num(a[0] ?? 0.25, 'bass')),
   /** marker("имя") — время метки, с. */
   marker: (s, a) => { const n = a[0]; if (typeof n !== 'string') throw new Error('marker("имя")'); return s.marker(n); },
 };

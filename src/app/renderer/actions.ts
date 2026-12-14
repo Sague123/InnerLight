@@ -7,7 +7,7 @@ import binds from './keybindings.json';
 import type { AppModel } from './model.js';
 import { addLayerCommands } from './params.js';
 import { POST_SUPPORTED } from './render/post.js';
-import { shotAt } from './timeline-math.js';
+import { clampZoom, shotAt } from './timeline-math.js';
 
 export interface Action { id: string; label: string; group: string; keys: string[]; when?: (m: AppModel) => boolean; run: (m: AppModel) => void }
 
@@ -53,8 +53,8 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'edit.undo', label: 'Отменить', group: 'Правка', run: (m) => m.undo() },
     { id: 'edit.redo', label: 'Повторить', group: 'Правка', run: (m) => m.redo() },
     { id: 'snap.toggle', label: 'Снап к долям вкл/выкл', group: 'Таймлайн', run: (m) => { m.snap = !m.snap; m.changed(); } },
-    { id: 'zoom.in', label: 'Приблизить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = Math.min(800, m.zoom * 1.25); m.changed(); } },
-    { id: 'zoom.out', label: 'Отдалить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = Math.max(10, m.zoom / 1.25); m.changed(); } },
+    { id: 'zoom.in', label: 'Приблизить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = clampZoom(m.zoom * 1.25); m.changed(); } },
+    { id: 'zoom.out', label: 'Отдалить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = clampZoom(m.zoom / 1.25); m.changed(); } },
     { id: 'view.camera', label: 'Вид из камеры', group: 'Вьюпорт', when: scene, run: (m) => m.setView('camera') },
     { id: 'view.free', label: 'Свободный вид', group: 'Вьюпорт', when: scene, run: (m) => m.setView('free') },
     { id: 'view.top', label: 'Вид сверху', group: 'Вьюпорт', when: scene, run: (m) => m.setView('top') },

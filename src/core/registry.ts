@@ -227,7 +227,7 @@ register({
 
 const modules: [string, string, Record<string, ParamSpec>][] = [
   ['spawnRate', 'Спавн: поток', { rate: n('Частиц в секунду', 100, { ...main, min: 0 }) }],
-  ['spawnBurst', 'Спавн: вспышки', { count: n('Частиц за вспышку', 200, { ...main, min: 0 }), on: e('По', ['beat', 'kick', 'snare', 'hat', 'markers', 'times'], 'kick', { ...main, animatable: false }), times: { type: 'numlist', label: 'Моменты (с)', default: [], animatable: false } }],
+  ['spawnBurst', 'Спавн: вспышки', { count: n('Частиц за вспышку', 200, { ...main, min: 0 }), on: e('По', ['beat', 'kick', 'snare', 'hat', 'bass', 'markers', 'times'], 'kick', { ...main, animatable: false }), times: { type: 'numlist', label: 'Моменты (с)', default: [], animatable: false } }],
   ['shape', 'Форма', { kind: e('Форма', ['point', 'box', 'sphere', 'text', 'mesh'], 'point', { ...main, animatable: false }), size: v3('Размер', [1, 1, 1]), source: txt('Слой-источник', '', { animatable: false }) }],
   ['init', 'Начальные параметры', { life: n('Жизнь', 1.5, { ...main, min: 0.01, unit: 'с' }), lifeVar: n('Разброс жизни', 0.3, { min: 0, max: 1 }), size: n('Размер', 0.03, { ...main, min: 0 }), sizeVar: n('Разброс размера', 0.5, { min: 0, max: 1 }), speed: n('Скорость', 1, { min: 0 }), speedVar: n('Разброс скорости', 0.5, { min: 0, max: 1 }), direction: v3('Направление', [0, 1, 0]), spread: n('Конус', 30, { min: 0, max: 180, unit: '°' }), color: col('Цвет', '#FF9F43', main) }],
   ['gravity', 'Гравитация', { strength: n('Сила', -1, main) }],
@@ -244,7 +244,7 @@ for (const [type, label, params] of modules) register({ kind: 'module', type, la
 register({
   kind: 'behavior', type: 'trigger', label: 'Триггер (пульс, реакция на звук)',
   params: {
-    source: e('Источник', ['beat', 'kick', 'snare', 'hat', 'markers', 'times'], 'beat', { animatable: false }),
+    source: e('Источник', ['beat', 'kick', 'snare', 'hat', 'bass', 'markers', 'times'], 'beat', { animatable: false }),
     /** Для 'beat': каждые N долей. */
     division: n('Каждые N долей', 1, { min: 0.125, animatable: false }),
     /** Для 'markers': id меток через запятую; пусто — все метки. */

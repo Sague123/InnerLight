@@ -82,6 +82,10 @@ export const Analysis = z
     /** bass — добавлено позже: в старых проектах его нет. */
     onsets: z.object({ kick: NumList, snare: NumList, hat: NumList, bass: NumList.optional() }).strict(),
     sections: z.array(z.object({ t: z.number().min(0), label: z.string().max(100) }).strict()),
+    /** Чувствительность по полосам 0..1 (0.5 — по умолчанию), с которой запускали анализ. */
+    sensitivity: z.object({ kick: z.number().min(0).max(1), snare: z.number().min(0).max(1), hat: z.number().min(0).max(1), bass: z.number().min(0).max(1) }).partial().strict().optional(),
+    /** Удары, поправленные человеком вручную (полосы), — чтобы повторный анализ предупреждал. */
+    edited: z.array(z.enum(['kick', 'snare', 'hat', 'bass'])).optional(),
   })
   .strict();
 

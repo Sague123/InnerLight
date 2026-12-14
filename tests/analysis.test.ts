@@ -95,6 +95,14 @@ describe('анализ аудио: критерий этапа 4', () => {
     expect(r.analysis.sections.some((x) => Math.abs(x.t - s.truth.sectionAt!) < bar / 2)).toBe(true);
   });
 
+  it('трек с первой долей ровно в 0: downbeat = 0, а не через такт', () => {
+    for (const bpm of [100, 120, 140]) {
+      const s = synthTrack({ bpm, duration: 12, downbeat: 0, music: true });
+      const r = analyzeAudio(s.samples, s.sampleRate);
+      expect(r.analysis.downbeat).toBeLessThan(FRAME);
+    }
+  });
+
   it('SFX без ритма: низкая уверенность и предупреждение, а не выдуманный бит', () => {
     const r = analyzeAudio(synthSfx(4), 44100);
     expect(r.confidence).toBeLessThan(0.35);

@@ -103,7 +103,13 @@ function Header({ model }: { model: AppModel }) {
       <div className="grow" />
       <button aria-label="Отменить" title="Отменить (Ctrl/Cmd+Z)" disabled={!model.store?.canUndo} onClick={() => model.undo()}>↶</button>
       <button aria-label="Повторить" title="Повторить (Shift+Ctrl/Cmd+Z)" disabled={!model.store?.canRedo} onClick={() => model.redo()}>↷</button>
-      <button className="primary" aria-label={model.playing ? 'Пауза' : 'Воспроизвести'} title="Пробел" onClick={() => model.toggle()} style={{ minWidth: 44 }}>{model.playing ? '❚❚' : '▶'}</button>
+      <span className="transport">
+        <button className="ghost" aria-label="Доля назад" title="Доля назад (Shift+←)" onClick={() => model.stepBeat(-1)}>«</button>
+        <button className="ghost" aria-label="Кадр назад" title="Кадр назад (←)" onClick={() => model.step(-1)}>‹</button>
+        <button className="primary" aria-label={model.playing ? 'Пауза' : 'Воспроизвести'} title="Пробел" onClick={() => model.toggle()} style={{ minWidth: 44 }}>{model.playing ? '❚❚' : '▶'}</button>
+        <button className="ghost" aria-label="Кадр вперёд" title="Кадр вперёд (→)" onClick={() => model.step(1)}>›</button>
+        <button className="ghost" aria-label="Доля вперёд" title="Доля вперёд (Shift+→)" onClick={() => model.stepBeat(1)}>»</button>
+      </span>
       <span className="timecode" ref={time}>{formatTime(model.time)}</span>
       <span className="quiet mono small" ref={bar}>{barBeatLabel(doc.grid, model.time)}</span>
       <span className="pill" title={doc.grid.source === 'manual' ? 'сетка задана вручную' : 'сетка из анализа'}>{doc.grid.bpm} BPM</span>

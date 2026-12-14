@@ -89,10 +89,10 @@ export function eventTimes(ctx: EvalContext, params: Record<string, ValueT | und
   if (source === 'beat') {
     const step = beatLength(doc.grid.bpm) * Math.max(0.125, Number(params.division ?? 1));
     for (let t = doc.grid.downbeat; t <= doc.comp.duration + 1e-9; t += step) out.push(t);
-  } else if (source === 'kick' || source === 'snare' || source === 'hat') {
+  } else if (source === 'kick' || source === 'snare' || source === 'hat' || source === 'bass') {
     const trackId = (params.track as string) || doc.grid.source;
     const tr = doc.audio.find((a) => a.id === trackId) ?? doc.audio.find((a) => a.analysis);
-    out = tr?.analysis ? tr.analysis.onsets[source].map((x) => x + tr.offset) : [];
+    out = tr?.analysis ? (tr.analysis.onsets[source] ?? []).map((x) => x + tr.offset) : [];
   } else if (source === 'markers') {
     const ids = String(params.markers ?? '').split(',').map((x) => x.trim()).filter(Boolean);
     out = doc.markers.filter((m) => !ids.length || ids.includes(m.id)).map((m) => resolveTime(ctx.time, m.time));
