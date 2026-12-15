@@ -49,7 +49,7 @@ describe('аргументы FFmpeg', () => {
   const base: ExportSpec = { format: 'mp4', out: 'x.mp4', width: W, height: H, fps: FPS, frames: N, audio: [] };
   it('сдвиг дорожки: задержка или обрезка начала; громкость; длина ровно клип', () => {
     const a = ffmpegArgs({ ...base, audio: [{ path: 'a.wav', offset: 1.5, gain: 0.5 }, { path: 'b.wav', offset: -0.25, gain: 1 }] }).join(' ');
-    expect(a).toContain('adelay=delays=1500:all=1');
+    expect(a).toContain('adelay=delays=72000S:all=1');
     expect(a).toContain('atrim=start=0.250000');
     expect(a).toContain('volume=0.5');
     expect(a).toContain('amix=inputs=2:normalize=0');

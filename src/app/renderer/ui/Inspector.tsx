@@ -1,3 +1,4 @@
+import { clipSpan } from '../../../core/audio.js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { evaluateParam, evalContext, exprRuntimeError } from '../../../core/evaluate.js';
 import { checkExpr } from '../../../core/expr.js';
@@ -31,6 +32,7 @@ export function Inspector({ model }: { model: AppModel }) {
   if (s?.kind === 'shot') { const shot = doc.shots.find((x) => x.id === s.id); if (shot) return <ShotPanel model={model} id={shot.id} />; }
   if (s?.kind === 'layer') { const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id); if (layer) return <LayerPanel model={model} shot={s.shot} layer={layer} />; }
   if (s?.kind === 'audio') { const tr = doc.audio.find((a) => a.id === s.id); if (tr) return <AudioPanel model={model} id={tr.id} />; }
+  if (s?.kind === 'audioTrack') { const at = doc.audioTracks.find((a) => a.id === s.id); if (at) return <AudioTrackPanel model={model} id={at.id} />; }
   if (s?.kind === 'marker') { const m = doc.markers.find((x) => x.id === s.id); if (m) return <MarkerPanel model={model} id={m.id} />; }
   return <ProjectPanel model={model} />;
 }
@@ -219,7 +221,7 @@ function ProjectPanel({ model }: { model: AppModel }) {
   return (
     <Panel title="Проект" sub={model.project?.name}>
       <div className="kv">
-        <span className="quiet">Длина, с</span><Num label="Длина клипа" value={doc.comp.duration} step={0.1} min={0.1} onCommit={(v) => model.dispatch([{ type: 'set_comp', duration: v }], 'длина клипа')} />
+        <span className="quiet">Длина, с</span><Num label="Длина клипа" value={doc.comp.duration} step={0.1} min={0.1} onCommit={(v) => model.setDuration(v)} />
         <span className="quiet">Кадров в секунду</span><Num label="FPS" value={doc.comp.fps} step={1} min={1} onCommit={(v) => model.dispatch([{ type: 'set_comp', fps: v }], 'fps')} />
         <span className="quiet">Размер кадра</span>
         <div className="vec two"><Num label="Ширина" value={doc.comp.w} step={1} onCommit={(v) => model.dispatch([{ type: 'set_comp', w: Math.round(v) }])} /><Num label="Высота" value={doc.comp.h} step={1} onCommit={(v) => model.dispatch([{ type: 'set_comp', h: Math.round(v) }])} /></div>
@@ -538,17 +540,25 @@ function EffectsSection({ model, target, items, all, title, where }: { model: Ap
 
 function AudioPanel({ model, id }: { model: AppModel; id: string }) {
   const doc = model.doc!, tr = doc.audio.find((a) => a.id === id)!;
+  const sp = clipSpan(tr, model.fileDur(tr.file));
   const st = model.analysis[id];
   const a = tr.analysis;
   return (
-    <Panel title={tr.name} sub="аудиодорожка">
+    <Panel title={tr.name} sub="аудиоклип">
       <div className="kv">
         <span className="quiet">Роль</span>
-        <select aria-label="Роль" value={tr.role} onChange={(e) => model.dispatch([{ type: 'set_audio', track: id, role: e.target.value }])}><option value="music">музыка</option><option value="sfx">SFX</option><option value="voice">голос</option></select>
-        <span className="quiet">Сдвиг, с</span><Num label="Сдвиг" value={tr.offset} step={0.01} onCommit={(v) => model.dispatch([{ type: 'set_audio', track: id, offset: v }])} />
-        <span className="quiet">Громкость</span><Num label="Громкость" value={tr.gain} step={0.05} min={0} max={4} onCommit={(v) => model.dispatch([{ type: 'set_audio', track: id, gain: v }])} />
-        <span className="quiet">Без звука</span><input type="checkbox" aria-label="Без звука" checked={tr.muted} onChange={(e) => model.dispatch([{ type: 'set_audio', track: id, muted: e.target.checked }])} />
+        <select aria-label="Роль" value={tr.role} onChange={(e) => model.dispatch([{ type: 'set_audio', clip: id, role: e.target.value }])}><option value="music">музыка</option><option value="sfx">SFX</option><option value="voice">голос</option></select>
+        <span className="quiet">Дорожка</span>
+        <select aria-label="Дорожка" value={tr.track} onChange={(e) => model.moveAudioClip(id, sp.a, e.target.value)}>{doc.audioTracks.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        <span className="quiet">Начало, с</span><Num label="Начало клипа" value={sp.a} step={0.01} onCommit={(v) => model.moveAudioClip(id, v, tr.track)} />
+        <span className="quiet">Обрезка начала, с</span><Num label="Обрезка начала" value={tr.in} step={0.01} min={0} onCommit={(v) => model.trimAudioClip(id, 'in', tr.offset + v)} />
+        <span className="quiet">Длина, с</span><Num label="Длина аудиоклипа" value={Number.isFinite(sp.b) ? sp.b - sp.a : 0} step={0.01} min={0.05} onCommit={(v) => model.trimAudioClip(id, 'out', sp.a + v)} />
+        <span className="quiet">Появление, с</span><Num label="Появление" value={tr.fadeIn} step={0.05} min={0} onCommit={(v) => model.fadeAudioClip(id, 'in', v)} />
+        <span className="quiet">Затухание, с</span><Num label="Затухание" value={tr.fadeOut} step={0.05} min={0} onCommit={(v) => model.fadeAudioClip(id, 'out', v)} />
+        <span className="quiet">Громкость</span><Num label="Громкость" value={tr.gain} step={0.05} min={0} max={4} onCommit={(v) => model.dispatch([{ type: 'set_audio', clip: id, gain: v }])} />
+        <span className="quiet">Без звука</span><input type="checkbox" aria-label="Без звука" checked={tr.muted} onChange={(e) => model.dispatch([{ type: 'set_audio', clip: id, muted: e.target.checked }])} />
       </div>
+      <p className="quiet small">На таймлайне: тяни клип — сдвинуть (и на другую дорожку), края — обрезать, кружки сверху — появление и затухание, S — разрезать в плейхеде.</p>
       <div className="section">
         <h3>Анализ</h3>
         <p className="quiet small" style={{ marginTop: -4 }}>Запускается только вручную — для SFX обычно не нужен.</p>
@@ -561,8 +571,8 @@ function AudioPanel({ model, id }: { model: AppModel; id: string }) {
                 {([[2, '×2', 'Темп вдвое быстрее'], [0.5, '÷2', 'Темп вдвое медленнее']] as const).map(([k, txt, title]) => (
                   <button key={txt} className="ghost small" title={title} aria-label={title} disabled={a.bpm * k < 20 || a.bpm * k > 400}
                     onClick={() => model.dispatch([
-                      { type: 'set_analysis', track: id, analysis: { ...a, bpm: Math.round(a.bpm * k * 100) / 100 } },
-                      ...(doc.grid.source === id ? [{ type: 'apply_analysis_grid', track: id }] : []),
+                      { type: 'set_analysis', clip: id, analysis: { ...a, bpm: Math.round(a.bpm * k * 100) / 100 } },
+                      ...(doc.grid.source === id ? [{ type: 'apply_analysis_grid', clip: id }] : []),
                     ], k === 2 ? 'темп ×2' : 'темп ÷2')}>{txt}</button>
                 ))}
               </span>
@@ -572,14 +582,39 @@ function AudioPanel({ model, id }: { model: AppModel; id: string }) {
               {st?.result && <><span className="quiet">Уверенность</span><span>{Math.round(st.result.confidence * 100)} %</span></>}
             </div>
             <div className="row" style={{ marginTop: 8 }}>
-              <button className={doc.grid.source === id ? 'on' : ''} disabled={doc.grid.source === id} onClick={() => model.dispatch([{ type: 'apply_analysis_grid', track: id }], 'сетка из анализа')}>{doc.grid.source === id ? 'Сетка из этой дорожки' : 'Взять сетку из анализа'}</button>
-              <button className="ghost" onClick={() => model.dispatch([{ type: 'set_analysis', track: id, analysis: null }], 'сброс анализа')}>Сбросить</button>
+              <button className={doc.grid.source === id ? 'on' : ''} disabled={doc.grid.source === id} onClick={() => model.dispatch([{ type: 'apply_analysis_grid', clip: id }], 'сетка из анализа')}>{doc.grid.source === id ? 'Сетка из этого клипа' : 'Взять сетку из анализа'}</button>
+              <button className="ghost" onClick={() => model.dispatch([{ type: 'set_analysis', clip: id, analysis: null }], 'сброс анализа')}>Сбросить</button>
             </div>
             <AutoMarkers model={model} id={id} />
             <Sensitivity model={model} id={id} busy={st?.status === 'running'} />
-            <p className="quiet small">На дорожках ударов под треком: клик — добавить удар, перетаскивание — сдвинуть, Alt+клик или правый клик — удалить.</p>
+            <p className="quiet small">На полосах ударов под дорожкой: клик — добавить удар, перетаскивание — сдвинуть, Alt+клик или правый клик — удалить.</p>
           </div>
         )}
+      </div>
+    </Panel>
+  );
+}
+
+/** Аудиодорожка: имя, громкость и mute — для всех клипов на ней (и в экспорте); порядок; удалить. */
+function AudioTrackPanel({ model, id }: { model: AppModel; id: string }) {
+  const doc = model.doc!, at = doc.audioTracks.find((t) => t.id === id)!;
+  const index = doc.audioTracks.indexOf(at);
+  const clips = doc.audio.filter((c) => c.track === id).length;
+  return (
+    <Panel title={at.name} sub="аудиодорожка">
+      <div className="kv">
+        <span className="quiet">Имя</span>
+        <input key={at.name} aria-label="Имя дорожки" defaultValue={at.name} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+          onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== at.name) model.dispatch([{ type: 'set_audio_track', track: id, name: v }], 'имя дорожки'); }} />
+        <span className="quiet">Громкость</span><Num label="Громкость дорожки" value={at.gain} step={0.05} min={0} max={4} onCommit={(v) => model.dispatch([{ type: 'set_audio_track', track: id, gain: v }], 'громкость дорожки')} />
+        <span className="quiet">Без звука</span><input type="checkbox" aria-label="Дорожка без звука" checked={at.muted} onChange={(e) => model.dispatch([{ type: 'set_audio_track', track: id, muted: e.target.checked }], 'mute дорожки')} />
+        <span className="quiet">Solo</span><input type="checkbox" aria-label="Solo дорожки" checked={model.audioSolo.has(id)} onChange={() => model.toggleAudioSolo(id)} />
+      </div>
+      <p className="quiet small">Клипов на дорожке: {clips}. Solo — только для прослушивания, в экспорт не влияет; «без звука» — и в экспорте.</p>
+      <div className="row">
+        <button className="ghost" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index - 1 }], 'дорожка выше')}>↑ Выше</button>
+        <button className="ghost" disabled={index === doc.audioTracks.length - 1} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index + 1 }], 'дорожка ниже')}>↓ Ниже</button>
+        <button className="ghost" onClick={() => { if (model.dispatch([{ type: 'remove_audio_track', track: id, withClips: true }], 'удалить аудиодорожку')) model.select(null); }}>Удалить{clips ? ` с клипами (${clips})` : ''}</button>
       </div>
     </Panel>
   );

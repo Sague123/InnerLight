@@ -39,6 +39,7 @@ export function createProject(o: NewProjectOptions = {}): ProjectDoc {
     version: SCHEMA_VERSION,
     comp: { w: o.w ?? 1920, h: o.h ?? 1080, fps: o.fps ?? 60, duration: o.duration ?? 12, seed: o.seed ?? 42 },
     grid: { bpm: o.bpm ?? 120, downbeat: 0, beatsPerBar: 4, source: 'manual' },
+    audioTracks: [],
     audio: [],
     markers: [],
     words: [],

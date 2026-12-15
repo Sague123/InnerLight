@@ -9,8 +9,8 @@ function store() {
   const ok = s.dispatch({ author: 'user', commands: [
     { type: 'set_comp', duration: 10 },
     { type: 'set_grid', bpm: 120, downbeat: 0.5 },
-    { type: 'add_audio', track: { id: 'mus', name: 'm', file: 'm.wav', role: 'music', offset: 0.25 } },
-    { type: 'set_analysis', track: 'mus', analysis: { bpm: 120, downbeat: 0.25, beatsPerBar: 4, onsets: { kick: [0.25, 1.25, 2.25, 3.25, 9.9], snare: [0.75], hat: [], bass: [0.5, 1.5] }, sections: [] } },
+    { type: 'add_audio', clip: { id: 'mus', name: 'm', file: 'm.wav', role: 'music', offset: 0.25 } },
+    { type: 'set_analysis', clip: 'mus', analysis: { bpm: 120, downbeat: 0.25, beatsPerBar: 4, onsets: { kick: [0.25, 1.25, 2.25, 3.25, 9.9], snare: [0.75], hat: [], bass: [0.5, 1.5] }, sections: [] } },
   ] });
   expect(ok.ok).toBe(true);
   return s;

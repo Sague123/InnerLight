@@ -85,8 +85,8 @@ describe('evaluate: кадр как чистая функция документ
   it('реакция на бочку берёт удары из анализа дорожки со сдвигом дорожки', () => {
     const s = fixtureStore();
     ok(s.dispatch({ author: 'user', commands: [
-      { type: 'add_audio', track: { id: 'music', name: 'm', file: 'm.wav', role: 'music', offset: 1 } },
-      { type: 'set_analysis', track: 'music', analysis: { bpm: 129, downbeat: 0, beatsPerBar: 4, onsets: { kick: [3], snare: [], hat: [] }, sections: [] } },
+      { type: 'add_audio', clip: { id: 'music', name: 'm', file: 'm.wav', role: 'music', offset: 1 } },
+      { type: 'set_analysis', clip: 'music', analysis: { bpm: 129, downbeat: 0, beatsPerBar: 4, onsets: { kick: [3], snare: [], hat: [] }, sections: [] } },
       { type: 'add_behavior', target: SCALE, behavior: { type: 'trigger', params: { source: 'kick', track: 'music', amount: 1, attack: 0, release: 0.05 } } },
     ] }));
     expect(layerAt(s, 3.9, 'txt3').params.scale).toBe(1); // до удара (3 + 1 с сдвига = 4)
@@ -96,8 +96,8 @@ describe('evaluate: кадр как чистая функция документ
   it('реакция на бас и выражение bass() берут удары полосы баса', () => {
     const s = fixtureStore();
     ok(s.dispatch({ author: 'user', commands: [
-      { type: 'add_audio', track: { id: 'music', name: 'm', file: 'm.wav', role: 'music' } },
-      { type: 'set_analysis', track: 'music', analysis: { bpm: 129, downbeat: 0, beatsPerBar: 4, onsets: { kick: [], snare: [], hat: [], bass: [4] }, sections: [] } },
+      { type: 'add_audio', clip: { id: 'music', name: 'm', file: 'm.wav', role: 'music' } },
+      { type: 'set_analysis', clip: 'music', analysis: { bpm: 129, downbeat: 0, beatsPerBar: 4, onsets: { kick: [], snare: [], hat: [], bass: [4] }, sections: [] } },
       { type: 'add_behavior', target: SCALE, behavior: { type: 'trigger', params: { source: 'bass', amount: 1, attack: 0, release: 0.05 } } },
     ] }));
     expect(layerAt(s, 3.9, 'txt3').params.scale).toBe(1);

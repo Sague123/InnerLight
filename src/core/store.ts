@@ -98,7 +98,7 @@ export interface StoreOptions {
 /* ───────────── Вспомогательное ───────────── */
 
 /** Пути верхнего уровня, которые можно пометить целиком. */
-const ROOT_MARKS = new Set(['shots', 'audio', 'markers', 'words', 'macros', 'grid', 'comp']);
+const ROOT_MARKS = new Set(['shots', 'audio', 'audioTracks', 'markers', 'words', 'macros', 'grid', 'comp', 'comp/range']);
 
 const under = (path: string, root: string) => path === root || path.startsWith(root + '/');
 const isMeta = (path: string) => path.startsWith('meta/');
@@ -496,7 +496,7 @@ export class Store {
 
   #markExists(path: string): boolean {
     if (ROOT_MARKS.has(path)) return true;
-    if (!/^(shots|audio|markers|words|macros)\//.test(path)) return false;
+    if (!/^(shots|audio|audioTracks|markers|words|macros)\//.test(path)) return false;
     return getAt(this.#doc, path.split('/')) !== undefined;
   }
 

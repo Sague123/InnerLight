@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { AudioTrackT, ProjectDoc } from '../../../core/schema.js';
+import { clipSpan } from '../../../core/audio.js';
+import type { AudioClipT, AudioTrackT, ProjectDoc } from '../../../core/schema.js';
+import { rangeOf } from '../../../core/range.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
-import { arrangeShot, clampZoom, gridTicks, retime, shotSpans, snapTime, type SpanPos } from '../timeline-math.js';
+import { arrangeShot, clampZoom, gridTicks, minDuration, retime, shotSpans, snapTime, type SpanPos } from '../timeline-math.js';
 import { useModel } from './App.js';
 import { useWheelZoom, ZoomSlider } from './Zoom.js';
 
 type Band = 'kick' | 'bass' | 'snare' | 'hat';
-interface Row { id: string; name: string; h: number; track?: AudioTrackT; band?: Band }
+interface Row { id: string; name: string; h: number; atrack?: AudioTrackT; band?: Band }
 
 const BAND = { kick: ['Бочка', '#FF9F43'], bass: ['Бас', '#B388FF'], snare: ['Снейр', '#4C8DFF'], hat: ['Хэты', '#C9CDD3'] } as const;
-/** Правка ударов мышью: какой удар тянем (индекс в полосе) и куда. */
-interface OnsetEdit { track: string; band: Band; index: number; t: number }
+/** Правка ударов мышью: какой удар тянем (индекс в полосе клипа) и куда (время файла). */
+interface OnsetEdit { clip: string; band: Band; index: number; t: number }
+/** Предпросмотр правки аудиоклипа мышью: новые поля клипа. */
+type ClipPreview = Pick<AudioClipT, 'id' | 'track' | 'offset' | 'in' | 'dur' | 'fadeIn' | 'fadeOut'>;
 
 function rowsOf(doc: ProjectDoc): Row[] {
   const rows: Row[] = [{ id: 'ruler', name: 'Такты', h: 24 }, { id: 'markers', name: 'Метки', h: 22 }];
@@ -19,11 +23,12 @@ function rowsOf(doc: ProjectDoc): Row[] {
   if (gridTrack?.analysis?.sections.length) rows.push({ id: 'sections', name: 'Части', h: 22 });
   rows.push({ id: 'shots', name: 'Шоты', h: 38 });
   if (doc.words.length) rows.push({ id: 'words', name: 'Слова', h: 24 });
-  for (const tr of doc.audio) {
-    rows.push({ id: `audio:${tr.id}`, name: `${tr.role === 'sfx' ? 'SFX · ' : ''}${tr.name}`, h: 42, track: tr });
-    // удары — под той дорожкой, которую анализировали
-    if (tr.analysis) for (const band of ['kick', 'bass', 'snare', 'hat'] as const) rows.push({ id: `${band}:${tr.id}`, name: BAND[band][0], h: 16, track: tr, band });
+  for (const at of doc.audioTracks) {
+    rows.push({ id: `atrack:${at.id}`, name: at.name, h: 42, atrack: at });
+    // удары — под дорожкой, на которой есть проанализированный клип
+    if (doc.audio.some((c) => c.track === at.id && c.analysis)) for (const band of ['kick', 'bass', 'snare', 'hat'] as const) rows.push({ id: `${band}:${at.id}`, name: BAND[band][0], h: 16, atrack: at, band });
   }
+  rows.push({ id: 'addtrack', name: '', h: 28 });
   return rows;
 }
 
@@ -39,10 +44,19 @@ export function Timeline({ model }: { model: AppModel }) {
   const [wordEdit, setWordEdit] = useState<string | null>(null);
   /** Предпросмотр перестановки шотов при перетаскивании шота целиком. */
   const [arrange, setArrange] = useState<Map<string, SpanPos> | null>(null);
+  const [clipPrev, setClipPrev] = useState<ClipPreview | null>(null);
+  /** Клип с учётом предпросмотра перетаскивания. */
+  const clipOf = (c: AudioClipT): AudioClipT => (clipPrev && clipPrev.id === c.id ? { ...c, ...clipPrev } : c);
+  const fileDur = (c: AudioClipT) => model.fileDur(c.file);
+  /** Где клип звучит; «до конца файла» без загруженного файла — до конца видимого клипа. */
+  const spanOf = (c: AudioClipT) => { const s = clipSpan(c, fileDur(c)); return { a: s.a, b: Number.isFinite(s.b) ? s.b : Math.max(s.a + 1, doc.comp.duration) }; };
   const top: Record<string, number> = {};
   let y = 0;
   for (const r of rows) { top[r.id] = y; y += r.h; }
-  const height = y, width = Math.max(1, doc.comp.duration * model.zoom);
+  const height = y;
+  const shownDur = drag && dragWhat === 'comp:end' ? Math.max(minDuration(doc), drag.t) : doc.comp.duration;
+  // запас справа: можно тянуть конец клипа и класть звук за конец
+  const width = Math.max(1, (Math.max(doc.comp.duration, shownDur) + 8) * model.zoom);
   const x = (t: number) => t * model.zoom;
 
   const draw = useCallback(() => {
@@ -58,7 +72,7 @@ export function Timeline({ model }: { model: AppModel }) {
     // строки
     for (const r of rows) { g.fillStyle = '#24272C'; g.fillRect(0, top[r.id]! + r.h - 1, w, 1); }
     // сетка долей и тактов
-    const ticks = gridTicks(doc.grid, Math.max(0, t0), Math.min(doc.comp.duration, t1));
+    const ticks = gridTicks(doc.grid, Math.max(0, t0), Math.min(shownDur, t1));
     const beatPx = (60 / doc.grid.bpm) * model.zoom;
     g.font = '11px "JetBrains Mono", monospace';
     for (const k of ticks) {
@@ -74,7 +88,7 @@ export function Timeline({ model }: { model: AppModel }) {
       for (const [a, b] of model.cache.ranges()) g.fillRect(X(a / fps), 21, Math.max(1, ((b + 1 - a) / fps) * model.zoom), 3);
     }
     g.fillStyle = 'rgba(0,0,0,0.35)';
-    if (X(doc.comp.duration) < w) g.fillRect(X(doc.comp.duration), 0, w, height);
+    if (X(shownDur) < w) g.fillRect(X(shownDur), 0, w, height);
     // части трека
     const gridTrack = doc.audio.find((a) => a.id === doc.grid.source);
     if (gridTrack?.analysis && top.sections !== undefined) {
@@ -88,36 +102,59 @@ export function Timeline({ model }: { model: AppModel }) {
         g.fillText(s.label, xa + 6, top.sections! + 15);
       });
     }
-    // волна и удары
+    // аудиоклипы: волна в звучащем окне, плавные края; удары — под дорожкой
     for (const r of rows) {
-      if (!r.track) continue;
-      const tr = r.track, ry = top[r.id]!;
-      if (!r.band) {
-        const pk = tr.file ? model.audio.peaks(tr.file) : null;
-        const mid = ry + r.h / 2;
-        g.fillStyle = tr.muted ? '#3A3E46' : tr.role === 'music' ? '#5B6270' : '#6B5B48';
-        if (!pk) { g.fillStyle = '#9AA0AA'; g.fillText(tr.file ? 'загрузка…' : 'нет файла', 8, mid + 4); continue; }
-        for (let px = 0; px < w; px++) {
-          const ta = (left + px) / model.zoom - tr.offset, tb = (left + px + 1) / model.zoom - tr.offset;
-          if (tb < 0) continue;
-          let m = 0;
-          for (let i = Math.max(0, Math.floor(ta * pk.rate)); i < Math.min(pk.data.length, Math.ceil(tb * pk.rate)); i++) m = Math.max(m, pk.data[i]!);
-          if (m) { const hh = Math.max(1, m * (r.h / 2 - 3)); g.fillRect(px, mid - hh, 1, hh * 2); }
-        }
-      } else {
-        const on = tr.analysis?.onsets[r.band] ?? [];
-        g.fillStyle = BAND[r.band][1];
-        const rad = r.band === 'hat' ? 2.5 : 4;
-        const ed = onsetEdit && onsetEdit.track === tr.id && onsetEdit.band === r.band ? onsetEdit : null;
-        for (let i = 0; i < on.length; i++) {
-          const t = ed?.index === i ? ed.t : on[i]!;
-          const px = X(t + tr.offset);
-          if (px < -5 || px > w + 5) continue;
-          g.beginPath(); g.arc(px, ry + r.h / 2, rad, 0, Math.PI * 2); g.fill();
+      if (!r.atrack) continue;
+      const ry = top[r.id]!;
+      const trackMuted = r.atrack.muted || (model.audioSolo.size > 0 && !model.audioSolo.has(r.atrack.id));
+      for (const c0 of doc.audio) {
+        const c = clipOf(c0);
+        if (c.track !== r.atrack.id) continue;
+        const sp = spanOf(c);
+        const xa = X(sp.a), xb = X(sp.b);
+        if (xb < 0 || xa > w) continue;
+        if (!r.band) {
+          const mid = ry + r.h / 2;
+          const pk = c.file ? model.audio.peaks(c.file) : null;
+          g.fillStyle = c.muted || trackMuted ? '#3A3E46' : c.role === 'music' ? '#5B6270' : '#6B5B48';
+          if (!pk) { g.fillStyle = '#9AA0AA'; g.fillText(c.file ? 'загрузка…' : 'нет файла', Math.max(8, xa + 8), mid + 4); continue; }
+          const len = sp.b - sp.a;
+          for (let px = Math.max(0, Math.floor(xa)); px < Math.min(w, Math.ceil(xb)); px++) {
+            const ta = (left + px) / model.zoom - c.offset, tb = (left + px + 1) / model.zoom - c.offset;
+            if (tb < 0) continue;
+            let m = 0;
+            for (let i = Math.max(0, Math.floor(ta * pk.rate)); i < Math.min(pk.data.length, Math.ceil(tb * pk.rate)); i++) m = Math.max(m, pk.data[i]!);
+            // огибающая плавных краёв
+            const u = (left + px) / model.zoom - sp.a;
+            let k = 1;
+            if (c.fadeIn > 0) k = Math.min(k, u / c.fadeIn);
+            if (c.fadeOut > 0) k = Math.min(k, (len - u) / c.fadeOut);
+            m *= Math.max(0, Math.min(1, k));
+            if (m) { const hh = Math.max(1, m * (r.h / 2 - 3)); g.fillRect(px, mid - hh, 1, hh * 2); }
+          }
+          // линии плавных краёв
+          g.strokeStyle = 'rgba(255,255,255,0.55)';
+          g.lineWidth = 1;
+          if (c.fadeIn > 0) { g.beginPath(); g.moveTo(xa, ry + r.h - 2); g.lineTo(X(sp.a + c.fadeIn), ry + 2); g.stroke(); }
+          if (c.fadeOut > 0) { g.beginPath(); g.moveTo(X(sp.b - c.fadeOut), ry + 2); g.lineTo(xb, ry + r.h - 2); g.stroke(); }
+        } else {
+          if (!c.analysis) continue;
+          g.fillStyle = BAND[r.band][1];
+          const rad = r.band === 'hat' ? 2.5 : 4;
+          const ed = onsetEdit && onsetEdit.clip === c.id && onsetEdit.band === r.band ? onsetEdit : null;
+          const file = c.analysis.onsets[r.band] ?? [];
+          const end = c.dur === null ? Infinity : c.in + c.dur;
+          for (let i = 0; i < file.length; i++) {
+            const ft = ed?.index === i ? ed.t : file[i]!;
+            if (ft < c.in - 1e-9 || ft >= end - 1e-9) continue; // вне звучащего окна
+            const px = X(ft + c.offset);
+            if (px < -5 || px > w + 5) continue;
+            g.beginPath(); g.arc(px, ry + r.h / 2, rad, 0, Math.PI * 2); g.fill();
+          }
         }
       }
     }
-  }, [doc, model, model.zoom, rows, top, height, onsetEdit]);
+  }, [doc, model, model.zoom, rows, top, height, onsetEdit, clipPrev, shownDur, model.audioSolo]);
 
   useLayoutEffect(draw);
   useEffect(() => {
@@ -170,15 +207,20 @@ export function Timeline({ model }: { model: AppModel }) {
     window.addEventListener('mouseup', up);
   };
   /** Дорожка ударов: клик — добавить, тянуть — сдвинуть, Alt+клик / правый клик — удалить. */
-  const editOnsets = (e: React.MouseEvent, tr: AudioTrackT, band: Band) => {
+  const editOnsets = (e: React.MouseEvent, at: AudioTrackT, band: Band) => {
     e.preventDefault();
-    const on = tr.analysis?.onsets[band] ?? [];
     const sc = scroller.current!;
-    const toT = (cx: number) => (cx - sc.getBoundingClientRect().left + sc.scrollLeft) / model.zoom - tr.offset;
+    const clipT = (cx: number) => (cx - sc.getBoundingClientRect().left + sc.scrollLeft) / model.zoom;
+    // проанализированный клип этой дорожки под курсором
+    const t0 = clipT(e.clientX);
+    const tr = doc.audio.find((c) => c.track === at.id && c.analysis && t0 >= spanOf(c).a && t0 < spanOf(c).b);
+    if (!tr) return;
+    const on = tr.analysis?.onsets[band] ?? [];
+    const toT = (cx: number) => clipT(cx) - tr.offset;
     const t = toT(e.clientX);
     let near = -1, best = 6 / model.zoom;
     on.forEach((o, i) => { if (Math.abs(o - t) <= best) { best = Math.abs(o - t); near = i; } });
-    const save = (times: number[], label: string) => model.dispatch([{ type: 'set_onsets', track: tr.id, band, times }], label);
+    const save = (times: number[], label: string) => model.dispatch([{ type: 'set_onsets', clip: tr.id, band, times }], label);
     if (e.button === 2 || e.altKey) {
       if (near >= 0) save(on.filter((_, i) => i !== near), `удалён удар (${BAND[band][0].toLowerCase()})`);
       return;
@@ -190,7 +232,7 @@ export function Timeline({ model }: { model: AppModel }) {
     const move = (ev: MouseEvent) => {
       if (Math.abs(ev.clientX - x0) > 2) moved = true;
       cur = Math.max(0, Math.round(toT(ev.clientX) * 10000) / 10000);
-      setOnsetEdit({ track: tr.id, band, index: near, t: cur });
+      setOnsetEdit({ clip: tr.id, band, index: near, t: cur });
     };
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
@@ -231,22 +273,99 @@ export function Timeline({ model }: { model: AppModel }) {
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
   };
+  /** Аудиодорожка под курсором (по высоте) — куда перенести клип или положить файл. */
+  const trackAtY = (clientY: number): string | null => {
+    const sc = scroller.current!;
+    const yy = clientY - sc.getBoundingClientRect().top + sc.scrollTop;
+    return rows.find((r) => r.atrack && !r.band && yy >= top[r.id]! && yy < top[r.id]! + r.h)?.atrack?.id ?? null;
+  };
+  const snapT = (raw: number, ev: MouseEvent) => (model.snap && !ev.shiftKey ? snapTime(doc.grid, raw, 2) : Math.round(raw * 1000) / 1000);
+  /** Тянуть мышью с порогом; move получает смещение по x и событие, up — было ли движение. */
+  const drag2 = (e: React.MouseEvent, move: (dx: number, ev: MouseEvent) => void, up: (moved: boolean) => void) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const x0 = e.clientX, y0 = e.clientY;
+    let moved = false;
+    const mv = (ev: MouseEvent) => {
+      if (!moved && Math.abs(ev.clientX - x0) < 3 && Math.abs(ev.clientY - y0) < 6) return;
+      moved = true;
+      move(ev.clientX - x0, ev);
+    };
+    const u = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', u); setClipPrev(null); up(moved); };
+    window.addEventListener('mousemove', mv);
+    window.addEventListener('mouseup', u);
+  };
+  const base = (c: AudioClipT): ClipPreview => ({ id: c.id, track: c.track, offset: c.offset, in: c.in, dur: c.dur, fadeIn: c.fadeIn, fadeOut: c.fadeOut });
+  /** Аудиоклип целиком: по времени (снап к ½ доли, Shift — без) и между дорожками; клик — выделить и встать плейхедом. */
+  const dragClip = (e: React.MouseEvent, c: AudioClipT) => {
+    model.select({ kind: 'audio', id: c.id });
+    if (e.button !== 0) { e.stopPropagation(); return; }
+    const a0 = spanOf(c).a;
+    let a = a0, track = c.track;
+    const click = e.clientX;
+    drag2(e, (dx, ev) => {
+      a = snapT(a0 + dx / model.zoom, ev);
+      track = trackAtY(ev.clientY) ?? track;
+      setClipPrev({ ...base(c), track, offset: a - c.in });
+    }, (moved) => {
+      if (moved) model.moveAudioClip(c.id, a, track);
+      else { const sc = scroller.current!; model.seek((click - sc.getBoundingClientRect().left + sc.scrollLeft) / model.zoom); }
+    });
+  };
+  /** Край клипа — обрезка звучащего окна (не дальше начала и конца файла). */
+  const dragTrim = (e: React.MouseEvent, c: AudioClipT, edge: 'in' | 'out') => {
+    model.select({ kind: 'audio', id: c.id });
+    const sp = spanOf(c), fd = fileDur(c);
+    let cur = edge === 'in' ? sp.a : sp.b;
+    const from = cur;
+    drag2(e, (dx, ev) => {
+      cur = snapT(from + dx / model.zoom, ev);
+      if (edge === 'in') { const a = Math.max(c.offset, Math.min(cur, sp.b - 0.05)); setClipPrev({ ...base(c), in: a - c.offset, dur: sp.b - a }); }
+      else { const b = Math.min(Math.max(cur, sp.a + 0.05), fd !== undefined ? c.offset + fd : Infinity); setClipPrev({ ...base(c), dur: b - sp.a }); }
+    }, (moved) => { if (moved) model.trimAudioClip(c.id, edge, cur); });
+  };
+  /** Ручка плавного появления (слева сверху) или затухания (справа сверху). */
+  const dragFade = (e: React.MouseEvent, c: AudioClipT, edge: 'in' | 'out') => {
+    model.select({ kind: 'audio', id: c.id });
+    const sp = spanOf(c), len = sp.b - sp.a;
+    const from = edge === 'in' ? c.fadeIn : c.fadeOut;
+    let d = from;
+    drag2(e, (dx) => {
+      const other = edge === 'in' ? c.fadeOut : c.fadeIn;
+      d = Math.max(0, Math.min(len - other, from + (edge === 'in' ? dx : -dx) / model.zoom));
+      setClipPrev({ ...base(c), ...(edge === 'in' ? { fadeIn: d } : { fadeOut: d }) });
+    }, (moved) => { if (moved) model.fadeAudioClip(c.id, edge, d); });
+  };
   const analyzedTrack = sel?.kind === 'audio' ? doc.audio.find((a) => a.id === sel.id) : undefined;
+  const range = rangeOf(doc);
   return (
     <section className="timeline" aria-label="Таймлайн"
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
       onDrop={(e) => {
         e.preventDefault();
         const paths = [...e.dataTransfer.files].map((f) => window.innerlight.pathForFile(f)).filter(Boolean);
-        if (paths.length) void model.importAudio(paths);
+        if (!paths.length) return;
+        // брошено на таймлайн — звук встаёт туда (на дорожку под курсором, если там свободно)
+        const sc = scroller.current!, rect = sc.getBoundingClientRect();
+        const inside = e.clientX >= rect.left && e.clientY >= rect.top;
+        const raw = (e.clientX - rect.left + sc.scrollLeft) / model.zoom;
+        const t = model.snap ? snapTime(doc.grid, raw, 2) : raw;
+        void model.importAudio(paths, inside ? { t, ...(trackAtY(e.clientY) ? { track: trackAtY(e.clientY)! } : {}) } : undefined);
       }}>
       <div className="toolbar">
         <button onClick={() => void model.importAudio()} title="Ctrl/Cmd+I">+ Аудио</button>
         <button onClick={() => model.addShot(1)}>+ Шот</button>
         <button onClick={() => model.splitShot()} title="S">Разрезать · S</button>
         <button onClick={() => model.addMarker()} title="M">Метка · M</button>
+        <button onClick={() => model.setRangeEdge('in')} title="Вход отрезка в плейхед: плеер крутит отрезок, экспорт может взять только его">Вход · I</button>
+        <button onClick={() => model.setRangeEdge('out')} title="Выход отрезка в плейхед">Выход · O</button>
+        {doc.comp.range && <button className="ghost" onClick={() => model.clearRange()} title="Убрать отрезок (Alt+X)">× отрезок</button>}
         <button onClick={() => { model.lyricsOpen = true; model.changed(); }} title="Вставить текст песни и разложить по долям или тапом">Текст песни…</button>
         <button className={model.snap ? 'on' : ''} onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап к долям</button>
+        <label className="row small quiet" style={{ gap: 4 }} title="Длина клипа (с). Ещё — тянуть конец клипа на таймлайне">Длина
+          <input key={doc.comp.duration} className="dur-input" type="number" aria-label="Длина клипа" min={0.1} step={0.1} defaultValue={doc.comp.duration}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+            onBlur={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) model.setDuration(v); else e.target.value = String(doc.comp.duration); }} />с</label>
         {analyzedTrack && <button className="primary" disabled={model.analysis[analyzedTrack.id]?.status === 'running' || !analyzedTrack.file || !model.audio.has(analyzedTrack.file)} onClick={() => void model.analyze(analyzedTrack.id)}>{model.analysis[analyzedTrack.id]?.status === 'running' ? 'Анализ…' : 'Анализ аудио…'}</button>}
         <div className="grow" />
         <span className="quiet small">Масштаб</span>
@@ -254,7 +373,22 @@ export function Timeline({ model }: { model: AppModel }) {
         <ZoomSlider model={model} />
       </div>
       <div className="body">
-        <div className="names" ref={names}>{rows.map((r) => <div key={r.id} style={{ height: r.h, color: r.band ? BAND[r.band][1] : undefined }}>{r.name}</div>)}</div>
+        <div className="names" ref={names}>{rows.map((r) => {
+          if (r.id === 'addtrack') return <div key={r.id} style={{ height: r.h }}><button className="ghost small" onClick={() => model.addAudioTrack()} title="Новая пустая аудиодорожка">+ Аудиодорожка</button></div>;
+          if (r.atrack && !r.band) {
+            const at = r.atrack, solo = model.audioSolo.has(at.id);
+            return (
+              <div key={r.id} style={{ height: r.h }} className={`a-head ${sel?.kind === 'audioTrack' && sel.id === at.id ? 'sel' : ''}`} onMouseDown={() => model.select({ kind: 'audioTrack', id: at.id })}>
+                <span className="grow">{at.name}</span>
+                <button className={`mini ${at.muted ? 'on' : ''}`} aria-label={`Без звука ${at.name}`} title="Без звука — и в экспорте" onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => model.dispatch([{ type: 'set_audio_track', track: at.id, muted: !at.muted }], at.muted ? 'включить дорожку' : 'заглушить дорожку')}>M</button>
+                <button className={`mini ${solo ? 'on' : ''}`} aria-label={`Solo ${at.name}`} title="Solo — только для прослушивания, в экспорт не влияет" onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => model.toggleAudioSolo(at.id)}>S</button>
+              </div>
+            );
+          }
+          return <div key={r.id} style={{ height: r.h, color: r.band ? BAND[r.band][1] : undefined }}>{r.name}</div>;
+        })}</div>
         <div className="scroller" ref={scroller}>
           <div className="content" style={{ width, height }}>
             <canvas className="bg" ref={canvas} />
@@ -304,15 +438,50 @@ export function Timeline({ model }: { model: AppModel }) {
                   </div>
                 );
               })}
-              {doc.audio.map((tr) => (
-                <div key={tr.id} className={`clip track ${sel?.kind === 'audio' && sel.id === tr.id ? 'sel' : ''}`} style={{ left: 0, width, top: top[`audio:${tr.id}`]! + 1, height: 40 }}
-                  onMouseDown={(e) => { model.select({ kind: 'audio', id: tr.id }); seekAt(e); }} aria-label={`Дорожка ${tr.name}`} />
+              {doc.audioTracks.map((at) => (
+                <div key={at.id} className={`clip track ${sel?.kind === 'audioTrack' && sel.id === at.id ? 'sel' : ''}`} style={{ left: 0, width, top: top[`atrack:${at.id}`]! + 1, height: 40 }}
+                  onMouseDown={(e) => { model.select({ kind: 'audioTrack', id: at.id }); seekAt(e); }} aria-label={`Аудиодорожка ${at.name}`} />
               ))}
-              {rows.filter((r) => r.band && r.track).map((r) => (
+              {doc.audio.map((c0) => {
+                const c = clipOf(c0), ty = top[`atrack:${c.track}`];
+                if (ty === undefined) return null;
+                const sp = spanOf(c), wpx = Math.max(6, x(sp.b) - x(sp.a));
+                return (
+                  <div key={c.id} className={`clip audioclip ${sel?.kind === 'audio' && sel.id === c.id ? 'sel' : ''} ${c.muted ? 'muted' : ''}`} style={{ left: x(sp.a), width: wpx, top: ty + 2, height: 38 }}
+                    aria-label={`Аудиоклип ${c.name}`} onMouseDown={(e) => dragClip(e, c0)} onContextMenu={(e) => e.preventDefault()}
+                    title={`${c.name} · тяни — сдвинуть (и на другую дорожку), края — обрезать, кружки сверху — появление и затухание; S — разрезать в плейхеде; Shift — без снапа`}>
+                    <span className="aname">{c.role === 'sfx' ? 'SFX · ' : c.role === 'voice' ? 'Голос · ' : ''}{c.name}</span>
+                    <span className="edge l" aria-label={`Начало клипа ${c.name}`} onMouseDown={(e) => dragTrim(e, c0, 'in')} />
+                    <span className="edge r" aria-label={`Конец клипа ${c.name}`} onMouseDown={(e) => dragTrim(e, c0, 'out')} />
+                    <span className="fade in" style={{ left: Math.min(wpx - 10, c.fadeIn * model.zoom) }} aria-label={`Появление ${c.name}`} title="Плавное появление — тяни вправо" onMouseDown={(e) => dragFade(e, c0, 'in')} />
+                    <span className="fade out" style={{ right: Math.min(wpx - 10, c.fadeOut * model.zoom) }} aria-label={`Затухание ${c.name}`} title="Плавное затухание — тяни влево" onMouseDown={(e) => dragFade(e, c0, 'out')} />
+                  </div>
+                );
+              })}
+              {rows.filter((r) => r.band && r.atrack).map((r) => (
                 <div key={r.id} style={{ position: 'absolute', left: 0, top: top[r.id], width, height: r.h, cursor: 'copy' }} aria-label={`Удары: ${r.name}`}
                   title="Клик — добавить удар, тянуть — сдвинуть, Alt+клик или правый клик — удалить"
-                  onContextMenu={(e) => e.preventDefault()} onMouseDown={(e) => editOnsets(e, r.track!, r.band!)} />
+                  onContextMenu={(e) => e.preventDefault()} onMouseDown={(e) => editOnsets(e, r.atrack!, r.band!)} />
               ))}
+              <div className="comp-end" style={{ left: x(shownDur), height }} aria-label="Конец клипа" title="Конец клипа — тяни, чтобы изменить длину (снап к долям, Shift — без)"
+                onMouseDown={(e) => { setDragWhat('comp:end'); dragTime(e, doc.comp.duration, (t) => model.setDuration(t)); }} />
+              {range && (() => {
+                const a = drag && dragWhat === 'range:in' ? drag.t : range.a, b = drag && dragWhat === 'range:out' ? drag.t : range.b;
+                const cr = doc.comp.range!;
+                const setEdge = (edge: 'in' | 'out', t: number) => {
+                  const next = { in: edge === 'in' ? retime(doc, cr.in, Math.min(t, range.b - 1 / doc.comp.fps)) : cr.in, out: edge === 'out' ? retime(doc, cr.out, Math.max(t, range.a + 1 / doc.comp.fps)) : cr.out };
+                  model.dispatch([{ type: 'set_range', range: next }], edge === 'in' ? 'вход отрезка' : 'выход отрезка');
+                };
+                return <>
+                  <div className="range-shade" style={{ left: 0, width: x(a), height }} />
+                  <div className="range-shade" style={{ left: x(b), width: Math.max(0, width - x(b)), height }} />
+                  <div className="range-bar" style={{ left: x(a), width: Math.max(2, x(b) - x(a)) }} aria-label="Отрезок" title="Отрезок вход/выход: плеер крутит его, экспорт может взять только его. I / O — поставить в плейхед, Alt+X — убрать" />
+                  <div className="range-edge in" style={{ left: x(a) }} aria-label="Вход отрезка" title="Вход отрезка — тяни (Shift — без снапа)"
+                    onMouseDown={(e) => { setDragWhat('range:in'); dragTime(e, range.a, (t) => setEdge('in', t)); }} />
+                  <div className="range-edge out" style={{ left: x(b) }} aria-label="Выход отрезка" title="Выход отрезка — тяни (Shift — без снапа)"
+                    onMouseDown={(e) => { setDragWhat('range:out'); dragTime(e, range.b, (t) => setEdge('out', t)); }} />
+                </>;
+              })()}
               <div className="playhead" ref={head} style={{ left: x(model.time) }} />
             </div>
           </div>

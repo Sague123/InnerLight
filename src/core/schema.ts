@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { checkValue, getSpec, isAnimatable, type NodeKind, type NodeSpec } from './registry.js';
 
 /** Версия схемы документа. При изменении — миграция в migrate.ts. */
-export const SCHEMA_VERSION = 2 as const;
+export const SCHEMA_VERSION = 3 as const;
 
 export const Id = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/, 'id: латиница, цифры, _ и -, начинается с буквы');
 export const Author = z.enum(['user', 'claude']);
@@ -105,17 +105,45 @@ export const Analysis = z
   })
   .strict();
 
+/**
+ * Аудиодорожка (A1, A2… как в Premiere): на ней лежат аудиоклипы. Громкость и mute дорожки действуют на все её клипы
+ * и попадают в экспорт. Порядок в массиве — порядок на таймлайне. Добавлено в v3.
+ */
 export const AudioTrack = z
   .object({
     id: Id,
     name: z.string().max(200),
-    file: z.string().nullable(),
-    role: z.enum(['music', 'sfx', 'voice']),
-    /** Где на таймлайне клипа начинается файл (с). */
-    offset: z.number(),
     gain: z.number().min(0).max(4),
     muted: z.boolean(),
-    /** Результат анализа — только если человек запустил анализ этой дорожки. */
+  })
+  .strict();
+
+/**
+ * Аудиоклип: кусок файла на дорожке. Время файла переводится на таймлайн клипа сдвигом offset
+ * (где на таймлайне стоит нулевая секунда файла); из файла звучит окно [in, in + dur] (dur = null — до конца файла).
+ * Положение клипа — секунды, а не TimeRef: сетка долей сама строится из анализа звука, привязка звука к ней была бы циклом.
+ * Клипы на одной дорожке не пересекаются. id клипа — прежний id «дорожки» v2: на него ссылаются сетка, поведения и пометки.
+ */
+export const AudioClip = z
+  .object({
+    id: Id,
+    /** id дорожки (audioTracks). */
+    track: Id,
+    name: z.string().max(200),
+    file: z.string().nullable(),
+    role: z.enum(['music', 'sfx', 'voice']),
+    /** Где на таймлайне клипа стоит начало файла (с); может быть отрицательным — начало файла до нуля клипа. */
+    offset: z.number(),
+    /** Начало звучащего окна во времени файла (с). */
+    in: z.number().min(0),
+    /** Длина звучащего окна (с); null — до конца файла. */
+    dur: z.number().positive().nullable(),
+    gain: z.number().min(0).max(4),
+    muted: z.boolean(),
+    /** Плавное появление и затухание (с). */
+    fadeIn: z.number().min(0),
+    fadeOut: z.number().min(0),
+    /** Результат анализа файла (время — от начала файла) — только если человек запустил анализ этого клипа. */
     analysis: Analysis.nullable(),
   })
   .strict();
@@ -150,6 +178,11 @@ export const Comp = z
     fps: z.number().positive().max(240),
     duration: z.number().positive().max(3600),
     seed: z.number().int(),
+    /**
+     * Отрезок вход/выход (I / O на таймлайне): плеер крутит его по кругу, экспорт может взять только его.
+     * Добавлено позже и необязательно: в старых проектах его нет. За длиной клипа обрезается при использовании (core/range.ts).
+     */
+    range: z.object({ in: TimeRef, out: TimeRef }).strict().optional(),
   })
   .strict();
 
@@ -193,7 +226,9 @@ export const Project = z
     version: z.literal(SCHEMA_VERSION),
     comp: Comp,
     grid: Grid,
-    audio: z.array(AudioTrack),
+    audioTracks: z.array(AudioTrack),
+    /** Аудиоклипы (на дорожках audioTracks). */
+    audio: z.array(AudioClip),
     markers: z.array(Marker),
     words: z.array(Word),
     shots: z.array(Shot),
@@ -219,12 +254,33 @@ export const Project = z
       return sec(m.time) + r.offset;
     };
     for (const m of doc.markers) claim(m.id, 'marker');
+    for (const t of doc.audioTracks) claim(t.id, 'audio track');
     for (const a of doc.audio) claim(a.id, 'audio');
+    const tracks = new Set(doc.audioTracks.map((t) => t.id));
+    const byTrack = new Map<string, { id: string; a: number; b: number }[]>();
+    for (const a of doc.audio) {
+      if (!tracks.has(a.track)) { issue(`аудиоклип ${a.id}: нет дорожки «${a.track}»`); continue; }
+      if (a.fadeIn + a.fadeOut > (a.dur ?? Infinity) + 1e-9) issue(`аудиоклип ${a.id}: появление и затухание длиннее клипа`);
+      if (a.fadeOut > 0 && a.dur === null) issue(`аудиоклип ${a.id}: для затухания нужна длина клипа (dur)`);
+      const list = byTrack.get(a.track) ?? [];
+      list.push({ id: a.id, a: a.offset + a.in, b: a.dur === null ? Infinity : a.offset + a.in + a.dur });
+      byTrack.set(a.track, list);
+    }
+    for (const list of byTrack.values()) {
+      list.sort((x, y) => x.a - y.a);
+      for (let i = 1; i < list.length; i++)
+        if (list[i]!.a < list[i - 1]!.b - 1e-6) issue(`аудиоклипы ${list[i - 1]!.id} и ${list[i]!.id} пересекаются на одной дорожке`);
+    }
     if (doc.grid.source !== 'manual' && !doc.audio.some((a) => a.id === doc.grid.source && a.analysis))
       issue(`сетка ссылается на дорожку «${doc.grid.source}» без анализа`);
     for (const w of doc.words) { claim(w.id, 'word'); sec(w.t); }
     for (const n of doc.notes) { claim(n.id, 'note'); sec(n.t); }
     for (const m of doc.macros) claim(m.id, 'macro');
+    if (doc.comp.range) {
+      const a = sec(doc.comp.range.in), b = sec(doc.comp.range.out);
+      if (a < -1e-9) issue('вход отрезка раньше нуля');
+      if (!(b > a)) issue('выход отрезка должен быть позже входа');
+    }
 
     const spans: { id: string; a: number; b: number }[] = [];
     for (const s of doc.shots) {
@@ -281,6 +337,7 @@ export type ValueT = z.infer<typeof Value>;
 export type AuthorT = z.infer<typeof Author>;
 export type MarkerT = z.infer<typeof Marker>;
 export type AudioTrackT = z.infer<typeof AudioTrack>;
+export type AudioClipT = z.infer<typeof AudioClip>;
 export type AnalysisT = z.infer<typeof Analysis>;
 export type GridT = z.infer<typeof Grid>;
 export type TransitionT = z.infer<typeof Transition>;

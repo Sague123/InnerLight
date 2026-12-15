@@ -13,7 +13,7 @@ const str = (description: string) => ({ type: 'string', description });
 export const TOOLS: ToolDef[] = [
   {
     name: 'get_project',
-    description: 'Обзор проекта: клип (длина, fps, размер), сетка (BPM, первая доля), дорожки и итог анализа, метки, шоты со слоями (id, тип, имя, что анимировано), пост шотов, текущая задача и что тебе можно менять. Начинай с него.',
+    description: 'Обзор проекта: клип (длина, fps, размер), сетка (BPM, первая доля), аудиодорожки и аудиоклипы (с итогом анализа), метки, шоты со слоями (id, тип, имя, что анимировано), пост шотов, текущая задача и что тебе можно менять. Начинай с него.',
     inputSchema: obj({}),
   },
   {
@@ -53,8 +53,8 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'analyze_audio',
-    description: 'Запустить анализ дорожки (темп, доли, удары бочки/баса/снейра/хэтов, части). Только если человек попросил или без анализа задачу не сделать: для SFX он не нужен. Повторный анализ заменяет ручные правки ударов.',
-    inputSchema: obj({ track: str('id дорожки'), sensitivity: { type: 'object', description: 'чувствительность по полосам 0…1 (0.5 — обычная; выше — больше ударов)', properties: { kick: { type: 'number' }, bass: { type: 'number' }, snare: { type: 'number' }, hat: { type: 'number' } } } }, ['track']),
+    description: 'Запустить анализ аудиоклипа (темп, доли, удары бочки/баса/снейра/хэтов, части). Только если человек попросил или без анализа задачу не сделать: для SFX он не нужен. Повторный анализ заменяет ручные правки ударов.',
+    inputSchema: obj({ clip: str('id аудиоклипа'), sensitivity: { type: 'object', description: 'чувствительность по полосам 0…1 (0.5 — обычная; выше — больше ударов)', properties: { kick: { type: 'number' }, bass: { type: 'number' }, snare: { type: 'number' }, hat: { type: 'number' } } } }, ['clip']),
   },
   {
     name: 'finish_task',
@@ -95,8 +95,13 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
 - {"type":"add_stack","target":"shots/<шот>/layers/<слой>" или "shots/<шот>" (пост),"index"?,"item":{"id"?,"type","params"?}}; move_stack {target, item, index}; set_stack {target, item, enabled}; remove_stack {target, item}
 - {"type":"add_marker","marker":{"time":{"s"}|{"beat"},"name"?}}; set_marker; remove_marker
 - {"type":"set_grid","bpm"?,"downbeat"?,"beatsPerBar"?}; {"type":"set_comp","duration"?,"fps"?,"w"?,"h"?}
+- {"type":"set_range","range":{"in":TimeRef,"out":TimeRef} | null} — отрезок вход/выход (плеер крутит его, экспорт может взять только его); путь для пометки — comp/range
 - Слова песни (их вставляет человек): move_word {word, t: TimeRef, d?}; set_word {word, text?, accent?, d?}; remove_word {word}. Текстовый слой берёт слова через set_layer {shot, layer, source}: "lyric:line" — строка целиком, "lyric:build" — слова по мере пения, "lyric:<id слова>" — одно слово.
-- {"type":"set_onsets","track","band":"kick|bass|snare|hat","times":[с от начала файла]} — поправить удары полосы (весь список)
+- Звук: аудиодорожки A1, A2… (audioTracks), на них аудиоклипы (audio). offset — где на таймлайне начало файла, звучит окно файла [in, in+dur] (dur null — до конца файла); начало клипа на таймлайне = offset + in. Клипы на одной дорожке не пересекаются. Положение звука — секунды (сетка строится из звука).
+  add_audio_track {track?:{name?}, index?}; set_audio_track {track, name?, gain?, muted?}; move_audio_track {track, index}; remove_audio_track {track, withClips?}
+  {"type":"add_audio","clip":{"track"?,"name","file","role":"music|sfx|voice","offset"?,"in"?,"dur"?,"gain"?}} — файлы импортирует человек, ты берёшь file у существующих клипов; без track — новая дорожка
+  set_audio {clip, track?, offset?, in?, dur?, gain?, muted?, fadeIn?, fadeOut?, role?, name?}; split_audio {clip, at: с}; remove_audio {clip}
+- {"type":"set_onsets","clip","band":"kick|bass|snare|hat","times":[с от начала файла]} — поправить удары полосы (весь список)
 - {"type":"add_note","note":{"t":TimeRef,"text"}} — заметка человеку на таймлайне
 Типы эффектов, модулей частиц, аниматоров и их параметры — list_types. Частицы: слой emitter + стек модулей (spawnRate/spawnBurst, shape, init, gravity, curl, attract, drag, overLife, render) — порядок важен.
 
