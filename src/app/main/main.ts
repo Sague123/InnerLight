@@ -5,6 +5,7 @@ import { createProject } from '../../core/defaults.js';
 import type { ProjectDoc } from '../../core/schema.js';
 import { sanitizeSetup, type ProjectSetup } from '../shared/project-setup.js';
 import type { JournalEntry } from '../../core/store.js';
+import { PrefsStore } from '../../node/prefs.js';
 import { appendJournal, openProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
 import { registerClaudeIpc } from './claude.js';
 import { cancelExport, parseExportArgs, registerExportIpc, runExport, type ExportRequest } from './export.js';
@@ -24,6 +25,9 @@ const isMac = process.platform === 'darwin';
 let win: BrowserWindow | null = null;
 // своя папка настроек (раскладка, недавние проекты) — для тестов, чтобы прогоны не зависели друг от друга
 if (process.env.INNERLIGHT_USER_DATA) app.setPath('userData', process.env.INNERLIGHT_USER_DATA);
+
+let prefs: PrefsStore | null = null;
+const userPrefs = () => (prefs ??= new PrefsStore(path.join(app.getPath('userData'), 'ui.json')));
 
 const recentFile = () => path.join(app.getPath('userData'), 'recent.json');
 async function readRecent(): Promise<string[]> {
@@ -45,6 +49,9 @@ async function openDir(dir: string) {
 }
 
 function registerIpc() {
+  // настройки пользователя: окно читает их разом при старте (синхронно), пишет по ключу
+  ipcMain.on('prefs:read', (e) => { e.returnValue = userPrefs().all; });
+  ipcMain.handle('prefs:set', (_e, key: string, value: unknown) => userPrefs().set(String(key), value));
   ipcMain.on('edit:native', (e, cmd: string) => {
     if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') e.sender[cmd]();
   });

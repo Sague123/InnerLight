@@ -22,19 +22,45 @@ import { snapTo, type SnapExclude, type SnapTarget } from './snap.js';
 import type { MenuTarget } from './actions.js';
 import type { ObjectRef, PickMode, Ref, SelectionSet } from './selection.js';
 import { copyKeys, deleteKeysCommands, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
-import { DEFAULT_LAYOUT, type LayoutState } from './ui/Layout.js';
+import { activeWorkspace, addWorkspace, checkName, normalizeWorkspaces, removeWorkspace, resetActive, withLayout, workspaceForMode, type PanelKind, type WorkMode, type WorkspaceState } from './panels.js';
 
 /** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
 export type ViewKind = 'camera' | 'free' | 'top' | 'side' | 'front';
 export interface Pane { view: ViewKind; quality: PreviewQuality }
 
+/** Настройки пользователя: файл в папке данных приложения (через preload); без него — localStorage окна. */
+const prefCache: Record<string, unknown> = {};
 export function loadPref<T>(key: string, fallback: T): T {
-  try { const v = localStorage.getItem(`innerlight.${key}`); return v === null ? fallback : (JSON.parse(v) as T); } catch { return fallback; }
+  try {
+    const stored = key in prefCache ? prefCache[key] : window.innerlight?.prefs?.[key];
+    if (stored !== undefined) return stored as T;
+    const v = localStorage.getItem(`innerlight.${key}`);
+    return v === null ? fallback : (JSON.parse(v) as T);
+  } catch { return fallback; }
 }
 export function savePref(key: string, v: unknown) {
-  try { localStorage.setItem(`innerlight.${key}`, JSON.stringify(v)); } catch { /* нет хранилища — не страшно */ }
+  try {
+    if (window.innerlight?.setPref) { prefCache[key] = v; void window.innerlight.setPref(key, v); }
+    else localStorage.setItem(`innerlight.${key}`, JSON.stringify(v));
+  } catch { /* нет хранилища — не страшно */ }
 }
 
+/** Что окно умеет делать с панелями (реализует ui/Dock.tsx поверх dockview). */
+export interface DockHandle {
+  /** Собрать раскладку активного пространства заново (сохранённую или стандартную). */
+  load(): void;
+  /** another — открыть ещё одну такую же (если вид это допускает), а не показать уже открытую. */
+  open(kind: PanelKind, another?: boolean): string;
+  close(id: string): void;
+  /** Закрыть, если открыта хоть одна панель вида kind; иначе открыть. */
+  toggle(kind: PanelKind): void;
+  has(kind: PanelKind): boolean;
+  ids(): string[];
+  /** Текущая раскладка (для сохранения как нового пространства). */
+  snapshot(): unknown;
+  /** Вернуть раскладку, снятую snapshot (не меняя сохранённую в пространстве). */
+  restore(layout: unknown): void;
+}
 declare global { interface Window { innerlight: InnerlightApi } }
 
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
@@ -52,7 +78,8 @@ export interface Toast { id: number; text: string; kind: 'info' | 'error'; actio
 export class AppModel {
   store: Store | null = null;
   project: Omit<OpenedProject, 'doc' | 'seq'> | null = null;
-  mode: 'montage' | 'scene' = 'montage';
+  /** Режим (Монтаж/Сцена) — свойство активного рабочего пространства; от него зависят горячие клавиши. */
+  get mode(): WorkMode { return activeWorkspace(this.workspaces).mode; }
   /** Выделение: множество (слои, клипы, метки, дорожки, ключи вместе) с активным объектом. */
   sel: SelectionSet = sx.EMPTY;
   /** Активный объект — тот, что показывает инспектор. Остальные выделенные — в `sel.items`. */
@@ -111,7 +138,6 @@ export class AppModel {
   /** Развёрнутые слои на таймлайне сцены. */
   expanded = new Set<string>();
   /** Graph editor вместо строк ключей. */
-  graphOpen = false;
   /** Палитра Mod+K. */
   paletteOpen = false;
   /** Окно экспорта. */
@@ -141,8 +167,6 @@ export class AppModel {
   lyricsOpen = false;
   /** Claude в приложении (ставится в main.tsx). */
   claude!: ClaudeSession;
-  /** Правая панель: инспектор или Claude. */
-  rightTab: 'inspector' | 'claude' = 'inspector';
   /** Параметр, к которому перейти в инспекторе (из палитры). */
   focusPath: string | null = null;
   /** Документ предпросмотра во время перетаскивания (гизмо, ключи) — до отпускания мыши. */
@@ -177,9 +201,49 @@ export class AppModel {
   closeParticles() { this.particles = null; this.changed(); }
 
   /** Раскладка окна: размеры и видимость панелей. */
-  layout: LayoutState = { ...DEFAULT_LAYOUT, ...loadPref<Partial<LayoutState>>('layout', {}) };
-  setLayout(p: Partial<LayoutState>) { this.layout = { ...this.layout, ...p }; savePref('layout', this.layout); this.changed(); }
-  resetLayout() { this.setLayout({ ...DEFAULT_LAYOUT }); }
+  /** Рабочие пространства и раскладка панелей — настройки пользователя, не документ. */
+  workspaces: WorkspaceState = normalizeWorkspaces(loadPref<unknown>('workspaces', null));
+  /** Управление панелями окна; ставит ui/Dock.tsx, пока он на экране. */
+  dock: DockHandle | null = null;
+  #saveWorkspaces() { savePref('workspaces', this.workspaces); this.changed(); }
+  /** Раскладка изменилась (перетащили, закрыли, открыли панель) — запомнить в активном пространстве. */
+  rememberLayout(layout: unknown) { this.workspaces = withLayout(this.workspaces, layout); this.#saveWorkspaces(); }
+  setWorkspace(name: string) {
+    if (name === this.workspaces.active || !this.workspaces.items.some((w) => w.name === name)) return;
+    this.workspaces = { ...this.workspaces, active: name };
+    this.#saveWorkspaces();
+    this.dock?.load();
+  }
+  /** Стандартная раскладка активного пространства. */
+  resetLayout() { this.workspaces = resetActive(this.workspaces); this.#saveWorkspaces(); this.dock?.load(); }
+  /** Сохранить текущую раскладку как новое пространство и перейти в него. */
+  saveWorkspaceAs(raw: string): string | null {
+    const c = checkName(this.workspaces, raw);
+    if (!c.ok) return c.why;
+    this.workspaces = addWorkspace(this.workspaces, c.name, this.dock?.snapshot() ?? activeWorkspace(this.workspaces).layout);
+    this.#saveWorkspaces();
+    return null;
+  }
+  deleteWorkspace(name: string) {
+    const was = this.workspaces.active;
+    this.workspaces = removeWorkspace(this.workspaces, name);
+    this.#saveWorkspaces();
+    if (was !== this.workspaces.active) this.dock?.load();
+  }
+  /** Открыть панель (или показать, если уже открыта); новую — рядом с подходящей. */
+  openPanel(kind: PanelKind, another = false) { this.dock?.open(kind, another); }
+  /** Graph editor открывается своей панелью — для этого параметра (если дан). */
+  openGraph(path?: string) { if (path) this.graphPath = path; this.dock?.open('graph'); this.changed(); }
+  #focusSaved: unknown | null = null;
+  /** «Только вьюпорт»: спрятать все остальные панели; ещё раз — вернуть как было. */
+  toggleFocusLayout() {
+    const d = this.dock;
+    if (!d) return;
+    if (this.#focusSaved) { const l = this.#focusSaved; this.#focusSaved = null; d.restore(l); return; }
+    this.#focusSaved = d.snapshot();
+    for (const id of d.ids()) if (!id.startsWith('viewport')) d.close(id);
+  }
+  get graphOpen() { return !!this.dock?.has('graph'); }
 
   setPreviewQuality(q: PreviewQuality) { this.previewQuality = q; savePref('previewQuality', q); this.changed(); }
   /** Пререндер выделенного шота (или всего клипа) в память — потом играет без рывков. */
@@ -614,7 +678,7 @@ export class AppModel {
   /** Скрыть слой во вьюпорте (вид, не документ). on — задать явно (для действий над несколькими слоями), иначе переключить. */
   toggleHidden(id: string, on?: boolean) { const s = new Set(this.hiddenLayers); (on ?? !s.has(id)) ? s.add(id) : s.delete(id); this.hiddenLayers = s; this.changed(); }
   toggleSolo(id: string, on?: boolean) { (on ?? !this.solo.has(id)) ? this.solo.add(id) : this.solo.delete(id); this.solo = new Set(this.solo); this.changed(); }
-  setMode(m: AppModel['mode']) { this.mode = m; this.changed(); }
+  setMode(m: WorkMode) { this.setWorkspace(workspaceForMode(this.workspaces, m)); }
 
   /* ─── плеер ─── */
   play() {

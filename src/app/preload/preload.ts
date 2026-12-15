@@ -17,6 +17,9 @@ export interface OpenedProject {
 /** Всё, что окно может попросить у системы. Больше ничего из Node в окно не попадает. */
 const api = {
   platform: process.platform,
+  /** Настройки пользователя (раскладка и т. п.), прочитанные при запуске окна. */
+  prefs: ipcRenderer.sendSync('prefs:read') as Record<string, unknown>,
+  setPref: (key: string, value: unknown): Promise<void> => ipcRenderer.invoke('prefs:set', key, value),
   /** Новый проект с настройками из окна; dir — только для автотестов. */
   newProject: (setup?: Partial<ProjectSetup>, dir?: string): Promise<OpenedProject | null> => ipcRenderer.invoke('project:new', setup, dir),
   openProject: (dir?: string): Promise<OpenedProject | null> => ipcRenderer.invoke('project:open', dir),

@@ -1,23 +1,17 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppModel } from '../model.js';
 import { barBeatLabel, formatTime } from '../timeline-math.js';
-import { Inspector } from './Inspector.js';
-import { LayoutButtons, layoutVars, Splitter } from './Layout.js';
-import { Layers } from './Layers.js';
-import { Library } from './Library.js';
 import { actionForCombo, comboOf } from '../actions.js';
-import { ClaudePanel } from './ClaudePanel.js';
 import { ExportDialog } from './ExportDialog.js';
 import { ContextMenu } from './ContextMenu.js';
+import { Dock } from './Dock.js';
 import { Palette } from './Palette.js';
+import { PanelsMenu } from './PanelsMenu.js';
 import { ParticleEditor } from './ParticleEditor.js';
 import { LyricsDialog } from './LyricsDialog.js';
 import { HelpDialog } from './HelpDialog.js';
 import { ProjectSettings } from './ProjectSettings.js';
 import { EffectBrowser } from './EffectBrowser.js';
-import { SceneTimeline } from './SceneTimeline.js';
-import { Timeline } from './Timeline.js';
-import { Viewport } from './Viewport.js';
 
 export const useModel = (m: AppModel) => useSyncExternalStore(m.subscribe, m.getVersion);
 
@@ -93,7 +87,6 @@ function Welcome({ model }: { model: AppModel }) {
 }
 
 function Shell({ model }: { model: AppModel }) {
-  const l = model.layout;
   return (
     <div className="app" onMouseDownCapture={(e) => {
       // где работал последним — от этого зависят «выделить всё» и инверсия
@@ -101,23 +94,7 @@ function Shell({ model }: { model: AppModel }) {
       if (area) model.focusArea = area as typeof model.focusArea;
     }}>
       <Header model={model} />
-      <div className={`workspace ${l.timelineFull ? 'tl-full' : 'tl-center'} ${l.timelineOpen ? '' : 'tl-collapsed'}`} style={layoutVars(l) as React.CSSProperties}>
-        {l.leftOpen && <aside className="panel left" aria-label={model.mode === 'montage' ? 'Библиотека' : 'Слои'}>{model.mode === 'montage' ? <Library model={model} /> : <Layers model={model} />}</aside>}
-        <Viewport model={model} />
-        {l.rightOpen && <aside className="panel right">
-          <div className="tabs small" role="tablist" aria-label="Правая панель" style={{ marginBottom: 10 }}>
-            <button role="tab" aria-selected={model.rightTab === 'inspector'} className={model.rightTab === 'inspector' ? 'active' : ''} onClick={() => { model.rightTab = 'inspector'; model.changed(); }}>Инспектор</button>
-            <button role="tab" aria-selected={model.rightTab === 'claude'} className={model.rightTab === 'claude' ? 'active' : ''} onClick={() => { model.rightTab = 'claude'; model.changed(); }}>
-              Claude{model.claude.pending.length ? ` · ${model.claude.pending.length}` : model.claude.running ? ' ●' : ''}
-            </button>
-          </div>
-          {model.rightTab === 'inspector' ? <Inspector model={model} /> : <ClaudePanel model={model} />}
-        </aside>}
-        {model.mode === 'montage' ? <Timeline model={model} /> : <SceneTimeline model={model} />}
-        <Splitter model={model} edge="left" />
-        <Splitter model={model} edge="right" />
-        <Splitter model={model} edge="timeline" />
-      </div>
+      <Dock model={model} />
     </div>
   );
 }
@@ -127,9 +104,11 @@ function Header({ model }: { model: AppModel }) {
   return (
     <header className="top">
       <strong>InnerLight</strong>
-      <div className="tabs" role="tablist" aria-label="Режим">
-        <button role="tab" aria-selected={model.mode === 'montage'} className={model.mode === 'montage' ? 'active' : ''} onClick={() => model.setMode('montage')}>Монтаж</button>
-        <button role="tab" aria-selected={model.mode === 'scene'} className={model.mode === 'scene' ? 'active' : ''} onClick={() => model.setMode('scene')}>Сцена</button>
+      <div className="tabs" role="tablist" aria-label="Рабочее пространство">
+        {model.workspaces.items.map((w) => {
+          const on = w.name === model.workspaces.active;
+          return <button key={w.name} role="tab" aria-selected={on} className={on ? 'active' : ''} title={w.builtin ? `Стандартное пространство «${w.name}»` : `Своё пространство · режим ${w.mode === 'scene' ? 'Сцена' : 'Монтаж'}`} onClick={() => model.setWorkspace(w.name)}>{w.name}</button>;
+        })}
       </div>
       <span className="quiet" title={model.project?.dir}>{model.project?.name} · {model.saveState === 'saved' ? 'сохранено' : model.saveState === 'saving' ? 'сохраняю…' : 'ошибка сохранения'}</span>
       <div className="grow" />
@@ -137,7 +116,7 @@ function Header({ model }: { model: AppModel }) {
       <button aria-label="Повторить" title="Повторить (Shift+Ctrl/Cmd+Z)" disabled={!model.store?.canRedo} onClick={() => model.redo()}>↷</button>
       <span className="pill" title={doc.grid.source === 'manual' ? 'сетка задана вручную' : 'сетка из анализа'}>{doc.grid.bpm} BPM</span>
       <div className="grow" />
-      <LayoutButtons model={model} />
+      <PanelsMenu model={model} />
       <button className="ghost" aria-label="Справка" title="Справка: управление и клавиши (F1)" onClick={() => { model.helpOpen = true; model.changed(); }}>?</button>
       <button className="ghost" aria-label="Настройки проекта" title="Настройки проекта: кадр, частота, длина, экспорт, файлы" onClick={() => { model.projectSetup = 'edit'; model.changed(); }}>⚙</button>
       <button className="ghost" onClick={() => void window.innerlight.reveal(model.project!.dir)} title="Открыть папку проекта">Папка</button>

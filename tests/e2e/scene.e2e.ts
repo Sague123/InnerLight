@@ -72,7 +72,7 @@ describe('сцена', () => {
 
   it('graph editor: двойной клик по параметру, перетаскивание ключа по значению', async () => {
     await page.locator('.timeline.scene .n-param', { hasText: 'Позиция' }).dblclick();
-    expect(await M<boolean>(`return m.graphOpen;`)).toBe(true);
+    expect(await M<boolean>(`return m.graphOpen;`)).toBe(true); // Graph editor — отдельная панель
     const handles = page.locator('.gk');
     expect(await handles.count()).toBe(6); // 2 ключа × XYZ
     const z = handles.nth(5); // Z второго ключа
@@ -244,7 +244,9 @@ describe('сцена', () => {
     await page.mouse.up();
     const moved = (await win.boundingBox())!;
     expect(Math.abs(moved.y - head.y - 50)).toBeLessThan(3);
-    expect(await M<string>(`return localStorage.getItem('innerlight.particleWin');`)).toMatch(/"y":\d+/);
+    // положение окна — в настройках пользователя (файл), не в документе
+    const ud = await app.evaluate(({ app }) => app.getPath('userData'));
+    await expect.poll(async () => { try { return await fs.readFile(path.join(ud, 'ui.json'), 'utf8'); } catch { return ''; } }, { timeout: 5000 }).toMatch(/"particleWin":\{[^}]*"y":\d+/);
     if (gl) await shot('particle-editor');
     await win.getByRole('button', { name: 'Закрыть редактор частиц' }).click();
     expect(await win.count()).toBe(0);

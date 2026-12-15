@@ -199,27 +199,28 @@ describe('приложение', () => {
     expect((await names()).length).toBeGreaterThan(14);
   });
 
-  it('раскладка: панели тянутся, сворачиваются двойным кликом, запоминаются, сбрасываются', async () => {
-    const sp = (await page.getByRole('separator', { name: 'Граница левой панели' }).boundingBox())!;
-    await page.mouse.move(sp.x + 3, sp.y + 100);
+  it('раскладка: границы панелей тянутся, раскладка пишется в настройки пользователя и сбрасывается', async () => {
+    const width = () => withModel<number>(`return Math.round(document.querySelector('[data-panel=library]').getBoundingClientRect().width);`);
+    const w0 = await width();
+    expect(w0).toBeCloseTo(250, -1);
+    // граница между библиотекой и вьюпортом: вертикальная полоса dockview (первая — горизонтальная, над таймлайном)
+    const sp = page.locator('.dv-sash').nth(1);
+    const b = (await sp.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + 100);
     await page.mouse.down();
-    await page.mouse.move(sp.x + 63, sp.y + 100, { steps: 5 });
+    await page.mouse.move(b.x + b.width / 2 + 60, b.y + 100, { steps: 5 });
     await page.mouse.up();
-    const left = await withModel<number>(`return m.layout.left;`);
-    expect(left).toBeGreaterThan(290);
-    expect(await withModel<number>(`return Math.round(document.querySelector('.panel.left').getBoundingClientRect().width);`)).toBeCloseTo(left, -1);
-    expect(await withModel<string>(`return localStorage.getItem('innerlight.layout');`)).toContain(`"left":${left}`);
-    await page.getByRole('separator', { name: 'Граница таймлайна' }).dblclick();
-    expect(await withModel<boolean>(`return m.layout.timelineOpen;`)).toBe(false);
-    await page.getByRole('button', { name: 'Правая панель' }).click();
-    expect(await page.locator('.panel.right').count()).toBe(0);
-    const vw = await withModel<number>(`await new Promise((r) => setTimeout(r, 200)); return document.querySelector('[data-testid=viewport]').getBoundingClientRect().width;`);
+    expect(await width()).toBeGreaterThan(w0 + 40);
+    // запись — в файл настроек пользователя (не в проект), с задержкой на «закончил тянуть»
+    const ud = await app.evaluate(({ app }) => app.getPath('userData'));
+    await withModel(`await new Promise((r) => setTimeout(r, 600));`);
+    const saved = JSON.parse(await fs.readFile(path.join(ud, 'ui.json'), 'utf8')) as { workspaces: { items: { name: string; layout: unknown }[] } };
+    expect(saved.workspaces.items.find((w) => w.name === 'Монтаж')!.layout).not.toBeNull();
+    const vw = await withModel<number>(`return document.querySelector('[data-testid=viewport]').getBoundingClientRect().width;`);
     expect(vw).toBeGreaterThan(300);
-    await withModel(`m.setLayout({ rightOpen: true, timelineOpen: true, timelineFull: false }); m.seek(1);`);
-    await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(out, 'layout-center.png') });
-    await withModel(`m.resetLayout();`);
-    expect(await withModel<boolean>(`return m.layout.timelineOpen && m.layout.rightOpen && m.layout.left === 250;`)).toBe(true);
+    await withModel(`m.resetLayout(); await new Promise((r) => setTimeout(r, 300));`);
+    expect(await width()).toBeCloseTo(250, -1);
   });
 
   it('пробел запускает воспроизведение, Tab переключает режим', async () => {

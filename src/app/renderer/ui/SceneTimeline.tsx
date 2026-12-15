@@ -60,7 +60,7 @@ function applyPending(param: ParamT, path: string, pending: Cmd[] | null): Param
 }
 
 /** Таймлайн «Сцены»: слои шота, их ключи, поведения и выражения; переключается в graph editor. */
-export function SceneTimeline({ model }: { model: AppModel }) {
+export function SceneTimeline({ model, graph = false }: { model: AppModel; graph?: boolean }) {
   useModel(model);
   const doc = model.doc!;
   const shot = sceneShot(model);
@@ -71,7 +71,6 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   /** Рамка выделения (в координатах контента). */
   const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [bodyH, setBodyH] = useState(200);
-  const graph = model.graphOpen;
   const tc = timeContext(doc);
 
   const rows: Row[] = [{ id: 'ruler', kind: 'ruler', h: 24, label: 'Такты' }];
@@ -319,10 +318,10 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const commonEase = eases.size === 1 ? [...eases][0]! : '';
   const anyBroken = selFound.some((f) => f.key.broken);
   return (
-    <section className="timeline scene" data-area="keys" aria-label="Таймлайн слоёв">
+    <section className={`timeline scene ${graph ? 'graph-panel' : ''}`} data-area="keys" aria-label={graph ? 'Graph editor' : 'Таймлайн слоёв'}>
       <div className="toolbar">
         <strong className="small">{shot ? shot.name : 'Нет шота под плейхедом'}</strong>
-        <button className={graph ? 'on' : ''} title="Graph editor · G" onClick={() => { model.graphOpen = !graph; if (!model.graphPath && sel) model.graphPath = sel.path; model.changed(); }}>Graph editor</button>
+        {!graph && <button className={model.graphOpen ? 'on' : ''} title="Graph editor — отдельная панель, её можно перетащить куда угодно · G" onClick={() => { if (model.graphOpen) model.dock?.toggle('graph'); else model.openGraph(model.graphPath ?? sel?.path); }}>Graph editor</button>}
         {selFound.length > 0 && <>
           <span className="quiet small">{selFound.length > 1 ? `Ключей: ${selFound.length}` : 'Ключ:'}</span>
           <select aria-label="Кривая ключа" value={commonEase} title="Кривая до следующего ключа (у всех выделенных)" onChange={(e) => model.dispatch(easeCommands(doc, model.selectedKeys, e.target.value as KeyT['ease']), 'кривая')}>
@@ -361,7 +360,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                 if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.changed(); }
               }}
               onContextMenu={(e) => { if (r.kind === 'layer' && r.layer && shot) model.openMenu(e, 'layer', { kind: 'layer', shot: shot.id, id: r.layer.id }); else model.openMenu(e, 'sceneTimeline'); }}
-              onDoubleClick={() => { if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.graphOpen = true; model.changed(); } }}
+              onDoubleClick={() => { if (r.kind === 'param' && r.path) model.openGraph(r.path); }}
               title={r.kind === 'param' ? 'Клик — выбрать для graph editor, двойной — открыть его' : undefined}>
               {r.kind === 'layer' ? <><span className="caret">{model.expanded.has(r.layer!.id) ? '▾' : '▸'}</span>{r.label}</> : r.kind === 'param' ? <span className="pname">{r.label}</span> : r.kind === 'hint' ? <span className="quiet pname">{r.label}</span> : r.label}
             </div>

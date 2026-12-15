@@ -43,6 +43,7 @@ export function ParticleEditor({ model }: { model: AppModel }) {
   const effects = layer.stack.filter((i) => !getSpec('module', i.type));
   const drag = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest('button, select, input')) return;
+    e.preventDefault(); // без этого браузер начинает «перетаскивание» элемента под курсором (у dockview заголовки перетаскиваются) и обрывает движение
     const el = ref.current!, x0 = e.clientX - el.offsetLeft, y0 = e.clientY - el.offsetTop;
     const move = (ev: MouseEvent) => {
       el.style.left = `${Math.max(0, Math.min(innerWidth - 120, ev.clientX - x0))}px`;

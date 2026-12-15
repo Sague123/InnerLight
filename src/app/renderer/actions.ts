@@ -9,6 +9,7 @@ import type { AppModel } from './model.js';
 import { addLayerCommands } from './params.js';
 import { resolveTime, timeContext } from '../../core/time.js';
 import { clampZoom, shotSpans } from './timeline-math.js';
+import { PANELS } from './panels.js';
 
 /** Где показывают контекстное меню: по объекту под курсором или по пустому месту панели. */
 export type MenuTarget = 'shot' | 'audio' | 'marker' | 'audioTrack' | 'videoTrack' | 'layer' | 'key' | 'timeline' | 'sceneTimeline' | 'layers' | 'viewport';
@@ -123,12 +124,12 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'snap.toggle', label: 'Снап к долям вкл/выкл', group: 'Таймлайн', run: (m) => { m.snap = !m.snap; m.changed(); } },
     { id: 'zoom.in', label: 'Приблизить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = clampZoom(m.zoom * 1.25); m.changed(); } },
     { id: 'zoom.out', label: 'Отдалить таймлайн', group: 'Таймлайн', run: (m) => { m.zoom = clampZoom(m.zoom / 1.25); m.changed(); } },
-    { id: 'layout.left', label: 'Левая панель: показать/скрыть', group: 'Окно', run: (m) => m.setLayout({ leftOpen: !m.layout.leftOpen }) },
-    { id: 'layout.right', label: 'Правая панель: показать/скрыть', group: 'Окно', run: (m) => m.setLayout({ rightOpen: !m.layout.rightOpen }) },
-    { id: 'layout.timeline', label: 'Таймлайн: развернуть/свернуть', group: 'Окно', run: (m) => m.setLayout({ timelineOpen: !m.layout.timelineOpen }) },
-    { id: 'layout.timelineFull', label: 'Таймлайн во всю ширину / только под превью', group: 'Окно', run: (m) => m.setLayout({ timelineFull: !m.layout.timelineFull }) },
-    { id: 'layout.focus', label: 'Только превью (скрыть панели)', group: 'Окно', run: (m) => { const all = m.layout.leftOpen || m.layout.rightOpen; m.setLayout({ leftOpen: !all, rightOpen: !all }); } },
-    { id: 'layout.reset', label: 'Сбросить раскладку окна', group: 'Окно', run: (m) => m.resetLayout() },
+    { id: 'layout.focus', label: 'Только вьюпорт (спрятать остальные панели) / вернуть', group: 'Окно', run: (m) => m.toggleFocusLayout() },
+    { id: 'layout.reset', label: 'Сбросить раскладку окна к стандартной', group: 'Окно', run: (m) => m.resetLayout() },
+    ...PANELS.flatMap((p): Omit<Action, 'keys'>[] => [
+      { id: `panel.toggle.${p.kind}`, label: `Панель «${p.title}»: показать/скрыть`, group: 'Окно', run: (m) => m.dock?.toggle(p.kind) },
+      ...(p.multi ? [{ id: `panel.add.${p.kind}`, label: `Ещё одна панель «${p.title}»`, group: 'Окно', run: (m: AppModel) => m.openPanel(p.kind, true) }] : []),
+    ]),
     { id: 'particles.open', label: 'Редактор частиц', group: 'Сцена', when: (m) => { const s = m.selection; return s?.kind === 'layer' && m.doc?.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id)?.type === 'emitter'; }, run: (m) => { const s = m.selection; if (s?.kind === 'layer') m.openParticles(s.shot, s.id); } },
     { id: 'help.open', label: 'Справка: управление и клавиши', group: 'Общее', run: (m) => { m.helpOpen = true; m.changed(); } },
     { id: 'lyrics.open', label: 'Текст песни…', group: 'Монтаж', run: (m) => { m.lyricsOpen = true; m.changed(); } },
@@ -155,7 +156,7 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'gizmo.rotate', label: 'Гизмо: поворот', group: 'Вьюпорт', when: scene, run: (m) => { m.gizmo = 'rotate'; m.changed(); } },
     { id: 'view.safe', label: 'Safe zones вкл/выкл', group: 'Вьюпорт', when: scene, run: (m) => { m.safeZones = !m.safeZones; m.changed(); } },
     { id: 'layer.solo', label: 'Solo выделенных слоёв', group: 'Слои', when: (m) => m.selection?.kind === 'layer', run: (m) => { const on = !m.solo.has(m.selectedLayers[0]!.id); m.selectedLayers.forEach((l) => m.toggleSolo(l.id, on)); } },
-    { id: 'graph.toggle', label: 'Graph editor', group: 'Сцена', when: scene, run: (m) => { m.graphOpen = !m.graphOpen; m.changed(); } },
+    { id: 'graph.toggle', label: 'Graph editor: показать/скрыть панель', group: 'Сцена', run: (m) => { if (m.graphOpen) m.dock?.toggle('graph'); else m.openGraph(m.graphPath ?? m.selectedKey?.path); } },
     { id: 'keys.selectAll', label: 'Выделить все ключи слоя', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selection?.kind === 'layer', run: (m) => { m.selectAllKeys(); } },
     { id: 'keys.copy', label: 'Копировать ключи', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.copyKeys(); } },
     { id: 'keys.cut', label: 'Вырезать ключи', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { if (m.copyKeys()) m.deleteSelected(); } },

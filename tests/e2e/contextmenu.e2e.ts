@@ -62,7 +62,10 @@ describe('этап 19.3: контекстное меню', () => {
     expect(await selected()).toEqual(['shot:s2']); // Esc закрыл меню, не снял выделение
 
     await clip.click({ button: 'right', position: { x: 30, y: 10 } });
-    await page.mouse.click(600, 760); // мимо меню
+    // мимо меню: справа от него (или слева, если у края окна) — окно на CI меньше, чем на машине разработчика
+    const mb = (await menu().boundingBox())!;
+    const room = (await withModel<number>('return window.innerWidth;')) - (mb.x + mb.width) > 30;
+    await page.mouse.click(room ? mb.x + mb.width + 15 : mb.x - 15, mb.y + 8);
     await menu().waitFor({ state: 'detached' });
 
     await clip.click({ button: 'right', position: { x: 30, y: 10 } });

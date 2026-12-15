@@ -1,0 +1,138 @@
+import 'dockview-react/dist/styles/dockview.css';
+import { DockviewReact, themeDark, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react';
+import { useEffect, useMemo, useRef } from 'react';
+import type { AppModel, DockHandle } from '../model.js';
+import { activeWorkspace, DEFAULT_STEPS, freeId, kindOf, panelDef, panelTitle, type PanelKind } from '../panels.js';
+import { ClaudePanel } from './ClaudePanel.js';
+import { Inspector } from './Inspector.js';
+import { Layers } from './Layers.js';
+import { Library } from './Library.js';
+import { SceneTimeline } from './SceneTimeline.js';
+import { Timeline } from './Timeline.js';
+import { Viewport } from './Viewport.js';
+import { useModel } from './App.js';
+
+/** Куда ставить новую панель: рядом с первой найденной из списка (в её группу), иначе к краю окна. */
+const NEAR: Record<PanelKind, { near: PanelKind[]; edge: 'left' | 'right' | 'below' }> = {
+  viewport: { near: [], edge: 'left' },
+  library: { near: ['layers', 'library', 'inspector'], edge: 'left' },
+  layers: { near: ['library', 'layers', 'inspector'], edge: 'left' },
+  inspector: { near: ['inspector', 'claude', 'library', 'layers'], edge: 'right' },
+  claude: { near: ['inspector', 'claude'], edge: 'right' },
+  timeline: { near: ['timeline', 'sceneTimeline'], edge: 'below' },
+  sceneTimeline: { near: ['sceneTimeline', 'timeline'], edge: 'below' },
+  graph: { near: ['sceneTimeline', 'timeline'], edge: 'below' },
+};
+
+/** Панели, чьё содержимое нельзя выкидывать из DOM, пока вкладка не видна (канвас, прокрутка). */
+const KEEP: PanelKind[] = ['viewport', 'timeline', 'sceneTimeline', 'graph'];
+
+/** Тело панели: прокручиваемая область с отступом (для боковых панелей). */
+function Body({ kind, children }: { kind: PanelKind; children: React.ReactNode }) {
+  return <div className="panel-body" data-panel={kind}>{children}</div>;
+}
+
+function ClaudeTab({ model, api }: { model: AppModel; api: IDockviewPanelProps['api'] }) {
+  useModel(model);
+  const c = model.claude;
+  const title = `Claude${c.pending.length ? ` · ${c.pending.length}` : c.running ? ' ●' : ''}`;
+  useEffect(() => { api.setTitle(title); }, [api, title]);
+  return <Body kind="claude"><ClaudePanel model={model} /></Body>;
+}
+
+/** Окно рабочей области: панели dockview. Раскладка живёт в настройках пользователя, не в документе. */
+export function Dock({ model }: { model: AppModel }) {
+  const apiRef = useRef<DockviewApi | null>(null);
+  const loading = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // панели рисуются порталами dockview, а не детьми App: каждая подписывается на модель сама
+  const components = useMemo<Record<string, React.FunctionComponent<IDockviewPanelProps>>>(() => {
+    const live = (render: (p: IDockviewPanelProps) => React.ReactNode): React.FunctionComponent<IDockviewPanelProps> => function Panel(p) { useModel(model); return <>{render(p)}</>; };
+    return {
+      viewport: live(() => <Viewport model={model} />),
+      library: live(() => <Body kind="library"><Library model={model} /></Body>),
+      layers: live(() => <Body kind="layers"><Layers model={model} /></Body>),
+      inspector: live(() => <Body kind="inspector"><Inspector model={model} /></Body>),
+      claude: (p) => <ClaudeTab model={model} api={p.api} />,
+      timeline: live(() => <Timeline model={model} />),
+      sceneTimeline: live(() => <SceneTimeline model={model} />),
+      graph: live(() => <SceneTimeline model={model} graph />),
+    };
+  }, [model]);
+
+  const handle = useMemo<DockHandle>(() => {
+    const api = () => apiRef.current!;
+    const ids = () => api().panels.map((p) => p.id);
+    const add = (kind: PanelKind, id: string, position?: Parameters<DockviewApi['addPanel']>[0]['position'], size?: number) => api().addPanel({
+      id, component: kind, title: panelTitle(id), ...(KEEP.includes(kind) ? { renderer: 'always' as const } : {}),
+      ...(position ? { position } : {}),
+      ...(size ? (position && 'direction' in position && (position.direction === 'below' || position.direction === 'above') ? { initialHeight: size } : { initialWidth: size }) : {}),
+    });
+    const buildDefault = () => {
+      const a = api();
+      a.clear();
+      for (const s of DEFAULT_STEPS[activeWorkspace(model.workspaces).mode]) {
+        const position = s.ref ? { referencePanel: s.ref, direction: s.dir ?? 'within' } as const : s.dir ? { direction: s.dir } as const : undefined;
+        add(s.kind, s.id, position as never, s.size);
+      }
+      for (const s of DEFAULT_STEPS[activeWorkspace(model.workspaces).mode]) if (s.active) a.getPanel(s.id)?.api.setActive();
+    };
+    const h: DockHandle = {
+      load() {
+        loading.current = true;
+        try {
+          const ws = activeWorkspace(model.workspaces);
+          let ok = false;
+          if (ws.layout) { try { api().fromJSON(ws.layout as never); ok = api().panels.length > 0; } catch { ok = false; } }
+          if (!ok) buildDefault();
+        } finally {
+          // dockview присылает событие раскладки чуть позже — не принимать его за правку пользователя
+          setTimeout(() => { loading.current = false; model.changed(); }, 50);
+        }
+      },
+      open(kind, another = false) {
+        const taken = ids();
+        const mine = taken.filter((id) => kindOf(id) === kind);
+        if (mine.length && !(another && panelDef(kind).multi)) { api().getPanel(mine[0]!)?.api.setActive(); return mine[0]!; }
+        const id = freeId(kind, taken);
+        const { near, edge } = NEAR[kind];
+        const ref = near.map((k) => taken.find((t) => kindOf(t) === k)).find(Boolean);
+        add(kind, id, ref ? { referencePanel: ref, direction: 'within' } : { direction: edge }, ref ? undefined : kind === 'timeline' || kind === 'sceneTimeline' || kind === 'graph' ? 260 : 300);
+        return id;
+      },
+      close(id) { api().getPanel(id)?.api.close(); },
+      toggle(kind) {
+        const mine = ids().filter((id) => kindOf(id) === kind);
+        if (mine.length) mine.forEach((id) => h.close(id)); else h.open(kind);
+      },
+      has: (kind) => !!apiRef.current && ids().some((id) => kindOf(id) === kind),
+      ids: () => (apiRef.current ? ids() : []),
+      snapshot: () => api().toJSON(),
+      restore(layout) { loading.current = true; try { api().fromJSON(layout as never); } catch { buildDefault(); } finally { setTimeout(() => { loading.current = false; model.rememberLayout(api().toJSON()); }, 50); } },
+    };
+    return h;
+  }, [model]);
+
+  useEffect(() => () => { model.dock = null; if (timer.current) clearTimeout(timer.current); }, [model]);
+
+  const onReady = (e: DockviewReadyEvent) => {
+    apiRef.current = e.api;
+    model.dock = handle;
+    handle.load();
+    // раскладку запоминаем, когда пользователь закончил её менять (тянуть границу — десятки событий)
+    e.api.onDidLayoutChange(() => {
+      if (loading.current) return;
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => model.rememberLayout(e.api.toJSON()), 150);
+    });
+    e.api.onDidAddPanel(() => model.changed());
+    e.api.onDidRemovePanel(() => model.changed());
+  };
+
+  return (
+    <div className="dock" data-testid="dock">
+      <DockviewReact components={components} onReady={onReady} theme={themeDark} watermarkComponent={() => <div className="dock-empty">Все панели закрыты — открой нужные в меню «Панели» в шапке.</div>} />
+    </div>
+  );
+}
