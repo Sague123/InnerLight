@@ -321,3 +321,19 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .time-help { margin: 2px 0 8px 26px; }
 .time-help p { margin: 0 0 6px; line-height: 1.35; }
 .time-help .row { flex-wrap: wrap; gap: 4px; }
+
+/* привязка: линия и подпись, к чему прилипло перетаскиваемое */
+.snap-guide { position: absolute; top: 0; width: 0; border-left: 1px dashed var(--accent, #4D8BFF); pointer-events: none; z-index: 6; }
+.snap-guide span { position: absolute; top: 2px; left: 4px; padding: 1px 6px; border-radius: 4px; background: var(--accent, #4D8BFF); color: #fff; font-size: 11px; white-space: nowrap; }
+.snap-guide.beat { border-left-color: rgba(255, 255, 255, .35); }
+.snap-guide.beat span { background: rgba(255, 255, 255, .16); color: var(--text, #ddd); }
+.snap-guide.marker, .snap-guide.marker span { border-color: #FF9F43; }
+.snap-guide.marker span { background: #FF9F43; color: #1a1a1a; }
+
+/* контекстное меню */
+.ctx-backdrop { position: fixed; inset: 0; z-index: 60; }
+.ctx-menu { position: fixed; min-width: 220px; max-width: 360px; padding: 4px; border-radius: 8px; background: var(--panel-2, #23262d); border: 1px solid var(--line, #3a3f4a); box-shadow: 0 10px 30px rgba(0, 0, 0, .5); display: flex; flex-direction: column; }
+.ctx-menu button { display: flex; justify-content: space-between; gap: 18px; align-items: center; text-align: left; background: transparent; border: 0; border-radius: 5px; padding: 6px 10px; font-size: 13px; color: var(--text, #e6e8ec); cursor: default; }
+.ctx-menu button:hover, .ctx-menu button:focus { background: var(--accent, #4D8BFF); color: #fff; outline: none; }
+.ctx-menu .ctx-key { opacity: .6; font-size: 11px; white-space: nowrap; }
+.ctx-menu .ctx-sep { height: 1px; margin: 4px 6px; background: var(--line, #3a3f4a); }

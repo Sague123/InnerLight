@@ -499,6 +499,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
 
     // выбор кликом (без перетаскивания)
     let down: { x: number; y: number } | null = null;
+    /** Правая кнопка: вращение/сдвиг камеры тянут ею, меню — только если мышь почти не двигалась. */
+    let rdown: { x: number; y: number; t: number; keys: boolean } | null = null;
     const ndc = (e: MouseEvent) => {
       const r = el.getBoundingClientRect();
       return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -518,8 +520,16 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const onDown = (e: PointerEvent) => {
       if (model.activePane !== index) { model.activePane = index; model.changed(); }
       down = e.button === 0 && !e.altKey ? { x: e.clientX, y: e.clientY } : null;
+      rdown = e.button === 2 ? { x: e.clientX, y: e.clientY, t: performance.now(), keys: false } : null;
     };
     const onUp = (e: PointerEvent) => {
+      if (e.button === 2 && rdown && model.mode === 'scene') {
+        // полёт ПКМ + WASD (клавиша или долгое удержание) — не вызов меню
+        const still = Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) <= 4 && !rdown.keys && performance.now() - rdown.t < 350;
+        rdown = null;
+        if (still) { const hit = pickAt(e); model.openMenu(e, hit ? 'layer' : 'viewport', hit ? { kind: 'layer', shot: hit.shot, id: hit.id } : undefined); }
+        return;
+      }
       const moved = !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
       down = null;
       if (moved || e.button !== 0 || gizmo.dragging || (gizmo as unknown as { axis: string | null }).axis) return;
@@ -564,6 +574,10 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     cubeEl?.addEventListener('click', onCube);
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointerup', onUp);
+    const noMenu = (e: Event) => e.preventDefault();
+    const onRKey = () => { if (rdown) rdown.keys = true; };
+    window.addEventListener('keydown', onRKey);
+    el.addEventListener('contextmenu', noMenu);
     el.addEventListener('dblclick', onDbl);
     const ro = new ResizeObserver(fit);
     ro.observe(box.current!);
@@ -573,7 +587,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); unsub();
       cubeEl?.removeEventListener('click', onCube);
-      el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl);
+      el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl); el.removeEventListener('contextmenu', noMenu); window.removeEventListener('keydown', onRKey);
       gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose(); pathOv.dispose();
       window.removeEventListener('keydown', onAlt); window.removeEventListener('keyup', onAlt);
       model.renderHooks.delete(draw);

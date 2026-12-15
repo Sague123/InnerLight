@@ -18,6 +18,8 @@ import { decodeGif, loadImage, MediaTextures } from './render/media.js';
 import { Command, compile } from '../../core/commands.js';
 import { applyPatches } from '../../core/patch.js';
 import * as sx from './selection.js';
+import { snapTo, type SnapExclude, type SnapTarget } from './snap.js';
+import type { MenuTarget } from './actions.js';
 import type { ObjectRef, PickMode, Ref, SelectionSet } from './selection.js';
 import { copyKeys, deleteKeysCommands, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
 import { DEFAULT_LAYOUT, type LayoutState } from './ui/Layout.js';
@@ -406,6 +408,70 @@ export class AppModel {
     if (area === 'layers') return (doc.shots.find((x) => x.id === shot)?.layers ?? []).map((l) => ({ kind: 'layer' as const, shot: shot!, id: l.id }));
     return this.clipOrder();
   }
+  /** К чему прилипло перетаскиваемое сейчас (для подсказки на таймлайне); null — ни к чему. */
+  snapHit: SnapTarget | null = null;
+  /**
+   * Куда прилипнет время t при перетаскивании: метки, края клипов, ключи, плейхед, отрезок, начало и конец — в радиусе 8 px,
+   * иначе сетка долей (division: 1 доли, 2 восьмые, 4 шестнадцатые). Привязка выключена (кнопка «Снап») или free (Shift) — свободно.
+   * offsets — другие края тянутого объекта (конец клипа, схваченного за начало).
+   */
+  snapAt(t: number, o: { free?: boolean; division?: number; offsets?: number[]; exclude?: SnapExclude; keys?: string | null } = {}): number {
+    const doc = this.doc;
+    if (!doc || !this.snap || o.free) { this.#setSnapHit(null); return Math.round(t * 1000) / 1000; }
+    const r = snapTo({ doc, playhead: this.time, fileDur: (f) => this.fileDur(f) }, { t, zoom: this.zoom, division: o.division ?? 2, ...(o.offsets ? { offsets: o.offsets } : {}), ...(o.exclude ? { exclude: o.exclude } : {}), keysOfShot: o.keys ?? null });
+    this.#setSnapHit(r.hit);
+    return r.t;
+  }
+  /** Жест закончился — убрать подсказку привязки. */
+  endSnap() { this.#setSnapHit(null); }
+  #setSnapHit(h: SnapTarget | null) {
+    if (h?.t === this.snapHit?.t && h?.label === this.snapHit?.label) return;
+    this.snapHit = h;
+    this.changed();
+  }
+  /** Дубль слоёв шота со всей анимацией — одной записью истории; копия встаёт над исходным слоем и выделяется. */
+  duplicateLayers(shotId: string, ids: string[]): boolean {
+    const doc = this.doc;
+    const shot = doc?.shots.find((x) => x.id === shotId);
+    if (!doc || !shot) return false;
+    const ls = shot.layers.filter((l) => ids.includes(l.id));
+    if (!ls.length) return false;
+    const taken = new Set(doc.shots.flatMap((x) => x.layers.map((y) => y.id)));
+    const cmds: unknown[] = [], made: string[] = [];
+    // с конца, чтобы индексы вставки не съезжали
+    for (const l of [...ls].sort((a, b) => shot.layers.indexOf(b) - shot.layers.indexOf(a))) {
+      let id = `${l.id}c`, n = 2;
+      while (taken.has(id)) id = `${l.id}c${n++}`;
+      taken.add(id); made.push(id);
+      const base = `shots/${shot.id}/layers/${id}`;
+      cmds.push({ type: 'add_layer', shot: shot.id, index: shot.layers.indexOf(l) + 1, layer: { id, type: l.type, name: `${l.name} копия`, parent: l.parent, source: l.source, params: Object.fromEntries(Object.entries(l.params).map(([k, p]) => [k, p.value])) } });
+      for (const [k, p] of Object.entries(l.params)) {
+        if (p.keys.length) cmds.push({ type: 'set_keys', target: `${base}/params/${k}`, keys: p.keys.map((x) => ({ time: x.time, v: x.v, ease: x.ease })) });
+        for (const b of p.behaviors) cmds.push({ type: 'add_behavior', target: `${base}/params/${k}`, behavior: { type: b.type, params: b.params } });
+        if (p.expr) cmds.push({ type: 'set_expr', target: `${base}/params/${k}`, expr: p.expr });
+      }
+      for (const it of l.stack) cmds.push({ type: 'add_stack', target: base, item: { type: it.type, params: Object.fromEntries(Object.entries(it.params).map(([k, p]) => [k, p.value])) } });
+    }
+    if (!this.dispatch(cmds, ls.length > 1 ? `дубль слоёв (${ls.length})` : 'дубль слоя')) return false;
+    this.select({ kind: 'layer', shot: shot.id, id: made[0]! });
+    made.slice(1).forEach((id) => this.pick({ kind: 'layer', shot: shot.id, id }, 'toggle'));
+    return true;
+  }
+
+  /** Открытое контекстное меню: где и для чего. */
+  menu: { x: number; y: number; target: MenuTarget } | null = null;
+  /**
+   * Правый клик: если объект не выделен — выделить его (выделенное множество сохраняется, если клик по его части),
+   * потом показать меню места. Действия меню работают с выделением.
+   */
+  openMenu(e: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void }, target: MenuTarget, ref?: ObjectRef) {
+    e.preventDefault(); e.stopPropagation();
+    if (ref && !this.isSelected(ref)) this.select(ref);
+    this.menu = { x: e.clientX, y: e.clientY, target };
+    this.changed();
+  }
+  closeMenu() { if (this.menu) { this.menu = null; this.changed(); } }
+
   /** Клипы монтажа (шоты и аудио) по времени начала — порядок для Shift-диапазона на таймлайне. */
   clipOrder(): ObjectRef[] {
     const doc = this.doc;

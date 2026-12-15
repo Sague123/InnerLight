@@ -5,9 +5,11 @@ import { rangeOf } from '../../../core/range.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import type { ObjectRef } from '../selection.js';
+import type { SnapExclude } from '../snap.js';
 import { arrangeShot, clampZoom, gridTicks, isAudioPath, minDuration, retime, shotSpans, snapTime, speedLabel, type SpanPos } from '../timeline-math.js';
 import { BLEND_LABELS, type BlendMode } from '../../../core/registry.js';
 import { useModel } from './App.js';
+import { SnapGuide } from './SnapGuide.js';
 import { useWheelZoom, ZoomSlider } from './Zoom.js';
 
 type Band = 'kick' | 'bass' | 'snare' | 'hat';
@@ -209,17 +211,17 @@ export function Timeline({ model }: { model: AppModel }) {
     model.pick(ref, model.pickMode(e), order);
   };
   /** Перетаскивание края шота или метки: предпросмотр локально, команда — на отпускании. Shift — без снапа. */
-  const dragTime = (e: React.MouseEvent, from: number, onDone: (t: number) => void, division = 2) => {
+  const dragTime = (e: React.MouseEvent, from: number, onDone: (t: number) => void, division = 2, exclude?: SnapExclude) => {
     e.stopPropagation();
     e.preventDefault();
     const x0 = e.clientX;
     let cur = from;
     const move = (ev: MouseEvent) => {
       const raw = from + (ev.clientX - x0) / model.zoom;
-      cur = Math.max(0, model.snap && !ev.shiftKey ? snapTime(doc.grid, raw, division) : Math.round(raw * 1000) / 1000);
+      cur = Math.max(0, model.snapAt(raw, { free: ev.shiftKey, division, ...(exclude ? { exclude } : {}) }));
       setDrag({ t: cur });
     };
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setDrag(null); if (Math.abs(cur - from) > 1e-6) onDone(cur); };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setDrag(null); model.endSnap(); if (Math.abs(cur - from) > 1e-6) onDone(cur); };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
   };
@@ -269,13 +271,14 @@ export function Timeline({ model }: { model: AppModel }) {
     const x0 = e.clientX, y0 = e.clientY;
     const own = doc.shots.find((s) => s.id === id)!;
     if (doc.videoTracks.find((t) => t.id === own.track)?.locked) return model.toast('Дорожка замкнута — сними замок, чтобы двигать шоты', 'error');
+    const ownSpan = shotSpans(doc).find((x) => x.shot.id === id)!, len = ownSpan.end - ownSpan.start;
     let res: SpanPos[] = [], moving = false, keepKeys = false, track = own.track;
     const move = (ev: MouseEvent) => {
       if (!moving && Math.abs(ev.clientX - x0) < 4 && Math.abs(ev.clientY - y0) < 8) return;
       moving = true;
       keepKeys = ev.altKey;
       const raw = start + (ev.clientX - x0) / model.zoom;
-      const desired = Math.max(0, model.snap && !ev.shiftKey ? snapTime(doc.grid, raw, 2) : raw);
+      const desired = Math.max(0, ev.shiftKey || !model.snap ? raw : model.snapAt(raw, { division: 2, offsets: [0, len], exclude: { shots: new Set([id]) } }));
       track = vtrackAtY(ev.clientY) ?? track;
       res = arrangeShot(doc, id, desired, track);
       setArrange(new Map(res.map((r) => [r.id, r])));
@@ -283,6 +286,7 @@ export function Timeline({ model }: { model: AppModel }) {
     };
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      model.endSnap();
       setArrange(null);
       setShotTrack(null);
       const moved = track !== own.track;
@@ -310,7 +314,7 @@ export function Timeline({ model }: { model: AppModel }) {
     const yy = clientY - sc.getBoundingClientRect().top + sc.scrollTop;
     return rows.find((r) => r.atrack && !r.band && yy >= top[r.id]! && yy < top[r.id]! + r.h)?.atrack?.id ?? null;
   };
-  const snapT = (raw: number, ev: MouseEvent) => (model.snap && !ev.shiftKey ? snapTime(doc.grid, raw, 2) : Math.round(raw * 1000) / 1000);
+  const snapT = (raw: number, ev: MouseEvent, o: { offsets?: number[]; exclude?: SnapExclude } = {}) => model.snapAt(raw, { free: ev.shiftKey, division: 2, ...o });
   /** Тянуть мышью с порогом; move получает смещение по x и событие, up — было ли движение. */
   const drag2 = (e: React.MouseEvent, move: (dx: number, ev: MouseEvent) => void, up: (moved: boolean) => void) => {
     e.stopPropagation();
@@ -322,7 +326,7 @@ export function Timeline({ model }: { model: AppModel }) {
       moved = true;
       move(ev.clientX - x0, ev);
     };
-    const u = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', u); setClipPrev(null); up(moved); };
+    const u = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', u); setClipPrev(null); model.endSnap(); up(moved); };
     window.addEventListener('mousemove', mv);
     window.addEventListener('mouseup', u);
   };
@@ -335,7 +339,7 @@ export function Timeline({ model }: { model: AppModel }) {
     let a = a0, track = c.track;
     const click = e.clientX;
     drag2(e, (dx, ev) => {
-      a = snapT(a0 + dx / model.zoom, ev);
+      a = snapT(a0 + dx / model.zoom, ev, { offsets: [0, spanOf(c).b - a0], exclude: { audio: new Set([c.id]) } });
       track = trackAtY(ev.clientY) ?? track;
       setClipPrev({ ...base(c), track, offset: a - c.in });
     }, (moved) => {
@@ -350,7 +354,7 @@ export function Timeline({ model }: { model: AppModel }) {
     let cur = edge === 'in' ? sp.a : sp.b;
     const from = cur;
     drag2(e, (dx, ev) => {
-      cur = snapT(from + dx / model.zoom, ev);
+      cur = snapT(from + dx / model.zoom, ev, { exclude: { audio: new Set([c.id]) } });
       if (edge === 'in') { const a = Math.max(c.offset, Math.min(cur, sp.b - 0.05)); setClipPrev({ ...base(c), in: a - c.offset, dur: sp.b - a }); }
       else { const b = Math.min(Math.max(cur, sp.a + 0.05), fd !== undefined ? c.offset + fd : Infinity); setClipPrev({ ...base(c), dur: b - sp.a }); }
     }, (moved) => { if (moved) model.trimAudioClip(c.id, edge, cur); });
@@ -415,7 +419,7 @@ export function Timeline({ model }: { model: AppModel }) {
             const vt = r.vtrack, solo = model.videoSolo.has(vt.id), col = model.videoCollapsed.has(vt.id);
             const stop = (e: React.MouseEvent) => e.stopPropagation();
             return (
-              <div key={r.id} style={{ height: r.h }} className={`a-head v-head ${model.isSelected({ kind: 'videoTrack', id: vt.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'videoTrack', id: vt.id }, doc.videoTracks.map((x) => ({ kind: 'videoTrack' as const, id: x.id })))}>
+              <div key={r.id} style={{ height: r.h }} className={`a-head v-head ${model.isSelected({ kind: 'videoTrack', id: vt.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'videoTrack', id: vt.id }, doc.videoTracks.map((x) => ({ kind: 'videoTrack' as const, id: x.id })))} onContextMenu={(e) => model.openMenu(e, 'videoTrack', { kind: 'videoTrack', id: vt.id })}>
                 <button className="mini fold" aria-label={`${col ? 'Развернуть' : 'Свернуть'} ${vt.name}`} title={col ? 'Развернуть' : 'Свернуть'} onMouseDown={stop} onClick={() => model.toggleVideoCollapsed(vt.id)}>{col ? '▸' : '▾'}</button>
                 <span className="grow">{vt.name}</span>
                 <button className={`mini ${vt.hidden ? 'on' : ''}`} aria-label={`Скрыть ${vt.name}`} title="Скрыть дорожку — не рисуется ни в превью, ни в экспорте" onMouseDown={stop}
@@ -430,7 +434,7 @@ export function Timeline({ model }: { model: AppModel }) {
           if (r.atrack && !r.band) {
             const at = r.atrack, solo = model.audioSolo.has(at.id);
             return (
-              <div key={r.id} style={{ height: r.h }} className={`a-head ${model.isSelected({ kind: 'audioTrack', id: at.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'audioTrack', id: at.id }, doc.audioTracks.map((x) => ({ kind: 'audioTrack' as const, id: x.id })))}>
+              <div key={r.id} style={{ height: r.h }} className={`a-head ${model.isSelected({ kind: 'audioTrack', id: at.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'audioTrack', id: at.id }, doc.audioTracks.map((x) => ({ kind: 'audioTrack' as const, id: x.id })))} onContextMenu={(e) => model.openMenu(e, 'audioTrack', { kind: 'audioTrack', id: at.id })}>
                 <span className="grow">{at.name}</span>
                 <button className={`mini ${at.muted ? 'on' : ''}`} aria-label={`Без звука ${at.name}`} title="Без звука — и в экспорте" onMouseDown={(e) => e.stopPropagation()}
                   onClick={() => model.dispatch([{ type: 'set_audio_track', track: at.id, muted: !at.muted }], at.muted ? 'включить дорожку' : 'заглушить дорожку')}>M</button>
@@ -441,7 +445,7 @@ export function Timeline({ model }: { model: AppModel }) {
           }
           return <div key={r.id} style={{ height: r.h, color: r.band ? BAND[r.band][1] : undefined }}>{r.name}</div>;
         })}</div>
-        <div className="scroller" ref={scroller}>
+        <div className="scroller" ref={scroller} onContextMenu={(e) => model.openMenu(e, 'timeline')}>
           <div className="content" style={{ width, height }}>
             <canvas className="bg" ref={canvas} />
             <div className="layer" style={{ width, height }}>
@@ -450,7 +454,8 @@ export function Timeline({ model }: { model: AppModel }) {
                 const t = resolveTime(tc, m.time);
                 const shown = drag && dragWhat === `m:${m.id}` ? drag.t : t;
                 return <div key={m.id} className={`marker ${m.kind === 'auto' ? 'auto' : ''} ${model.isSelected({ kind: 'marker', id: m.id }) ? 'sel' : ''}`} style={{ left: x(shown), top: top.markers! + 2, borderColor: m.color }} title="Тяни, чтобы сдвинуть; привязанное к метке поедет вместе с ней"
-                  onMouseDown={(e) => { pickAt(e, { kind: 'marker', id: m.id }, doc.markers.map((x) => ({ kind: 'marker' as const, id: x.id }))); setDragWhat(`m:${m.id}`); dragTime(e, t, (nt) => model.dispatch([{ type: 'set_marker', marker: m.id, time: retime(doc, m.time, nt) as never }], 'сдвиг метки')); }}>{m.name || '•'}</div>;
+                  onContextMenu={(e) => model.openMenu(e, 'marker', { kind: 'marker', id: m.id })}
+                  onMouseDown={(e) => { pickAt(e, { kind: 'marker', id: m.id }, doc.markers.map((x) => ({ kind: 'marker' as const, id: x.id }))); setDragWhat(`m:${m.id}`); dragTime(e, t, (nt) => model.dispatch([{ type: 'set_marker', marker: m.id, time: retime(doc, m.time, nt) as never }], 'сдвиг метки'), 2, { markers: new Set([m.id]) }); }}>{m.name || '•'}</div>;
               })}
               {rows.filter((r) => r.vtrack).map((r) => <div key={r.id} className={`vrow ${r.vtrack!.hidden ? 'hidden' : ''}`} style={{ position: 'absolute', left: 0, top: top[r.id], width, height: r.h }} onMouseDown={seekAt} />)}
               {shotSpans(doc).map(({ shot, start, end }) => {
@@ -463,12 +468,12 @@ export function Timeline({ model }: { model: AppModel }) {
                 const op = Number(shot.params.opacity?.value ?? 1), bl = String(shot.params.blend?.value ?? 'normal');
                 return (
                   <div key={shot.id} className={`clip ${model.isSelected({ kind: 'shot', id: shot.id }) ? 'sel' : ''} ${model.claude.isMarked(`shots/${shot.id}`) ? 'claude-marked' : ''} ${vt.hidden ? 'off' : ''} ${vt.locked ? 'locked' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: ty + 4, height: h }}
-                    onMouseDown={(e) => moveShot(e, shot.id, start)}
+                    onMouseDown={(e) => moveShot(e, shot.id, start)} onContextMenu={(e) => model.openMenu(e, 'shot', { kind: 'shot', id: shot.id })}
                     onDoubleClick={() => model.setMode('scene')}
                     title={`${shot.name}${shot.transition ? ` → переход ${shot.transition.type}` : ''} · тяни за середину — сдвинуть (через соседа — поменяться местами), за края — длина (Alt + край — растянуть скоростью); Shift — без снапа, Alt — ключи остаются`}>
-                    <span className="edge l" aria-label={`Начало шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:start`); dragTime(e, start, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, start: t } : { type: 'set_shot', shot: shot.id, start: retime(doc, shot.start, t) }], rate ? 'растяжение скоростью' : 'начало шота')); }} />
+                    <span className="edge l" aria-label={`Начало шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:start`); dragTime(e, start, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, start: t } : { type: 'set_shot', shot: shot.id, start: retime(doc, shot.start, t) }], rate ? 'растяжение скоростью' : 'начало шота'), 2, { shots: new Set([shot.id]) }); }} />
                     {shot.name}{shot.transition ? ' ⟩' : ''}{speedLabel(shot) && <span className="shot-speed" title="Время шота: скорость или ремап (в инспекторе шота)">{speedLabel(shot)}</span>}{op < 0.999 || bl !== 'normal' ? <span className="shot-mix">{op < 0.999 ? ` ${Math.round(op * 100)}%` : ''}{bl !== 'normal' ? ` · ${BLEND_LABELS[bl as BlendMode] ?? bl}` : ''}</span> : null}
-                    <span className="edge r" aria-label={`Конец шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:end`); dragTime(e, end, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, end: t } : { type: 'set_shot', shot: shot.id, end: retime(doc, shot.end, t) }], rate ? 'растяжение скоростью' : 'конец шота')); }} />
+                    <span className="edge r" aria-label={`Конец шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:end`); dragTime(e, end, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, end: t } : { type: 'set_shot', shot: shot.id, end: retime(doc, shot.end, t) }], rate ? 'растяжение скоростью' : 'конец шота'), 2, { shots: new Set([shot.id]) }); }} />
                   </div>
                 );
               })}
@@ -497,7 +502,7 @@ export function Timeline({ model }: { model: AppModel }) {
               })}
               {doc.audioTracks.map((at) => (
                 <div key={at.id} className={`clip track ${model.isSelected({ kind: 'audioTrack', id: at.id }) ? 'sel' : ''}`} style={{ left: 0, width, top: top[`atrack:${at.id}`]! + 1, height: 40 }}
-                  onMouseDown={(e) => { pickAt(e, { kind: 'audioTrack', id: at.id }, doc.audioTracks.map((x) => ({ kind: 'audioTrack' as const, id: x.id }))); seekAt(e); }} aria-label={`Аудиодорожка ${at.name}`} />
+                  onMouseDown={(e) => { pickAt(e, { kind: 'audioTrack', id: at.id }, doc.audioTracks.map((x) => ({ kind: 'audioTrack' as const, id: x.id }))); seekAt(e); }} aria-label={`Аудиодорожка ${at.name}`} onContextMenu={(e) => model.openMenu(e, 'audioTrack', { kind: 'audioTrack', id: at.id })} />
               ))}
               {doc.audio.map((c0) => {
                 const c = clipOf(c0), ty = top[`atrack:${c.track}`];
@@ -505,7 +510,7 @@ export function Timeline({ model }: { model: AppModel }) {
                 const sp = spanOf(c), wpx = Math.max(6, x(sp.b) - x(sp.a));
                 return (
                   <div key={c.id} className={`clip audioclip ${model.isSelected({ kind: 'audio', id: c.id }) ? 'sel' : ''} ${c.muted ? 'muted' : ''}`} style={{ left: x(sp.a), width: wpx, top: ty + 2, height: 38 }}
-                    aria-label={`Аудиоклип ${c.name}`} onMouseDown={(e) => dragClip(e, c0)} onContextMenu={(e) => e.preventDefault()}
+                    aria-label={`Аудиоклип ${c.name}`} onMouseDown={(e) => dragClip(e, c0)} onContextMenu={(e) => model.openMenu(e, 'audio', { kind: 'audio', id: c.id })}
                     title={`${c.name} · тяни — сдвинуть (и на другую дорожку), края — обрезать, кружки сверху — появление и затухание; S — разрезать в плейхеде; Shift — без снапа`}>
                     <span className="aname">{c.role === 'sfx' ? 'SFX · ' : c.role === 'voice' ? 'Голос · ' : ''}{c.name}</span>
                     <span className="edge l" aria-label={`Начало клипа ${c.name}`} onMouseDown={(e) => dragTrim(e, c0, 'in')} />
@@ -518,10 +523,10 @@ export function Timeline({ model }: { model: AppModel }) {
               {rows.filter((r) => r.band && r.atrack).map((r) => (
                 <div key={r.id} style={{ position: 'absolute', left: 0, top: top[r.id], width, height: r.h, cursor: 'copy' }} aria-label={`Удары: ${r.name}`}
                   title="Клик — добавить удар, тянуть — сдвинуть, Alt+клик или правый клик — удалить"
-                  onContextMenu={(e) => e.preventDefault()} onMouseDown={(e) => editOnsets(e, r.atrack!, r.band!)} />
+                  onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} onMouseDown={(e) => editOnsets(e, r.atrack!, r.band!)} />
               ))}
               <div className="comp-end" style={{ left: x(shownDur), height }} aria-label="Конец клипа" title="Конец клипа — тяни, чтобы изменить длину (снап к долям, Shift — без)"
-                onMouseDown={(e) => { setDragWhat('comp:end'); dragTime(e, doc.comp.duration, (t) => model.setDuration(t)); }} />
+                onMouseDown={(e) => { setDragWhat('comp:end'); dragTime(e, doc.comp.duration, (t) => model.setDuration(t), 2, { kinds: new Set(['bounds'] as const) }); }} />
               {range && (() => {
                 const a = drag && dragWhat === 'range:in' ? drag.t : range.a, b = drag && dragWhat === 'range:out' ? drag.t : range.b;
                 const cr = doc.comp.range!;
@@ -534,11 +539,12 @@ export function Timeline({ model }: { model: AppModel }) {
                   <div className="range-shade" style={{ left: x(b), width: Math.max(0, width - x(b)), height }} />
                   <div className="range-bar" style={{ left: x(a), width: Math.max(2, x(b) - x(a)) }} aria-label="Отрезок" title="Отрезок вход/выход: плеер крутит его, экспорт может взять только его. I / O — поставить в плейхед, Alt+X — убрать" />
                   <div className="range-edge in" style={{ left: x(a) }} aria-label="Вход отрезка" title="Вход отрезка — тяни (Shift — без снапа)"
-                    onMouseDown={(e) => { setDragWhat('range:in'); dragTime(e, range.a, (t) => setEdge('in', t)); }} />
+                    onMouseDown={(e) => { setDragWhat('range:in'); dragTime(e, range.a, (t) => setEdge('in', t), 2, { kinds: new Set(['range'] as const) }); }} />
                   <div className="range-edge out" style={{ left: x(b) }} aria-label="Выход отрезка" title="Выход отрезка — тяни (Shift — без снапа)"
-                    onMouseDown={(e) => { setDragWhat('range:out'); dragTime(e, range.b, (t) => setEdge('out', t)); }} />
+                    onMouseDown={(e) => { setDragWhat('range:out'); dragTime(e, range.b, (t) => setEdge('out', t), 2, { kinds: new Set(['range'] as const) }); }} />
                 </>;
               })()}
+              {model.snapHit && <SnapGuide hit={model.snapHit} left={x(model.snapHit.t)} height={height} />}
               <div className="playhead" ref={head} style={{ left: x(model.time) }} />
             </div>
           </div>

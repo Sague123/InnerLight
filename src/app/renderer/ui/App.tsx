@@ -8,6 +8,7 @@ import { Library } from './Library.js';
 import { actionForCombo, comboOf } from '../actions.js';
 import { ClaudePanel } from './ClaudePanel.js';
 import { ExportDialog } from './ExportDialog.js';
+import { ContextMenu } from './ContextMenu.js';
 import { Palette } from './Palette.js';
 import { ParticleEditor } from './ParticleEditor.js';
 import { LyricsDialog } from './LyricsDialog.js';
@@ -44,6 +45,7 @@ export function App({ model }: { model: AppModel }) {
       {model.project ? <Shell model={model} /> : <Welcome model={model} />}
       {model.project && model.particles && <ParticleEditor model={model} />}
       {model.project && model.paletteOpen && <Palette model={model} />}
+      {model.project && model.menu && <ContextMenu model={model} {...model.menu} />}
       {model.project && model.lyricsOpen && <LyricsDialog model={model} />}
       {model.project && model.helpOpen && <HelpDialog model={model} />}
       {model.project && model.fxBrowser && <EffectBrowser model={model} />}
@@ -149,7 +151,7 @@ function useKeys(model: AppModel) {
     const mac = window.innerlight.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (!model.project || model.paletteOpen || model.exportOpen || model.lyricsOpen || model.helpOpen || model.fxBrowser) return;
+      if (!model.project || model.menu || model.paletteOpen || model.exportOpen || model.lyricsOpen || model.helpOpen || model.fxBrowser) return;
       const combo = comboOf(e, mac);
       // в полях ввода работает только палитра
       if (el.closest('input, select, textarea') && combo !== 'Mod+K') return;

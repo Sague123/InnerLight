@@ -18,6 +18,7 @@
     "src/app",
     "src/core",
     "src/node",
+    "tests/menus.test.ts",
     "vite.config.ts",
     "scripts"
   ],

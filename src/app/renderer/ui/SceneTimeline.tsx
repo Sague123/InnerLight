@@ -7,7 +7,9 @@ import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
 import { clampZoom, gridTicks, snapTime, valueRange } from '../timeline-math.js';
 import { addKeyCommand, comps, dragHandleCommands, easeCommands, findKeys, handleGeoms, moveKeysCommands, PRESETS, scaleAround, shiftBy, type HandleGeom, type KeyRef } from '../keys-edit.js';
+import type { SnapExclude } from '../snap.js';
 import { useModel } from './App.js';
+import { SnapGuide } from './SnapGuide.js';
 import { sceneShot } from './Layers.js';
 import { useWheelZoom, ZoomSlider } from './Zoom.js';
 
@@ -206,7 +208,8 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
   };
-  const snap = (t: number, free: boolean) => (free || !model.snap ? Math.round(t * 1000) / 1000 : snapTime(doc.grid, t, 4));
+  /** Куда прилипнет время: метки, края шотов и клипов, другие ключи шота, плейхед, отрезок — иначе шестнадцатые доли. */
+  const snap = (t: number, free: boolean, o: { offsets?: number[]; exclude?: SnapExclude } = {}) => model.snapAt(t, { free, division: 4, keys: shot?.id ?? null, ...o });
   const setSel = (refs: KeyRef[]) => { model.selectedKeys = refs; model.changed(); };
   /** Общий жест: пока тянут — pending, отпустили — одна запись истории. */
   const gesture = (onMove: (ev: MouseEvent) => Cmd[] | null, label: string) => {
@@ -214,6 +217,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     const move = (ev: MouseEvent) => { last = onMove(ev); setPending(last); };
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      model.endSnap();
       setPending(null);
       if (last?.length) model.dispatch(last, label);
     };
@@ -244,7 +248,8 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     const c0 = comps(k.v);
     gesture((ev) => {
       if (Math.abs(ev.clientX - x0) < 2 && Math.abs(ev.clientY - y0) < 2) return null;
-      const nt = snap(t0 + (ev.clientX - x0) / model.zoom, ev.shiftKey);
+      // тянем группу: к цели может прилипнуть любой её ключ, сами тянутые ключи целями не считаются
+      const nt = snap(t0 + (ev.clientX - x0) / model.zoom, ev.shiftKey, { offsets: times.map((t) => t - t0), exclude: { keys: new Set(refs.map((r) => `${r.path}#${r.id}`)) } });
       const map = scale ? scaleAround(pivot, (nt - pivot) / (t0 - pivot)) : shiftBy(nt - t0);
       const dv = ci !== undefined && graphData ? { path, ci, dv: yv(vy(c0[ci]!) + (ev.clientY - y0)) - c0[ci]! } : undefined;
       return moveKeysCommands(doc, refs, map, dv);
@@ -293,6 +298,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const addKeyAt = (e: React.MouseEvent) => {
     const p = at(e);
     const t = snap(p.px / model.zoom, e.shiftKey);
+    model.endSnap();
     let path: string | undefined;
     if (graph) path = gref?.path;
     else path = rows.find((r) => r.kind === 'param' && p.py >= top[r.id]! && p.py < top[r.id]! + r.h)?.path;
@@ -354,13 +360,14 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                 if (r.kind === 'layer' && r.layer && shot) { model.expanded.has(r.layer.id) ? model.expanded.delete(r.layer.id) : model.expanded.add(r.layer.id); model.select({ kind: 'layer', shot: shot.id, id: r.layer.id }); }
                 if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.changed(); }
               }}
+              onContextMenu={(e) => { if (r.kind === 'layer' && r.layer && shot) model.openMenu(e, 'layer', { kind: 'layer', shot: shot.id, id: r.layer.id }); else model.openMenu(e, 'sceneTimeline'); }}
               onDoubleClick={() => { if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.graphOpen = true; model.changed(); } }}
               title={r.kind === 'param' ? 'Клик — выбрать для graph editor, двойной — открыть его' : undefined}>
               {r.kind === 'layer' ? <><span className="caret">{model.expanded.has(r.layer!.id) ? '▾' : '▸'}</span>{r.label}</> : r.kind === 'param' ? <span className="pname">{r.label}</span> : r.kind === 'hint' ? <span className="quiet pname">{r.label}</span> : r.label}
             </div>
           ))}
         </div>
-        <div className="scroller" ref={scroller}>
+        <div className="scroller" ref={scroller} onContextMenu={(e) => model.openMenu(e, 'sceneTimeline')}>
           <div className="content" style={{ width, height }}>
             <canvas className="bg" ref={canvas} />
             <div className="layer" style={{ width, height }}>
@@ -380,7 +387,8 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                   <span key={k.id} role="button" aria-label={`Ключ ${r.label}`} aria-pressed={selected.has(kid(path, k.id))} title={`${EASE_LABEL[k.ease]} · ${JSON.stringify(k.v)}`}
                     className={`kf ${selected.has(kid(path, k.id)) ? 'sel' : ''} ${k.ease === 'hold' ? 'hold' : k.ease === 'linear' ? 'linear' : 'curve'}`}
                     style={{ left: x(keyT(path, k)), top: top[r.id]! + 5 }}
-                    onMouseDown={(e) => startKeyDrag(e, path, k)}
+                    onMouseDown={(e) => { if (e.button === 2) { e.stopPropagation(); return; } startKeyDrag(e, path, k); }}
+                    onContextMenu={(e) => { if (!selected.has(kid(path, k.id))) setSel([{ path, id: k.id }]); model.openMenu(e, 'key'); }}
                     onDoubleClick={(e) => { e.stopPropagation(); model.seek(resolveTime(tc, k.time)); }} />
                 ));
               })}
@@ -398,6 +406,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                   onMouseDown={(e) => startHandleDrag(e, h, ci)} />
               ))}
               {box && <div className="select-box" style={{ left: Math.min(box.x0, box.x1), top: Math.min(box.y0, box.y1), width: Math.abs(box.x1 - box.x0), height: Math.abs(box.y1 - box.y0) }} />}
+              {model.snapHit && <SnapGuide hit={model.snapHit} left={x(model.snapHit.t)} height={height} />}
               <div className="playhead" ref={head} style={{ left: x(model.time) }} />
             </div>
           </div>

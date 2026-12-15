@@ -26,29 +26,6 @@ export function Layers({ model }: { model: AppModel }) {
   if (!shot) return <div><h3>Слои</h3><p className="quiet small">Поставь плейхед в шот или выдели шот на таймлайне.</p></div>;
   const s = model.selection;
   const touched = model.store!.touchedBy('claude');
-  /** Дубль слоёв со всей анимацией — одной записью истории; копия встаёт сразу над исходным слоем. */
-  const duplicateMany = (ls: LayerT[]) => {
-    const doc = model.doc!;
-    const taken = new Set(doc.shots.flatMap((x) => x.layers.map((y) => y.id)));
-    const cmds: unknown[] = [], made: string[] = [];
-    // с конца, чтобы индексы вставки не съезжали
-    for (const l of [...ls].sort((a, b) => shot.layers.indexOf(b) - shot.layers.indexOf(a))) {
-      let id = `${l.id}c`, n = 2;
-      while (taken.has(id)) id = `${l.id}c${n++}`;
-      taken.add(id); made.push(id);
-      const base = `shots/${shot.id}/layers/${id}`;
-      cmds.push({ type: 'add_layer', shot: shot.id, index: shot.layers.indexOf(l) + 1, layer: { id, type: l.type, name: `${l.name} копия`, parent: l.parent, source: l.source, params: Object.fromEntries(Object.entries(l.params).map(([k, p]) => [k, p.value])) } });
-      for (const [k, p] of Object.entries(l.params)) {
-        if (p.keys.length) cmds.push({ type: 'set_keys', target: `${base}/params/${k}`, keys: p.keys.map((x) => ({ time: x.time, v: x.v, ease: x.ease })) });
-        for (const b of p.behaviors) cmds.push({ type: 'add_behavior', target: `${base}/params/${k}`, behavior: { type: b.type, params: b.params } });
-        if (p.expr) cmds.push({ type: 'set_expr', target: `${base}/params/${k}`, expr: p.expr });
-      }
-      for (const it of l.stack) cmds.push({ type: 'add_stack', target: base, item: { type: it.type, params: Object.fromEntries(Object.entries(it.params).map(([k, p]) => [k, p.value])) } });
-    }
-    if (!model.dispatch(cmds, ls.length > 1 ? `дубль слоёв (${ls.length})` : 'дубль слоя')) return;
-    model.select({ kind: 'layer', shot: shot.id, id: made[0]! });
-    made.slice(1).forEach((id) => model.pick({ kind: 'layer', shot: shot.id, id }, 'toggle'));
-  };
   /** Последнюю камеру шота удалять нельзя. */
   const canDelete = (rs: { id: string }[]) => {
     const cams = shot.layers.filter((x) => x.type === 'camera');
@@ -60,7 +37,7 @@ export function Layers({ model }: { model: AppModel }) {
   const targets = (l: LayerT) => model.layerTargets(shot.id, l.id).filter((r) => r.shot === shot.id);
   const nSel = model.selectedLayers.length;
   return (
-    <div className="layers" data-area="layers">
+    <div className="layers" data-area="layers" onContextMenu={(e) => model.openMenu(e, 'layers')}>
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
         <button className="ghost" style={{ padding: '2px 4px', fontWeight: 600 }} onClick={() => model.select({ kind: 'shot', id: shot.id })} title="Свойства и пост шота">{shot.name}</button>
         <Picker label="Добавить слой" text="+ Слой" items={itemsOf(['layer'])} onPick={(type) => {
@@ -85,7 +62,7 @@ export function Layers({ model }: { model: AppModel }) {
         const color = TYPE_COLOR[l.type] ?? '#8A8F98';
         const hidden = model.hiddenLayers.has(l.id);
         return (
-          <div key={l.id} className={`item ${sel ? 'sel' : ''}`} onClick={(e) => { model.pick({ kind: 'layer', shot: shot.id, id: l.id }, model.pickMode(e), order); }} data-layer={l.id} style={{ borderLeftColor: color }}>
+          <div key={l.id} className={`item ${sel ? 'sel' : ''}`} onClick={(e) => { model.pick({ kind: 'layer', shot: shot.id, id: l.id }, model.pickMode(e), order); }} onContextMenu={(e) => model.openMenu(e, 'layer', { kind: 'layer', shot: shot.id, id: l.id })} data-layer={l.id} style={{ borderLeftColor: color }}>
             <span className="tag" title={TYPE_NAME[l.type] ?? l.type}><Icon name={iconKey(l.type, l.params.kind?.value)} color={color} size={16} /></span>
             {rename === l.id
               ? <input type="text" autoFocus aria-label="Имя слоя" defaultValue={l.name} onClick={(e) => e.stopPropagation()}
@@ -101,7 +78,7 @@ export function Layers({ model }: { model: AppModel }) {
               {sel && <>
                 {nSel < 2 && <button className="ico" aria-label="Выше" disabled={i === 0} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i - 1 }])}>↑</button>}
                 {nSel < 2 && <button className="ico" aria-label="Ниже" disabled={i === shot.layers.length - 1} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i + 1 }])}>↓</button>}
-                <button className="ico" aria-label="Дублировать" title={nSel > 1 ? `Дублировать выделенные (${nSel})` : 'Дублировать'} onClick={() => duplicateMany(targets(l).map((r) => shot.layers.find((x) => x.id === r.id)!).filter(Boolean))}>⧉</button>
+                <button className="ico" aria-label="Дублировать" title={nSel > 1 ? `Дублировать выделенные (${nSel})` : 'Дублировать'} onClick={() => model.duplicateLayers(shot.id, targets(l).map((r) => r.id))}>⧉</button>
                 <button className="ico" aria-label="Удалить слой" title={nSel > 1 ? `Удалить выделенные (${nSel})` : 'Удалить слой'} disabled={!canDelete(targets(l))} onClick={() => { model.deleteSelection(); if (nSel < 2) model.select({ kind: 'shot', id: shot.id }); }}>✕</button>
               </>}
             </span>
