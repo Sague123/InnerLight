@@ -147,7 +147,11 @@ describe('этап 19.3: контекстное меню', () => {
     const vp = page.locator('.viewport-wrap canvas').first();
     const b = (await vp.boundingBox())!;
     await page.mouse.click(b.x + 8, b.y + 8, { button: 'right' });
-    await menu().waitFor();
+    try { await menu().waitFor({ timeout: 10000 }); } catch (e) {
+      // подробности для CI: что под курсором, какой режим
+      const info = await withModel<string>(`const el = document.elementFromPoint(${b.x + 8}, ${b.y + 8}); return JSON.stringify({ mode: m.mode, time: m.time, under: el && (el.tagName + '.' + el.className), canvases: document.querySelectorAll('.viewport-wrap canvas').length, win: [innerWidth, innerHeight] });`);
+      throw new Error(`меню вьюпорта не открылось: ${info}; клик (${b.x + 8}, ${b.y + 8}); ${(e as Error).message}`);
+    }
     expect(await actions()).toEqual(expect.arrayContaining(['select.all', 'view.grid', 'view.safe']));
     await page.keyboard.press('Escape');
     // правая кнопка тянется — вращение камеры, меню не открывается

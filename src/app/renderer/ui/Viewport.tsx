@@ -526,14 +526,17 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       down = e.button === 0 && !e.altKey ? { x: e.clientX, y: e.clientY } : null;
       rdown = e.button === 2 ? { x: e.clientX, y: e.clientY, t: e.timeStamp, keys: false } : null;
     };
+    /** Правая кнопка отпущена: меню — только если мышь не двигалась, не держали клавишу полёта и не держали долго. */
+    const rightRelease = (e: MouseEvent) => {
+      const r = rdown;
+      rdown = null;
+      if (!r) return;
+      // время событий, а не обработки: на медленной видеокарте поток занят кадром
+      const still = Math.hypot(e.clientX - r.x, e.clientY - r.y) <= 4 && !r.keys && e.timeStamp - r.t < 1000;
+      if (still) { const hit = pickAt(e); model.openMenu(e, hit ? 'layer' : 'viewport', hit ? { kind: 'layer', shot: hit.shot, id: hit.id } : undefined); }
+    };
     const onUp = (e: PointerEvent) => {
-      if (e.button === 2 && rdown && model.mode === 'scene') {
-        // полёт ПКМ + WASD (клавиша или долгое удержание) — не вызов меню
-        const still = Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) <= 4 && !rdown.keys && e.timeStamp - rdown.t < 1000; // время событий, а не обработки: на медленной видеокарте поток занят кадром
-        rdown = null;
-        if (still) { const hit = pickAt(e); model.openMenu(e, hit ? 'layer' : 'viewport', hit ? { kind: 'layer', shot: hit.shot, id: hit.id } : undefined); }
-        return;
-      }
+      if (e.button === 2 && rdown && model.mode === 'scene') { rightRelease(e); return; }
       const moved = !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
       down = null;
       if (moved || e.button !== 0 || gizmo.dragging || (gizmo as unknown as { axis: string | null }).axis) return;
@@ -578,7 +581,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     cubeEl?.addEventListener('click', onCube);
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointerup', onUp);
-    const noMenu = (e: Event) => e.preventDefault();
+    // Windows шлёт contextmenu при отпускании кнопки — запасной путь, если pointerup до нас не дошёл; на macOS и Linux он приходит при нажатии
+    const noMenu = (e: MouseEvent) => { e.preventDefault(); if (rdown && model.mode === 'scene' && window.innerlight.platform === 'win32') rightRelease(e); };
     const onRKey = () => { if (rdown) rdown.keys = true; };
     window.addEventListener('keydown', onRKey, true);
     el.addEventListener('contextmenu', noMenu);
