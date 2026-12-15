@@ -141,10 +141,10 @@ describe('этап 16: видеодорожки', () => {
     await until('!m.doc.videoTracks[0].locked');
   });
 
-  it('инспектор шота: непрозрачность и наложение из реестра; панель дорожки', async () => {
+  it('инспектор шота: непрозрачность, наложение и время из реестра; панель дорожки', async () => {
     await withModel(`m.select({ kind: 'shot', id: 'top' });`);
     const ins = page.locator('.panel.right');
-    await expect(ins.getByText('Наложение на нижние дорожки').isVisible()).resolves.toBe(true);
+    await expect(ins.getByText('Наложение и время', { exact: true }).isVisible()).resolves.toBe(true);
     await ins.getByLabel('Дорожка шота').selectOption({ label: 'V3' });
     await until(`m.doc.shots.find((s) => s.id === 'top').track === m.doc.videoTracks[2].id`);
     await withModel(`m.select({ kind: 'videoTrack', id: m.doc.videoTracks[2].id });`);

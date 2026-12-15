@@ -791,10 +791,12 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const base = P(...segs, 'params');
       const num0 = (p: ParamT | undefined, d: number) => (typeof p?.value === 'number' ? p.value : d);
       const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
+      // значения и ручки — точнее микросекунды: иначе на ровной границе кадра ремап берёт соседний кадр
+      const r9 = (x: number) => Math.round(x * 1e9) / 1e9;
       const toKeys = (list: PlainKey[], scale = 1): KeyT[] => list.map((k) => ({
-        id: ctx.newId('k'), time: { s: r6(a + k.s) }, v: r6(k.v * scale), ease: k.ease,
-        ...(k.in ? { in: [r6(k.in[0]), Math.max(-10, Math.min(10, r6(k.in[1])))] as [number, number] } : {}),
-        ...(k.out ? { out: [r6(k.out[0]), Math.max(-10, Math.min(10, r6(k.out[1])))] as [number, number] } : {}),
+        id: ctx.newId('k'), time: { s: r6(a + k.s) }, v: r9(k.v * scale), ease: k.ease,
+        ...(k.in ? { in: [r9(k.in[0]), Math.max(-10, Math.min(10, r9(k.in[1])))] as [number, number] } : {}),
+        ...(k.out ? { out: [r9(k.out[0]), Math.max(-10, Math.min(10, r9(k.out[1])))] as [number, number] } : {}),
       }));
       const patches: Patch[] = [{ op: 'set', path: [...base, 'timeMode'], value: { ...makeParam(cmd.mode) } }];
       const setParam = (name: string, value: ParamT) => patches.push({ op: 'set', path: [...base, name], value });

@@ -76,7 +76,7 @@ export function speedToRemap(times: number[], R: (x: number) => number, speed: (
   const seg = (a: number, b: number, depth: number) => {
     const ra = R(a), rb = R(b), len = b - a, dv = rb - ra;
     // наклоны у самых концов отрезка (скорость может прыгать на ключе со ступенькой)
-    const eps = Math.min(1e-6, len * 1e-3);
+    const eps = Math.min(1e-9, len * 1e-3);
     const sa = speed(a + eps), sb = speed(b - eps);
     const flat = Math.abs(dv) <= 1e-12 && Math.abs(sa) < 1e-9 && Math.abs(sb) < 1e-9;
     if (flat) { segs.push({ a, b, ra, rb }); return; }
