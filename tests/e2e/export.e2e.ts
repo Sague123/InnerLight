@@ -53,7 +53,7 @@ beforeAll(async () => {
     { type: 'set_shot', shot: 'b', start: { s: 1 }, end: { s: 2 } },
     { type: 'set_shot', shot: 'a', end: { s: 1 } },
     { type: 'set_comp', duration: 2, fps: 24 },
-    { type: 'add_audio', track: { id: 'click', name: 'click.wav', file: 'media/click.wav', role: 'sfx', offset: 1 } },
+    { type: 'add_audio', clip: { id: 'click', name: 'click.wav', file: 'media/click.wav', role: 'sfx', offset: 1 } },
   ] });
   if (!r.ok) throw new Error(r.error.message);
   await saveProject(dir, st.doc, 0);

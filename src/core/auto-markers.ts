@@ -2,6 +2,7 @@
  * Метки из анализа: по ударам бочки, баса, снейра или по тактам сетки.
  * Такие метки — kind 'auto': их можно убрать разом, не трогая поставленные руками.
  */
+import { clipOnsets } from './audio.js';
 import type { ProjectDoc } from './schema.js';
 import { beatLength } from './time.js';
 
@@ -35,7 +36,7 @@ export function autoMarkers(doc: ProjectDoc, trackId: string, source: AutoMarker
     return out;
   }
   const tr = doc.audio.find((a) => a.id === trackId);
-  const times = (tr?.analysis?.onsets[source] ?? []).map((x) => x + tr!.offset).filter((t) => t >= from - 1e-9 && t <= to + 1e-9);
+  const times = (tr ? clipOnsets(tr, source) : []).filter((t) => t >= from - 1e-9 && t <= to + 1e-9);
   times.forEach((t, i) => { if (i % every === 0) out.push({ time: { s: Math.round(t * 10000) / 10000 }, name: `${st.name} ${i + 1}`, color: st.color }); });
   return out;
 }

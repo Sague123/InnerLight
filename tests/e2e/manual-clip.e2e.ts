@@ -62,7 +62,7 @@ afterAll(async () => {
 
 describe('клип руками', () => {
   it('анализ и сетка — кнопками', async () => {
-    await page.locator('.clip.track').first().click({ position: { x: 5, y: 5 } });
+    await page.locator('.clip.audioclip').first().click({ position: { x: 40, y: 28 } });
     await page.getByRole('button', { name: 'Анализ аудио…' }).first().click();
     await until(`window.__innerlight.doc.audio[0].analysis`);
     await page.getByRole('button', { name: 'Взять сетку из анализа' }).click();

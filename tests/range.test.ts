@@ -96,7 +96,8 @@ describe('отрезок: кадры экспорта, звук и плеер', 
 
   it('звук сдвигается к началу отрезка: щелчок на 3 с в клипе — на 1 с в файле отрезка с 2 с', () => {
     const d = doc([2, 4]);
-    d.audio.push({ id: 'a1', name: 'трек', file: 'media/track.wav', role: 'music', offset: 0.5, gain: 1, muted: false, analysis: null });
+    d.audioTracks.push({ id: 'at1', name: 'A1', gain: 1, muted: false });
+    d.audio.push({ id: 'a1', track: 'at1', name: 'трек', file: 'media/track.wav', role: 'music', offset: 0.5, in: 0, dur: null, gain: 1, muted: false, fadeIn: 0, fadeOut: 0, analysis: null });
     const [a] = audioInputs(d, 'proj', 2);
     expect(a!.offset).toBeCloseTo(-1.5);
     const args = ffmpegArgs({ format: 'mp4', out: 'x.mp4', width: 64, height: 36, fps: 30, frames: 60, audio: [a!] }).join(' ');

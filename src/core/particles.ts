@@ -103,7 +103,7 @@ export class ParticleSim {
     const t0 = start - prewarm;
     const src = this.#source(shot.layers, layer);
     const key = `${shotId}/${layerId}`;
-    const sig = JSON.stringify([layer, src, start, end, doc.grid, doc.comp.seed, doc.markers, doc.audio.map((a) => [a.id, a.offset, a.analysis?.onsets.kick.length, a.analysis?.onsets.snare.length, a.analysis?.onsets.hat.length])]);
+    const sig = JSON.stringify([layer, src, start, end, doc.grid, doc.comp.seed, doc.markers, doc.audio.map((a) => [a.id, a.offset, a.in, a.dur, a.analysis?.onsets.kick.length, a.analysis?.onsets.snare.length, a.analysis?.onsets.hat.length, a.analysis?.onsets.bass?.length])]);
     let e = this.#entries.get(key);
     if (!e || e.sig !== sig) {
       e = { sig, t0, snaps: [], work: null, out: null, bytes: 0 };

@@ -175,7 +175,9 @@ export class ClaudeSession {
         const sel = this.m.selection;
         return json({
           comp: doc.comp, grid: doc.grid,
-          audio: doc.audio.map((t) => ({ id: t.id, name: t.name, role: t.role, offset: t.offset, gain: t.gain, muted: t.muted,
+          audioTracks: doc.audioTracks,
+          audio: doc.audio.map((t) => ({ id: t.id, track: t.track, name: t.name, role: t.role, offset: t.offset, in: t.in, dur: t.dur ?? (this.m.fileDur(t.file) !== undefined ? r3(this.m.fileDur(t.file)! - t.in) : null),
+            startSec: r3(t.offset + t.in), gain: t.gain, muted: t.muted, fadeIn: t.fadeIn, fadeOut: t.fadeOut,
             analysis: t.analysis ? { bpm: t.analysis.bpm, downbeat: t.analysis.downbeat, sections: t.analysis.sections, onsets: { kick: t.analysis.onsets.kick.length, snare: t.analysis.onsets.snare.length, hat: t.analysis.onsets.hat.length, bass: t.analysis.onsets.bass?.length ?? 0 } } : null })),
           markers: doc.markers.map((m) => ({ id: m.id, name: m.name, time: m.time, sec: r3(resolveTime(tc, m.time)) })),
           words: { count: doc.words.length, sample: doc.words.slice(0, 12).map((w) => ({ id: w.id, t: w.t, d: w.d, text: w.text })) },
@@ -243,8 +245,8 @@ export class ClaudeSession {
       }
       case 'measure': return json(measureLayer(doc, Number(a.t ?? 0), String(a.shot ?? ''), String(a.layer ?? '')));
       case 'analyze_audio': {
-        const id = String(a.track ?? '');
-        if (!doc.audio.some((t) => t.id === id)) return text(`нет дорожки ${id}`, true);
+        const id = String(a.clip ?? a.track ?? '');
+        if (!doc.audio.some((t) => t.id === id)) return text(`нет аудиоклипа ${id}`, true);
         const sens = a.sensitivity && typeof a.sensitivity === 'object' ? Object.fromEntries(Object.entries(a.sensitivity as Record<string, unknown>).filter(([k, v]) => ['kick', 'bass', 'snare', 'hat'].includes(k) && typeof v === 'number').map(([k, v]) => [k, Math.min(1, Math.max(0, v as number))])) : undefined;
         await this.m.analyze(id, sens);
         const t = this.m.doc!.audio.find((x) => x.id === id);

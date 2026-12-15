@@ -1,5 +1,6 @@
 /** Чистые функции таймлайна — без DOM, покрыты тестами. */
 import type { GridT, ProjectDoc, ShotT, TimeRefT } from '../../core/schema.js';
+import { clipSpan } from '../../core/audio.js';
 import { beatLength, resolveTime, timeContext } from '../../core/time.js';
 
 export interface Tick { t: number; bar: number; beat: number; major: boolean }
@@ -147,4 +148,89 @@ export function rangeEdge(doc: ProjectDoc, edge: 'in' | 'out', t: number, snap: 
     if (resolveTime(tc, inRef) >= at - 1e-6) inRef = { s: 0 };
   }
   return { in: inRef, out: outRef };
+}
+
+/* ───────────── Аудиоклипы и длина клипа ───────────── */
+
+const MIN_CLIP = 0.05;
+
+/** Свободно ли место [a, b) на аудиодорожке (кроме клипа except). fileDur — длины файлов для клипов «до конца файла». */
+export function trackFree(doc: ProjectDoc, track: string, a: number, b: number, except: string | null, fileDur: (file: string | null) => number | undefined): boolean {
+  return doc.audio.every((c) => {
+    if (c.track !== track || c.id === except) return true;
+    const s = clipSpan(c, fileDur(c.file));
+    return b <= s.a + 1e-6 || a >= s.b - 1e-6;
+  });
+}
+
+/** Если звук заходит за конец клипа — команда удлинить клип (с запасом до сотых). */
+function extendTo(doc: ProjectDoc, end: number): unknown[] {
+  return end > doc.comp.duration + 1e-6 ? [{ type: 'set_comp', duration: Math.ceil(end * 100) / 100 }] : [];
+}
+
+export type ClipEdit = { commands: unknown[]; extended: boolean } | { error: string };
+
+/**
+ * Передвинуть клип: начало звучания на таймлайне — a, дорожка — track. Клип «до конца файла» получает явную длину.
+ * Если клип уходит за конец клипа-композиции, та удлиняется той же записью истории.
+ */
+export function moveClip(doc: ProjectDoc, id: string, a: number, track: string, fileDur: number | undefined): ClipEdit {
+  const c = doc.audio.find((x) => x.id === id);
+  if (!c) return { error: 'клип не найден' };
+  const s = clipSpan(c, fileDur), len = s.b - s.a;
+  if (!Number.isFinite(len)) return { error: 'Файл клипа ещё не загружен' };
+  if (!trackFree(doc, track, a, a + len, id, (f) => (f === c.file ? fileDur : undefined))) return { error: 'На дорожке здесь уже есть клип' };
+  const ext = extendTo(doc, a + len);
+  const offset = round(a - c.in);
+  const cmd: Record<string, unknown> = { type: 'set_audio', clip: id, offset };
+  if (track !== c.track) cmd.track = track;
+  if (c.dur === null) cmd.dur = round(len);
+  // сетка из анализа этого клипа едет вместе с ним, иначе доли разойдутся с ударами
+  const grid: unknown[] = [];
+  if (doc.grid.source === id && Math.abs(offset - c.offset) > 1e-9) {
+    const P = beatLength(doc.grid.bpm);
+    let d = doc.grid.downbeat + (offset - c.offset);
+    if (d < 0) d = ((d % P) + P) % P;
+    grid.push({ type: 'set_grid', downbeat: round(d) });
+  }
+  return { commands: [...ext, cmd, ...grid], extended: ext.length > 0 };
+}
+
+/** Обрезать клип: край 'in' (начало) или 'out' (конец) в момент t клипа; не дальше границ файла и соседей. */
+export function trimClip(doc: ProjectDoc, id: string, edge: 'in' | 'out', t: number, fileDur: number | undefined): ClipEdit {
+  const c = doc.audio.find((x) => x.id === id);
+  if (!c) return { error: 'клип не найден' };
+  const s = clipSpan(c, fileDur);
+  if (!Number.isFinite(s.b)) return { error: 'Файл клипа ещё не загружен' };
+  let a = s.a, b = s.b;
+  if (edge === 'in') a = Math.max(c.offset, Math.min(t, b - MIN_CLIP)); // не раньше начала файла
+  else b = Math.max(a + MIN_CLIP, Math.min(t, fileDur !== undefined ? c.offset + fileDur : Infinity));
+  if (!trackFree(doc, c.track, a, b, id, (f) => (f === c.file ? fileDur : undefined))) return { error: 'Упирается в соседний клип' };
+  const dur = round(b - a);
+  // плавные края не длиннее клипа
+  let fi = c.fadeIn, fo = c.fadeOut;
+  if (fi + fo > dur) { const k = dur / (fi + fo); fi = round(fi * k); fo = round(fo * k); }
+  const ext = extendTo(doc, b);
+  const cmd: Record<string, unknown> = { type: 'set_audio', clip: id, in: round(a - c.offset), dur };
+  if (fi !== c.fadeIn) cmd.fadeIn = fi;
+  if (fo !== c.fadeOut) cmd.fadeOut = fo;
+  return { commands: [...ext, cmd], extended: ext.length > 0 };
+}
+
+/** Плавное появление ('in') или затухание ('out') длиной d; клип «до конца файла» получает явную длину. */
+export function fadeClip(doc: ProjectDoc, id: string, edge: 'in' | 'out', d: number, fileDur: number | undefined): ClipEdit {
+  const c = doc.audio.find((x) => x.id === id);
+  if (!c) return { error: 'клип не найден' };
+  const s = clipSpan(c, fileDur), len = s.b - s.a;
+  if (!Number.isFinite(len)) return { error: 'Файл клипа ещё не загружен' };
+  const other = edge === 'in' ? c.fadeOut : c.fadeIn;
+  const v = round(Math.max(0, Math.min(d, len - other)));
+  const cmd: Record<string, unknown> = { type: 'set_audio', clip: id, [edge === 'in' ? 'fadeIn' : 'fadeOut']: v };
+  if (c.dur === null) cmd.dur = round(len);
+  return { commands: [cmd], extended: false };
+}
+
+/** Самое позднее, где кончается что-то, привязанное к клипу: шоты (их нельзя оставить за концом). */
+export function minDuration(doc: ProjectDoc): number {
+  return Math.max(0.1, ...shotSpans(doc).map((s) => s.end));
 }

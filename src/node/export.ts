@@ -7,10 +7,15 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { clipGain } from '../core/audio.js';
 import { clipFrames } from '../core/range.js';
 import type { ProjectDoc } from '../core/schema.js';
 
-export interface AudioInput { path: string; offset: number; gain: number }
+/**
+ * Звук для сведения: файл, где на таймлайне экспорта стоит его нулевая секунда (offset),
+ * звучащее окно файла [in, in + dur] (dur = null — до конца), громкость, плавные края.
+ */
+export interface AudioInput { path: string; offset: number; gain: number; in?: number; dur?: number | null; fadeIn?: number; fadeOut?: number }
 export interface ExportSpec {
   format: 'mp4' | 'png';
   /** MP4 — файл; PNG — папка (frame_00001.png …, audio.wav). */
@@ -25,13 +30,16 @@ export interface ExportSpec {
 }
 
 /**
- * Дорожки для сведения: только с файлом и без mute; пути — внутри папки проекта.
+ * Клипы для сведения: с файлом и слышимые (клип и его дорожка не заглушены); пути — внутри папки проекта.
  * start — время клипа, с которого начинается экспорт (отрезок): звук сдвигается так, чтобы оно стало нулём файла.
  */
 export function audioInputs(doc: ProjectDoc, projectDir: string, start = 0): AudioInput[] {
   return doc.audio
-    .filter((a) => a.file && !a.muted && a.gain > 0)
-    .map((a) => ({ path: path.join(projectDir, ...a.file!.split('/')), offset: a.offset - start, gain: a.gain }));
+    .filter((a) => a.file && clipGain(doc, a) > 0)
+    .map((a) => ({
+      path: path.join(projectDir, ...a.file!.split('/')), offset: a.offset - start, gain: clipGain(doc, a),
+      in: a.in, dur: a.dur, fadeIn: a.fadeIn, fadeOut: a.fadeOut,
+    }));
 }
 
 export function frameCount(doc: ProjectDoc): number {
@@ -44,12 +52,20 @@ export function ffmpegArgs(s: ExportSpec): string[] {
   const a: string[] = ['-hide_banner', '-loglevel', 'error', '-y',
     '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${s.width}x${s.height}`, '-r', String(s.fps), '-i', 'pipe:0'];
   for (const x of s.audio) a.push('-i', x.path);
-  // звук: обрезка начала при отрицательном сдвиге, задержка при положительном, громкость, сведение, ровно длина клипа
+  // звук клипа: окно файла [in, in + dur], плавные края, затем на место в экспорте (обрезка начала, если клип начался раньше,
+  // задержка — если позже), громкость; потом сведение и ровно длина клипа
   const parts: string[] = [];
+  const f6 = (x: number) => x.toFixed(6);
   s.audio.forEach((x, i) => {
     const chain = [`aresample=48000`, 'aformat=channel_layouts=stereo'];
-    if (x.offset < 0) chain.push(`atrim=start=${(-x.offset).toFixed(6)}`, 'asetpts=PTS-STARTPTS');
-    if (x.offset > 0) chain.push(`adelay=delays=${Math.round(x.offset * 1000)}:all=1`);
+    const tin = x.in ?? 0, dur = x.dur ?? null;
+    if (tin > 0 || dur !== null) chain.push(`atrim=start=${f6(tin)}${dur !== null ? `:end=${f6(tin + dur)}` : ''}`, 'asetpts=PTS-STARTPTS');
+    if (x.fadeIn) chain.push(`afade=t=in:st=0:d=${f6(x.fadeIn)}`);
+    if (x.fadeOut && dur !== null) chain.push(`afade=t=out:st=${f6(Math.max(0, dur - x.fadeOut))}:d=${f6(x.fadeOut)}`);
+    const rel = x.offset + tin; // где на таймлайне экспорта начинается звучащее окно
+    if (rel < 0) chain.push(`atrim=start=${f6(-rel)}`, 'asetpts=PTS-STARTPTS');
+    // в сэмплах (точнее миллисекунд); adelay после atrim сбивает метки времени — после него метки заново по счёту сэмплов
+    if (rel > 0) chain.push(`adelay=delays=${Math.round(rel * 48000)}S:all=1`, 'asetpts=N/SR/TB');
     chain.push(`volume=${x.gain}`);
     parts.push(`[${i + 1}:a]${chain.join(',')}[a${i}]`);
   });

@@ -2,10 +2,9 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createProject } from '../../core/defaults.js';
-import { migrateWithReport } from '../../core/migrate.js';
 import type { ProjectDoc } from '../../core/schema.js';
 import type { JournalEntry } from '../../core/store.js';
-import { appendJournal, loadProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
+import { appendJournal, openProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
 import { registerClaudeIpc } from './claude.js';
 import { cancelExport, parseExportArgs, registerExportIpc, runExport, type ExportRequest } from './export.js';
 
@@ -42,10 +41,8 @@ function inside(dir: string, rel: string): string {
 }
 
 async function openDir(dir: string) {
-  const { doc, seq } = await loadProject(dir);
-  // loadProject уже мигрирует; повторный прогон даёт отчёт о потерях для старых проектов
-  const raw = JSON.parse(await fs.readFile(path.join(dir, PROJECT_FILE), 'utf8')) as { doc: unknown };
-  const warnings = (raw.doc as { version?: number })?.version === doc.version ? [] : migrateWithReport(raw.doc).warnings;
+  // старый формат сразу переписывается в текущий (с резервной копией), чтобы журнал и project.json были в одной версии
+  const { doc, seq, warnings } = await openProject(dir);
   await pushRecent(dir);
   return { dir, name: path.basename(dir), doc, seq, warnings };
 }

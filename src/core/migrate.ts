@@ -2,13 +2,14 @@ import { defaultParams, makeInstance, makeParam } from './defaults.js';
 import { checkValue, getSpec, isAnimatable } from './registry.js';
 import { Project, SCHEMA_VERSION, type BehaviorT, type InstanceT, type LayerT, type ParamT, type ProjectDoc, type ShotT, type ValueT } from './schema.js';
 import { ProjectV1, type ProjectV1Doc } from './schema-v1.js';
+import { ProjectV2, type ProjectV2Doc } from './schema-v2.js';
 
 export class MigrationError extends Error {
   override name = 'MigrationError';
 }
 
-export interface MigrationResult {
-  doc: ProjectDoc;
+export interface MigrationResult<D = ProjectDoc> {
+  doc: D;
   /** Что не удалось перенести без потерь — показывается человеку после открытия проекта. */
   warnings: string[];
 }
@@ -44,7 +45,7 @@ const LAYER_TYPE: Record<string, string> = { text3d: 'text3d', particles: 'emitt
 const POST_MAP: Record<string, [string, string]> = { bloom: ['bloom', 'intensity'], grain: ['grain', 'amount'], flash: ['flash', 'amount'], vignette: ['vignette', 'amount'], chromatic: ['chromatic', 'amount'] };
 const TRANSITIONS = new Set(['cut', 'fade', 'whip', 'zoom', 'flash', 'silhouette']);
 
-function migrateV1(v1: ProjectV1Doc): MigrationResult {
+function migrateV1(v1: ProjectV1Doc): MigrationResult<ProjectV2Doc> {
   const warnings: string[] = [];
   const warn = (m: string) => warnings.push(m);
   /** Старый путь → новый (для макросов и авторства). */
@@ -148,8 +149,8 @@ function migrateV1(v1: ProjectV1Doc): MigrationResult {
     return out;
   };
 
-  const doc: ProjectDoc = {
-    version: SCHEMA_VERSION,
+  const doc: ProjectV2Doc = {
+    version: 2,
     comp: v1.comp,
     grid,
     audio,
@@ -163,6 +164,31 @@ function migrateV1(v1: ProjectV1Doc): MigrationResult {
   return { doc, warnings };
 }
 
+/** Все id документа (любой объект с полем id) — чтобы новые id миграции ни с чем не совпали. */
+function allIds(x: unknown, out = new Set<string>()): Set<string> {
+  if (Array.isArray(x)) for (const el of x) allIds(el, out);
+  else if (x && typeof x === 'object') {
+    const o = x as Record<string, unknown>;
+    if (typeof o.id === 'string') out.add(o.id);
+    for (const v of Object.values(o)) allIds(v, out);
+  }
+  return out;
+}
+
+/**
+ * v2 → v3: каждая прежняя «аудиодорожка» (файл со сдвигом) становится клипом на своей дорожке A1, A2…
+ * id клипа — прежний id (на него ссылаются сетка, поведения, пометки и авторство), звучит весь файл, без fade.
+ */
+export function migrateV2(v2: ProjectV2Doc): MigrationResult {
+  const ids = allIds(v2);
+  let n = 0;
+  const trackId = () => { let id: string; do id = `at${++n}`; while (ids.has(id)); return id; };
+  const audioTracks = v2.audio.map((_, i) => ({ id: trackId(), name: `A${i + 1}`, gain: 1, muted: false }));
+  const audio = v2.audio.map((a, i) => ({ ...a, track: audioTracks[i]!.id, in: 0, dur: null, fadeIn: 0, fadeOut: 0 }));
+  const { version: _v, audio: _a, ...rest } = v2;
+  return { doc: { ...rest, version: SCHEMA_VERSION, audioTracks, audio }, warnings: [] };
+}
+
 /** Привести проект любой поддерживаемой версии к текущей. */
 export function migrateWithReport(raw: unknown): MigrationResult {
   if (!raw || typeof raw !== 'object') throw new MigrationError('проект не является объектом');
@@ -170,10 +196,20 @@ export function migrateWithReport(raw: unknown): MigrationResult {
   if (typeof version !== 'number') throw new MigrationError('в проекте нет version');
   if (version > SCHEMA_VERSION) throw new MigrationError(`проект создан более новой версией (${version}), обнови приложение`);
   let result: MigrationResult;
-  if (version === 1) {
-    const v1 = ProjectV1.safeParse(raw);
-    if (!v1.success) throw new MigrationError(`проект v1 повреждён: ${v1.error.issues[0]?.message ?? ''}`);
-    result = migrateV1(v1.data as ProjectV1Doc);
+  if (version === 1 || version === 2) {
+    // цепочка: v1 → v2 → v3; предупреждения копятся
+    let v2: ProjectV2Doc, warnings: string[] = [];
+    if (version === 1) {
+      const v1 = ProjectV1.safeParse(raw);
+      if (!v1.success) throw new MigrationError(`проект v1 повреждён: ${v1.error.issues[0]?.message ?? ''}`);
+      ({ doc: v2, warnings } = migrateV1(v1.data as ProjectV1Doc));
+    } else {
+      const p = ProjectV2.safeParse(raw);
+      if (!p.success) throw new MigrationError(`проект v2 повреждён: ${p.error.issues[0]?.message ?? ''}`);
+      v2 = structuredClone(raw) as ProjectV2Doc;
+    }
+    const r3 = migrateV2(v2);
+    result = { doc: r3.doc, warnings: [...warnings, ...r3.warnings] };
   } else if (version === SCHEMA_VERSION) {
     result = { doc: raw as ProjectDoc, warnings: [] };
   } else throw new MigrationError(`нет миграции из версии ${version}`);

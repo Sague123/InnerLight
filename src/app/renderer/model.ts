@@ -9,7 +9,8 @@ import { resolveTime, timeContext } from '../../core/time.js';
 import type { ValueT } from '../../core/schema.js';
 import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
-import { newShotRange, rangeEdge, shotAt, shotSpans, snapTime } from './timeline-math.js';
+import { fadeClip, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
+import { clipSpan } from '../../core/audio.js';
 import { loopTarget, playStart } from '../../core/range.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
 import { Command, compile } from '../../core/commands.js';
@@ -30,15 +31,18 @@ export function savePref(key: string, v: unknown) {
 
 declare global { interface Window { innerlight: InnerlightApi } }
 
+const r4 = (x: number) => Math.round(x * 10000) / 10000;
+
 export type Selection =
   | { kind: 'shot'; id: string }
   | { kind: 'layer'; shot: string; id: string }
   | { kind: 'audio'; id: string }
+  | { kind: 'audioTrack'; id: string }
   | { kind: 'marker'; id: string }
   | null;
 
 export interface AnalysisState { status: 'running' | 'done' | 'error'; result?: AnalyzeResult; error?: string }
-export interface Toast { id: number; text: string; kind: 'info' | 'error' }
+export interface Toast { id: number; text: string; kind: 'info' | 'error'; action?: { label: string; run: () => void } }
 
 /**
  * Состояние окна. Документ — в Store (единственный источник правды), здесь — то, что вокруг:
@@ -198,12 +202,14 @@ export class AppModel {
   get playing() { return this.audio.playing; }
   get time() { return this.audio.playing ? this.audio.time() : this.#time; }
 
-  toast(text: string, kind: Toast['kind'] = 'info') {
+  /** Всплывашка; action — кнопка в ней (например, «Оставить как было»). */
+  toast(text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) {
     const id = ++this.#toastId;
-    this.toasts = [...this.toasts, { id, text, kind }];
+    this.toasts = [...this.toasts, { id, text, kind, ...(action ? { action } : {}) }];
     this.changed();
-    setTimeout(() => { this.toasts = this.toasts.filter((t) => t.id !== id); this.changed(); }, kind === 'error' ? 7000 : 3500);
+    setTimeout(() => this.dismissToast(id), action ? 8000 : kind === 'error' ? 7000 : 3500);
   }
+  dismissToast(id: number) { if (this.toasts.some((t) => t.id === id)) { this.toasts = this.toasts.filter((t) => t.id !== id); this.changed(); } }
 
   /* ─── проект ─── */
   async open(p: OpenedProject | null) {
@@ -378,7 +384,7 @@ export class AppModel {
     const doc = this.doc;
     if (!doc || this.audio.playing) return;
     this.#time = playStart(doc, this.#time);
-    this.audio.play(doc, this.#time);
+    this.audio.play(doc, this.#time, this.audioSolo);
     this.changed();
   }
   pause() { if (this.audio.playing) { this.#time = this.audio.stop(); this.changed(); } }
@@ -389,7 +395,7 @@ export class AppModel {
     const was = this.audio.playing;
     if (was) this.audio.stop();
     this.#time = clamped;
-    if (was && doc) this.audio.play(doc, clamped);
+    if (was && doc) this.audio.play(doc, clamped, this.audioSolo);
     this.tick(clamped);
     this.changed();
   }
@@ -407,10 +413,18 @@ export class AppModel {
   addShot(bars = 1) {
     const doc = this.doc;
     if (!doc) return;
-    const r = newShotRange(doc, this.time, bars, this.snap);
-    if (!r) return this.toast('Здесь уже есть шот или нет места до конца клипа', 'error');
+    let r = newShotRange(doc, this.time, bars, this.snap);
+    const cmds: unknown[] = [];
+    if (!r || r.end - r.start < bars * doc.grid.beatsPerBar * (60 / doc.grid.bpm) - 1e-3) {
+      // упёрлись в конец клипа — клип удлиняется под шот (той же записью истории)
+      const room = { ...doc, comp: { ...doc.comp, duration: doc.comp.duration + bars * doc.grid.beatsPerBar * (60 / doc.grid.bpm) + 1 } };
+      const r2 = newShotRange(room, this.time, bars, this.snap);
+      if (r2 && r2.end > doc.comp.duration + 1e-6) { r = r2; cmds.push({ type: 'set_comp', duration: Math.ceil(r2.end * 100) / 100 }); }
+    }
+    if (!r) return this.toast('Здесь уже есть шот', 'error');
     const n = doc.shots.length + 1;
-    if (this.dispatch([{ type: 'add_shot', name: `Шот ${n}`, start: { s: r.start }, end: { s: r.end } }], 'новый шот')) {
+    if (this.dispatch([...cmds, { type: 'add_shot', name: `Шот ${n}`, start: { s: r.start }, end: { s: r.end } }], 'новый шот')) {
+      if (cmds.length) this.toast(`Клип удлинён до ${this.doc!.comp.duration.toFixed(2)} с под шот`);
       const created = this.doc!.shots.find((s) => s.name === `Шот ${n}`);
       if (created) this.select({ kind: 'shot', id: created.id });
     }
@@ -418,6 +432,7 @@ export class AppModel {
   splitShot() {
     const doc = this.doc;
     if (!doc) return;
+    if (this.splitAudio()) return; // выделен аудиоклип — режется он
     const t = this.snap ? snapTime(doc.grid, this.time) : this.time;
     const span = shotAt(doc, t);
     if (!span || t - span.start < 0.05 || span.end - t < 0.05) return this.toast('Поставь плейхед внутрь шота, чтобы разрезать', 'error');
@@ -514,30 +529,108 @@ export class AppModel {
     const ok =
       s.kind === 'shot' ? this.dispatch([{ type: 'remove_shot', shot: s.id }]) :
       s.kind === 'layer' ? this.dispatch([{ type: 'remove_layer', shot: s.shot, layer: s.id }]) :
-      s.kind === 'audio' ? this.dispatch([{ type: 'remove_audio', track: s.id }]) :
+      s.kind === 'audio' ? this.dispatch([{ type: 'remove_audio', clip: s.id }], 'удалить аудиоклип') :
+      s.kind === 'audioTrack' ? this.dispatch([{ type: 'remove_audio_track', track: s.id, withClips: true }], 'удалить аудиодорожку') :
       s.kind === 'marker' ? this.dispatch([{ type: 'remove_marker', marker: s.id, detach: true }]) : false;
     if (ok) this.select(null);
   }
 
-  async importAudio(paths?: string[]) {
+  /**
+   * Добавить аудио. at — куда бросили файл: момент и дорожка (если на ней свободно). Без at: первая музыка — с нуля,
+   * остальное — в плейхед; дорожка — новая. Файлы сначала загружаются, чтобы у клипа сразу была длина.
+   */
+  async importAudio(paths?: string[], at?: { t: number; track?: string }) {
     const dir = this.project?.dir;
     if (!dir) return;
     const files = await this.api.importAudio(dir, paths);
     if (paths?.length && !files.length) this.toast('Это не аудио: подходят WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, AIFF', 'error');
+    if (!files.length) return;
     for (const f of files) {
-      const role = this.doc!.audio.some((a) => a.role === 'music') ? 'sfx' : 'music';
-      this.dispatch([{ type: 'add_audio', track: { name: f.name, file: f.file, role, offset: role === 'sfx' ? Math.round(this.time * 1000) / 1000 : 0 } }], `аудио ${f.name}`);
+      try { await this.audio.load(f.file, () => this.api.readMedia(dir, f.file)); }
+      catch (e) { this.toast(`Не удалось прочитать «${f.name}»: ${(e as Error).message}`, 'error'); }
     }
-    await this.loadAudio();
-    // длина клипа подстраивается под музыку, если клип пустой и короче трека
+    const before = this.doc!.comp.duration;
+    let t = at ? Math.max(0, at.t) : null;
+    for (const f of files) {
+      const doc = this.doc!;
+      const len = this.audio.duration(f.file) || undefined;
+      const role = doc.audio.some((a) => a.role === 'music') ? 'sfx' : 'music';
+      const start = r4(t ?? (role === 'music' ? 0 : this.time));
+      const track = at?.track && len !== undefined && trackFree(doc, at.track, start, start + len, null, (x) => (x ? this.audio.duration(x) || undefined : undefined)) ? at.track : undefined;
+      const cmds: unknown[] = [];
+      // звук длиннее клипа — клип удлиняется (короче не делается никогда)
+      if (len !== undefined && start + len > doc.comp.duration + 1e-6) cmds.push({ type: 'set_comp', duration: Math.ceil((start + len) * 100) / 100 });
+      cmds.push({ type: 'add_audio', clip: { name: f.name, file: f.file, role, offset: start, ...(track ? { track } : {}), ...(len !== undefined ? { dur: r4(len) } : {}) } });
+      this.dispatch(cmds, `аудио ${f.name}`);
+      if (t !== null && len !== undefined) t += len; // несколько файлов — друг за другом
+    }
+    const after = this.doc!.comp.duration;
+    if (after > before + 1e-6) {
+      this.toast(`Клип удлинён до ${after.toFixed(2)} с под звук`, 'info', {
+        label: 'Оставить как было', run: () => { if (!this.dispatch([{ type: 'set_comp', duration: Math.max(before, minDuration(this.doc!)) }], 'длина клипа')) return; },
+      });
+    }
+    this.changed();
+  }
+
+  /* ─── длина клипа и аудиоклипы ─── */
+  /** Длина файла клипа, если файл загружен. */
+  fileDur(file: string | null): number | undefined { return file && this.audio.has(file) ? this.audio.duration(file) : undefined; }
+  /** Длина клипа-композиции; короче последнего шота нельзя. */
+  setDuration(d: number) {
     const doc = this.doc;
-    const music = doc?.audio.find((a) => a.role === 'music' && a.file);
-    if (doc && music?.file && !doc.shots.length) {
-      const d = this.audio.duration(music.file);
-      if (Math.abs(d - doc.comp.duration) > 0.05 && this.dispatch([{ type: 'set_comp', duration: Math.round(d * 100) / 100 }], 'длина клипа по треку')) {
-        this.toast(`Длина клипа = длина трека (${d.toFixed(1)} с). Отменяется через Ctrl/Cmd+Z.`);
-      }
+    if (!doc) return;
+    const v = Math.round(Math.max(minDuration(doc), d) * 100) / 100;
+    if (Math.abs(v - doc.comp.duration) > 1e-6) this.dispatch([{ type: 'set_comp', duration: v }], 'длина клипа');
+  }
+  #clipEdit(r: ClipEdit, reason: string): boolean {
+    if ('error' in r) { this.toast(r.error, 'error'); return false; }
+    const before = this.doc!.comp.duration;
+    if (!this.dispatch(r.commands, reason)) return false;
+    if (r.extended) this.toast(`Клип удлинён до ${this.doc!.comp.duration.toFixed(2)} с — звук зашёл за конец`, 'info', { label: 'Отменить', run: () => { if (this.doc && this.doc.comp.duration > before) this.undo(); } });
+    return true;
+  }
+  moveAudioClip(id: string, a: number, track: string) {
+    const c = this.doc?.audio.find((x) => x.id === id);
+    if (c) this.#clipEdit(moveClip(this.doc!, id, Math.max(-3600, a), track, this.fileDur(c.file)), 'сдвиг аудиоклипа');
+  }
+  trimAudioClip(id: string, edge: 'in' | 'out', t: number) {
+    const c = this.doc?.audio.find((x) => x.id === id);
+    if (c) this.#clipEdit(trimClip(this.doc!, id, edge, t, this.fileDur(c.file)), edge === 'in' ? 'начало аудиоклипа' : 'конец аудиоклипа');
+  }
+  fadeAudioClip(id: string, edge: 'in' | 'out', d: number) {
+    const c = this.doc?.audio.find((x) => x.id === id);
+    if (c) this.#clipEdit(fadeClip(this.doc!, id, edge, d, this.fileDur(c.file)), edge === 'in' ? 'появление звука' : 'затухание звука');
+  }
+  /** Разрезать выделенный аудиоклип в плейхеде. */
+  splitAudio(): boolean {
+    const s = this.selection, doc = this.doc;
+    if (s?.kind !== 'audio' || !doc) return false;
+    const c = doc.audio.find((x) => x.id === s.id);
+    if (!c) return false;
+    const t = this.snap ? snapTime(doc.grid, this.time, 2) : this.time;
+    const span = clipSpan(c, this.fileDur(c.file));
+    if (!(t > span.a + 0.01 && t < span.b - 0.01)) { this.toast('Поставь плейхед внутрь выделенного клипа, чтобы разрезать', 'error'); return true; }
+    const cmds: unknown[] = [];
+    if (c.dur === null && Number.isFinite(span.b)) cmds.push({ type: 'set_audio', clip: c.id, dur: r4(span.b - span.a) });
+    cmds.push({ type: 'split_audio', clip: c.id, at: r4(t) });
+    this.dispatch(cmds, 'разрез аудиоклипа');
+    return true;
+  }
+  addAudioTrack() {
+    if (this.dispatch([{ type: 'add_audio_track' }], 'аудиодорожка')) {
+      const t = this.doc!.audioTracks[this.doc!.audioTracks.length - 1];
+      if (t) this.select({ kind: 'audioTrack', id: t.id });
     }
+  }
+  /** Solo — только для прослушивания: в документ и экспорт не идёт. */
+  audioSolo = new Set<string>();
+  toggleAudioSolo(id: string) {
+    const s = new Set(this.audioSolo);
+    s.has(id) ? s.delete(id) : s.add(id);
+    this.audioSolo = s;
+    if (this.playing) this.seek(this.time); // перезапуск звука с новым solo
+    this.changed();
   }
 
   /* ─── анализ (только по кнопке) ─── */
@@ -546,7 +639,7 @@ export class AppModel {
     const tr = this.doc?.audio.find((a) => a.id === trackId);
     if (!tr?.file) return;
     const pcm = this.audio.mono(tr.file);
-    if (!pcm) return this.toast('Дорожка ещё не загружена', 'error');
+    if (!pcm) return this.toast('Клип ещё не загружен', 'error');
     const sens = { ...tr.analysis?.sensitivity, ...sensitivity };
     const hadEdits = !!tr.analysis?.edited?.length;
     this.analysis = { ...this.analysis, [trackId]: { status: 'running' } };
@@ -563,7 +656,7 @@ export class AppModel {
     } else {
       this.analysis = { ...this.analysis, [trackId]: { status: 'done', result: res.result } };
       const analysis = Object.keys(sens).length ? { ...res.result.analysis, sensitivity: sens } : res.result.analysis;
-      this.dispatch([{ type: 'set_analysis', track: trackId, analysis }], `анализ ${tr.name}`);
+      this.dispatch([{ type: 'set_analysis', clip: trackId, analysis }], `анализ ${tr.name}`);
       if (hadEdits) this.toast('Ручные правки ударов заменены новым анализом — вернуть: Ctrl/Cmd+Z');
       for (const w of res.result.warnings) this.toast(w);
     }

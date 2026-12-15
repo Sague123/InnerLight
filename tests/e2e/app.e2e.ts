@@ -61,14 +61,14 @@ describe('приложение', () => {
   });
 
   it('анализ по кнопке даёт темп и удары под дорожкой', async () => {
-    await page.locator('.clip.track').first().click({ position: { x: 5, y: 5 } });
+    await page.locator('.clip.audioclip').first().click({ position: { x: 40, y: 28 } });
     await page.getByRole('button', { name: 'Анализ аудио…' }).first().click();
     await until(`m.doc.audio[0].analysis`, 60000);
     const a = await withModel<{ bpm: number; kick: number }>(`const x = m.doc.audio[0].analysis; return { bpm: x.bpm, kick: x.onsets.kick.length };`);
     expect(Math.abs(a.bpm - 120)).toBeLessThan(0.5);
     expect(a.kick).toBeGreaterThan(10);
     const names = await page.locator('.timeline .names div').allTextContents();
-    const ti = names.findIndex((n) => n.includes('.wav'));
+    const ti = names.findIndex((n) => n.startsWith('A1')); // заголовок аудиодорожки, под ним полосы ударов
     expect(names.slice(ti + 1, ti + 5)).toEqual(['Бочка', 'Бас', 'Снейр', 'Хэты']);
     // ручная правка: клик по пустому месту дорожки снейра добавляет удар, Alt+клик по нему — удаляет
     const lane = page.getByLabel('Удары: Снейр');
@@ -83,7 +83,7 @@ describe('приложение', () => {
     await lane.click({ position: { x: free * zoom, y: 8 }, modifiers: ['Alt'] });
     expect(await withModel<number>(`return m.doc.audio[0].analysis.onsets.snare.length;`)).toBe(before);
     // чувствительность хэтов: правее — больше ударов, анализ перезапускается сам
-    await page.locator('.clip.track').first().click({ position: { x: 5, y: 5 } });
+    await page.locator('.clip.audioclip').first().click({ position: { x: 40, y: 28 } });
     const hats = await withModel<number>(`return m.doc.audio[0].analysis.onsets.hat.length;`);
     const slider = page.getByLabel('Чувствительность: Хэты');
     await slider.focus();
@@ -145,7 +145,7 @@ describe('приложение', () => {
     const spans = await withModel<{ id: string; a: number; b: number }[]>(`const T = (r) => ('s' in r ? r.s : 'beat' in r ? m.doc.grid.downbeat + r.beat * 60 / m.doc.grid.bpm : NaN); return [...m.doc.shots].map((s) => ({ id: s.id, a: T(s.start), b: T(s.end) })).sort((x, y) => x.a - y.a);`);
     const [first, second] = spans as [{ id: string; a: number; b: number }, { id: string; a: number; b: number }];
     await withModel(`document.querySelector('.timeline .scroller').scrollLeft = 0;`);
-    const clip = page.locator('.timeline .clip:not(.track):not(.word)').filter({ hasText: await withModel<string>(`return m.doc.shots.find((s) => s.id === '${first.id}').name;`) }).first();
+    const clip = page.locator('.timeline .clip:not(.track):not(.audioclip):not(.word)').filter({ hasText: await withModel<string>(`return m.doc.shots.find((s) => s.id === '${first.id}').name;`) }).first();
     const box = (await clip.boundingBox())!;
     const zoom = await withModel<number>(`return m.zoom;`);
     // середина первого шота — за середину второго

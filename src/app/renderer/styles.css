@@ -101,6 +101,23 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .clip.word.accent { border-color: #6b7280; background: #33373f; color: #f4f5f7; font-weight: 600; }
 .clip.track { border-color: transparent; background: transparent; }
 .clip.track.sel { border-color: var(--accent); background: rgba(76,141,255,0.08); }
+/* аудиоклип: прозрачный, волна — на холсте под ним */
+.clip.audioclip { background: rgba(255,255,255,0.03); border-color: #4a505a; color: var(--text2); align-items: flex-start; padding-top: 3px; cursor: grab; }
+.clip.audioclip.sel { border-color: var(--accent); background: rgba(76,141,255,0.10); color: #dce7ff; }
+.clip.audioclip.muted { opacity: 0.5; }
+.clip.audioclip .aname { pointer-events: none; text-shadow: 0 1px 2px #000; }
+.clip.audioclip .fade { position: absolute; top: 1px; width: 9px; height: 9px; margin: 0 1px; border-radius: 50%; background: #e6e7ea; opacity: 0; cursor: ew-resize; z-index: 1; }
+.clip.audioclip:hover .fade, .clip.audioclip.sel .fade { opacity: 0.85; }
+.timeline .names .a-head { gap: 4px; padding-right: 6px; cursor: pointer; }
+.timeline .names .a-head.sel { color: #9cc1ff; }
+.timeline .names .mini { padding: 0 5px; min-width: 0; height: 18px; font-size: 10px; line-height: 16px; }
+.timeline .names .mini.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.timeline .names .grow { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+/* конец клипа: тянется */
+.comp-end { position: absolute; top: 0; width: 9px; margin-left: -4px; cursor: ew-resize; z-index: 4; }
+.comp-end::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: #e6e7ea; opacity: 0.55; }
+.comp-end:hover::after { opacity: 1; background: var(--accent); }
+.timeline .toolbar .dur-input { width: 64px; }
 .marker { position: absolute; top: 2px; transform: translateX(-1px); border-left: 2px solid var(--claude); padding-left: 4px; font-size: 11px; color: #ffb46b; white-space: nowrap; cursor: pointer; }
 .marker.sel { color: #fff; }
 /* отрезок вход/выход: затемнение снаружи, полоса и ручки на линейке */

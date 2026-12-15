@@ -177,9 +177,9 @@ describe('анализ в проекте', () => {
     const r = analyzeAudio(s.samples, s.sampleRate);
     const st = fixtureStore();
     const res = st.dispatch({ author: 'user', commands: [
-      { type: 'add_audio', track: { id: 'music', name: 'music.wav', file: 'music.wav', role: 'music' } },
-      { type: 'set_analysis', track: 'music', analysis: r.analysis },
-      { type: 'apply_analysis_grid', track: 'music' },
+      { type: 'add_audio', clip: { id: 'music', name: 'music.wav', file: 'music.wav', role: 'music' } },
+      { type: 'set_analysis', clip: 'music', analysis: r.analysis },
+      { type: 'apply_analysis_grid', clip: 'music' },
       { type: 'add_behavior', target: SCALE, behavior: { type: 'trigger', params: { source: 'kick', amount: 1, attack: 0, release: 0.05 } } },
     ] });
     expect(res.ok).toBe(true);

@@ -44,7 +44,8 @@ export function App({ model }: { model: AppModel }) {
       {model.project && model.helpOpen && <HelpDialog model={model} />}
       {model.project && model.fxBrowser && <EffectBrowser model={model} />}
       {model.project && model.exportOpen && <ExportDialog model={model} onClose={() => { model.exportOpen = false; model.changed(); }} />}
-      <div className="toasts" role="status">{model.toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>)}</div>
+      <div className="toasts" role="status">{model.toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}
+        {t.action && <button className="small" style={{ marginLeft: 10 }} onClick={() => { t.action!.run(); model.dismissToast(t.id); }}>{t.action.label}</button>}</div>)}</div>
     </>
   );
 }

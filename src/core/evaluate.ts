@@ -5,6 +5,7 @@
  *
  * Порядок для каждого параметра: базовое значение (или макрос) → ключи → поведения → выражение.
  */
+import { clipOnsets } from './audio.js';
 import { evalExpr, type ExprScope } from './expr.js';
 import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
 import type { BehaviorT, InstanceT, KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
@@ -85,7 +86,7 @@ export function eventTimes(ctx: EvalContext, params: Record<string, ValueT | und
   } else if (source === 'kick' || source === 'snare' || source === 'hat' || source === 'bass') {
     const trackId = (params.track as string) || doc.grid.source;
     const tr = doc.audio.find((a) => a.id === trackId) ?? doc.audio.find((a) => a.analysis);
-    out = tr?.analysis ? (tr.analysis.onsets[source] ?? []).map((x) => x + tr.offset) : [];
+    out = tr?.analysis ? clipOnsets(tr, source) : [];
   } else if (source === 'markers') {
     const ids = String(params.markers ?? '').split(',').map((x) => x.trim()).filter(Boolean);
     out = doc.markers.filter((m) => !ids.length || ids.includes(m.id)).map((m) => resolveTime(ctx.time, m.time));

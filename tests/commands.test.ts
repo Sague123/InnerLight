@@ -148,18 +148,18 @@ describe('команды v2', () => {
   it('аудио: несколько дорожек, анализ только по команде, сетка из анализа', () => {
     const s = fixtureStore();
     ok(s.dispatch({ author: 'user', commands: [
-      { type: 'add_audio', track: { id: 'music', name: 'music.wav', file: 'music.wav', role: 'music' } },
-      { type: 'add_audio', track: { id: 'sfx', name: 'whoosh.wav', file: 'whoosh.wav', role: 'sfx', offset: 5.6 } },
+      { type: 'add_audio', clip: { id: 'music', name: 'music.wav', file: 'music.wav', role: 'music' } },
+      { type: 'add_audio', clip: { id: 'sfx', name: 'whoosh.wav', file: 'whoosh.wav', role: 'sfx', offset: 5.6 } },
     ] }));
     expect(s.doc.audio.every((a) => a.analysis === null)).toBe(true);
-    const noAnalysis = s.dispatch({ author: 'user', commands: [{ type: 'apply_analysis_grid', track: 'sfx' }] });
+    const noAnalysis = s.dispatch({ author: 'user', commands: [{ type: 'apply_analysis_grid', clip: 'sfx' }] });
     expect(noAnalysis.ok).toBe(false);
     ok(s.dispatch({ author: 'user', commands: [
-      { type: 'set_analysis', track: 'music', analysis: { bpm: 129, downbeat: 0.12, beatsPerBar: 4, onsets: { kick: [0.12, 1.05], snare: [0.58], hat: [] }, sections: [{ t: 5.58, label: 'Припев' }] } },
-      { type: 'apply_analysis_grid', track: 'music' },
+      { type: 'set_analysis', clip: 'music', analysis: { bpm: 129, downbeat: 0.12, beatsPerBar: 4, onsets: { kick: [0.12, 1.05], snare: [0.58], hat: [] }, sections: [{ t: 5.58, label: 'Припев' }] } },
+      { type: 'apply_analysis_grid', clip: 'music' },
     ] }));
     expect(s.doc.grid).toEqual({ bpm: 129, downbeat: 0.12, beatsPerBar: 4, source: 'music' });
-    ok(s.dispatch({ author: 'user', commands: [{ type: 'remove_audio', track: 'music' }] }));
+    ok(s.dispatch({ author: 'user', commands: [{ type: 'remove_audio', clip: 'music' }] }));
     expect(s.doc.grid.source).toBe('manual');
   });
 
@@ -186,15 +186,15 @@ describe('команды v2', () => {
   it('удары правятся вручную по полосам, undo возвращает анализ', () => {
     const s = fixtureStore();
     ok(s.dispatch({ author: 'user', commands: [
-      { type: 'add_audio', track: { id: 'music', name: 'music.wav', file: 'music.wav', role: 'music' } },
+      { type: 'add_audio', clip: { id: 'music', name: 'music.wav', file: 'music.wav', role: 'music' } },
     ] }));
-    expect(s.dispatch({ author: 'user', commands: [{ type: 'set_onsets', track: 'music', band: 'kick', times: [1] }] }).ok).toBe(false);
-    ok(s.dispatch({ author: 'user', commands: [{ type: 'set_analysis', track: 'music', analysis: { bpm: 120, downbeat: 0, beatsPerBar: 4, onsets: { kick: [0.5, 1], snare: [], hat: [] }, sections: [] } }] }));
-    ok(s.dispatch({ author: 'user', commands: [{ type: 'set_onsets', track: 'music', band: 'bass', times: [2.25, 0.75] }] }));
+    expect(s.dispatch({ author: 'user', commands: [{ type: 'set_onsets', clip: 'music', band: 'kick', times: [1] }] }).ok).toBe(false);
+    ok(s.dispatch({ author: 'user', commands: [{ type: 'set_analysis', clip: 'music', analysis: { bpm: 120, downbeat: 0, beatsPerBar: 4, onsets: { kick: [0.5, 1], snare: [], hat: [] }, sections: [] } }] }));
+    ok(s.dispatch({ author: 'user', commands: [{ type: 'set_onsets', clip: 'music', band: 'bass', times: [2.25, 0.75] }] }));
     const a = s.doc.audio[0]!.analysis!;
     expect(a.onsets.bass).toEqual([0.75, 2.25]);
     expect(a.edited).toEqual(['bass']);
-    ok(s.dispatch({ author: 'user', commands: [{ type: 'set_onsets', track: 'music', band: 'kick', times: [0.5] }] }));
+    ok(s.dispatch({ author: 'user', commands: [{ type: 'set_onsets', clip: 'music', band: 'kick', times: [0.5] }] }));
     expect(s.doc.audio[0]!.analysis!.edited).toEqual(['bass', 'kick']);
     s.undo(); s.undo();
     expect(s.doc.audio[0]!.analysis!.onsets.bass).toBeUndefined();

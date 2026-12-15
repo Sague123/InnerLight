@@ -1,8 +1,8 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { migrate } from '../core/migrate.js';
+import { migrate, migrateWithReport } from '../core/migrate.js';
 import { applyPatches } from '../core/patch.js';
-import { Project, type ProjectDoc } from '../core/schema.js';
+import { Project, SCHEMA_VERSION, type ProjectDoc } from '../core/schema.js';
 import type { JournalEntry, Store } from '../core/store.js';
 
 /**
@@ -78,17 +78,36 @@ export async function readJournal(dir: string): Promise<JournalEntry[]> {
 export async function loadProject(dir: string): Promise<{ doc: ProjectDoc; seq: number; replayed: number }> {
   const raw = JSON.parse(await fs.readFile(path.join(dir, PROJECT_FILE), 'utf8')) as SavedProject;
   if (raw.format !== 'innerlight') throw new Error('это не проект InnerLight');
-  const doc = migrate(raw.doc);
+  // хвост журнала записан в той версии формата, в которой сохранён project.json: сначала дописываем его, потом миграция
+  const saved = raw.doc as object;
   let seq = raw.seq;
   let replayed = 0;
   for (const e of await readJournal(dir)) {
     if (e.seq <= seq) continue;
     if (e.seq !== seq + 1) throw new Error(`в журнале пропуск: после ${seq} идёт ${e.seq}`);
-    applyPatches(doc, e.patches);
+    applyPatches(saved, e.patches);
     seq = e.seq;
     replayed++;
   }
+  const doc = migrate(saved);
   return { doc: Project.parse(doc) as ProjectDoc, seq, replayed };
+}
+
+/**
+ * Открыть проект для работы. Если он был в старом формате — сразу переписать project.json в текущем
+ * (старый файл остаётся рядом как project.v{N}.json.bak): иначе новые записи журнала (уже в новом формате)
+ * при сбое легли бы поверх старого project.json. Отчёт о потерях миграции — в warnings.
+ */
+export async function openProject(dir: string): Promise<{ doc: ProjectDoc; seq: number; replayed: number; warnings: string[]; upgradedFrom: number | null }> {
+  const text = await fs.readFile(path.join(dir, PROJECT_FILE), 'utf8');
+  const loaded = await loadProject(dir);
+  const from = (JSON.parse(text) as SavedProject).doc as { version?: unknown };
+  const version = typeof from?.version === 'number' ? from.version : SCHEMA_VERSION;
+  if (version === SCHEMA_VERSION) return { ...loaded, warnings: [], upgradedFrom: null };
+  const warnings = migrateWithReport(from).warnings;
+  await writeAtomic(path.join(dir, `project.v${version}.json.bak`), text);
+  await saveProject(dir, loaded.doc, loaded.seq);
+  return { ...loaded, warnings, upgradedFrom: version };
 }
 
 /**

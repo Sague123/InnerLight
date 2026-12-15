@@ -49,7 +49,7 @@ function randomV1(r: R) {
 }
 
 describe('миграция v1 → v2 (критерий этапа 3)', () => {
-  it('500 случайных проектов v1 мигрируют без ошибок, результат проходит схему v2', () => {
+  it('500 случайных проектов v1 мигрируют без ошибок, результат проходит текущую схему', () => {
     const r = rng(311);
     let warned = 0;
     for (let i = 0; i < 500; i++) {
@@ -57,7 +57,7 @@ describe('миграция v1 → v2 (критерий этапа 3)', () => {
       const check = ProjectV1.safeParse(v1);
       if (!check.success) throw new Error(`генератор дал неверный v1: ${check.error.issues[0]?.message}`);
       const { doc, warnings } = migrateWithReport(v1);
-      expect(doc.version).toBe(2);
+      expect(doc.version).toBe(3);
       expect(doc.shots.length).toBe(v1.shots.length);
       if (warnings.length) warned++;
     }

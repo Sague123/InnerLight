@@ -85,6 +85,6 @@ describe('файл проекта и автосохранение', () => {
   it('миграция: неизвестная будущая версия и мусор отклоняются понятной ошибкой', () => {
     expect(() => migrate({ version: 99 })).toThrow(MigrationError);
     expect(() => migrate('строка')).toThrow(MigrationError);
-    expect(migrate(fixtureStore().doc).version).toBe(2);
+    expect(migrate(fixtureStore().doc).version).toBe(3);
   });
 });

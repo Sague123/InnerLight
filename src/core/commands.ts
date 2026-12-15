@@ -88,18 +88,34 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_behavior'), target: ParamTarget, behavior: Id, enabled: z.boolean().optional(), params: Values.optional() }).strict(),
   z.object({ type: z.literal('remove_behavior'), target: ParamTarget, behavior: Id }).strict(),
   // звук и сетка
+  /** Аудиодорожка A1, A2…: index — место в списке (по умолчанию в конец). */
+  z.object({ type: z.literal('add_audio_track'), index: z.number().int().min(0).optional(), track: z.object({ id: Id.optional(), name: z.string().max(200).optional() }).strict().optional() }).strict(),
+  z.object({ type: z.literal('set_audio_track'), track: Id, name: z.string().max(200).optional(), gain: z.number().min(0).max(4).optional(), muted: z.boolean().optional() }).strict(),
+  z.object({ type: z.literal('move_audio_track'), track: Id, index: z.number().int().min(0) }).strict(),
+  /** Удалить дорожку; с клипами — только withClips: true (клипы удаляются вместе с ней). */
+  z.object({ type: z.literal('remove_audio_track'), track: Id, withClips: z.boolean().optional() }).strict(),
+  /** Аудиоклип; без track — на новую дорожку в конце. offset — где на таймлайне начало файла; in/dur — звучащее окно файла. */
   z.object({
     type: z.literal('add_audio'),
-    track: z.object({ id: Id.optional(), name: z.string().max(200), file: z.string().nullable(), role: z.enum(['music', 'sfx', 'voice']), offset: z.number().optional(), gain: z.number().min(0).max(4).optional() }).strict(),
+    clip: z.object({
+      id: Id.optional(), track: Id.optional(), name: z.string().max(200), file: z.string().nullable(), role: z.enum(['music', 'sfx', 'voice']),
+      offset: z.number().optional(), in: z.number().min(0).optional(), dur: z.number().positive().nullable().optional(), gain: z.number().min(0).max(4).optional(),
+    }).strict(),
   }).strict(),
-  z.object({ type: z.literal('set_audio'), track: Id, name: z.string().max(200).optional(), file: z.string().nullable().optional(), role: z.enum(['music', 'sfx', 'voice']).optional(), offset: z.number().optional(), gain: z.number().min(0).max(4).optional(), muted: z.boolean().optional() }).strict(),
-  z.object({ type: z.literal('remove_audio'), track: Id }).strict(),
-  /** Результат анализа, который человек запустил на дорожке. null — сбросить. */
-  z.object({ type: z.literal('set_analysis'), track: Id, analysis: Analysis.nullable() }).strict(),
+  z.object({
+    type: z.literal('set_audio'), clip: Id, track: Id.optional(), name: z.string().max(200).optional(), file: z.string().nullable().optional(), role: z.enum(['music', 'sfx', 'voice']).optional(),
+    offset: z.number().optional(), in: z.number().min(0).optional(), dur: z.number().positive().nullable().optional(), gain: z.number().min(0).max(4).optional(), muted: z.boolean().optional(),
+    fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional(),
+  }).strict(),
+  /** Разрезать клип в момент at (с, время клипа): правая часть — новый клип на той же дорожке. */
+  z.object({ type: z.literal('split_audio'), clip: Id, at: z.number(), newId: Id.optional() }).strict(),
+  z.object({ type: z.literal('remove_audio'), clip: Id }).strict(),
+  /** Результат анализа, который человек запустил на клипе (время — от начала файла). null — сбросить. */
+  z.object({ type: z.literal('set_analysis'), clip: Id, analysis: Analysis.nullable() }).strict(),
   /** Поправить удары одной полосы вручную: полный список моментов (с, время файла). */
-  z.object({ type: z.literal('set_onsets'), track: Id, band: z.enum(['kick', 'snare', 'hat', 'bass']), times: NumList }).strict(),
-  /** Взять сетку (BPM, downbeat) из анализа дорожки. */
-  z.object({ type: z.literal('apply_analysis_grid'), track: Id }).strict(),
+  z.object({ type: z.literal('set_onsets'), clip: Id, band: z.enum(['kick', 'snare', 'hat', 'bass']), times: NumList }).strict(),
+  /** Взять сетку (BPM, downbeat) из анализа клипа. */
+  z.object({ type: z.literal('apply_analysis_grid'), clip: Id }).strict(),
   z.object({ type: z.literal('set_grid'), bpm: z.number().min(20).max(400).optional(), downbeat: z.number().min(0).optional(), beatsPerBar: z.number().int().min(1).max(16).optional(), manual: z.boolean().optional() }).strict(),
   // метки
   z.object({ type: z.literal('add_marker'), marker: z.object({ id: Id.optional(), time: MarkerTime, name: z.string().max(100).optional(), color: Color.optional(), kind: z.enum(['user', 'section', 'auto']).optional() }).strict() }).strict(),
@@ -281,6 +297,27 @@ function behaviorOf(param: ParamT, id: string): BehaviorT & { index: number } {
   const index = param.behaviors.findIndex((x) => x.id === id);
   if (index < 0) throw new CommandError('not_found', `поведение «${id}» не найдено`);
   return { ...param.behaviors[index]!, index };
+}
+
+const r4 = (x: number) => Math.round(x * 10000) / 10000;
+
+function audioTrackOf(doc: ProjectDoc, id: string) {
+  const index = doc.audioTracks.findIndex((t) => t.id === id);
+  if (index < 0) throw new CommandError('not_found', `аудиодорожка «${id}» не найдена`);
+  return { track: doc.audioTracks[index]!, index };
+}
+function audioClipOf(doc: ProjectDoc, id: string) {
+  const index = doc.audio.findIndex((a) => a.id === id);
+  if (index < 0) throw new CommandError('not_found', `аудиоклип «${id}» не найден`);
+  return { clip: doc.audio[index]!, index };
+}
+/** Удалить клип: сетка, взятая из его анализа, становится ручной. */
+function removeClip(doc: ProjectDoc, id: string): Patch[] {
+  const index = doc.audio.findIndex((a) => a.id === id);
+  const patches: Patch[] = [];
+  if (doc.grid.source === id) patches.push({ op: 'set', path: P('grid', 'source'), value: 'manual' });
+  patches.push({ op: 'remove', path: P('audio'), index }, ...ownerCleanup(doc, `audio/${id}`));
+  return patches;
 }
 
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
@@ -531,47 +568,99 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     }
 
     /* ─── звук и сетка ─── */
+    case 'add_audio_track': {
+      const id = cmd.track?.id ?? ctx.newId('at');
+      const index = Math.min(cmd.index ?? doc.audioTracks.length, doc.audioTracks.length);
+      const track = { id, name: cmd.track?.name ?? `A${doc.audioTracks.length + 1}`, gain: 1, muted: false };
+      return { patches: [{ op: 'insert', path: P('audioTracks'), index, value: track }], touched: [], created: [`audioTracks/${id}`], where: { global: true } };
+    }
+    case 'set_audio_track': {
+      audioTrackOf(doc, cmd.track);
+      const patches: Patch[] = [];
+      for (const k of ['name', 'gain', 'muted'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('audioTracks', cmd.track, k), value: cmd[k] });
+      if (!patches.length) throw new CommandError('empty', 'set_audio_track без изменений');
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
+    }
+    case 'move_audio_track': {
+      audioTrackOf(doc, cmd.track);
+      return { patches: moveIn(doc.audioTracks, cmd.track, cmd.index, P('audioTracks')), touched: [`audioTracks/${cmd.track}`], where: { global: true } };
+    }
+    case 'remove_audio_track': {
+      const { index } = audioTrackOf(doc, cmd.track);
+      const clips = doc.audio.filter((a) => a.track === cmd.track);
+      if (clips.length && !cmd.withClips) throw new CommandError('conflict', `на дорожке ${clips.length} клип(ов) — удали с withClips: true, чтобы убрать их вместе с ней`);
+      const patches: Patch[] = [];
+      for (const c of [...clips].reverse()) patches.push(...removeClip(doc, c.id)); // с конца: индексы ещё не съехали
+      patches.push({ op: 'remove', path: P('audioTracks'), index }, ...ownerCleanup(doc, `audioTracks/${cmd.track}`));
+      return { patches, touched: [], where: { global: true } };
+    }
     case 'add_audio': {
-      const id = cmd.track.id ?? ctx.newId('a');
-      const track = { id, name: cmd.track.name, file: cmd.track.file, role: cmd.track.role, offset: cmd.track.offset ?? 0, gain: cmd.track.gain ?? 1, muted: false, analysis: null };
-      return { patches: [{ op: 'insert', path: P('audio'), index: doc.audio.length, value: track }], touched: [], created: [`audio/${id}`], where: { global: true } };
+      const c = cmd.clip;
+      const patches: Patch[] = [];
+      const created: string[] = [];
+      let track = c.track;
+      if (track) audioTrackOf(doc, track);
+      else {
+        track = ctx.newId('at');
+        patches.push({ op: 'insert', path: P('audioTracks'), index: doc.audioTracks.length, value: { id: track, name: `A${doc.audioTracks.length + 1}`, gain: 1, muted: false } });
+        created.push(`audioTracks/${track}`);
+      }
+      const id = c.id ?? ctx.newId('a');
+      const clip = { id, track, name: c.name, file: c.file, role: c.role, offset: c.offset ?? 0, in: c.in ?? 0, dur: c.dur ?? null, gain: c.gain ?? 1, muted: false, fadeIn: 0, fadeOut: 0, analysis: null };
+      patches.push({ op: 'insert', path: P('audio'), index: doc.audio.length, value: clip });
+      created.push(`audio/${id}`);
+      return { patches, touched: [], created, where: { global: true } };
     }
     case 'set_audio': {
-      if (!doc.audio.some((a) => a.id === cmd.track)) throw new CommandError('not_found', `дорожка «${cmd.track}» не найдена`);
+      audioClipOf(doc, cmd.clip);
+      if (cmd.track !== undefined) audioTrackOf(doc, cmd.track);
       const patches: Patch[] = [];
-      for (const k of ['name', 'file', 'role', 'offset', 'gain', 'muted'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('audio', cmd.track, k), value: cmd[k] });
+      for (const k of ['track', 'name', 'file', 'role', 'offset', 'in', 'dur', 'gain', 'muted', 'fadeIn', 'fadeOut'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('audio', cmd.clip, k), value: cmd[k] });
       if (!patches.length) throw new CommandError('empty', 'set_audio без изменений');
       return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
     }
+    case 'split_audio': {
+      const { clip, index } = audioClipOf(doc, cmd.clip);
+      const a = clip.offset + clip.in, end = clip.dur === null ? Infinity : a + clip.dur;
+      if (!(cmd.at > a + 1e-6 && cmd.at < end - 1e-6)) throw new CommandError('invalid', `точка разреза ${cmd.at} вне клипа ${clip.id}`);
+      const id = cmd.newId ?? ctx.newId('a');
+      const leftDur = r4(cmd.at - a);
+      const rightDur = clip.dur === null ? null : r4(end - cmd.at);
+      const right = {
+        ...structuredClone(clip), id, in: r4(cmd.at - clip.offset), dur: rightDur,
+        fadeIn: 0, fadeOut: rightDur === null ? clip.fadeOut : Math.min(clip.fadeOut, rightDur),
+      };
+      const patches: Patch[] = [
+        { op: 'set', path: P('audio', clip.id, 'dur'), value: leftDur },
+        { op: 'set', path: P('audio', clip.id, 'fadeOut'), value: 0 },
+        { op: 'set', path: P('audio', clip.id, 'fadeIn'), value: Math.min(clip.fadeIn, leftDur) },
+        { op: 'insert', path: P('audio'), index: index + 1, value: right },
+      ];
+      return { patches, touched: [`audio/${clip.id}`], created: [`audio/${id}`], where: { global: true } };
+    }
     case 'remove_audio': {
-      const index = doc.audio.findIndex((a) => a.id === cmd.track);
-      if (index < 0) throw new CommandError('not_found', `дорожка «${cmd.track}» не найдена`);
-      const patches: Patch[] = [];
-      if (doc.grid.source === cmd.track) patches.push({ op: 'set', path: P('grid', 'source'), value: 'manual' });
-      patches.push({ op: 'remove', path: P('audio'), index }, ...ownerCleanup(doc, `audio/${cmd.track}`));
-      return { patches, touched: [], where: { global: true } };
+      audioClipOf(doc, cmd.clip);
+      return { patches: removeClip(doc, cmd.clip), touched: [], where: { global: true } };
     }
     case 'set_analysis': {
-      if (!doc.audio.some((a) => a.id === cmd.track)) throw new CommandError('not_found', `дорожка «${cmd.track}» не найдена`);
+      audioClipOf(doc, cmd.clip);
       const patches: Patch[] = [];
-      if (!cmd.analysis && doc.grid.source === cmd.track) patches.push({ op: 'set', path: P('grid', 'source'), value: 'manual' });
-      patches.push({ op: 'set', path: P('audio', cmd.track, 'analysis'), value: cmd.analysis });
-      return { patches, touched: [`audio/${cmd.track}/analysis`], where: { global: true } };
+      if (!cmd.analysis && doc.grid.source === cmd.clip) patches.push({ op: 'set', path: P('grid', 'source'), value: 'manual' });
+      patches.push({ op: 'set', path: P('audio', cmd.clip, 'analysis'), value: cmd.analysis });
+      return { patches, touched: [`audio/${cmd.clip}/analysis`], where: { global: true } };
     }
     case 'set_onsets': {
-      const tr = doc.audio.find((a) => a.id === cmd.track);
-      if (!tr) throw new CommandError('not_found', `дорожка «${cmd.track}» не найдена`);
-      if (!tr.analysis) throw new CommandError('invalid', `дорожка «${tr.name}» не анализировалась — сначала запусти анализ`);
+      const { clip: tr } = audioClipOf(doc, cmd.clip);
+      if (!tr.analysis) throw new CommandError('invalid', `клип «${tr.name}» не анализировался — сначала запусти анализ`);
       const times = [...cmd.times].filter((x) => x >= 0).sort((a, b) => a - b).map((x) => Math.round(x * 10000) / 10000);
-      const patches: Patch[] = [{ op: 'set', path: P('audio', cmd.track, 'analysis', 'onsets', cmd.band), value: times }];
+      const patches: Patch[] = [{ op: 'set', path: P('audio', cmd.clip, 'analysis', 'onsets', cmd.band), value: times }];
       const edited = tr.analysis.edited ?? [];
-      if (!edited.includes(cmd.band)) patches.push({ op: 'set', path: P('audio', cmd.track, 'analysis', 'edited'), value: [...edited, cmd.band] });
-      return { patches, touched: [`audio/${cmd.track}/analysis`], where: { global: true } };
+      if (!edited.includes(cmd.band)) patches.push({ op: 'set', path: P('audio', cmd.clip, 'analysis', 'edited'), value: [...edited, cmd.band] });
+      return { patches, touched: [`audio/${cmd.clip}/analysis`], where: { global: true } };
     }
     case 'apply_analysis_grid': {
-      const tr = doc.audio.find((a) => a.id === cmd.track);
-      if (!tr) throw new CommandError('not_found', `дорожка «${cmd.track}» не найдена`);
-      if (!tr.analysis) throw new CommandError('invalid', `дорожка «${tr.name}» не анализировалась — сначала запусти анализ`);
+      const { clip: tr } = audioClipOf(doc, cmd.clip);
+      if (!tr.analysis) throw new CommandError('invalid', `клип «${tr.name}» не анализировался — сначала запусти анализ`);
       const g = { bpm: tr.analysis.bpm, downbeat: Math.max(0, tr.analysis.downbeat + tr.offset), beatsPerBar: tr.analysis.beatsPerBar, source: tr.id };
       return { patches: [{ op: 'set', path: P('grid'), value: g }], touched: ['grid'], where: { global: true } };
     }

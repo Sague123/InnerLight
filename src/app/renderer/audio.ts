@@ -1,3 +1,4 @@
+import { clipGain } from '../../core/audio.js';
 import type { ProjectDoc } from '../../core/schema.js';
 
 /**
@@ -56,24 +57,44 @@ export class AudioEngine {
     return { data: p, rate };
   }
 
-  play(doc: ProjectDoc, t: number) {
+  /**
+   * Играть с момента t клипа. solo — дорожки, которые слышно (пусто — все); solo только для прослушивания, в экспорт не идёт.
+   * Каждый клип звучит своим окном файла [in, in + dur] с плавными краями и громкостью клипа × дорожки.
+   */
+  play(doc: ProjectDoc, t: number, solo: ReadonlySet<string> = new Set()) {
     this.stop();
     void this.ctx.resume();
     this.#startCtx = this.ctx.currentTime + 0.03;
     this.#startT = t;
     this.#playing = true;
-    for (const tr of doc.audio) {
-      const buf = tr.file ? this.#buffers.get(tr.file) : undefined;
-      if (!buf || tr.muted) continue;
+    for (const c of doc.audio) {
+      const buf = c.file ? this.#buffers.get(c.file) : undefined;
+      const g = clipGain(doc, c);
+      if (!buf || g <= 0 || (solo.size && !solo.has(c.track))) continue;
+      const end = Math.min(buf.duration, c.dur === null ? Infinity : c.in + c.dur); // конец окна во времени файла
+      const from = Math.max(c.in, t - c.offset); // откуда в файле начинать
+      if (from >= end) continue;
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
       const gain = this.ctx.createGain();
-      gain.gain.value = tr.gain;
       src.connect(gain).connect(this.ctx.destination);
-      const into = t - tr.offset;
-      if (into >= buf.duration) continue;
-      if (into >= 0) src.start(this.#startCtx, into);
-      else src.start(this.#startCtx - into, 0);
+      const when = this.#startCtx + Math.max(0, c.offset + from - t); // момент звуковой карты, когда звучит from
+      // плавные края: огибающая по времени файла
+      const at = (fileT: number) => when + (fileT - from);
+      const env = (fileT: number) => {
+        let k = 1;
+        if (c.fadeIn > 0) k = Math.min(k, Math.max(0, (fileT - c.in) / c.fadeIn));
+        if (c.fadeOut > 0) k = Math.min(k, Math.max(0, (end - fileT) / c.fadeOut));
+        return k * g;
+      };
+      gain.gain.setValueAtTime(env(from), when);
+      if (c.fadeIn > 0 && from < c.in + c.fadeIn) gain.gain.linearRampToValueAtTime(env(c.in + c.fadeIn), at(c.in + c.fadeIn));
+      if (c.fadeOut > 0) {
+        const fo = Math.max(from, end - c.fadeOut);
+        if (fo > from) gain.gain.setValueAtTime(env(fo), at(fo));
+        gain.gain.linearRampToValueAtTime(0, at(end));
+      }
+      src.start(when, from, end - from);
       this.#sources.push(src);
     }
   }

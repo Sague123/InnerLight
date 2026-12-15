@@ -44,7 +44,7 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'export.open', label: 'Экспорт видео…', group: 'Окно', run: (m) => { m.exportOpen = true; m.changed(); } },
     { id: 'shot.add', label: 'Добавить шот (1 такт)', group: 'Монтаж', run: (m) => m.addShot(1) },
     { id: 'shot.add2', label: 'Добавить шот (2 такта)', group: 'Монтаж', run: (m) => m.addShot(2) },
-    { id: 'shot.split', label: 'Разрезать шот', group: 'Монтаж', when: hasShot, run: (m) => m.splitShot() },
+    { id: 'shot.split', label: 'Разрезать шот или выделенный аудиоклип', group: 'Монтаж', when: (m) => hasShot(m) || m.selection?.kind === 'audio', run: (m) => m.splitShot() },
     { id: 'marker.add', label: 'Поставить метку', group: 'Монтаж', run: (m) => m.addMarker() },
     { id: 'range.in', label: 'Вход отрезка в плейхед', group: 'Отрезок', run: (m) => m.setRangeEdge('in') },
     { id: 'range.out', label: 'Выход отрезка в плейхед', group: 'Отрезок', run: (m) => m.setRangeEdge('out') },

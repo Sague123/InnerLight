@@ -53,7 +53,7 @@ function randomCommand(doc: ProjectDoc, r: R): Record<string, unknown> {
     for (const s of doc.shots) for (const l of s.layers) for (const p of Object.values(l.params)) if (p.behaviors.length && r.next() < 0.3) return p.behaviors[0]!.id;
     return 'b999';
   };
-  switch (r.int(0, 25)) {
+  switch (r.int(0, 33)) {
     case 0: { const start = r.float(0, 11); return { type: 'add_shot', name: 'шот', start: { s: start }, end: { s: Math.min(12, start + r.float(0.1, 2)) } }; }
     case 1: return { type: 'remove_shot', shot: sid };
     case 2: return { type: 'split_shot', shot: sid, at: r.float(0.1, 11.9) };
@@ -77,6 +77,25 @@ function randomCommand(doc: ProjectDoc, r: R): Record<string, unknown> {
     case 22: return { type: 'set_layer', shot: sid, layer: lid, enabled: r.next() < 0.5, name: 'x' };
     case 23: return { type: 'add_note', note: { t: time(), text: 'заметка' } };
     case 24: return { type: 'set_range', range: r.next() < 0.2 ? null : { in: time(), out: time() } };
+    case 25: return { type: 'add_audio_track' };
+    case 26: case 27: {
+      const tr = doc.audioTracks.length && r.next() < 0.7 ? { track: r.pick(doc.audioTracks).id } : {};
+      return { type: 'add_audio', clip: { ...tr, name: 'звук', file: 'media/a.wav', role: r.pick(['music', 'sfx', 'voice']), offset: r.float(-1, 11), ...(r.next() < 0.8 ? { dur: r.float(0.1, 4) } : {}) } };
+    }
+    case 28: {
+      const c = doc.audio.length ? r.pick(doc.audio).id : 'nope';
+      return r.pick<Record<string, unknown>>([
+        { type: 'set_audio', clip: c, offset: r.float(-1, 11) },
+        { type: 'set_audio', clip: c, in: r.float(0, 2), dur: r.float(0.1, 3), fadeIn: r.float(0, 0.5) },
+        { type: 'set_audio', clip: c, track: doc.audioTracks.length ? r.pick(doc.audioTracks).id : 'nope', fadeOut: r.float(0, 0.5) },
+        { type: 'set_audio_track', track: doc.audioTracks.length ? r.pick(doc.audioTracks).id : 'nope', gain: r.float(0, 2), muted: r.next() < 0.3 },
+      ]);
+    }
+    case 29: return { type: 'split_audio', clip: doc.audio.length ? r.pick(doc.audio).id : 'nope', at: r.float(0, 12) };
+    case 30: return r.next() < 0.5
+      ? { type: 'remove_audio', clip: doc.audio.length ? r.pick(doc.audio).id : 'nope' }
+      : { type: 'remove_audio_track', track: doc.audioTracks.length ? r.pick(doc.audioTracks).id : 'nope', withClips: r.next() < 0.7 };
+    case 31: return { type: 'move_audio_track', track: doc.audioTracks.length ? r.pick(doc.audioTracks).id : 'nope', index: r.int(0, 3) };
     default: return { type: 'set_macro', macro: { ...(doc.macros.length && r.next() < 0.5 ? { id: r.pick(doc.macros).id } : {}), value: r.float(0, 1) } };
   }
 }
