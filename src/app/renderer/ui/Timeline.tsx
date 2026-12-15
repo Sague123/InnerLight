@@ -91,8 +91,7 @@ export function Timeline({ model }: { model: AppModel }) {
   const rows = rowsOf(doc, model.videoCollapsed).map((row) => {
     if (!row.vtrack || model.videoCollapsed.has(row.vtrack.id)) return row;
     const heights = doc.shots.filter((shot) => shot.track === row.vtrack!.id && expanded.has(shot.id)).map((shot) => curveHeight(shot.id) + 32);
-    const hasClips = doc.shots.some((shot) => shot.track === row.vtrack!.id);
-    const trackHeight = trackParams[row.vtrack.id] ? TRACK_CURVE_HEIGHT : hasClips ? 22 : 0;
+    const trackHeight = trackParams[row.vtrack.id] ? TRACK_CURVE_HEIGHT : 0;
     return { ...row, h: row.h + Math.max(0, ...heights) + trackHeight };
   });
   const toggleCurve = (id: string) => {
@@ -497,12 +496,15 @@ export function Timeline({ model }: { model: AppModel }) {
                 <button className={`mini ${solo ? 'on' : ''}`} aria-label={`Solo ${vt.name}`} title="Solo — смотреть только эту дорожку; в экспорт не влияет" onMouseDown={stop} onClick={() => model.toggleVideoSolo(vt.id)}>S</button>
                 <button className={`mini ${vt.locked ? 'on' : ''}`} aria-label={`Замок ${vt.name}`} title="Замок — шоты дорожки нельзя менять (ни тебе, ни Claude)" onMouseDown={stop}
                   onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, locked: !vt.locked }], vt.locked ? 'снять замок' : 'замок дорожки')}>L</button>
+                {!col && options.size > 0 && <select aria-label={`Линия параметра ${vt.name}`} value={trackParams[vt.id] ?? ''}
+                  className={`mini track-curve-select ${trackParams[vt.id] ? 'on' : ''}`} onMouseDown={stop}
+                  title={options.get(trackParams[vt.id] ?? '') ?? 'Линия параметра'}
+                  onChange={(e) => setTrackParams({ ...trackParams, [vt.id]: e.target.value })}>
+                  <option value="">ƒ</option>
+                  {[...options].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>}
               </div>
-              {!col && options.size > 0 && <select aria-label={`Линия параметра ${vt.name}`} value={trackParams[vt.id] ?? ''} className="track-curve-select"
-                onChange={(e) => setTrackParams({ ...trackParams, [vt.id]: e.target.value })}>
-                <option value="">Линия параметра…</option>
-                {[...options].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-              </select>}
+              {!col && trackParams[vt.id] && <div className="track-curve-label">{options.get(trackParams[vt.id]!)}</div>}
               </section>
             );
           }
