@@ -9,7 +9,8 @@ import { resolveTime, timeContext } from '../../core/time.js';
 import type { ValueT } from '../../core/schema.js';
 import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
-import { newShotRange, shotAt, shotSpans, snapTime } from './timeline-math.js';
+import { newShotRange, rangeEdge, shotAt, shotSpans, snapTime } from './timeline-math.js';
+import { loopTarget, playStart } from '../../core/range.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
 import { Command, compile } from '../../core/commands.js';
 import { applyPatches } from '../../core/patch.js';
@@ -376,7 +377,7 @@ export class AppModel {
   play() {
     const doc = this.doc;
     if (!doc || this.audio.playing) return;
-    if (this.#time >= doc.comp.duration - 0.01) this.#time = 0;
+    this.#time = playStart(doc, this.#time);
     this.audio.play(doc, this.#time);
     this.changed();
   }
@@ -428,6 +429,31 @@ export class AppModel {
     const t = this.snap ? snapTime(doc.grid, this.time, 2) : this.time;
     this.dispatch([{ type: 'add_marker', marker: { time: { s: Math.round(t * 10000) / 10000 }, name: `Метка ${doc.markers.length + 1}`, color: '#FF9F43' } }], 'метка');
   }
+  /* ─── отрезок вход/выход ─── */
+  /** I / O: вход или выход отрезка в плейхед. */
+  setRangeEdge(edge: 'in' | 'out') {
+    const doc = this.doc;
+    if (!doc) return;
+    const r = rangeEdge(doc, edge, this.time, this.snap);
+    if ('error' in r) return this.toast(r.error, 'error');
+    this.dispatch([{ type: 'set_range', range: r }], edge === 'in' ? 'вход отрезка' : 'выход отрезка');
+  }
+  /** Отрезок = шот (выделенный или под плейхедом): границы привязаны к шоту так же, как он сам. */
+  rangeFromShot(id: string) {
+    const shot = this.doc?.shots.find((s) => s.id === id);
+    if (shot) this.dispatch([{ type: 'set_range', range: { in: shot.start, out: shot.end } }], `отрезок = ${shot.name}`);
+  }
+  clearRange() { if (this.doc?.comp.range) this.dispatch([{ type: 'set_range', range: null }], 'убрать отрезок'); }
+  /** Плеер дошёл до выхода отрезка — назад на вход (зовёт цикл кадра). */
+  loopPlayback(t: number): boolean {
+    const doc = this.doc;
+    if (!doc || !this.audio.playing) return false;
+    const to = loopTarget(doc, t);
+    if (to === null) return false;
+    this.seek(to);
+    return true;
+  }
+
   /** Delete: сначала выделенный ключ, потом выделенный объект. */
   deleteSelected() {
     if (this.mode === 'scene' && this.selectedKeys.length) {

@@ -53,12 +53,12 @@ function randomCommand(doc: ProjectDoc, r: R): Record<string, unknown> {
     for (const s of doc.shots) for (const l of s.layers) for (const p of Object.values(l.params)) if (p.behaviors.length && r.next() < 0.3) return p.behaviors[0]!.id;
     return 'b999';
   };
-  switch (r.int(0, 24)) {
+  switch (r.int(0, 25)) {
     case 0: { const start = r.float(0, 11); return { type: 'add_shot', name: 'шот', start: { s: start }, end: { s: Math.min(12, start + r.float(0.1, 2)) } }; }
     case 1: return { type: 'remove_shot', shot: sid };
     case 2: return { type: 'split_shot', shot: sid, at: r.float(0.1, 11.9) };
     case 3: return { type: 'set_transition', shot: sid, transition: r.next() < 0.3 ? null : { type: r.pick(['whip', 'zoom', 'cut', 'fade', 'hologram']), dur: r.float(0.05, 0.5) } };
-    case 4: return { type: 'add_layer', shot: sid, layer: { type: r.pick(['text3d', 'emitter', 'light', 'model', 'adjustment', 'environment', 'code']), name: 'слой', parent: r.next() < 0.2 ? lid : null } };
+    case 4: return { type: 'add_layer', shot: sid, layer: { type: r.pick(['text3d', 'emitter', 'light', 'adjustment', 'environment']), name: 'слой', parent: r.next() < 0.2 ? lid : null } };
     case 5: return { type: 'remove_layer', shot: sid, layer: lid };
     case 6: return { type: 'add_stack', target: r.next() < 0.7 ? `shots/${sid}/layers/${lid}` : `shots/${sid}`, item: { type: r.pick(['glow', 'blur', 'reveal', 'spawnRate', 'curl', 'bloom', 'grain', 'render']) } };
     case 7: return { type: 'remove_stack', target: `shots/${sid}/layers/${lid}`, item: inst?.id ?? 'nope' };
@@ -76,6 +76,7 @@ function randomCommand(doc: ProjectDoc, r: R): Record<string, unknown> {
     case 21: return { type: 'set_grid', bpm: r.int(90, 170) };
     case 22: return { type: 'set_layer', shot: sid, layer: lid, enabled: r.next() < 0.5, name: 'x' };
     case 23: return { type: 'add_note', note: { t: time(), text: 'заметка' } };
+    case 24: return { type: 'set_range', range: r.next() < 0.2 ? null : { in: time(), out: time() } };
     default: return { type: 'set_macro', macro: { ...(doc.macros.length && r.next() < 0.5 ? { id: r.pick(doc.macros).id } : {}), value: r.float(0, 1) } };
   }
 }

@@ -24,7 +24,7 @@ async function main() {
     const open = (job.shutter / 360) / job.fps;
     const dur = job.doc.comp.duration;
     for (let i = 0; i < job.frames; i++) {
-      const t = i / job.fps;
+      const t = (job.first + i) / job.fps;
       if (!acc) {
         r.render(evaluate(job.doc, t), job.doc);
         gl.readPixels(0, 0, job.w, job.h, gl.RGBA, gl.UNSIGNED_BYTE, out);

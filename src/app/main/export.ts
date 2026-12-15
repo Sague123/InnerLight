@@ -6,7 +6,8 @@
 import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 import path from 'node:path';
 import type { ProjectDoc } from '../../core/schema.js';
-import { audioInputs, frameCount, FrameSink, resolveFfmpeg } from '../../node/export.js';
+import { exportFrames } from '../../core/range.js';
+import { audioInputs, FrameSink, resolveFfmpeg } from '../../node/export.js';
 import { loadProject } from '../../node/project-file.js';
 
 export interface ExportRequest {
@@ -19,8 +20,11 @@ export interface ExportRequest {
   mb: number;
   /** Угол затвора, ° (180 — как у кино). */
   shutter: number;
+  /** Только отрезок вход/выход проекта (если он не задан — весь клип). */
+  range?: boolean;
 }
-export interface ExportJob { doc: ProjectDoc; dir: string; w: number; h: number; fps: number; frames: number; mb: number; shutter: number }
+/** first — номер первого кадра клипа (у отрезка не ноль), frames — сколько кадров рисовать. */
+export interface ExportJob { doc: ProjectDoc; dir: string; w: number; h: number; fps: number; first: number; frames: number; mb: number; shutter: number }
 export interface ExportProgress { frame: number; frames: number }
 
 interface Run {
@@ -63,11 +67,13 @@ export async function runExport(req: ExportRequest, preload: string, page: strin
   if (current) throw new Error('экспорт уже идёт');
   const { doc } = await loadProject(req.dir);
   const scale = Math.max(0.1, Math.min(1, req.scale));
+  const { first, count } = exportFrames(doc, !!req.range);
   const job: ExportJob = {
-    doc, dir: req.dir, w: even(doc.comp.w * scale), h: even(doc.comp.h * scale), fps: doc.comp.fps, frames: frameCount(doc),
+    doc, dir: req.dir, w: even(doc.comp.w * scale), h: even(doc.comp.h * scale), fps: doc.comp.fps, first, frames: count,
     mb: Math.max(1, Math.min(64, Math.round(req.mb))), shutter: Math.max(0, Math.min(360, req.shutter)),
   };
-  const sink = await FrameSink.open({ format: req.format, out: path.resolve(req.out), width: job.w, height: job.h, fps: job.fps, frames: job.frames, audio: audioInputs(doc, req.dir) }, resolveFfmpeg());
+  const audio = audioInputs(doc, req.dir, first / doc.comp.fps);
+  const sink = await FrameSink.open({ format: req.format, out: path.resolve(req.out), width: job.w, height: job.h, fps: job.fps, frames: job.frames, audio }, resolveFfmpeg());
   const win = new BrowserWindow({
     show: false, width: 400, height: 300, paintWhenInitiallyHidden: true,
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
@@ -100,5 +106,6 @@ export function parseExportArgs(argv: string[]): ExportRequest | null {
     dir, format,
     out: path.resolve(get('--out') ?? path.join(dir, format === 'png' ? 'export-frames' : 'export.mp4')),
     scale: Number(get('--scale') ?? 1), mb: Number(get('--mb') ?? 1), shutter: Number(get('--shutter') ?? 180),
+    range: argv.includes('--range'),
   };
 }

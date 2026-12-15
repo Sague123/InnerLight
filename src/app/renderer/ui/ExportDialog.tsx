@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { clipFrames, exportFrames, rangeOf } from '../../../core/range.js';
 import type { AppModel } from '../model.js';
+import { formatTime } from '../timeline-math.js';
 
 type Format = 'mp4' | 'png';
 interface Opts { format: Format; scale: number; mb: number; shutter: number }
@@ -18,14 +20,18 @@ export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () 
   useEffect(() => window.innerlight.onExportProgress((p) => setRun({ ...p, started: started.current })), []);
   const set = (p: Partial<Opts>) => { const n = { ...o, ...p }; setO(n); try { localStorage.setItem(KEY, JSON.stringify(n)); } catch { /* нет хранилища */ } };
   const w = Math.round((doc.comp.w * o.scale) / 2) * 2, h = Math.round((doc.comp.h * o.scale) / 2) * 2;
-  const frames = Math.round(doc.comp.duration * doc.comp.fps);
+  // отрезок: если задан — по умолчанию экспортируется он (выбор живёт, пока открыто окно)
+  const range = rangeOf(doc);
+  const [useRange, setUseRange] = useState(!!range);
+  const span = exportFrames(doc, useRange && !!range);
+  const frames = span.count;
   const start = async (out?: string) => {
     model.pause();
     await model.flush();
     started.current = performance.now();
     setResult(null);
     setRun({ frame: 0, frames, started: started.current });
-    const r = await window.innerlight.startExport({ dir: model.project!.dir, ...o, ...(out ? { out } : {}) });
+    const r = await window.innerlight.startExport({ dir: model.project!.dir, ...o, range: useRange && !!range, ...(out ? { out } : {}) });
     setRun(null);
     if (r.cancelled && !r.error) return;
     setResult(r);
@@ -38,6 +44,12 @@ export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () 
       <div className="palette export" role="dialog" aria-label="Экспорт" onMouseDown={(e) => e.stopPropagation()}>
         <h3 style={{ margin: '0 0 12px' }}>Экспорт</h3>
         <div className="kv">
+          <span className="quiet">Что</span>
+          <select aria-label="Что экспортировать" value={useRange && range ? 'range' : 'all'} disabled={!!run || !range} onChange={(e) => setUseRange(e.target.value === 'range')}
+            title={range ? undefined : 'Отрезок не задан: поставь вход и выход на таймлайне (I / O)'}>
+            <option value="all">Весь клип — {formatTime(0)}–{formatTime(clipFrames(doc) / doc.comp.fps)}</option>
+            {range && <option value="range">Отрезок — {formatTime(range.a)}–{formatTime(range.b)}</option>}
+          </select>
           <span className="quiet">Формат</span>
           <select aria-label="Формат" value={o.format} disabled={!!run} onChange={(e) => set({ format: e.target.value as Format })}>
             <option value="mp4">MP4 (H.264 + AAC)</option>
@@ -59,7 +71,7 @@ export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () 
           {o.mb > 1 && <><span className="quiet">Затвор, °</span>
             <input type="number" aria-label="Угол затвора" min={1} max={360} value={o.shutter} disabled={!!run} onChange={(e) => set({ shutter: Math.max(1, Math.min(360, Number(e.target.value) || 180)) })} /></>}
         </div>
-        <p className="quiet small">{w}×{h}, {doc.comp.fps} к/с, {frames} кадров ({doc.comp.duration.toFixed(1)} с){o.mb > 1 ? ` · рендер ×${o.mb}` : ''}. Звук сводится из дорожек проекта с их сдвигом и громкостью.</p>
+        <p className="quiet small">{w}×{h}, {doc.comp.fps} к/с, {frames} кадров ({(frames / doc.comp.fps).toFixed(1)} с{span.first ? `, с ${formatTime(span.first / doc.comp.fps)}` : ''}){o.mb > 1 ? ` · рендер ×${o.mb}` : ''}. Звук сводится из дорожек проекта с их сдвигом и громкостью.</p>
         {run && (
           <div className="progress" aria-label="Прогресс экспорта">
             <div className="bar"><div style={{ width: `${(run.frame / run.frames) * 100}%` }} /></div>

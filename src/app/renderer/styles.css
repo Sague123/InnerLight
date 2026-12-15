@@ -103,6 +103,14 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .clip.track.sel { border-color: var(--accent); background: rgba(76,141,255,0.08); }
 .marker { position: absolute; top: 2px; transform: translateX(-1px); border-left: 2px solid var(--claude); padding-left: 4px; font-size: 11px; color: #ffb46b; white-space: nowrap; cursor: pointer; }
 .marker.sel { color: #fff; }
+/* отрезок вход/выход: затемнение снаружи, полоса и ручки на линейке */
+.range-shade { position: absolute; top: 0; background: rgba(0, 0, 0, 0.28); pointer-events: none; z-index: 3; }
+.range-bar { position: absolute; top: 0; height: 4px; background: var(--accent); opacity: 0.85; pointer-events: none; z-index: 4; }
+.range-edge { position: absolute; top: 0; width: 9px; height: 24px; margin-left: -4px; cursor: ew-resize; z-index: 4; }
+.range-edge::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 3px; background: var(--accent); border-radius: 1px; }
+.range-edge.in::before, .range-edge.out::before { content: ''; position: absolute; top: 0; width: 6px; height: 8px; background: var(--accent); }
+.range-edge.in::before { left: 3px; border-radius: 0 0 3px 0; }
+.range-edge.out::before { right: 3px; border-radius: 0 0 0 3px; }
 .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; z-index: 5; }
 
 .welcome { display: grid; place-items: center; height: 100%; }

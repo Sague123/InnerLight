@@ -52,6 +52,8 @@ const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 export const Command = z.discriminatedUnion('type', [
   // клип
   z.object({ type: z.literal('set_comp'), duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
+  /** Отрезок вход/выход (плеер крутит его, экспорт может взять только его); null — убрать. */
+  z.object({ type: z.literal('set_range'), range: z.object({ in: TimeRef, out: TimeRef }).strict().nullable() }).strict(),
   // шоты
   z.object({ type: z.literal('add_shot'), id: Id.optional(), name: z.string().max(200), start: TimeRef, end: TimeRef, camera: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('remove_shot'), shot: Id }).strict(),
@@ -251,6 +253,7 @@ export function markerRefs(doc: ProjectDoc, marker: string): { path: Path; s: nu
   walk(doc.shots, ['shots']);
   walk(doc.words, ['words']);
   walk(doc.notes, ['notes']);
+  if (doc.comp.range) walk(doc.comp.range, ['comp', 'range']);
   return out;
 }
 
@@ -288,6 +291,16 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       for (const k of ['duration', 'fps', 'w', 'h'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('comp', k), value: cmd[k] });
       if (!patches.length) throw new CommandError('empty', 'set_comp без изменений');
       return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
+    }
+
+    case 'set_range': {
+      if (!cmd.range) {
+        if (!doc.comp.range) throw new CommandError('empty', 'отрезок и так не задан');
+        return { patches: [{ op: 'unset', path: P('comp', 'range') }], touched: ['comp/range'], where: { global: true } };
+      }
+      const prev = doc.comp.range;
+      if (prev && JSON.stringify(prev) === JSON.stringify(cmd.range)) throw new CommandError('empty', 'отрезок не изменился');
+      return { patches: [{ op: 'set', path: P('comp', 'range'), value: cmd.range }], touched: ['comp/range'], where: { global: true } };
     }
 
     /* ─── шоты ─── */
@@ -371,7 +384,9 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     /* ─── слои ─── */
     case 'add_layer': {
       const { shot } = shotOf(doc, cmd.shot);
-      if (!getSpec('layer', cmd.layer.type)) throw new CommandError('invalid', `неизвестный тип слоя «${cmd.layer.type}»`);
+      const spec = getSpec('layer', cmd.layer.type);
+      if (!spec) throw new CommandError('invalid', `неизвестный тип слоя «${cmd.layer.type}»`);
+      if (spec.hidden) throw new CommandError('invalid', `тип слоя «${spec.label}» пока не готов`);
       const id = cmd.layer.id ?? ctx.newId('l');
       const layer = makeLayer(id, cmd.layer.type, cmd.layer.name, cmd.layer.params ?? {});
       layer.parent = cmd.layer.parent ?? null;

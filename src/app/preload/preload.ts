@@ -26,7 +26,7 @@ const api = {
   autoOpen: (): Promise<string | null> => ipcRenderer.invoke('app:autoOpen'),
   showFile: (file: string): Promise<void> => ipcRenderer.invoke('app:showFile', file),
   /** Экспорт из окна: без out — диалог сохранения. Ждёт окончания. */
-  startExport: (req: { dir: string; out?: string; format: 'mp4' | 'png'; scale: number; mb: number; shutter: number }): Promise<{ ok: boolean; out?: string; error?: string; cancelled?: boolean }> => ipcRenderer.invoke('export:start', req),
+  startExport: (req: { dir: string; out?: string; format: 'mp4' | 'png'; scale: number; mb: number; shutter: number; range?: boolean }): Promise<{ ok: boolean; out?: string; error?: string; cancelled?: boolean }> => ipcRenderer.invoke('export:start', req),
   cancelExport: (): Promise<void> => ipcRenderer.invoke('export:cancel'),
   onExportProgress: (cb: (p: { frame: number; frames: number }) => void) => {
     const h = (_e: unknown, p: { frame: number; frames: number }) => cb(p);
@@ -50,7 +50,7 @@ const api = {
   },
   claudeToolResult: (id: number, result: ToolResult): Promise<void> => ipcRenderer.invoke('claude:toolResult', id, result),
   /* окно экспорта */
-  exportJob: (): Promise<{ doc: ProjectDoc; dir: string; w: number; h: number; fps: number; frames: number; mb: number; shutter: number } | null> => ipcRenderer.invoke('export:job'),
+  exportJob: (): Promise<{ doc: ProjectDoc; dir: string; w: number; h: number; fps: number; first: number; frames: number; mb: number; shutter: number } | null> => ipcRenderer.invoke('export:job'),
   exportFrame: (i: number, data: Uint8Array): Promise<boolean> => ipcRenderer.invoke('export:frame', i, data),
   exportFinish: (error: string | null): Promise<void> => ipcRenderer.invoke('export:finish', error),
   readMedia: (dir: string, rel: string): Promise<Uint8Array> => ipcRenderer.invoke('media:read', dir, rel),

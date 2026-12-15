@@ -34,6 +34,11 @@ export interface NodeSpec {
   stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
   dynamic?: boolean;
+  /**
+   * Недоделанный тип: не предлагается ни человеку (списки, палитра), ни Claude (list_types), и add_layer его не создаёт.
+   * Слои этого типа в старых проектах открываются и сохраняются как были.
+   */
+  hidden?: boolean;
 }
 
 const specs = new Map<string, NodeSpec>();
@@ -50,7 +55,8 @@ export function register(spec: NodeSpec): void {
 }
 
 export const getSpec = (kind: NodeKind, type: string): NodeSpec | undefined => specs.get(keyOf(kind, type));
-export const listSpecs = (kind: NodeKind): NodeSpec[] => [...specs.values()].filter((s) => s.kind === kind);
+/** Типы, которые можно предлагать; withHidden — вместе с недоделанными (hidden). */
+export const listSpecs = (kind: NodeKind, withHidden = false): NodeSpec[] => [...specs.values()].filter((s) => s.kind === kind && (withHidden || !s.hidden));
 
 export const isAnimatable = (p: ParamSpec) => p.animatable ?? (p.type === 'number' || p.type === 'vec2' || p.type === 'vec3' || p.type === 'color');
 
@@ -188,7 +194,7 @@ register({
 });
 
 register({
-  kind: 'layer', type: 'model', label: '3D-модель', stack: ['material', 'effect'],
+  kind: 'layer', type: 'model', label: '3D-модель', stack: ['material', 'effect'], hidden: true, // загрузки моделей пока нет
   params: { asset: txt('Модель', '', { ...main, animatable: false }), animation: txt('Анимация', '', { animatable: false }), ...transform },
 });
 
@@ -197,7 +203,7 @@ register({
   params: { opacity: n('Сила', 1, { ...main, min: 0, max: 1 }) },
 });
 
-register({ kind: 'layer', type: 'code', label: 'Код-слой', stack: ['effect'], dynamic: true, params: { module: txt('Модуль', '', { animatable: false }) } });
+register({ kind: 'layer', type: 'code', label: 'Код-слой', stack: ['effect'], dynamic: true, hidden: true /* песочницы пока нет */, params: { module: txt('Модуль', '', { animatable: false }) } });
 
 /* ───────────── Эффекты (на слое и в посте шота) ───────────── */
 

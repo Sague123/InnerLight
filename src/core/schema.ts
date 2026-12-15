@@ -150,6 +150,11 @@ export const Comp = z
     fps: z.number().positive().max(240),
     duration: z.number().positive().max(3600),
     seed: z.number().int(),
+    /**
+     * Отрезок вход/выход (I / O на таймлайне): плеер крутит его по кругу, экспорт может взять только его.
+     * Добавлено позже и необязательно: в старых проектах его нет. За длиной клипа обрезается при использовании (core/range.ts).
+     */
+    range: z.object({ in: TimeRef, out: TimeRef }).strict().optional(),
   })
   .strict();
 
@@ -225,6 +230,11 @@ export const Project = z
     for (const w of doc.words) { claim(w.id, 'word'); sec(w.t); }
     for (const n of doc.notes) { claim(n.id, 'note'); sec(n.t); }
     for (const m of doc.macros) claim(m.id, 'macro');
+    if (doc.comp.range) {
+      const a = sec(doc.comp.range.in), b = sec(doc.comp.range.out);
+      if (a < -1e-9) issue('вход отрезка раньше нуля');
+      if (!(b > a)) issue('выход отрезка должен быть позже входа');
+    }
 
     const spans: { id: string; a: number; b: number }[] = [];
     for (const s of doc.shots) {

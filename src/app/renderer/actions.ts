@@ -2,6 +2,7 @@
  * Все действия окна — с id, названием и биндами из keybindings.json. Их используют клавиатура и палитра Mod+K
  * (а позже — Claude через MCP). Действие меняет проект только через команды модели.
  */
+import { rangeOf } from '../../core/range.js';
 import { getSpec, listSpecs } from '../../core/registry.js';
 import binds from './keybindings.json';
 import type { AppModel } from './model.js';
@@ -45,6 +46,11 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'shot.add2', label: 'Добавить шот (2 такта)', group: 'Монтаж', run: (m) => m.addShot(2) },
     { id: 'shot.split', label: 'Разрезать шот', group: 'Монтаж', when: hasShot, run: (m) => m.splitShot() },
     { id: 'marker.add', label: 'Поставить метку', group: 'Монтаж', run: (m) => m.addMarker() },
+    { id: 'range.in', label: 'Вход отрезка в плейхед', group: 'Отрезок', run: (m) => m.setRangeEdge('in') },
+    { id: 'range.out', label: 'Выход отрезка в плейхед', group: 'Отрезок', run: (m) => m.setRangeEdge('out') },
+    { id: 'range.shot', label: 'Отрезок по шоту', group: 'Отрезок', when: (m) => !!targetShot(m), run: (m) => m.rangeFromShot(targetShot(m)!) },
+    { id: 'range.clear', label: 'Убрать отрезок', group: 'Отрезок', when: (m) => !!m.doc?.comp.range, run: (m) => m.clearRange() },
+    { id: 'range.play', label: 'Играть отрезок с начала', group: 'Отрезок', when: (m) => !!m.doc?.comp.range, run: (m) => { const r = rangeOf(m.doc!); if (r) { m.pause(); m.seek(r.a); m.play(); } } },
     { id: 'grid.tap', label: 'Tap tempo', group: 'Сетка', run: (m) => m.tap() },
     { id: 'audio.import', label: 'Добавить аудио…', group: 'Монтаж', run: (m) => void m.importAudio() },
     { id: 'audio.analyze', label: 'Анализ выделенной дорожки', group: 'Монтаж', when: (m) => m.selection?.kind === 'audio', run: (m) => { if (m.selection?.kind === 'audio') void m.analyze(m.selection.id); } },
@@ -102,7 +108,6 @@ function base(): Omit<Action, 'keys'>[] {
 function registryActions(): Omit<Action, 'keys'>[] {
   const out: Omit<Action, 'keys'>[] = [];
   for (const sp of listSpecs('layer')) {
-    if (sp.type === 'code') continue;
     out.push({
       id: `layer.add.${sp.type}`, label: `Добавить слой: ${sp.label}`, group: 'Слои', when: (m) => !!targetShot(m),
       run: (m) => {

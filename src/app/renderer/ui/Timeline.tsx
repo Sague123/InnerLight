@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AudioTrackT, ProjectDoc } from '../../../core/schema.js';
+import { rangeOf } from '../../../core/range.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { arrangeShot, clampZoom, gridTicks, retime, shotSpans, snapTime, type SpanPos } from '../timeline-math.js';
@@ -232,6 +233,7 @@ export function Timeline({ model }: { model: AppModel }) {
     window.addEventListener('mouseup', up);
   };
   const analyzedTrack = sel?.kind === 'audio' ? doc.audio.find((a) => a.id === sel.id) : undefined;
+  const range = rangeOf(doc);
   return (
     <section className="timeline" aria-label="Таймлайн"
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
@@ -245,6 +247,9 @@ export function Timeline({ model }: { model: AppModel }) {
         <button onClick={() => model.addShot(1)}>+ Шот</button>
         <button onClick={() => model.splitShot()} title="S">Разрезать · S</button>
         <button onClick={() => model.addMarker()} title="M">Метка · M</button>
+        <button onClick={() => model.setRangeEdge('in')} title="Вход отрезка в плейхед: плеер крутит отрезок, экспорт может взять только его">Вход · I</button>
+        <button onClick={() => model.setRangeEdge('out')} title="Выход отрезка в плейхед">Выход · O</button>
+        {doc.comp.range && <button className="ghost" onClick={() => model.clearRange()} title="Убрать отрезок (Alt+X)">× отрезок</button>}
         <button onClick={() => { model.lyricsOpen = true; model.changed(); }} title="Вставить текст песни и разложить по долям или тапом">Текст песни…</button>
         <button className={model.snap ? 'on' : ''} onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап к долям</button>
         {analyzedTrack && <button className="primary" disabled={model.analysis[analyzedTrack.id]?.status === 'running' || !analyzedTrack.file || !model.audio.has(analyzedTrack.file)} onClick={() => void model.analyze(analyzedTrack.id)}>{model.analysis[analyzedTrack.id]?.status === 'running' ? 'Анализ…' : 'Анализ аудио…'}</button>}
@@ -313,6 +318,23 @@ export function Timeline({ model }: { model: AppModel }) {
                   title="Клик — добавить удар, тянуть — сдвинуть, Alt+клик или правый клик — удалить"
                   onContextMenu={(e) => e.preventDefault()} onMouseDown={(e) => editOnsets(e, r.track!, r.band!)} />
               ))}
+              {range && (() => {
+                const a = drag && dragWhat === 'range:in' ? drag.t : range.a, b = drag && dragWhat === 'range:out' ? drag.t : range.b;
+                const cr = doc.comp.range!;
+                const setEdge = (edge: 'in' | 'out', t: number) => {
+                  const next = { in: edge === 'in' ? retime(doc, cr.in, Math.min(t, range.b - 1 / doc.comp.fps)) : cr.in, out: edge === 'out' ? retime(doc, cr.out, Math.max(t, range.a + 1 / doc.comp.fps)) : cr.out };
+                  model.dispatch([{ type: 'set_range', range: next }], edge === 'in' ? 'вход отрезка' : 'выход отрезка');
+                };
+                return <>
+                  <div className="range-shade" style={{ left: 0, width: x(a), height }} />
+                  <div className="range-shade" style={{ left: x(b), width: Math.max(0, width - x(b)), height }} />
+                  <div className="range-bar" style={{ left: x(a), width: Math.max(2, x(b) - x(a)) }} aria-label="Отрезок" title="Отрезок вход/выход: плеер крутит его, экспорт может взять только его. I / O — поставить в плейхед, Alt+X — убрать" />
+                  <div className="range-edge in" style={{ left: x(a) }} aria-label="Вход отрезка" title="Вход отрезка — тяни (Shift — без снапа)"
+                    onMouseDown={(e) => { setDragWhat('range:in'); dragTime(e, range.a, (t) => setEdge('in', t)); }} />
+                  <div className="range-edge out" style={{ left: x(b) }} aria-label="Выход отрезка" title="Выход отрезка — тяни (Shift — без снапа)"
+                    onMouseDown={(e) => { setDragWhat('range:out'); dragTime(e, range.b, (t) => setEdge('out', t)); }} />
+                </>;
+              })()}
               <div className="playhead" ref={head} style={{ left: x(model.time) }} />
             </div>
           </div>

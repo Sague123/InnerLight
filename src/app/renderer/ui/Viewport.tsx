@@ -442,7 +442,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const loop = () => {
       const doc = model.doc;
       if (doc) {
-        const t = model.time;
+        let t = model.time;
+        if (primary && model.playing && model.loopPlayback(t)) t = model.time;
         if (primary && model.playing && t >= doc.comp.duration) model.pause();
         if (primary && !model.dragDoc && cache.sync(String(model.store?.seq ?? 0))) { model.stopPrerender(); model.changed(); }
         const pr = primary ? model.prerender : null;

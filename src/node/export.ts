@@ -7,6 +7,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { clipFrames } from '../core/range.js';
 import type { ProjectDoc } from '../core/schema.js';
 
 export interface AudioInput { path: string; offset: number; gain: number }
@@ -23,15 +24,18 @@ export interface ExportSpec {
   crf?: number;
 }
 
-/** Дорожки для сведения: только с файлом и без mute; пути — внутри папки проекта. */
-export function audioInputs(doc: ProjectDoc, projectDir: string): AudioInput[] {
+/**
+ * Дорожки для сведения: только с файлом и без mute; пути — внутри папки проекта.
+ * start — время клипа, с которого начинается экспорт (отрезок): звук сдвигается так, чтобы оно стало нулём файла.
+ */
+export function audioInputs(doc: ProjectDoc, projectDir: string, start = 0): AudioInput[] {
   return doc.audio
     .filter((a) => a.file && !a.muted && a.gain > 0)
-    .map((a) => ({ path: path.join(projectDir, ...a.file!.split('/')), offset: a.offset, gain: a.gain }));
+    .map((a) => ({ path: path.join(projectDir, ...a.file!.split('/')), offset: a.offset - start, gain: a.gain }));
 }
 
 export function frameCount(doc: ProjectDoc): number {
-  return Math.max(1, Math.round(doc.comp.duration * doc.comp.fps));
+  return clipFrames(doc);
 }
 
 /** Аргументы FFmpeg. Вход 0 — сырые кадры из stdin, входы 1…n — аудиофайлы. */

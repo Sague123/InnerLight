@@ -122,3 +122,29 @@ export function zoomAt(zoom: number, scrollLeft: number, cursorX: number, deltaY
   const z = clampZoom(zoom * Math.exp(-deltaY * 0.01));
   return { zoom: z, scrollLeft: Math.max(0, t * z - cursorX) };
 }
+
+/* ───────────── Отрезок вход/выход ───────────── */
+
+const r4 = (x: number) => Math.round(x * 10000) / 10000;
+
+/**
+ * I / O: новая граница отрезка в момент t. Со снапом граница привязывается к доле (едет вместе с BPM), без — секунды.
+ * Вторая граница остаётся прежней (без отрезка — край клипа); если новая граница её перешла — та уходит на край клипа.
+ */
+export function rangeEdge(doc: ProjectDoc, edge: 'in' | 'out', t: number, snap: boolean): { in: TimeRefT; out: TimeRefT } | { error: string } {
+  const tc = timeContext(doc), dur = doc.comp.duration;
+  const at = Math.max(0, Math.min(dur, snap ? Math.min(dur, snapTime(doc.grid, t, 2)) : t));
+  const ref: TimeRefT = snap ? { beat: r4((at - doc.grid.downbeat) / beatLength(doc.grid.bpm)) } : { s: r4(at) };
+  const cur = doc.comp.range;
+  let inRef: TimeRefT = cur?.in ?? { s: 0 }, outRef: TimeRefT = cur?.out ?? { s: r4(dur) };
+  if (edge === 'in') {
+    if (at >= dur - 1e-6) return { error: 'Вход не может стоять в самом конце клипа' };
+    inRef = ref;
+    if (resolveTime(tc, outRef) <= at + 1e-6) outRef = { s: r4(dur) };
+  } else {
+    if (at <= 1e-6) return { error: 'Выход не может стоять в самом начале клипа' };
+    outRef = ref;
+    if (resolveTime(tc, inRef) >= at - 1e-6) inRef = { s: 0 };
+  }
+  return { in: inRef, out: outRef };
+}
