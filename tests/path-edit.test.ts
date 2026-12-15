@@ -17,7 +17,7 @@ function store() {
   ] }).ok).toBe(true);
   return s;
 }
-const pos = (s: Store, t: number) => evaluate(s.doc, t).shots[0]!.layers.find((l) => l.id === 't')!.params.position as number[];
+const pos = (s: Store, t: number) => evaluate(s.doc, t).tracks[0]!.shots[0]!.layers.find((l) => l.id === 't')!.params.position as number[];
 
 describe('правка пути во вьюпорте', () => {
   it('ручка без своих координат — на трети пути к соседу (путь пока прямой)', () => {

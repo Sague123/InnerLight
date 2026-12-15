@@ -3,6 +3,7 @@
  * длина клипа меняется полем и концом на таймлайне, аудиоклип двигается, переносится на другую дорожку,
  * обрезается, получает плавное появление и режется; экспорт ставит щелчок туда, где он теперь звучит.
  */
+import { SCHEMA_VERSION } from '../../src/core/schema.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -79,11 +80,11 @@ afterAll(async () => {
 });
 
 describe('этап 15: длина клипа и аудиоклипы', () => {
-  it('проект v2 открывается: файл стал клипом на A1, на диске — v3 и резервная копия старого', async () => {
+  it('проект v2 открывается: файл стал клипом на A1, на диске — текущая схема и резервная копия старого', async () => {
     expect(await withModel<string[]>(`return m.doc.audioTracks.map((t) => t.name);`)).toEqual(['A1']);
     expect((await clip()).offset).toBe(0.5);
     const saved = JSON.parse(await fs.readFile(path.join(dir, PROJECT_FILE), 'utf8'));
-    expect(saved.doc.version).toBe(3);
+    expect(saved.doc.version).toBe(SCHEMA_VERSION);
     const bak = JSON.parse(await fs.readFile(path.join(dir, 'project.v2.json.bak'), 'utf8'));
     expect(bak.doc.version).toBe(2);
   });

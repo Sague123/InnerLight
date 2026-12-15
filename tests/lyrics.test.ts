@@ -38,7 +38,7 @@ describe('текст песни', () => {
       { type: 'add_layer', shot: 'a', layer: { id: 'l1', type: 'text3d', name: 'Строка', source: 'lyric:line' } },
       { type: 'add_layer', shot: 'a', layer: { id: 'l2', type: 'text3d', name: 'Нарастает', source: 'lyric:build' } },
     ] }).ok).toBe(true);
-    const text = (t: number, id: string) => evaluate(s.doc, t).shots[0]!.layers.find((l) => l.id === id)!.params.text;
+    const text = (t: number, id: string) => evaluate(s.doc, t).tracks[0]!.shots[0]!.layers.find((l) => l.id === id)!.params.text;
     expect(text(0.5, 'l1')).toBe('');
     expect(text(1.45, 'l1')).toBe('раз два три');
     expect(text(1.45, 'l2')).toBe('раз два');

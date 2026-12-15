@@ -6,7 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
-import { evaluate } from '../../../core/evaluate.js';
+import { evaluate, frameShot, trackOfShot, visibleShot, visibleShots } from '../../../core/evaluate.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { attenuation, kelvinTint, spotFactor } from '../../../core/light.js';
 import { AssetStore, EnvCache } from './assets.js';
@@ -15,7 +15,8 @@ import { defaultMaterial, syncMaterial, type AnyMaterial } from './materials.js'
 import { CHAIN_FX, FxChain, POST_CHAIN_ONLY, type ChainItem } from './fx-chain.js';
 import { cameraPose, type CameraPose } from '../../../core/camera.js';
 import { ParticleSim, type ParticleFrame } from '../../../core/particles.js';
-import type { Frame, InstanceFrame, LayerFrame, ShotFrame } from '../../../core/evaluate.js';
+import type { Frame, InstanceFrame, LayerFrame, ShotFrame, TrackFrame } from '../../../core/evaluate.js';
+import { BLEND_MODES, type BlendMode } from '../../../core/registry.js';
 import type { ProjectDoc } from '../../../core/schema.js';
 import { collectPost, FINISH_SHADER, TEXT_FX_NATIVE, type PostState } from './post.js';
 import { layoutText, revealUnit, TEXT_PX, textPoints, type TextLayout } from './text.js';
@@ -143,6 +144,10 @@ export interface RenderOptions {
   hidden?: ReadonlySet<string>;
   /** Рисуется вместе со сценой, с глубиной (сетка): прячется за объектами. Только для вида, не для кадра. */
   helpers?: THREE.Object3D[];
+  /** Шот, который правят (выделенный): его камерой рисуются гизмо, в свободном виде виден только он. */
+  focus?: string | null;
+  /** Solo видеодорожек — только вид, не документ: рисуются лишь эти дорожки. */
+  soloTracks?: ReadonlySet<string>;
 }
 
 export class FrameRenderer {
@@ -213,17 +218,23 @@ export class FrameRenderer {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Шот, который виден в кадре (во время перехода — до склейки уходящий, после — входящий). */
-  static visibleShot(frame: Frame): ShotFrame | undefined {
-    const tr = frame.transition;
-    return tr ? frame.shots[tr.progress < 0.5 ? 0 : 1] : frame.shots[0];
+  /**
+   * Шот, который правится и чьей камерой смотрят гизмо: предпочтённый (выделенный), если он виден в кадре,
+   * иначе — видимый шот самой верхней дорожки.
+   */
+  static focusShot(frame: Frame, prefer?: string | null): ShotFrame | undefined {
+    const vis = visibleShots(frame);
+    return (prefer ? vis.find((s) => s.id === prefer) : undefined) ?? vis[vis.length - 1];
   }
 
-  /** Поставить камеру кадра (камеру шота) и вернуть её позу. */
-  poseCamera(frame: Frame, doc: ProjectDoc): CameraPose | null {
-    const shot = FrameRenderer.visibleShot(frame);
-    if (!shot) return null;
-    const pose = cameraPose(shot.layers.find((l) => l.type === 'camera'), frame.t, doc.comp.seed);
+  /** Поставить камеру кадра (камеру шота) и вернуть её позу. shot не задан — шот в фокусе. */
+  poseCamera(frame: Frame, doc: ProjectDoc, prefer?: string | null): CameraPose | null {
+    const shot = FrameRenderer.focusShot(frame, prefer);
+    return shot ? this.#pose(shot, frame.t, doc) : null;
+  }
+
+  #pose(shot: ShotFrame, t: number, doc: ProjectDoc): CameraPose {
+    const pose = cameraPose(shot.layers.find((l) => l.type === 'camera'), t, doc.comp.seed);
     const c = this.camera;
     c.fov = pose.fov;
     c.position.set(...pose.position);
@@ -236,28 +247,90 @@ export class FrameRenderer {
     return pose;
   }
 
+  /**
+   * Кадр: видеодорожки снизу вверх, каждая — своим шотом через пост; нижняя непрозрачна (как до дорожек),
+   * верхние — с прозрачным фоном, сводятся по непрозрачности и режиму наложения шота. Одна дорожка без прозрачности
+   * рисуется сразу на экран, как раньше. В свободном виде (o.view) — только шот в фокусе.
+   */
   render(frame: Frame, doc: ProjectDoc, o: RenderOptions = {}) {
     const r = this.renderer;
-    const shot = FrameRenderer.visibleShot(frame);
-    const pose = this.poseCamera(frame, doc);
+    const focus = FrameRenderer.focusShot(frame, o.focus);
+    let tracks = frame.tracks;
+    if (o.soloTracks?.size) tracks = tracks.filter((tr) => o.soloTracks!.has(tr.id));
+    if (o.view) { const tr = focus ? trackOfShot(frame, focus.id) : tracks[tracks.length - 1]; tracks = tr ? [tr] : []; }
+    const first = tracks[0] ? visibleShot(tracks[0]) : undefined;
+    const direct = tracks.length <= 1 && (!first || (first.opacity >= 0.999 && first.blend === 'normal'));
+    if (direct) this.#renderTrack(tracks[0], frame.t, doc, o, { screen: true, opaque: true });
+    else {
+      const size = r.getDrawingBufferSize(new THREE.Vector2());
+      const acc = [this.#accRT(0, size), this.#accRT(1, size)];
+      let cur = 0;
+      tracks.forEach((tr, i) => {
+        const shot = visibleShot(tr)!;
+        if (i === 0 && shot.opacity >= 0.999 && shot.blend === 'normal') {
+          this.#renderTrack(tr, frame.t, doc, o, { screen: false, opaque: true });
+          this.#chain.copy(this.#composer.readBuffer.texture, acc[cur]!);
+          return;
+        }
+        if (i === 0) {
+          // под нижней дорожкой с прозрачностью — фон клипа (пустой кадр через тот же пост)
+          this.#renderTrack(undefined, frame.t, doc, o, { screen: false, opaque: true });
+          this.#chain.copy(this.#composer.readBuffer.texture, acc[cur]!);
+        }
+        this.#renderTrack(tr, frame.t, doc, o, { screen: false, opaque: i === 0 });
+        this.#chain.pass('blendTrack', acc[cur]!.texture, acc[1 - cur]!, { top: this.#composer.readBuffer.texture, w: shot.opacity, mode: Math.max(0, BLEND_MODES.indexOf(shot.blend as BlendMode)) });
+        cur = 1 - cur;
+      });
+      if (!tracks.length) this.#renderTrack(undefined, frame.t, doc, o, { screen: true, opaque: true });
+      else this.#chain.copy(acc[cur]!.texture, null);
+    }
+    // гизмо, значки и замеры — в камере шота в фокусе
+    if (focus && !o.view) this.#pose(focus, frame.t, doc);
+    if (o.overlay) {
+      r.setRenderTarget(null);
+      r.clearDepth();
+      r.render(o.overlay, o.view ?? this.camera);
+    }
+  }
+
+  #acc: THREE.WebGLRenderTarget[] = [];
+  #accRT(i: number, size: THREE.Vector2): THREE.WebGLRenderTarget {
+    let t = this.#acc[i];
+    if (!t) { t = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, depthBuffer: false }); this.#acc[i] = t; }
+    if (t.width !== size.x || t.height !== size.y) t.setSize(size.x, size.y);
+    return t;
+  }
+
+  /** Один шот дорожки (или пустой кадр) через весь пост: на экран или в composer.readBuffer. */
+  /** Рисуется ли сейчас непрозрачная (нижняя) дорожка — для прозрачных пустота остаётся прозрачной. */
+  #opaque = true;
+
+  #renderTrack(track: TrackFrame | undefined, t: number, doc: ProjectDoc, o: RenderOptions, out: { screen: boolean; opaque: boolean }) {
+    const r = this.renderer;
+    const shot = track ? visibleShot(track) : undefined;
+    const pose = shot ? this.#pose(shot, t, doc) : null;
     const cam = o.view ?? this.camera;
-    this.#t = frame.t;
+    this.#t = t;
     this.#view = cam;
     this.#hiddenNow = o.hidden;
     const scene = shot ? this.#build(shot, doc, o.hidden).scene : this.#empty;
     if (shot) this.#lightText(shot, scene);
-    this.#ctx = shot ? { doc, shot, hidden: o.hidden, t: frame.t, cam } : null;
+    this.#ctx = shot ? { doc, shot, hidden: o.hidden, t, cam } : null;
     if (shot) this.#assignChannels(shot);
     else this.#fxLayers = [];
     const usePost = o.post ?? !o.view;
-    const post: PostState = collectPost(shot, frame.transition, frame.t);
+    const post: PostState = collectPost(shot, track?.transition ?? null, t);
     this.#postChain = usePost && shot ? postChainItems(shot) : [];
     this.#layerPass.enabled = this.#fxLayers.length > 0;
     this.#postChainPass.enabled = this.#postChain.length > 0;
+    r.setRenderTarget(null);
     r.setClearColor(0x0b0b0e, 1);
-    r.clear();
+    if (out.screen) r.clear();
     this.#renderPass.scene = scene;
     this.#renderPass.camera = cam;
+    // верхняя дорожка: фон прозрачный (перекрывают только объекты и фон «Окружения»)
+    this.#renderPass.clearColor = out.opaque ? new THREE.Color(0x0b0b0e) : new THREE.Color(0, 0, 0);
+    this.#renderPass.clearAlpha = out.opaque ? 1 : 0;
     // DOF — только в виде из камеры
     // размытие по глубине из эффекта «Размытие» — тот же DOF, но со своей дистанцией резкости
     const depth = usePost && !o.view ? post.depthBlur : null;
@@ -277,10 +350,16 @@ export class FrameRenderer {
     this.#bloom.radius = post.bloom.radius;
     this.#bloom.threshold = post.bloom.threshold;
     this.#finish.enabled = true;
-    post.apply(this.#finish.uniforms as Record<string, { value: unknown }>, usePost, this.renderer.getDrawingBufferSize(new THREE.Vector2()));
+    const fu = this.#finish.uniforms as Record<string, { value: unknown }>;
+    post.apply(fu, usePost, this.renderer.getDrawingBufferSize(new THREE.Vector2()));
+    fu.uKeepAlpha!.value = out.opaque ? 0 : 1;
+    this.#composer.renderToScreen = out.screen;
+    // верхняя дорожка: чёрный фон «по умолчанию» не рисуется — видно нижние дорожки; фон из «Окружения» (включён явно) остаётся
+    const bg = scene.background;
+    if (!out.opaque && bg === BLACK) scene.background = null;
+    this.#opaque = out.opaque;
     for (const h of o.helpers ?? []) scene.add(h);
-    try { this.#composer.render(); } finally { for (const h of o.helpers ?? []) scene.remove(h); }
-    if (o.overlay) { r.clearDepth(); r.render(o.overlay, cam); }
+    try { this.#composer.render(); } finally { for (const h of o.helpers ?? []) scene.remove(h); scene.background = bg; this.#opaque = true; }
   }
 
   /** Загрузить всё, что нужно кадрам документа (HDRI, текстуры, шрифты объёмного текста). Экспорт ждёт это до первого кадра. */
@@ -342,7 +421,7 @@ export class FrameRenderer {
     const cam = ctx.cam, mask = cam.layers.mask, bg = scene.background;
     if (ch < 0) cam.layers.enableAll(); else { cam.layers.set(ch); scene.background = null; }
     r.setRenderTarget(this.#iso);
-    r.setClearColor(0x0b0b0e, ch < 0 ? 1 : 0);
+    r.setClearColor(0x0b0b0e, ch < 0 && this.#opaque ? 1 : 0);
     r.clear();
     r.render(scene, cam);
     cam.layers.mask = mask;
@@ -360,7 +439,7 @@ export class FrameRenderer {
     const out: THREE.Texture[] = [];
     for (let k = 1; k <= copies; k++) {
       const t = ctx.t - k * delay;
-      const past = t >= 0 ? evaluate(ctx.doc, t).shots.find((s) => s.id === ctx.shot.id) : undefined;
+      const past = t >= 0 ? frameShot(evaluate(ctx.doc, t), ctx.shot.id) : undefined;
       if (!past || (layerId && !past.layers.some((l) => l.id === layerId))) { const e = this.#chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
       this.#t = t;
       const scene = this.#build(past, ctx.doc, ctx.hidden).scene;

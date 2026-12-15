@@ -67,7 +67,7 @@ describe('выражения в проекте', () => {
     const s = fixtureStore();
     expect(s.dispatch({ author: 'user', commands: [{ type: 'set_expr', target: SCALE, expr: 'value * 2 + local' }] }).ok).toBe(true);
     const f = evaluate(s.doc, 4.72);
-    const txt = f.shots[0]!.layers.find((l) => l.id === 'txt3')!;
+    const txt = f.tracks[0]!.shots[0]!.layers.find((l) => l.id === 'txt3')!;
     expect(txt.params.scale).toBeCloseTo(2 + 1);
     expect(L(s.doc, 'txt3').params.scale?.expr).toBe('value * 2 + local');
   });
@@ -86,7 +86,7 @@ describe('выражения в проекте', () => {
     const s = fixtureStore();
     const target = 'shots/s3/layers/txt3/params/color';
     expect(s.dispatch({ author: 'user', commands: [{ type: 'set_expr', target, expr: '[1, 0, 0.5]' }] }).ok).toBe(true);
-    expect(evaluate(s.doc, 4).shots[0]!.layers.find((l) => l.id === 'txt3')!.params.color).toBe('#ff0080');
+    expect(evaluate(s.doc, 4).tracks[0]!.shots[0]!.layers.find((l) => l.id === 'txt3')!.params.color).toBe('#ff0080');
   });
   it('на тексте выражение запрещено; reset_param убирает всё и отменяется', () => {
     const s = fixtureStore();

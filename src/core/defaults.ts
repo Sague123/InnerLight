@@ -21,9 +21,12 @@ export const makeInstance = (kind: 'effect' | 'module' | 'animator' | 'material'
   id, type, enabled: true, params: defaultParams(kind, type, params),
 });
 
-export const makeShot = (id: string, name: string, start: TimeRefT, end: TimeRefT): ShotT => ({
-  id, name, start, end, transition: null, comp: null, layers: [], post: [],
+export const makeShot = (id: string, name: string, start: TimeRefT, end: TimeRefT, track: string): ShotT => ({
+  id, name, track, start, end, transition: null, comp: null, params: defaultParams('shot', 'shot'), layers: [], post: [],
 });
+
+/** id видеодорожки V1 в новом проекте. */
+export const FIRST_VIDEO_TRACK = 'vt1';
 
 export interface NewProjectOptions {
   w?: number;
@@ -32,13 +35,18 @@ export interface NewProjectOptions {
   duration?: number;
   bpm?: number;
   seed?: number;
+  /** Новые файлы: ссылкой (по умолчанию) или копией в media/. */
+  media?: 'link' | 'copy';
+  exportFormat?: 'mp4' | 'prores' | 'png';
 }
 
 export function createProject(o: NewProjectOptions = {}): ProjectDoc {
   return {
     version: SCHEMA_VERSION,
     comp: { w: o.w ?? 1920, h: o.h ?? 1080, fps: o.fps ?? 60, duration: o.duration ?? 12, seed: o.seed ?? 42 },
+    settings: { media: o.media ?? 'link', exportFormat: o.exportFormat ?? 'mp4' },
     grid: { bpm: o.bpm ?? 120, downbeat: 0, beatsPerBar: 4, source: 'manual' },
+    videoTracks: [{ id: FIRST_VIDEO_TRACK, name: 'V1', hidden: false, locked: false }],
     audioTracks: [],
     audio: [],
     markers: [],

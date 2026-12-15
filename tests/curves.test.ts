@@ -54,7 +54,7 @@ describe('кривые ключей', () => {
       { type: 'set_key', target: P, key: { id: 'k1', time: { s: 0 }, v: [0, 0, 0], ease: 'linear', sOut: [0, 2, 0] } },
       { type: 'set_key', target: P, key: { id: 'k2', time: { s: 2 }, v: [2, 0, 0], sIn: [0, 2, 0] } },
     ] }).ok).toBe(true);
-    const pos = (t: number) => evaluate(s.doc, t).shots[0]!.layers.find((l) => l.id === 't')!.params.position as number[];
+    const pos = (t: number) => evaluate(s.doc, t).tracks[0]!.shots[0]!.layers.find((l) => l.id === 't')!.params.position as number[];
     expect(pos(1)[1]).toBeCloseTo(1.5, 2);
     expect(s.dispatch({ author: 'user', commands: [{ type: 'set_key', target: P, key: { id: 'k1', time: { s: 0 }, v: [0, 0, 0], ease: 'bezier', out: [0.6, 0] } }] }).ok).toBe(true);
     const k1 = s.doc.shots[0]!.layers.find((l) => l.id === 't')!.params.position!.keys[0]!;

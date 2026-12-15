@@ -1,5 +1,5 @@
 /**
- * Экспорт: кадры (RGBA снизу вверх, как отдаёт WebGL) → FFmpeg → MP4 (H.264 + AAC) или PNG-секвенция + audio.wav.
+ * Экспорт: кадры (RGBA снизу вверх, как отдаёт WebGL) → FFmpeg → MP4 (H.264 + AAC), MOV (ProRes 422 HQ + PCM) или PNG-секвенция + audio.wav.
  * Звук сводится из дорожек проекта в FFmpeg с их сдвигом, громкостью и mute — так же, как в плеере.
  * Флаги bitexact: два экспорта одного проекта на одной машине дают одинаковые файлы.
  */
@@ -16,9 +16,13 @@ import type { ProjectDoc } from '../core/schema.js';
  * звучащее окно файла [in, in + dur] (dur = null — до конца), громкость, плавные края.
  */
 export interface AudioInput { path: string; offset: number; gain: number; in?: number; dur?: number | null; fadeIn?: number; fadeOut?: number }
+export type ExportFormat = 'mp4' | 'prores' | 'png';
+/** Расширение файла результата (PNG — папка, без расширения). */
+export const exportExt = (f: ExportFormat) => (f === 'mp4' ? '.mp4' : f === 'prores' ? '.mov' : '');
+
 export interface ExportSpec {
-  format: 'mp4' | 'png';
-  /** MP4 — файл; PNG — папка (frame_00001.png …, audio.wav). */
+  format: ExportFormat;
+  /** MP4 / MOV — файл; PNG — папка (frame_00001.png …, audio.wav). */
   out: string;
   width: number;
   height: number;
@@ -76,7 +80,9 @@ export function ffmpegArgs(s: ExportSpec): string[] {
     const mix = s.audio.length > 1 ? `amix=inputs=${s.audio.length}:normalize=0:dropout_transition=0,` : '';
     parts.push(`${inputs}${mix}apad,atrim=0:${dur.toFixed(6)}[aout]`);
   }
-  const video = s.format === 'mp4' ? 'vflip,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' : 'vflip';
+  // MP4 — 8 бит 4:2:0; ProRes 422 HQ — 10 бит 4:2:2 (для монтажа и цветокоррекции); PNG — как есть
+  const video = s.format === 'mp4' ? 'vflip,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p'
+    : s.format === 'prores' ? 'vflip,scale=out_color_matrix=bt709:out_range=tv,format=yuv422p10le' : 'vflip';
   parts.push(`[0:v]${video}[vout]`);
   a.push('-filter_complex', parts.join(';'));
   const exact = ['-map_metadata', '-1', '-fflags', '+bitexact', '-flags:v', '+bitexact', '-flags:a', '+bitexact'];
@@ -87,6 +93,14 @@ export function ffmpegArgs(s: ExportSpec): string[] {
       '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-x264-params', 'threads=1');
     if (hasAudio) a.push('-c:a', 'aac', '-b:a', '320k');
     a.push('-t', dur.toFixed(6), '-movflags', '+faststart', ...exact, s.out);
+  } else if (s.format === 'prores') {
+    a.push('-map', '[vout]');
+    if (hasAudio) a.push('-map', '[aout]');
+    // profile 3 = 422 HQ; vendor apl0 — так файл принимают Final Cut и Resolve
+    a.push('-c:v', 'prores_ks', '-profile:v', '3', '-vendor', 'apl0', '-pix_fmt', 'yuv422p10le',
+      '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-threads', '1');
+    if (hasAudio) a.push('-c:a', 'pcm_s16le');
+    a.push('-t', dur.toFixed(6), '-f', 'mov', ...exact, s.out);
   } else {
     a.push('-map', '[vout]', '-f', 'image2', '-start_number', '1', ...exact, path.join(s.out, 'frame_%05d.png'));
     if (hasAudio) a.push('-map', '[aout]', '-c:a', 'pcm_s16le', ...exact, path.join(s.out, 'audio.wav'));

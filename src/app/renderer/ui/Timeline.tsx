@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { clipSpan } from '../../../core/audio.js';
-import type { AudioClipT, AudioTrackT, ProjectDoc } from '../../../core/schema.js';
+import type { AudioClipT, AudioTrackT, ProjectDoc, VideoTrackT } from '../../../core/schema.js';
 import { rangeOf } from '../../../core/range.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { arrangeShot, clampZoom, gridTicks, minDuration, retime, shotSpans, snapTime, type SpanPos } from '../timeline-math.js';
+import { BLEND_LABELS, type BlendMode } from '../../../core/registry.js';
 import { useModel } from './App.js';
 import { useWheelZoom, ZoomSlider } from './Zoom.js';
 
 type Band = 'kick' | 'bass' | 'snare' | 'hat';
-interface Row { id: string; name: string; h: number; atrack?: AudioTrackT; band?: Band }
+interface Row { id: string; name: string; h: number; atrack?: AudioTrackT; band?: Band; vtrack?: VideoTrackT }
 
 const BAND = { kick: ['Бочка', '#FF9F43'], bass: ['Бас', '#B388FF'], snare: ['Снейр', '#4C8DFF'], hat: ['Хэты', '#C9CDD3'] } as const;
 /** Правка ударов мышью: какой удар тянем (индекс в полосе клипа) и куда (время файла). */
@@ -17,11 +18,16 @@ interface OnsetEdit { clip: string; band: Band; index: number; t: number }
 /** Предпросмотр правки аудиоклипа мышью: новые поля клипа. */
 type ClipPreview = Pick<AudioClipT, 'id' | 'track' | 'offset' | 'in' | 'dur' | 'fadeIn' | 'fadeOut'>;
 
-function rowsOf(doc: ProjectDoc): Row[] {
+/** Высота строки видеодорожки: свёрнутая — тонкая полоска. */
+const vtH = (collapsed: boolean) => (collapsed ? 20 : 38);
+
+function rowsOf(doc: ProjectDoc, collapsed: ReadonlySet<string>): Row[] {
   const rows: Row[] = [{ id: 'ruler', name: 'Такты', h: 24 }, { id: 'markers', name: 'Метки', h: 22 }];
   const gridTrack = doc.audio.find((a) => a.id === doc.grid.source);
   if (gridTrack?.analysis?.sections.length) rows.push({ id: 'sections', name: 'Части', h: 22 });
-  rows.push({ id: 'shots', name: 'Шоты', h: 38 });
+  // видеодорожки как в Premiere: верхняя (V2, V3…) — выше, V1 — внизу
+  for (const vt of [...doc.videoTracks].reverse()) rows.push({ id: `vtrack:${vt.id}`, name: vt.name, h: vtH(collapsed.has(vt.id)), vtrack: vt });
+  rows.push({ id: 'addvtrack', name: '', h: 26 });
   if (doc.words.length) rows.push({ id: 'words', name: 'Слова', h: 24 });
   for (const at of doc.audioTracks) {
     rows.push({ id: `atrack:${at.id}`, name: at.name, h: 42, atrack: at });
@@ -37,13 +43,15 @@ export function Timeline({ model }: { model: AppModel }) {
   const doc = model.doc!;
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
   useWheelZoom(scroller, model);
-  const rows = rowsOf(doc);
+  const rows = rowsOf(doc, model.videoCollapsed);
   const [drag, setDrag] = useState<{ t: number } | null>(null);
   const [dragWhat, setDragWhat] = useState<string | null>(null);
   const [onsetEdit, setOnsetEdit] = useState<OnsetEdit | null>(null);
   const [wordEdit, setWordEdit] = useState<string | null>(null);
   /** Предпросмотр перестановки шотов при перетаскивании шота целиком. */
   const [arrange, setArrange] = useState<Map<string, SpanPos> | null>(null);
+  /** Куда (на какую видеодорожку) сейчас тащат шот. */
+  const [shotTrack, setShotTrack] = useState<{ id: string; track: string } | null>(null);
   const [clipPrev, setClipPrev] = useState<ClipPreview | null>(null);
   /** Клип с учётом предпросмотра перетаскивания. */
   const clipOf = (c: AudioClipT): AudioClipT => (clipPrev && clipPrev.id === c.id ? { ...c, ...clipPrev } : c);
@@ -249,29 +257,43 @@ export function Timeline({ model }: { model: AppModel }) {
     model.select({ kind: 'shot', id });
     if (e.button !== 0) return;
     e.preventDefault();
-    const x0 = e.clientX;
-    let res: SpanPos[] = [], moving = false, keepKeys = false;
+    const x0 = e.clientX, y0 = e.clientY;
+    const own = doc.shots.find((s) => s.id === id)!;
+    if (doc.videoTracks.find((t) => t.id === own.track)?.locked) return model.toast('Дорожка замкнута — сними замок, чтобы двигать шоты', 'error');
+    let res: SpanPos[] = [], moving = false, keepKeys = false, track = own.track;
     const move = (ev: MouseEvent) => {
-      if (!moving && Math.abs(ev.clientX - x0) < 4) return;
+      if (!moving && Math.abs(ev.clientX - x0) < 4 && Math.abs(ev.clientY - y0) < 8) return;
       moving = true;
       keepKeys = ev.altKey;
       const raw = start + (ev.clientX - x0) / model.zoom;
       const desired = Math.max(0, model.snap && !ev.shiftKey ? snapTime(doc.grid, raw, 2) : raw);
-      res = arrangeShot(doc, id, desired);
+      track = vtrackAtY(ev.clientY) ?? track;
+      res = arrangeShot(doc, id, desired, track);
       setArrange(new Map(res.map((r) => [r.id, r])));
+      setShotTrack(track !== own.track ? { id, track } : null);
     };
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
       setArrange(null);
+      setShotTrack(null);
+      const moved = track !== own.track;
+      if (moved && doc.videoTracks.find((t) => t.id === track)?.locked) return model.toast('Та дорожка замкнута', 'error');
+      if (moved && !res.some((r) => r.id === id)) { const sp = shotSpans(doc).find((x) => x.shot.id === id)!; res.push({ id, start: sp.start, end: sp.end }); }
       if (!res.length) return;
       const cmds = res.map((r) => {
         const sh = doc.shots.find((s) => s.id === r.id)!;
-        return { type: 'move_shot' as const, shot: r.id, start: retime(doc, sh.start, r.start), end: retime(doc, sh.end, r.end), withKeys: !keepKeys };
+        return { type: 'move_shot' as const, shot: r.id, start: retime(doc, sh.start, r.start), end: retime(doc, sh.end, r.end), ...(r.id === id && moved ? { track } : {}), withKeys: !keepKeys };
       });
-      model.dispatch(cmds, res.length > 1 ? 'перестановка шотов' : 'сдвиг шота');
+      model.dispatch(cmds, moved ? 'шот на другую дорожку' : res.length > 1 ? 'перестановка шотов' : 'сдвиг шота');
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
+  };
+  /** Видеодорожка под курсором (по высоте) — куда перенести шот. */
+  const vtrackAtY = (clientY: number): string | null => {
+    const sc = scroller.current!;
+    const yy = clientY - sc.getBoundingClientRect().top + sc.scrollTop;
+    return rows.find((r) => r.vtrack && yy >= top[r.id]! && yy < top[r.id]! + r.h)?.vtrack?.id ?? null;
   };
   /** Аудиодорожка под курсором (по высоте) — куда перенести клип или положить файл. */
   const trackAtY = (clientY: number): string | null => {
@@ -374,6 +396,22 @@ export function Timeline({ model }: { model: AppModel }) {
       </div>
       <div className="body">
         <div className="names" ref={names}>{rows.map((r) => {
+          if (r.id === 'addvtrack') return <div key={r.id} style={{ height: r.h }}><button className="ghost small" onClick={() => model.addVideoTrack()} title="Новая видеодорожка сверху: её шоты лежат поверх нижних">+ Видеодорожка</button></div>;
+          if (r.vtrack) {
+            const vt = r.vtrack, solo = model.videoSolo.has(vt.id), col = model.videoCollapsed.has(vt.id);
+            const stop = (e: React.MouseEvent) => e.stopPropagation();
+            return (
+              <div key={r.id} style={{ height: r.h }} className={`a-head v-head ${sel?.kind === 'videoTrack' && sel.id === vt.id ? 'sel' : ''}`} onMouseDown={() => model.select({ kind: 'videoTrack', id: vt.id })}>
+                <button className="mini fold" aria-label={`${col ? 'Развернуть' : 'Свернуть'} ${vt.name}`} title={col ? 'Развернуть' : 'Свернуть'} onMouseDown={stop} onClick={() => model.toggleVideoCollapsed(vt.id)}>{col ? '▸' : '▾'}</button>
+                <span className="grow">{vt.name}</span>
+                <button className={`mini ${vt.hidden ? 'on' : ''}`} aria-label={`Скрыть ${vt.name}`} title="Скрыть дорожку — не рисуется ни в превью, ни в экспорте" onMouseDown={stop}
+                  onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, hidden: !vt.hidden }], vt.hidden ? 'показать дорожку' : 'скрыть дорожку')}>H</button>
+                <button className={`mini ${solo ? 'on' : ''}`} aria-label={`Solo ${vt.name}`} title="Solo — смотреть только эту дорожку; в экспорт не влияет" onMouseDown={stop} onClick={() => model.toggleVideoSolo(vt.id)}>S</button>
+                <button className={`mini ${vt.locked ? 'on' : ''}`} aria-label={`Замок ${vt.name}`} title="Замок — шоты дорожки нельзя менять (ни тебе, ни Claude)" onMouseDown={stop}
+                  onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, locked: !vt.locked }], vt.locked ? 'снять замок' : 'замок дорожки')}>L</button>
+              </div>
+            );
+          }
           if (r.id === 'addtrack') return <div key={r.id} style={{ height: r.h }}><button className="ghost small" onClick={() => model.addAudioTrack()} title="Новая пустая аудиодорожка">+ Аудиодорожка</button></div>;
           if (r.atrack && !r.band) {
             const at = r.atrack, solo = model.audioSolo.has(at.id);
@@ -400,17 +438,22 @@ export function Timeline({ model }: { model: AppModel }) {
                 return <div key={m.id} className={`marker ${m.kind === 'auto' ? 'auto' : ''} ${sel?.kind === 'marker' && sel.id === m.id ? 'sel' : ''}`} style={{ left: x(shown), top: top.markers! + 2, borderColor: m.color }} title="Тяни, чтобы сдвинуть; привязанное к метке поедет вместе с ней"
                   onMouseDown={(e) => { model.select({ kind: 'marker', id: m.id }); setDragWhat(`m:${m.id}`); dragTime(e, t, (nt) => model.dispatch([{ type: 'set_marker', marker: m.id, time: retime(doc, m.time, nt) as never }], 'сдвиг метки')); }}>{m.name || '•'}</div>;
               })}
-              <div style={{ position: 'absolute', left: 0, top: top.shots, width, height: 38 }} onMouseDown={seekAt} />
+              {rows.filter((r) => r.vtrack).map((r) => <div key={r.id} className={`vrow ${r.vtrack!.hidden ? 'hidden' : ''}`} style={{ position: 'absolute', left: 0, top: top[r.id], width, height: r.h }} onMouseDown={seekAt} />)}
               {shotSpans(doc).map(({ shot, start, end }) => {
                 const ar = arrange?.get(shot.id);
                 const a = ar ? ar.start : drag && dragWhat === `${shot.id}:start` ? drag.t : start, b = ar ? ar.end : drag && dragWhat === `${shot.id}:end` ? drag.t : end;
+                const trackId = shotTrack?.id === shot.id ? shotTrack.track : shot.track;
+                const vt = doc.videoTracks.find((t) => t.id === trackId), ty = top[`vtrack:${trackId}`];
+                if (!vt || ty === undefined) return null;
+                const h = vtH(model.videoCollapsed.has(vt.id)) - 8;
+                const op = Number(shot.params.opacity?.value ?? 1), bl = String(shot.params.blend?.value ?? 'normal');
                 return (
-                  <div key={shot.id} className={`clip ${sel?.kind === 'shot' && sel.id === shot.id ? 'sel' : ''} ${model.claude.isMarked(`shots/${shot.id}`) ? 'claude-marked' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: top.shots! + 4, height: 30 }}
+                  <div key={shot.id} className={`clip ${sel?.kind === 'shot' && sel.id === shot.id ? 'sel' : ''} ${model.claude.isMarked(`shots/${shot.id}`) ? 'claude-marked' : ''} ${vt.hidden ? 'off' : ''} ${vt.locked ? 'locked' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: ty + 4, height: h }}
                     onMouseDown={(e) => moveShot(e, shot.id, start)}
                     onDoubleClick={() => model.setMode('scene')}
                     title={`${shot.name}${shot.transition ? ` → переход ${shot.transition.type}` : ''} · тяни за середину — сдвинуть (через соседа — поменяться местами), за края — длина; Shift — без снапа, Alt — ключи остаются`}>
                     <span className="edge l" aria-label={`Начало шота ${shot.name}`} onMouseDown={(e) => { setDragWhat(`${shot.id}:start`); dragTime(e, start, (t) => model.dispatch([{ type: 'set_shot', shot: shot.id, start: retime(doc, shot.start, t) }], 'начало шота')); }} />
-                    {shot.name}{shot.transition ? ' ⟩' : ''}
+                    {shot.name}{shot.transition ? ' ⟩' : ''}{op < 0.999 || bl !== 'normal' ? <span className="shot-mix">{op < 0.999 ? ` ${Math.round(op * 100)}%` : ''}{bl !== 'normal' ? ` · ${BLEND_LABELS[bl as BlendMode] ?? bl}` : ''}</span> : null}
                     <span className="edge r" aria-label={`Конец шота ${shot.name}`} onMouseDown={(e) => { setDragWhat(`${shot.id}:end`); dragTime(e, end, (t) => model.dispatch([{ type: 'set_shot', shot: shot.id, end: retime(doc, shot.end, t) }], 'конец шота')); }} />
                   </div>
                 );

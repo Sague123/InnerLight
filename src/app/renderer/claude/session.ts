@@ -174,7 +174,8 @@ export class ClaudeSession {
         const task = store.task;
         const sel = this.m.selection;
         return json({
-          comp: doc.comp, grid: doc.grid,
+          comp: doc.comp, grid: doc.grid, settings: doc.settings,
+          videoTracks: doc.videoTracks,
           audioTracks: doc.audioTracks,
           audio: doc.audio.map((t) => ({ id: t.id, track: t.track, name: t.name, role: t.role, offset: t.offset, in: t.in, dur: t.dur ?? (this.m.fileDur(t.file) !== undefined ? r3(this.m.fileDur(t.file)! - t.in) : null),
             startSec: r3(t.offset + t.in), gain: t.gain, muted: t.muted, fadeIn: t.fadeIn, fadeOut: t.fadeOut,
@@ -182,7 +183,9 @@ export class ClaudeSession {
           markers: doc.markers.map((m) => ({ id: m.id, name: m.name, time: m.time, sec: r3(resolveTime(tc, m.time)) })),
           words: { count: doc.words.length, sample: doc.words.slice(0, 12).map((w) => ({ id: w.id, t: w.t, d: w.d, text: w.text })) },
           shots: doc.shots.map((s) => ({
-            id: s.id, name: s.name, start: s.start, end: s.end, startSec: r3(resolveTime(tc, s.start)), endSec: r3(resolveTime(tc, s.end)), transition: s.transition,
+            id: s.id, name: s.name, track: s.track, start: s.start, end: s.end, startSec: r3(resolveTime(tc, s.start)), endSec: r3(resolveTime(tc, s.end)), transition: s.transition,
+            opacity: s.params.opacity?.value ?? 1, blend: s.params.blend?.value ?? 'normal',
+            ...(Object.values(s.params).some((p) => p.keys.length || p.behaviors.length || p.expr) ? { mixAnimated: Object.entries(s.params).filter(([, p]) => p.keys.length || p.behaviors.length || p.expr).map(([k]) => k) } : {}),
             post: s.post.map((p) => ({ id: p.id, type: p.type, enabled: p.enabled })),
             layers: s.layers.map((l) => ({
               id: l.id, type: l.type, name: l.name, enabled: l.enabled, parent: l.parent,

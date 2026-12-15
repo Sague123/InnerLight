@@ -1,6 +1,6 @@
 /** Кадры и замеры для Claude: отдельный рендер вне вьюпорта (как экспорт, но маленький). */
 import * as THREE from 'three';
-import { evaluate } from '../../../core/evaluate.js';
+import { evaluate, visibleShots } from '../../../core/evaluate.js';
 import type { ProjectDoc } from '../../../core/schema.js';
 import { FrameRenderer } from '../render/frame-renderer.js';
 
@@ -54,9 +54,8 @@ export function measureLayer(doc: ProjectDoc, t: number, shot: string, layer: st
   const [w, h] = size(doc, 640);
   const fr = renderer(w, h);
   const frame = evaluate(doc, t);
-  fr.render(frame, doc);
-  const visible = FrameRenderer.visibleShot(frame);
-  if (visible?.id !== shot) return { error: `в момент ${t} с виден шот ${visible?.id ?? '—'}, а не ${shot}` };
+  fr.render(frame, doc, { focus: shot });
+  if (!visibleShots(frame).some((s) => s.id === shot)) return { error: `в момент ${t} с шот ${shot} не виден (видны: ${visibleShots(frame).map((s) => s.id).join(', ') || '—'})` };
   const obj = fr.objectOf(shot, layer);
   if (!obj || !obj.visible) return { error: 'слой не нарисован в этом кадре (выключен, скрыт или ещё не поддерживается рендером)' };
   const box = new THREE.Box3().setFromObject(obj);

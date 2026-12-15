@@ -185,7 +185,7 @@ describe('анализ в проекте', () => {
     expect(res.ok).toBe(true);
     expect(st.doc.grid.source).toBe('music');
     const kickInS3 = r.analysis.onsets.kick.find((t) => t > 3.8 && t < 5.7)!;
-    const scaleAt = (t: number) => evaluate(st.doc, t).shots[0]!.layers.find((l) => l.id === 'txt3')!.params.scale as number;
+    const scaleAt = (t: number) => evaluate(st.doc, t).tracks[0]!.shots[0]!.layers.find((l) => l.id === 'txt3')!.params.scale as number;
     expect(scaleAt(kickInS3 + 0.001)).toBeGreaterThan(1.9);
     expect(scaleAt(kickInS3 - 0.01)).toBeLessThan(1.5);
   });

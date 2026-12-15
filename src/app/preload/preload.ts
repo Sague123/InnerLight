@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { ProjectDoc } from '../../core/schema.js';
 import type { ClaudeEvent } from '../../node/claude-cli.js';
 import type { ToolResult } from '../../node/mcp-http.js';
+import type { ProjectSetup } from '../shared/project-setup.js';
 import type { JournalEntry } from '../../core/store.js';
 
 export interface OpenedProject {
@@ -15,7 +16,8 @@ export interface OpenedProject {
 /** Всё, что окно может попросить у системы. Больше ничего из Node в окно не попадает. */
 const api = {
   platform: process.platform,
-  newProject: (): Promise<OpenedProject | null> => ipcRenderer.invoke('project:new'),
+  /** Новый проект с настройками из окна; dir — только для автотестов. */
+  newProject: (setup?: Partial<ProjectSetup>, dir?: string): Promise<OpenedProject | null> => ipcRenderer.invoke('project:new', setup, dir),
   openProject: (dir?: string): Promise<OpenedProject | null> => ipcRenderer.invoke('project:open', dir),
   recent: (): Promise<{ dir: string; name: string }[]> => ipcRenderer.invoke('project:recent'),
   appendJournal: (dir: string, entries: JournalEntry[]): Promise<void> => ipcRenderer.invoke('project:append', dir, entries),
@@ -26,7 +28,7 @@ const api = {
   autoOpen: (): Promise<string | null> => ipcRenderer.invoke('app:autoOpen'),
   showFile: (file: string): Promise<void> => ipcRenderer.invoke('app:showFile', file),
   /** Экспорт из окна: без out — диалог сохранения. Ждёт окончания. */
-  startExport: (req: { dir: string; out?: string; format: 'mp4' | 'png'; scale: number; mb: number; shutter: number; range?: boolean }): Promise<{ ok: boolean; out?: string; error?: string; cancelled?: boolean }> => ipcRenderer.invoke('export:start', req),
+  startExport: (req: { dir: string; out?: string; format: 'mp4' | 'prores' | 'png'; scale: number; mb: number; shutter: number; range?: boolean }): Promise<{ ok: boolean; out?: string; error?: string; cancelled?: boolean }> => ipcRenderer.invoke('export:start', req),
   cancelExport: (): Promise<void> => ipcRenderer.invoke('export:cancel'),
   onExportProgress: (cb: (p: { frame: number; frames: number }) => void) => {
     const h = (_e: unknown, p: { frame: number; frames: number }) => cb(p);

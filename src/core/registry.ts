@@ -23,7 +23,7 @@ export interface ParamSpec {
   tier?: 'main' | 'all';
 }
 
-export type NodeKind = 'layer' | 'effect' | 'module' | 'animator' | 'material' | 'behavior' | 'transition';
+export type NodeKind = 'layer' | 'effect' | 'module' | 'animator' | 'material' | 'behavior' | 'transition' | 'shot';
 
 export interface NodeSpec {
   kind: NodeKind;
@@ -31,7 +31,7 @@ export interface NodeSpec {
   label: string;
   params: Record<string, ParamSpec>;
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
-  stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition'>[];
+  stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
   dynamic?: boolean;
   /**
@@ -106,6 +106,22 @@ const transform = {
   scale: n('Масштаб', 1, { ...main, min: 0 }),
   opacity: n('Прозрачность', 1, { ...main, min: 0, max: 1 }),
 };
+
+/* ───────────── Шот ───────────── */
+
+/** Режимы наложения шота на нижние видеодорожки. */
+export const BLEND_MODES = ['normal', 'add', 'screen', 'multiply', 'overlay'] as const;
+export type BlendMode = (typeof BLEND_MODES)[number];
+export const BLEND_LABELS: Record<BlendMode, string> = { normal: 'Обычный', add: 'Сложение', screen: 'Экран', multiply: 'Умножение', overlay: 'Перекрытие' };
+
+/** Параметры самого шота (а не его слоёв): как он ложится на нижние видеодорожки. Один тип — 'shot'. */
+register({
+  kind: 'shot', type: 'shot', label: 'Шот',
+  params: {
+    opacity: n('Непрозрачность', 1, { ...main, min: 0, max: 1 }),
+    blend: e('Наложение', BLEND_MODES, 'normal', main),
+  },
+});
 
 /* ───────────── Слои ───────────── */
 

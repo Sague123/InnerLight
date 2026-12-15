@@ -13,7 +13,7 @@ const str = (description: string) => ({ type: 'string', description });
 export const TOOLS: ToolDef[] = [
   {
     name: 'get_project',
-    description: 'Обзор проекта: клип (длина, fps, размер), сетка (BPM, первая доля), аудиодорожки и аудиоклипы (с итогом анализа), метки, шоты со слоями (id, тип, имя, что анимировано), пост шотов, текущая задача и что тебе можно менять. Начинай с него.',
+    description: 'Обзор проекта: клип (длина, fps, размер), настройки проекта, видеодорожки, сетка (BPM, первая доля), аудиодорожки и аудиоклипы (с итогом анализа), метки, шоты со слоями (id, тип, имя, что анимировано), пост шотов, текущая задача и что тебе можно менять. Начинай с него.',
     inputSchema: obj({}),
   },
   {
@@ -77,15 +77,17 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
 - В конце — finish_task с кратким итогом. Отвечай по-русски, коротко.
 
 ДОКУМЕНТ
-- Клип: шоты на таймлайне; в шоте — слои (camera, text3d, light, environment, emitter, adjustment, model). Порядок слоёв = порядок в списке.
-- Путь параметра: shots/<шот>/layers/<слой>/params/<имя>; у элемента стека: shots/<шот>/layers/<слой>/stack/<id>/params/<имя>; пост шота: shots/<шот>/post/<id>/params/<имя>.
+- Клип: шоты на видеодорожках V1, V2… (videoTracks, снизу вверх); в шоте — слои (camera, text3d, light, environment, emitter, adjustment, model). Порядок слоёв = порядок в списке.
+- Путь параметра: shots/<шот>/layers/<слой>/params/<имя>; у элемента стека: shots/<шот>/layers/<слой>/stack/<id>/params/<имя>; пост шота: shots/<шот>/post/<id>/params/<имя>; сведение шота: shots/<шот>/params/opacity (0…1) и shots/<шот>/params/blend (normal|add|screen|multiply|overlay) — анимируются как любые параметры.
+- Дорожки: шоты одной дорожки не пересекаются, на разных — могут. Верхняя дорожка ложится поверх нижних с прозрачным фоном (где в шоте пусто — видно нижнее); нижняя — на чёрном. Скрытая дорожка (hidden) не рисуется и в экспорте. Замкнутая (locked) — её шоты менять нельзя никому; не пытайся, попроси человека снять замок.
 - Время (TimeRef): {"s": секунды} | {"beat": доля от первой доли, 0 = первая} | {"marker": id, "offset": с}. Под музыку предпочитай доли.
 - Значения: число, вектор [x,y,z], цвет "#RRGGBB", true/false, строка. Углы — в градусах. Камера по умолчанию в [0,0,5] смотрит в [0,0,0]; кегль текста 1 ≈ треть высоты кадра.
 - Параметр = значение → ключи (кривые linear, ease, ease-in, ease-out, anticipate, overshoot, hold) → поведения (trigger: пульс на beat/kick/snare/hat/bass/markers; wiggle) → выражение.
 - Выражения: value, t, local, dur, progress, beat, bar; sin, cos, noise, wiggle(f,a), pulse(release), kick(release), snare(), hat(), bass(), marker("имя"), linear(x,x0,x1,y0,y1), smoothstep, clamp, lerp. Пример: value * (1 + kick(0.15) * 0.3).
 
 КОМАНДЫ (apply.commands — массив объектов)
-- {"type":"add_shot","id"?,"name","start":TimeRef,"end":TimeRef} — новый шот (с камерой); set_shot {shot, name?, start?, end?}; remove_shot {shot}; split_shot {shot, at: с}
+- {"type":"add_shot","id"?,"name","start":TimeRef,"end":TimeRef,"track"?} — новый шот (с камерой), без track — на V1; set_shot {shot, name?, start?, end?, track?}; move_shot {shot, start, end, track?, withKeys?}; remove_shot {shot}; split_shot {shot, at: с}
+- Видеодорожки: add_video_track {track?:{id?, name?}, index?} (без index — сверху); set_video_track {track, name?, hidden?, locked?}; move_video_track {track, index}; remove_video_track {track, withShots?}. Отмеченная дорожка (videoTracks/<id>) даёт доступ к её шотам и к новым шотам на ней.
 - {"type":"set_transition","shot","transition":{"type":"fade|flash|zoom|whip|silhouette","dur":с,"params"?} | null} — переход в конце шота
 - {"type":"add_layer","shot","index"?,"layer":{"id"?,"type","name","params"?:{имя: значение}}}; set_layer {shot, layer, name?, enabled?, parent?}; move_layer {shot, layer, index}; remove_layer {shot, layer}
 - {"type":"set_param","target":путь,"value":значение}
@@ -94,7 +96,7 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
 - {"type":"set_expr","target":путь,"expr":"…" | null}; {"type":"reset_param","target":путь}
 - {"type":"add_stack","target":"shots/<шот>/layers/<слой>" или "shots/<шот>" (пост),"index"?,"item":{"id"?,"type","params"?}}; move_stack {target, item, index}; set_stack {target, item, enabled}; remove_stack {target, item}
 - {"type":"add_marker","marker":{"time":{"s"}|{"beat"},"name"?}}; set_marker; remove_marker
-- {"type":"set_grid","bpm"?,"downbeat"?,"beatsPerBar"?}; {"type":"set_comp","duration"?,"fps"?,"w"?,"h"?}
+- {"type":"set_grid","bpm"?,"downbeat"?,"beatsPerBar"?}; {"type":"set_comp","duration"?,"fps"?,"w"?,"h"?}; {"type":"set_settings","media"?:"link|copy","exportFormat"?:"mp4|prores|png"} — настройки проекта (меняй только по просьбе человека)
 - {"type":"set_range","range":{"in":TimeRef,"out":TimeRef} | null} — отрезок вход/выход (плеер крутит его, экспорт может взять только его); путь для пометки — comp/range
 - Слова песни (их вставляет человек): move_word {word, t: TimeRef, d?}; set_word {word, text?, accent?, d?}; remove_word {word}. Текстовый слой берёт слова через set_layer {shot, layer, source}: "lyric:line" — строка целиком, "lyric:build" — слова по мере пения, "lyric:<id слова>" — одно слово.
 - Звук: аудиодорожки A1, A2… (audioTracks), на них аудиоклипы (audio). offset — где на таймлайне начало файла, звучит окно файла [in, in+dur] (dur null — до конца файла); начало клипа на таймлайне = offset + in. Клипы на одной дорожке не пересекаются. Положение звука — секунды (сетка строится из звука).

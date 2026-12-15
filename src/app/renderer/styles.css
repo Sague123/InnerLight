@@ -112,6 +112,12 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .timeline .names .a-head.sel { color: #9cc1ff; }
 .timeline .names .mini { padding: 0 5px; min-width: 0; height: 18px; font-size: 10px; line-height: 16px; }
 .timeline .names .mini.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.timeline .names .v-head .fold { border: none; background: transparent; padding: 0 2px; }
+.vrow { border-bottom: 1px solid rgba(255,255,255,0.035); }
+.vrow.hidden { background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(255,255,255,0.025) 6px 12px); }
+.clip.off { opacity: 0.35; }
+.clip.locked { cursor: not-allowed; background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255,255,255,0.05) 5px 10px); }
+.clip .shot-mix { color: var(--text2); margin-left: 4px; font-size: 10px; }
 .timeline .names .grow { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 /* конец клипа: тянется */
 .comp-end { position: absolute; top: 0; width: 9px; margin-left: -4px; cursor: ew-resize; z-index: 4; }

@@ -1,4 +1,5 @@
 /** Этап 15: аудиодорожки с клипами — схема v3, миграция v2 → v3, команды, правки мышью (математика), экспорт. */
+import { SCHEMA_VERSION } from '../src/core/schema.js';
 import { spawnSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -43,7 +44,7 @@ afterAll(async () => { for (const d of dirs) await fs.rm(d, { recursive: true, f
 describe('миграция v2 → v3', () => {
   it('каждый файл v2 становится клипом с тем же id на своей дорожке A1, A2…; сетка, удары и громкость те же', () => {
     const d = migrate(v2Fixture());
-    expect(d.version).toBe(3);
+    expect(d.version).toBe(SCHEMA_VERSION);
     expect(d.audioTracks.map((t) => t.name)).toEqual(['A1', 'A2']);
     const ids = d.audioTracks.map((t) => t.id);
     expect(new Set(ids).size).toBe(2);
@@ -72,8 +73,8 @@ describe('миграция v2 → v3', () => {
     const bak = JSON.parse(await fs.readFile(path.join(dir, 'project.v2.json.bak'), 'utf8'));
     expect(bak.doc.version).toBe(2);
     const now = JSON.parse(await fs.readFile(path.join(dir, PROJECT_FILE), 'utf8'));
-    expect([now.doc.version, now.seq]).toEqual([3, 6]);
-    // новые записи журнала уже в v3 — ложатся поверх project.json v3
+    expect([now.doc.version, now.seq]).toEqual([SCHEMA_VERSION, 6]);
+    // новые записи журнала уже в текущей схеме — ложатся поверх переписанного project.json
     await appendJournal(dir, [{ seq: 7, kind: 'tx', txId: 'tx7', author: 'user', patches: [{ op: 'set', path: ['audio', 'music', 'fadeIn'], value: 0.5 }] }]);
     const again = await loadProject(dir);
     expect(again.replayed).toBe(1);

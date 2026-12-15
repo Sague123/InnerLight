@@ -3,7 +3,6 @@ import { getSpec } from '../../../core/registry.js';
 import type { LayerT } from '../../../core/schema.js';
 import type { AppModel } from '../model.js';
 import { addLayerCommands } from '../params.js';
-import { shotAt } from '../timeline-math.js';
 import { itemsOf, Picker } from './Picker.js';
 import { Icon, iconKey, TYPE_COLOR, TYPE_NAME } from './type-icons.js';
 import { tileMatches } from './Library.js';
@@ -14,7 +13,7 @@ export function sceneShot(model: AppModel) {
   const doc = model.doc!;
   const s = model.selection;
   // в «Сцене» шот — тот, что под плейхедом; если плейхед вне шотов — выделенный
-  const id = shotAt(doc, model.time)?.shot.id ?? (s?.kind === 'shot' ? s.id : s?.kind === 'layer' ? s.shot : undefined);
+  const id = model.shotHere()?.shot.id ?? (s?.kind === 'shot' ? s.id : s?.kind === 'layer' ? s.shot : undefined);
   return doc.shots.find((x) => x.id === id);
 }
 

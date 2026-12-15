@@ -165,6 +165,8 @@ export const FINISH_SHADER = {
     uLift: { value: 0 }, uGamma: { value: 1 }, uGain: { value: 1 }, uVigColor: { value: new THREE.Color(0, 0, 0) }, uLbColor: { value: new THREE.Color(0, 0, 0) }, uLbOffset: { value: 0 },
     uGrainAnim: { value: 1 }, uChromaMode: { value: 0 }, uChromaCenter: { value: new THREE.Vector2(0.5, 0.5) }, uBlurFalloff: { value: 0 }, uBlurCenter: { value: new THREE.Vector2(0.5, 0.5) },
     uDispNoise: { value: 0 }, uDispDir: { value: 0 },
+    /** 1 — кадр шота верхней видеодорожки: фон прозрачный, всё считается с альфой (premultiplied); 0 — непрозрачный кадр. */
+    uKeepAlpha: { value: 0 },
   },
   vertexShader: /* glsl */ `
 varying vec2 vUv;
@@ -180,6 +182,7 @@ uniform vec3 uFlashColor;
 uniform float uLift, uGamma, uGain, uLbOffset, uGrainAnim, uChromaMode, uBlurFalloff, uDispNoise, uDispDir;
 uniform vec3 uVigColor, uLbColor;
 uniform vec2 uChromaCenter, uBlurCenter;
+uniform float uKeepAlpha;
 varying vec2 vUv;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -210,6 +213,7 @@ void main() {
     uv += o;
   }
   vec3 col = vec3(0.0);
+  float A = 0.0;
   float wsum = 0.0;
   // размытия: радиальное и обычное/направленное — общий цикл из 16 отсчётов
   float blurK = uBlur;
@@ -223,40 +227,45 @@ void main() {
         vec2 dir = length(uBlurDir) > 0.0 ? uBlurDir : vec2(cos(f * 40.0), sin(f * 40.0)) * sqrt(f);
         p += dir * (f - (length(uBlurDir) > 0.0 ? 0.5 : 0.0)) * blurK * 0.04 * vec2(uRes.y / uRes.x, 1.0);
       }
-      col += samp(p); wsum += 1.0;
+      col += samp(p); A += texture2D(tDiffuse, p).a; wsum += 1.0;
     }
     col /= wsum;
-  } else col = samp(uv);
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) col = vec3(0.0);
+    A /= wsum;
+  } else { col = samp(uv); A = texture2D(tDiffuse, uv).a; }
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { col = vec3(0.0); A = 0.0; }
+  // непрозрачный кадр — альфа 1 (как было до видеодорожек); прозрачный — цвет premultiplied, опорные точки масштабируются альфой
+  A = mix(1.0, clamp(A, 0.0, 1.0), uKeepAlpha);
 
   // цветокор в линейном пространстве
   col *= exp2(uExposure);
   col *= vec3(1.0 + uTemp * 0.1 - uTint * 0.02, 1.0 + uTint * 0.05, 1.0 - uTemp * 0.1 - uTint * 0.02);
   float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(luma), col, uSaturation);
-  col = (col - 0.18) * uContrast + 0.18;
+  col = (col - 0.18 * A) * uContrast + 0.18 * A;
   col = max(col, 0.0);
-  col = uGain * (col + uLift * (1.0 - min(col, 1.0)));
+  col = uGain * (col + uLift * (A - min(col, A)));
   col = pow(max(col, 0.0), vec3(1.0 / uGamma));
 
   // виньетка
   if (uVignette > 0.0) {
     float d = length((vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0));
-    col = mix(col, uVigColor, uVignette * smoothstep(0.85 - uVigSoft * 0.6, 0.85 + uVigSoft * 0.2, d));
+    col = mix(col, uVigColor * A, uVignette * smoothstep(0.85 - uVigSoft * 0.6, 0.85 + uVigSoft * 0.2, d));
   }
   // зерно, детерминированное от времени кадра
   if (uGrain > 0.0) {
     float n = hash(floor(vUv * uRes / max(0.5, uGrainSize)) + (uGrainAnim > 0.5 ? fract(uTime * 24.0) * 97.0 : 0.0)) - 0.5;
-    col += n * uGrain * 0.35 * (0.3 + sqrt(luma));
+    col += n * uGrain * 0.35 * (0.3 + sqrt(luma)) * A;
   }
   col = mix(col, uFlashColor * 2.0, uFlash);
+  A = mix(A, 1.0, uFlash);
   col *= 1.0 - uFade;
+  A *= mix(1.0, 1.0 - uFade, uKeepAlpha);
   // кашетирование
   if (uLetterbox > 0.0) {
     float bar = max(0.0, (1.0 - (uRes.x / uRes.y) / uLetterbox) * 0.5);
     float y = vUv.y - uLbOffset * bar;
-    if (y < bar || y > 1.0 - bar) col = uLbColor;
+    if (y < bar || y > 1.0 - bar) { col = uLbColor; A = 1.0; }
   }
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(col, A);
 }`,
 };

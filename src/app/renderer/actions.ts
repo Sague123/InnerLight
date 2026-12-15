@@ -7,7 +7,7 @@ import { getSpec, listSpecs } from '../../core/registry.js';
 import binds from './keybindings.json';
 import type { AppModel } from './model.js';
 import { addLayerCommands } from './params.js';
-import { clampZoom, shotAt } from './timeline-math.js';
+import { clampZoom } from './timeline-math.js';
 
 export interface Action { id: string; label: string; group: string; keys: string[]; when?: (m: AppModel) => boolean; run: (m: AppModel) => void }
 
@@ -22,7 +22,7 @@ const hasShot = (m: AppModel) => !!m.doc?.shots.length;
 export function targetShot(m: AppModel): string | null {
   const s = m.selection;
   const sel = s?.kind === 'shot' ? s.id : s?.kind === 'layer' ? s.shot : null;
-  const here = m.doc ? shotAt(m.doc, m.time)?.shot.id ?? null : null;
+  const here = m.shotHere()?.shot.id ?? null;
   return here ?? sel;
 }
 

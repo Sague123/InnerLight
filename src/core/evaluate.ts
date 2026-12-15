@@ -235,6 +235,11 @@ export interface LayerFrame {
 export interface ShotFrame {
   id: string;
   name: string;
+  /** Видеодорожка шота. */
+  track: string;
+  /** Непрозрачность шота 0…1 (с ключами) и режим наложения на нижние дорожки. */
+  opacity: number;
+  blend: string;
   start: number;
   end: number;
   /** Время внутри шота. */
@@ -250,12 +255,33 @@ export interface TransitionFrame {
   /** 0 → 1 через весь переход; 0.5 — момент склейки. */
   progress: number;
 }
-export interface Frame {
-  t: number;
-  /** Шоты, которые нужно отрисовать: один, или два во время перехода (сначала уходящий). */
+/** Одна видеодорожка в кадре. */
+export interface TrackFrame {
+  id: string;
+  /** Шоты дорожки в этот момент: один, или два во время перехода (сначала уходящий). */
   shots: ShotFrame[];
   transition: TransitionFrame | null;
 }
+export interface Frame {
+  t: number;
+  /** Видеодорожки, на которых что-то есть в этот момент, снизу вверх (верхняя рисуется поверх). Скрытые дорожки не входят. */
+  tracks: TrackFrame[];
+}
+
+/** Шот дорожки, который виден в кадре (во время перехода — до склейки уходящий, после — входящий). */
+export function visibleShot(track: TrackFrame): ShotFrame | undefined {
+  const tr = track.transition;
+  return tr ? track.shots[tr.progress < 0.5 ? 0 : 1] : track.shots[0];
+}
+/** Видимые шоты кадра снизу вверх. */
+export const visibleShots = (frame: Frame): ShotFrame[] => frame.tracks.map(visibleShot).filter((x): x is ShotFrame => !!x);
+/** Шот кадра по id на любой дорожке (в том числе уходящий или входящий в переходе). */
+export const frameShot = (frame: Frame, shotId: string): ShotFrame | undefined => {
+  for (const tr of frame.tracks) for (const s of tr.shots) if (s.id === shotId) return s;
+  return undefined;
+};
+/** Дорожка кадра, на которой виден шот (для правки шота в «Сцене»). */
+export const trackOfShot = (frame: Frame, shotId: string): TrackFrame | undefined => frame.tracks.find((tr) => tr.shots.some((s) => s.id === shotId));
 
 function evalParams(ctx: EvalContext, kind: NodeKind, type: string, params: Record<string, ParamT>, t: number, base: string): Record<string, ValueT> {
   const out = withDefaults(kind, type, {});
@@ -287,15 +313,18 @@ function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
       stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, t, `${lb}/stack`)),
     };
   };
+  const own = evalParams(ctx, 'shot', 'shot', shot.params, t, base);
   return {
-    id: shot.id, name: shot.name, start, end, local: t - start,
+    id: shot.id, name: shot.name, track: shot.track, start, end, local: t - start,
+    opacity: Math.min(1, Math.max(0, Number(own.opacity ?? 1))), blend: String(own.blend ?? 'normal'),
     layers: shot.layers.filter((l) => l.enabled).map(layer),
     post: shot.post.filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, t, `${base}/post`)),
   };
 }
 
-export function evaluate(doc: ProjectDoc, t: number, ctx: EvalContext = evalContext(doc)): Frame {
-  const shots = doc.shots
+/** Кадр одной дорожки: шот под временем или два шота перехода. */
+function evalTrack(ctx: EvalContext, id: string, list: ShotT[], t: number): TrackFrame | null {
+  const shots = list
     .map((s) => ({ s, a: resolveTime(ctx.time, s.start), b: resolveTime(ctx.time, s.end) }))
     .sort((x, y) => x.a - y.a);
   // Переход центрирован на склейке: [конец − dur/2, конец + dur/2), если следующий шот начинается ровно на склейке.
@@ -306,12 +335,22 @@ export function evaluate(doc: ProjectDoc, t: number, ctx: EvalContext = evalCont
     const a = cur.b - tr.dur / 2, b = cur.b + tr.dur / 2;
     if (t >= a && t < b) {
       return {
-        t,
+        id,
         shots: [evalShot(ctx, cur.s, t), evalShot(ctx, next.s, t)],
         transition: { type: tr.type, params: withDefaults('transition', tr.type, tr.params), from: cur.s.id, to: next.s.id, progress: (t - a) / (b - a) },
       };
     }
   }
   const active = shots.find((x) => t >= x.a && t < x.b);
-  return { t, shots: active ? [evalShot(ctx, active.s, t)] : [], transition: null };
+  return active ? { id, shots: [evalShot(ctx, active.s, t)], transition: null } : null;
+}
+
+export function evaluate(doc: ProjectDoc, t: number, ctx: EvalContext = evalContext(doc)): Frame {
+  const tracks: TrackFrame[] = [];
+  for (const vt of doc.videoTracks) {
+    if (vt.hidden) continue;
+    const tf = evalTrack(ctx, vt.id, doc.shots.filter((s) => s.track === vt.id), t);
+    if (tf) tracks.push(tf);
+  }
+  return { t, tracks };
 }

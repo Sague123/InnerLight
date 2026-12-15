@@ -37,20 +37,33 @@ export function barBeatLabel(grid: GridT, t: number): string {
 
 export interface ShotSpan { shot: ShotT; start: number; end: number }
 
-export function shotSpans(doc: ProjectDoc): ShotSpan[] {
+/** Шоты по времени; track — только шоты этой видеодорожки. */
+export function shotSpans(doc: ProjectDoc, track?: string): ShotSpan[] {
   const tc = timeContext(doc);
-  return doc.shots.map((shot) => ({ shot, start: resolveTime(tc, shot.start), end: resolveTime(tc, shot.end) })).sort((a, b) => a.start - b.start);
+  return doc.shots
+    .filter((shot) => track === undefined || shot.track === track)
+    .map((shot) => ({ shot, start: resolveTime(tc, shot.start), end: resolveTime(tc, shot.end) }))
+    .sort((a, b) => a.start - b.start);
 }
 
-export const shotAt = (doc: ProjectDoc, t: number) => shotSpans(doc).find((s) => t >= s.start && t < s.end);
+/** Шот под моментом t: на дорожке track, а без неё — самый верхний из видимых дорожек. */
+export const shotAt = (doc: ProjectDoc, t: number, track?: string) => {
+  if (track !== undefined) return shotSpans(doc, track).find((s) => t >= s.start && t < s.end);
+  for (const vt of [...doc.videoTracks].reverse()) {
+    if (vt.hidden) continue;
+    const hit = shotSpans(doc, vt.id).find((s) => t >= s.start && t < s.end);
+    if (hit) return hit;
+  }
+  return undefined;
+};
 
 /**
  * Где поставить новый шот от момента t: от t (со снапом) до следующего шота,
  * но не длиннее bars тактов и не за концом клипа. null — места нет.
  */
-export function newShotRange(doc: ProjectDoc, t: number, bars = 1, snap = true): { start: number; end: number } | null {
+export function newShotRange(doc: ProjectDoc, t: number, bars = 1, snap = true, track = doc.videoTracks[0]?.id): { start: number; end: number } | null {
   const start = snap ? snapTime(doc.grid, t) : t;
-  const spans = shotSpans(doc);
+  const spans = shotSpans(doc, track);
   // допуск 1 мс: границы шотов хранятся с округлением до 0.1 мс
   if (spans.some((s) => start >= s.start - 1e-3 && start < s.end - 1e-3)) return null;
   const next = spans.find((s) => s.start > start + 1e-3)?.start ?? doc.comp.duration;
@@ -88,8 +101,12 @@ export interface SpanPos { id: string; start: number; end: number }
  * заходит за середину соседа — меняется с ним местами (сосед занимает его место).
  * Возвращает только изменившиеся шоты.
  */
-export function arrangeShot(doc: ProjectDoc, id: string, desired: number): SpanPos[] {
-  const spans = shotSpans(doc).map((s) => ({ id: s.shot.id, start: s.start, end: s.end }));
+export function arrangeShot(doc: ProjectDoc, id: string, desired: number, track?: string): SpanPos[] {
+  const own = doc.shots.find((x) => x.id === id);
+  if (!own) return [];
+  // соседи — шоты той дорожки, куда тащат (по умолчанию своей); сам шот — всегда
+  const on = track ?? own.track;
+  const spans = shotSpans(doc).filter((s) => s.shot.track === on || s.shot.id === id).map((s) => ({ id: s.shot.id, start: s.start, end: s.end }));
   const orig = new Map(spans.map((s) => [s.id, { start: s.start, end: s.end }]));
   let i = spans.findIndex((s) => s.id === id);
   if (i < 0) return [];

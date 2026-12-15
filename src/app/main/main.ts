@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createProject } from '../../core/defaults.js';
 import type { ProjectDoc } from '../../core/schema.js';
+import { sanitizeSetup, type ProjectSetup } from '../shared/project-setup.js';
 import type { JournalEntry } from '../../core/store.js';
 import { appendJournal, openProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
 import { registerClaudeIpc } from './claude.js';
@@ -51,10 +52,14 @@ function registerIpc() {
   ipcMain.on('edit:native', (e, cmd: string) => {
     if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') e.sender[cmd]();
   });
-  ipcMain.handle('project:new', async () => {
-    const r = await dialog.showSaveDialog(win!, { title: 'Новый проект', buttonLabel: 'Создать', defaultPath: path.join(app.getPath('documents'), 'Новый клип') });
-    if (r.canceled || !r.filePath) return null;
-    const dir = r.filePath;
+  // настройки выбраны в окне «Новый проект»; dir — только для автотестов (без диалога сохранения)
+  ipcMain.handle('project:new', async (_e, setup?: Partial<ProjectSetup>, given?: string) => {
+    let dir = given;
+    if (!dir) {
+      const r = await dialog.showSaveDialog(win!, { title: 'Новый проект', buttonLabel: 'Создать', defaultPath: path.join(app.getPath('documents'), 'Новый клип') });
+      if (r.canceled || !r.filePath) return null;
+      dir = r.filePath;
+    }
     try {
       const existing = await fs.readdir(dir);
       if (existing.length) throw new Error('папка уже существует и не пустая — выбери другое имя');
@@ -62,7 +67,7 @@ function registerIpc() {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
     await fs.mkdir(path.join(dir, 'media'), { recursive: true });
-    const doc = createProject();
+    const doc = createProject(sanitizeSetup(setup ?? {}));
     await saveProject(dir, doc, 0);
     return openDir(dir);
   });
@@ -150,7 +155,9 @@ function registerIpc() {
       const name = path.basename(req.dir);
       const r = await dialog.showSaveDialog(win!, req.format === 'png'
         ? { title: 'Папка для PNG-секвенции', defaultPath: path.join(path.dirname(req.dir), `${name} кадры`), buttonLabel: 'Экспортировать' }
-        : { title: 'Экспорт видео', defaultPath: path.join(path.dirname(req.dir), `${name}.mp4`), filters: [{ name: 'Видео MP4', extensions: ['mp4'] }], buttonLabel: 'Экспортировать' });
+        : req.format === 'prores'
+          ? { title: 'Экспорт ProRes 422 HQ', defaultPath: path.join(path.dirname(req.dir), `${name}.mov`), filters: [{ name: 'QuickTime MOV', extensions: ['mov'] }], buttonLabel: 'Экспортировать' }
+          : { title: 'Экспорт видео', defaultPath: path.join(path.dirname(req.dir), `${name}.mp4`), filters: [{ name: 'Видео MP4', extensions: ['mp4'] }], buttonLabel: 'Экспортировать' });
       if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
       out = r.filePath;
     }
@@ -199,6 +206,8 @@ function buildMenu() {
         { label: 'Новый проект…', accelerator: 'CmdOrCtrl+N', click: send('new') },
         { label: 'Открыть проект…', accelerator: 'CmdOrCtrl+O', click: send('open') },
         { label: 'Добавить аудио…', accelerator: 'CmdOrCtrl+I', click: send('import') },
+        { type: 'separator' },
+        { label: 'Настройки проекта…', click: send('settings') },
         { type: 'separator' },
         isMac ? { role: 'close', label: 'Закрыть окно' } : { role: 'quit', label: 'Выход' },
       ],

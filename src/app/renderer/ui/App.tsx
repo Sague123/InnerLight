@@ -12,6 +12,7 @@ import { Palette } from './Palette.js';
 import { ParticleEditor } from './ParticleEditor.js';
 import { LyricsDialog } from './LyricsDialog.js';
 import { HelpDialog } from './HelpDialog.js';
+import { ProjectSettings } from './ProjectSettings.js';
 import { EffectBrowser } from './EffectBrowser.js';
 import { SceneTimeline } from './SceneTimeline.js';
 import { Timeline } from './Timeline.js';
@@ -22,7 +23,8 @@ export const useModel = (m: AppModel) => useSyncExternalStore(m.subscribe, m.get
 export function App({ model }: { model: AppModel }) {
   useModel(model);
   useEffect(() => window.innerlight.onMenu((cmd) => {
-    if (cmd === 'new') void window.innerlight.newProject().then((p) => model.open(p)).catch((e) => model.toast(e.message, 'error'));
+    if (cmd === 'new') { model.projectSetup = 'new'; model.changed(); }
+    if (cmd === 'settings' && model.project) { model.projectSetup = 'edit'; model.changed(); }
     if (cmd === 'open') void window.innerlight.openProject().then((p) => model.open(p)).catch((e) => model.toast(e.message, 'error'));
     if (cmd === 'import') void model.importAudio();
     // в поле ввода Ctrl/Cmd+Z отменяет набор текста, а не правку проекта
@@ -43,6 +45,7 @@ export function App({ model }: { model: AppModel }) {
       {model.project && model.lyricsOpen && <LyricsDialog model={model} />}
       {model.project && model.helpOpen && <HelpDialog model={model} />}
       {model.project && model.fxBrowser && <EffectBrowser model={model} />}
+      {model.projectSetup && (model.projectSetup === 'new' || model.project) && <ProjectSettings model={model} mode={model.projectSetup} onClose={() => { model.projectSetup = null; model.changed(); }} />}
       {model.project && model.exportOpen && <ExportDialog model={model} onClose={() => { model.exportOpen = false; model.changed(); }} />}
       <div className="toasts" role="status">{model.toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}
         {t.action && <button className="small" style={{ marginLeft: 10 }} onClick={() => { t.action!.run(); model.dismissToast(t.id); }}>{t.action.label}</button>}</div>)}</div>
@@ -63,7 +66,7 @@ function Welcome({ model }: { model: AppModel }) {
         <h1>InnerLight</h1>
         <p className="quiet">Моушн под музыку: ты на таймлайне, Claude — в помеченных слоях.</p>
         <div className="row" style={{ marginTop: 18 }}>
-          <button className="primary" onClick={() => run(window.innerlight.newProject())}>Новый проект</button>
+          <button className="primary" onClick={() => { model.projectSetup = 'new'; model.changed(); }}>Новый проект</button>
           <button onClick={() => run(window.innerlight.openProject())}>Открыть…</button>
         </div>
         {recent.length > 0 && (
@@ -120,6 +123,7 @@ function Header({ model }: { model: AppModel }) {
       <div className="grow" />
       <LayoutButtons model={model} />
       <button className="ghost" aria-label="Справка" title="Справка: управление и клавиши (F1)" onClick={() => { model.helpOpen = true; model.changed(); }}>?</button>
+      <button className="ghost" aria-label="Настройки проекта" title="Настройки проекта: кадр, частота, длина, экспорт, файлы" onClick={() => { model.projectSetup = 'edit'; model.changed(); }}>⚙</button>
       <button className="ghost" onClick={() => void window.innerlight.reveal(model.project!.dir)} title="Открыть папку проекта">Папка</button>
       <button className="primary" title="Mod+E" onClick={() => { model.exportOpen = true; model.changed(); }}>Экспорт…</button>
     </header>

@@ -98,13 +98,28 @@ export interface StoreOptions {
 /* ───────────── Вспомогательное ───────────── */
 
 /** Пути верхнего уровня, которые можно пометить целиком. */
-const ROOT_MARKS = new Set(['shots', 'audio', 'audioTracks', 'markers', 'words', 'macros', 'grid', 'comp', 'comp/range']);
+const ROOT_MARKS = new Set(['shots', 'videoTracks', 'audio', 'audioTracks', 'markers', 'words', 'macros', 'grid', 'comp', 'comp/range', 'settings']);
 
 const under = (path: string, root: string) => path === root || path.startsWith(root + '/');
 const isMeta = (path: string) => path.startsWith('meta/');
 const isNote = (path: string) => path === 'notes' || path.startsWith('notes/');
 /** meta/owner/<путь> и meta/created/<путь> относятся к <путь>. */
 const target = (path: string) => path.replace(/^meta\/(owner|created)\//, '');
+
+/**
+ * Пометка видеодорожки открывает Claude её шоты: правку шотов на ней и новые шоты на неё.
+ * Перенос шота на другую дорожку — только если и та помечена.
+ */
+function viaTrack(doc: ProjectDoc, live: string[], e: string, p: Patch): boolean {
+  const m = /^shots\/([^/]+)/.exec(e);
+  if (!m) return false;
+  const granted = (track: unknown) => typeof track === 'string' && live.some((g) => under(`videoTracks/${track}`, g));
+  const shot = doc.shots.find((s) => s.id === m[1]);
+  const track = shot?.track ?? (p.op === 'insert' && e === `shots/${m[1]}` ? (p.value as { track?: unknown } | undefined)?.track : undefined);
+  if (!granted(track)) return false;
+  if (p.op === 'set' && e === `shots/${m[1]}/track`) return granted(p.value);
+  return true;
+}
 
 class StoreError extends CommandError {
   constructor(code: ErrorCode, message: string, readonly blocking?: string[]) {
@@ -496,7 +511,7 @@ export class Store {
 
   #markExists(path: string): boolean {
     if (ROOT_MARKS.has(path)) return true;
-    if (!/^(shots|audio|audioTracks|markers|words|macros)\//.test(path)) return false;
+    if (!/^(shots|videoTracks|audio|audioTracks|markers|words|macros)\//.test(path)) return false;
     return getAt(this.#doc, path.split('/')) !== undefined;
   }
 
@@ -532,7 +547,7 @@ export class Store {
           for (const p of c.patches) {
             const e = effectivePath(draft, p);
             if (isMeta(e) || isNote(e)) continue;
-            if (!live.some((g) => under(e, g)))
+            if (!live.some((g) => under(e, g)) && !viaTrack(draft, live, e, p))
               throw new CommandError('not_granted', `нет доступа к «${e}» — пометь его или ответь на запрос доступа`);
           }
         }

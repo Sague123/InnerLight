@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { cameraPose } from '../../../core/camera.js';
-import { evalContext, evaluate, type Frame } from '../../../core/evaluate.js';
+import { evalContext, evaluate, frameShot, type Frame } from '../../../core/evaluate.js';
 import type { ProjectDoc, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel, ViewKind } from '../model.js';
@@ -176,7 +176,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     /* ─── пилот камеры ─── */
     const camLayer = () => {
       const doc = model.doc;
-      const s = doc ? shotAt(doc, model.time) : undefined;
+      const s = doc ? model.shotHere() : undefined;
       const l = s?.shot.layers.find((x) => x.type === 'camera');
       return s && l ? `shots/${s.shot.id}/layers/${l.id}/params` : null;
     };
@@ -246,7 +246,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     };
 
     const syncOverlay = (frame: Frame, doc: ProjectDoc) => {
-      const shot = FrameRenderer.visibleShot(frame);
+      const shot = FrameRenderer.focusShot(frame, model.focusShotId);
       const free = viewCam();
       // путь и тело камеры — только в свободных видах (в пилоте — тело не мешает)
       camHelper.visible = pathLine.visible = !!free && !!shot && !piloting();
@@ -262,7 +262,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           const pts: THREE.Vector3[] = [];
           for (let i = 0; i <= 60; i++) {
             const t = a + ((b - a) * i) / 60;
-            const f = evaluate(doc, t, ctx).shots.find((x) => x.id === shot.id);
+            const f = frameShot(evaluate(doc, t, ctx), shot.id);
             if (f) pts.push(new THREE.Vector3(...cameraPose(f.layers.find((l) => l.type === 'camera'), t, doc.comp.seed).position));
           }
           pathLine.geometry.dispose();
@@ -370,12 +370,12 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       const frame = evaluate(doc, t);
       const v = curView();
       const hidden = new Set<string>();
-      const shot = FrameRenderer.visibleShot(frame);
+      const shot = FrameRenderer.focusShot(frame, model.focusShotId);
       if (model.solo.size && shot) for (const l of shot.layers) if (!model.solo.has(l.id) && l.type !== 'camera' && l.type !== 'light' && l.type !== 'environment') hidden.add(l.id);
       // скрытые глазом — только во вьюпортах «Сцены», в кадре из камеры в нескольких вьюпортах (превью) — видны
       if (model.mode === 'scene' && !(multi && v === 'camera')) for (const id of model.hiddenLayers) hidden.add(id);
       if (v === 'top' || v === 'side' || v === 'front') orthoPose();
-      const pose = renderer.poseCamera(frame, doc);
+      const pose = renderer.poseCamera(frame, doc, model.focusShotId);
       // пилот: пока не летим, свободная камера стоит там же, где камера шота
       if (piloting() && pose && !nav.mode && !nav.animating) nav.set(new THREE.Vector3(...pose.position), new THREE.Vector3(...pose.target));
       if (pose && piloting()) { persp.fov = pose.fov; persp.updateProjectionMatrix(); }
@@ -392,7 +392,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         helpers.push(grid.mesh);
       }
       syncCube(model.mode === 'scene' ? free : undefined);
-      renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers });
+      renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers, focus: model.focusShotId, soloTracks: model.videoSolo });
     };
     model.renderHooks.add(draw);
 
@@ -412,7 +412,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     };
     const frameAll = () => {
       const doc = model.doc;
-      const s = doc ? shotAt(doc, model.time) : undefined;
+      const s = doc ? model.shotHere() : undefined;
       if (!s) return;
       const b = new THREE.Box3();
       for (const l of s.shot.layers) {
@@ -491,7 +491,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const pickAt = (e: MouseEvent) => {
       const doc = model.doc;
       if (!doc) return null;
-      const shot = FrameRenderer.visibleShot(evaluate(doc, model.time));
+      const shot = FrameRenderer.focusShot(evaluate(doc, model.time), model.focusShotId);
       if (!shot) return null;
       const cam = viewCam() ?? renderer.camera;
       const ray = new THREE.Raycaster();

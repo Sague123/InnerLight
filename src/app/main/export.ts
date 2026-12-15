@@ -7,13 +7,13 @@ import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 import path from 'node:path';
 import type { ProjectDoc } from '../../core/schema.js';
 import { exportFrames } from '../../core/range.js';
-import { audioInputs, FrameSink, resolveFfmpeg } from '../../node/export.js';
+import { audioInputs, exportExt, FrameSink, resolveFfmpeg, type ExportFormat } from '../../node/export.js';
 import { loadProject } from '../../node/project-file.js';
 
 export interface ExportRequest {
   dir: string;
   out: string;
-  format: 'mp4' | 'png';
+  format: ExportFormat;
   /** Доля размера клипа: 1, 0.5, 0.25. */
   scale: number;
   /** Подкадров на кадр для motion blur (1 — без блюра). */
@@ -101,10 +101,11 @@ export function parseExportArgs(argv: string[]): ExportRequest | null {
   if (i < 0 || !argv[i + 1]) return null;
   const get = (k: string) => { const j = argv.indexOf(k); return j >= 0 ? argv[j + 1] : undefined; };
   const dir = path.resolve(argv[i + 1]!);
-  const format = get('--format') === 'png' ? 'png' : 'mp4';
+  const f = get('--format');
+  const format: ExportFormat = f === 'png' || f === 'prores' ? f : 'mp4';
   return {
     dir, format,
-    out: path.resolve(get('--out') ?? path.join(dir, format === 'png' ? 'export-frames' : 'export.mp4')),
+    out: path.resolve(get('--out') ?? path.join(dir, format === 'png' ? 'export-frames' : `export${exportExt(format)}`)),
     scale: Number(get('--scale') ?? 1), mb: Number(get('--mb') ?? 1), shutter: Number(get('--shutter') ?? 180),
     range: argv.includes('--range'),
   };

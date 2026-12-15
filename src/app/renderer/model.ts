@@ -38,6 +38,7 @@ export type Selection =
   | { kind: 'layer'; shot: string; id: string }
   | { kind: 'audio'; id: string }
   | { kind: 'audioTrack'; id: string }
+  | { kind: 'videoTrack'; id: string }
   | { kind: 'marker'; id: string }
   | null;
 
@@ -108,6 +109,8 @@ export class AppModel {
   paletteOpen = false;
   /** Окно экспорта. */
   exportOpen = false;
+  /** Окно настроек проекта: перед созданием нового или у открытого. */
+  projectSetup: 'new' | 'edit' | null = null;
   /** Окно выбора эффекта: куда кладём (стек слоя или пост шота). */
   fxBrowser: { target: string; title: string } | null = null;
   /** Пресеты эффектов пользователя (общие для всех проектов). */
@@ -288,6 +291,28 @@ export class AppModel {
   undo() { if (this.store?.canUndo) this.store.undo(); }
   redo() { if (this.store?.canRedo) this.store.redo(); }
 
+  /** Шот под плейхедом для правки: выделенный (или шот выделенного слоя), если он стоит на этом моменте, иначе — верхний видимый. */
+  shotHere(t = this.time) {
+    const doc = this.doc;
+    if (!doc) return undefined;
+    const sel = this.focusShotId;
+    if (sel) { const mine = shotSpans(doc).find((x) => x.shot.id === sel); if (mine && t >= mine.start && t < mine.end) return mine; }
+    return shotAt(doc, t);
+  }
+  /** Видеодорожка, куда идут новые шоты: выделенная дорожка, дорожка выделенного шота или V1. */
+  get activeVideoTrack(): string | undefined {
+    const doc = this.doc, s = this.selection;
+    if (!doc) return undefined;
+    if (s?.kind === 'videoTrack') return s.id;
+    const sid = this.focusShotId;
+    return (sid ? doc.shots.find((x) => x.id === sid)?.track : undefined) ?? doc.videoTracks[0]?.id;
+  }
+  /** Шот, который правят: выделенный шот или шот выделенного слоя (в кадре виден он, если стоит на этом моменте). */
+  get focusShotId(): string | null {
+    const s = this.selection;
+    return s?.kind === 'shot' ? s.id : s?.kind === 'layer' ? s.shot : null;
+  }
+
   select(s: Selection) {
     this.selection = s;
     // пока человек держит слой выделенным, Claude его не трогает; выделенный шот (например, чтобы пометить) не блокируется
@@ -413,17 +438,18 @@ export class AppModel {
   addShot(bars = 1) {
     const doc = this.doc;
     if (!doc) return;
-    let r = newShotRange(doc, this.time, bars, this.snap);
+    const track = this.activeVideoTrack;
+    let r = newShotRange(doc, this.time, bars, this.snap, track);
     const cmds: unknown[] = [];
     if (!r || r.end - r.start < bars * doc.grid.beatsPerBar * (60 / doc.grid.bpm) - 1e-3) {
       // упёрлись в конец клипа — клип удлиняется под шот (той же записью истории)
       const room = { ...doc, comp: { ...doc.comp, duration: doc.comp.duration + bars * doc.grid.beatsPerBar * (60 / doc.grid.bpm) + 1 } };
-      const r2 = newShotRange(room, this.time, bars, this.snap);
+      const r2 = newShotRange(room, this.time, bars, this.snap, track);
       if (r2 && r2.end > doc.comp.duration + 1e-6) { r = r2; cmds.push({ type: 'set_comp', duration: Math.ceil(r2.end * 100) / 100 }); }
     }
-    if (!r) return this.toast('Здесь уже есть шот', 'error');
+    if (!r) return this.toast('Здесь на этой дорожке уже есть шот — выбери другую дорожку или место', 'error');
     const n = doc.shots.length + 1;
-    if (this.dispatch([...cmds, { type: 'add_shot', name: `Шот ${n}`, start: { s: r.start }, end: { s: r.end } }], 'новый шот')) {
+    if (this.dispatch([...cmds, { type: 'add_shot', name: `Шот ${n}`, start: { s: r.start }, end: { s: r.end }, ...(track ? { track } : {}) }], 'новый шот')) {
       if (cmds.length) this.toast(`Клип удлинён до ${this.doc!.comp.duration.toFixed(2)} с под шот`);
       const created = this.doc!.shots.find((s) => s.name === `Шот ${n}`);
       if (created) this.select({ kind: 'shot', id: created.id });
@@ -434,7 +460,7 @@ export class AppModel {
     if (!doc) return;
     if (this.splitAudio()) return; // выделен аудиоклип — режется он
     const t = this.snap ? snapTime(doc.grid, this.time) : this.time;
-    const span = shotAt(doc, t);
+    const span = this.shotHere(t);
     if (!span || t - span.start < 0.05 || span.end - t < 0.05) return this.toast('Поставь плейхед внутрь шота, чтобы разрезать', 'error');
     this.dispatch([{ type: 'split_shot', shot: span.shot.id, at: Math.round(t * 10000) / 10000 }], 'разрез шота');
   }
@@ -631,6 +657,28 @@ export class AppModel {
     this.audioSolo = s;
     if (this.playing) this.seek(this.time); // перезапуск звука с новым solo
     this.changed();
+  }
+
+  /** Solo и свёрнутость видеодорожек — только вид: в документ и экспорт не идут. */
+  videoSolo = new Set<string>();
+  videoCollapsed = new Set<string>();
+  toggleVideoSolo(id: string) {
+    const s = new Set(this.videoSolo);
+    s.has(id) ? s.delete(id) : s.add(id);
+    this.videoSolo = s;
+    this.changed();
+  }
+  toggleVideoCollapsed(id: string) {
+    const s = new Set(this.videoCollapsed);
+    s.has(id) ? s.delete(id) : s.add(id);
+    this.videoCollapsed = s;
+    this.changed();
+  }
+  addVideoTrack() {
+    if (this.dispatch([{ type: 'add_video_track' }], 'видеодорожка')) {
+      const t = this.doc!.videoTracks[this.doc!.videoTracks.length - 1];
+      if (t) this.select({ kind: 'videoTrack', id: t.id });
+    }
   }
 
   /* ─── анализ (только по кнопке) ─── */
