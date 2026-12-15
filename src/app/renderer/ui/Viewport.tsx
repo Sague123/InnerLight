@@ -581,8 +581,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     cubeEl?.addEventListener('click', onCube);
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointerup', onUp);
-    // Windows шлёт contextmenu при отпускании кнопки — запасной путь, если pointerup до нас не дошёл; на macOS и Linux он приходит при нажатии
-    const noMenu = (e: MouseEvent) => { e.preventDefault(); if (rdown && model.mode === 'scene' && window.innerlight.platform === 'win32') rightRelease(e); };
+    const noMenu = (e: Event) => e.preventDefault();
     const onRKey = () => { if (rdown) rdown.keys = true; };
     window.addEventListener('keydown', onRKey, true);
     el.addEventListener('contextmenu', noMenu);

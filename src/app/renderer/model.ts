@@ -524,14 +524,17 @@ export class AppModel {
 
   /** Открытое контекстное меню: где и для чего. */
   menu: { x: number; y: number; target: MenuTarget } | null = null;
+  /** Время события, открывшего меню: «contextmenu» того же отпускания кнопки (Windows) не должно сразу закрыть меню. */
+  menuStamp = 0;
   /**
    * Правый клик: если объект не выделен — выделить его (выделенное множество сохраняется, если клик по его части),
    * потом показать меню места. Действия меню работают с выделением.
    */
-  openMenu(e: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void }, target: MenuTarget, ref?: ObjectRef) {
+  openMenu(e: { clientX: number; clientY: number; timeStamp?: number; preventDefault(): void; stopPropagation(): void }, target: MenuTarget, ref?: ObjectRef) {
     e.preventDefault(); e.stopPropagation();
     if (ref && !this.isSelected(ref)) this.select(ref);
     this.menu = { x: e.clientX, y: e.clientY, target };
+    this.menuStamp = e.timeStamp ?? 0;
     this.changed();
   }
   closeMenu() { if (this.menu) { this.menu = null; this.changed(); } }
