@@ -35,6 +35,7 @@ header.top { min-width: 0; overflow: hidden; display: flex; align-items: center;
 .timecode { font-family: var(--mono); font-size: 15px; min-width: 76px; }
 .pill { padding: 3px 8px; border-radius: 6px; background: var(--raised); font-family: var(--mono); font-size: 12px; }
 
+/* Слои окна: поверх всего, что рисует dockview (его границы и перетаскивание — до 1001, drop-контейнер — 9999 без событий) */
 /* рабочая область: панели dockview; раскладка — в настройках пользователя */
 .dock { min-height: 0; min-width: 0; position: relative; }
 .dock > .dv-dockview, .dock .dockview-theme-dark { height: 100%; width: 100%; }
@@ -147,7 +148,7 @@ header.top { min-width: 0; overflow: hidden; display: flex; align-items: center;
 .welcome h1 { font: 800 28px Unbounded, Inter, sans-serif; margin: 0 0 6px; }
 .welcome .recent button { display: block; width: 100%; text-align: left; margin-top: 6px; }
 
-.toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; max-width: 420px; }
+.toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 1400; max-width: 420px; }
 .toast { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.35); }
 .toast.error { border-color: #7a3434; background: #2c1d1d; }
 
@@ -203,7 +204,7 @@ header.top { min-width: 0; overflow: hidden; display: flex; align-items: center;
 .clip .edge.l { left: 0; } .clip .edge.r { right: 0; }
 .clip .edge:hover { background: rgba(76,141,255,0.5); }
 .marker { cursor: ew-resize; }
-.palette-back { position: fixed; inset: 0; background: rgba(0,0,0,0.35); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; z-index: 60; }
+.palette-back { position: fixed; inset: 0; background: rgba(0,0,0,0.35); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; z-index: 1300; }
 .palette { width: 560px; background: var(--panel); border: 1px solid #3a3e46; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,0.5); overflow: hidden; }
 .palette > input { width: 100%; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; padding: 12px 14px !important; font-size: 15px !important; outline: none !important; background: var(--panel) !important; }
 .palette .opt { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; cursor: pointer; }
@@ -245,13 +246,13 @@ input.search { width: 100%; margin-bottom: 8px; }
 .chips button { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--raised); border: 1px solid var(--line); color: var(--text2); }
 .chips button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .picker { position: relative; display: inline-block; }
-.picker-pop { position: fixed; z-index: 60; width: 250px; max-height: 360px; display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.45); padding: 6px; }
+.picker-pop { position: fixed; z-index: 1300; width: 250px; max-height: 360px; display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.45); padding: 6px; }
 .picker-pop input { width: 100%; margin-bottom: 4px; }
 .picker-list { overflow: auto; min-height: 0; }
 .picker-list .label { margin: 8px 4px 4px; }
 .picker-list button[role=option] { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; border-radius: 5px; color: var(--text); }
 .picker-list button.hi { background: var(--accent); color: var(--accent-ink); }
-.floating { position: fixed; z-index: 40; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 18px 50px rgba(0,0,0,0.55); resize: both; overflow: hidden; min-width: 360px; min-height: 240px; }
+.floating { position: fixed; z-index: 1200; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 18px 50px rgba(0,0,0,0.55); resize: both; overflow: hidden; min-width: 360px; min-height: 240px; }
 .floating-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: move; user-select: none; background: var(--raised); }
 .floating-body { flex: 1; min-height: 0; overflow: auto; padding: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; align-content: start; }
 .pe-col h3 { margin: 0 0 8px; font-size: 13px; }
@@ -319,7 +320,7 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .stack-item > .row button.small { padding: 2px 6px; }
 
 /* полоса «Не найдены файлы» */
-.missing-files { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 40; max-width: 560px; padding: 10px 14px; border-radius: 8px; background: #3a1f1f; border: 1px solid #7a3a3a; color: #f3dede; font-size: 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4); }
+.missing-files { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 1200; max-width: 560px; padding: 10px 14px; border-radius: 8px; background: #3a1f1f; border: 1px solid #7a3a3a; color: #f3dede; font-size: 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4); }
 .missing-files ul { list-style: none; margin: 8px 0; padding: 0; max-height: 160px; overflow: auto; }
 .missing-files li { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 2px 0; }
 .missing-files li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -336,7 +337,7 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .snap-guide.marker span { background: #FF9F43; color: #1a1a1a; }
 
 /* контекстное меню */
-.ctx-backdrop { position: fixed; inset: 0; z-index: 60; }
+.ctx-backdrop { position: fixed; inset: 0; z-index: 1300; }
 .ctx-menu { position: fixed; min-width: 220px; max-width: 360px; padding: 4px; border-radius: 8px; background: var(--panel-2, #23262d); border: 1px solid var(--line, #3a3f4a); box-shadow: 0 10px 30px rgba(0, 0, 0, .5); display: flex; flex-direction: column; }
 .ctx-menu button { display: flex; justify-content: space-between; gap: 18px; align-items: center; text-align: left; background: transparent; border: 0; border-radius: 5px; padding: 6px 10px; font-size: 13px; color: var(--text, #e6e8ec); cursor: default; }
 .ctx-menu button:hover, .ctx-menu button:focus { background: var(--accent, #4D8BFF); color: #fff; outline: none; }
