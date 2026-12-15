@@ -31,7 +31,7 @@ export function ContextMenu({ model, x, y, target }: { model: AppModel; x: numbe
   }, [model]);
   if (!items.length) return null;
   return (
-    <div className="ctx-backdrop" onMouseDown={() => model.closeMenu()} onContextMenu={(e) => { e.preventDefault(); model.closeMenu(); }}>
+    <div className="ctx-backdrop" onMouseDown={() => model.closeMenu()} onContextMenu={(e) => { e.preventDefault(); if (e.timeStamp - model.menuStamp > 300) model.closeMenu(); }}>
       <div className="ctx-menu" role="menu" aria-label="Контекстное меню" data-target={target} ref={ref} style={{ left: x, top: y }} onMouseDown={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
         {items.map((it, i) => it === '-'
           ? <div key={`s${i}`} className="ctx-sep" role="separator" />
