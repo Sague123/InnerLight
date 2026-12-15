@@ -57,6 +57,10 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'media.collect', label: 'Собрать файлы в проект', group: 'Проект', run: (m) => void m.collectFiles() },
     { id: 'audio.analyze', label: 'Анализ выделенной дорожки', group: 'Монтаж', when: (m) => m.selection?.kind === 'audio', run: (m) => { if (m.selection?.kind === 'audio') void m.analyze(m.selection.id); } },
     { id: 'edit.delete', label: 'Удалить выделенное', group: 'Правка', run: (m) => m.deleteSelected() },
+    { id: 'select.all', label: 'Выделить всё (слои шота, клипы монтажа или ключи — где работаешь)', group: 'Выделение', run: (m) => { m.selectAll(); } },
+    { id: 'select.invert', label: 'Инвертировать выделение', group: 'Выделение', run: (m) => { m.invertSelection(); } },
+    // Escape: сначала ключи (как раньше), потом объекты
+    { id: 'select.none', label: 'Снять выделение', group: 'Выделение', when: (m) => m.sel.items.length > 0, run: (m) => { if (m.selectedKeys.length) { m.selectedKeys = []; m.changed(); } else m.clearSelection(); } },
     { id: 'edit.undo', label: 'Отменить', group: 'Правка', run: (m) => m.undo() },
     { id: 'edit.redo', label: 'Повторить', group: 'Правка', run: (m) => m.redo() },
     { id: 'snap.toggle', label: 'Снап к долям вкл/выкл', group: 'Таймлайн', run: (m) => { m.snap = !m.snap; m.changed(); } },
@@ -101,7 +105,6 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'keys.paste', label: 'Вставить ключи в плейхед', group: 'Сцена', when: (m) => m.mode === 'scene' && !!m.keyClip, run: (m) => { m.pasteKeys(); } },
     { id: 'keys.nudgeLeft', label: 'Ключи на кадр назад', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.nudgeKeys(-1); } },
     { id: 'keys.nudgeRight', label: 'Ключи на кадр вперёд', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.nudgeKeys(1); } },
-    { id: 'keys.deselect', label: 'Снять выделение ключей', group: 'Сцена', when: (m) => m.selectedKeys.length > 0, run: (m) => { m.selectedKeys = []; m.changed(); } },
     { id: 'key.add', label: 'Ключ на параметре graph editor в этом кадре', group: 'Сцена', when: (m) => !!m.graphPath, run: (m) => m.addKeyHere(m.graphPath!) },
   ];
 }

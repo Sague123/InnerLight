@@ -17,6 +17,8 @@ import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
 import { decodeGif, loadImage, MediaTextures } from './render/media.js';
 import { Command, compile } from '../../core/commands.js';
 import { applyPatches } from '../../core/patch.js';
+import * as sx from './selection.js';
+import type { ObjectRef, PickMode, Ref, SelectionSet } from './selection.js';
 import { copyKeys, deleteKeysCommands, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
 import { DEFAULT_LAYOUT, type LayoutState } from './ui/Layout.js';
 
@@ -35,14 +37,8 @@ declare global { interface Window { innerlight: InnerlightApi } }
 
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
 
-export type Selection =
-  | { kind: 'shot'; id: string }
-  | { kind: 'layer'; shot: string; id: string }
-  | { kind: 'audio'; id: string }
-  | { kind: 'audioTrack'; id: string }
-  | { kind: 'videoTrack'; id: string }
-  | { kind: 'marker'; id: string }
-  | null;
+/** Основной выделенный объект (или ничего). Всё множество выделения — `AppModel.sel`. */
+export type Selection = ObjectRef | null;
 
 export interface AnalysisState { status: 'running' | 'done' | 'error'; result?: AnalyzeResult; error?: string }
 export interface Toast { id: number; text: string; kind: 'info' | 'error'; action?: { label: string; run: () => void } }
@@ -55,7 +51,13 @@ export class AppModel {
   store: Store | null = null;
   project: Omit<OpenedProject, 'doc' | 'seq'> | null = null;
   mode: 'montage' | 'scene' = 'montage';
-  selection: Selection = null;
+  /** Выделение: множество (слои, клипы, метки, дорожки, ключи вместе) с активным объектом. */
+  sel: SelectionSet = sx.EMPTY;
+  /** Активный объект — тот, что показывает инспектор. Остальные выделенные — в `sel.items`. */
+  get selection(): Selection { return this.sel.active; }
+  set selection(s: Selection) { this.#setSel(sx.selectOne(this.sel, s)); }
+  /** Область, где человек работал последним: от неё зависят «выделить всё» и инверсия. */
+  focusArea: 'layers' | 'clips' | 'keys' | 'viewport' | null = null;
   zoom = 90; // px на секунду
   snap = true;
   saveState: 'saved' | 'saving' | 'error' = 'saved';
@@ -96,7 +98,8 @@ export class AppModel {
   safeZones = false;
   /** Выделенный ключ (путь параметра + id) — для таймлайна слоёв и graph editor. */
   /** Выделенные ключи (в «Сцене»). Последний — основной: его кривая в списке, к нему «К ключу». */
-  selectedKeys: KeyRef[] = [];
+  get selectedKeys(): KeyRef[] { return sx.keysOf(this.sel); }
+  set selectedKeys(keys: KeyRef[]) { this.#setSel(sx.setKeys(this.sel, keys)); }
   get selectedKey(): KeyRef | null { return this.selectedKeys.at(-1) ?? null; }
   set selectedKey(k: KeyRef | null) { this.selectedKeys = k ? [k] : []; }
   /** Скопированные ключи (Mod+C) — живут, пока открыто окно. */
@@ -235,11 +238,12 @@ export class AppModel {
     await this.close();
     this.store = new Store(p.doc, { seq: p.seq });
     this.project = { dir: p.dir, name: p.name, warnings: p.warnings };
-    this.selection = null;
+    this.sel = sx.EMPTY;
     this.analysis = {};
     this.#time = 0;
     this.#unsub = this.store.subscribe((e) => {
       if (e.type === 'journal') { this.#pending.push(e.entry); this.#scheduleSave(); }
+      if (e.type === 'change') this.#pruneSelection();
       if (e.type === 'change' || e.type === 'task' || e.type === 'request' || e.type === 'suggestions') this.changed();
     });
     this.changed();
@@ -378,10 +382,86 @@ export class AppModel {
     return s?.kind === 'shot' ? s.id : s?.kind === 'layer' ? s.shot : null;
   }
 
-  select(s: Selection) {
-    this.selection = s;
-    // пока человек держит слой выделенным, Claude его не трогает; выделенный шот (например, чтобы пометить) не блокируется
-    this.store?.setEditing(s?.kind === 'layer' ? [s.id] : []);
+  /** Выделить один объект (или снять выделение объектов). */
+  select(s: Selection) { this.#setSel(sx.selectOne(this.sel, s)); }
+  /** Клик по объекту с модификаторами: Ctrl/Cmd — добавить или убрать, Shift — диапазон по порядку order. */
+  pick(r: ObjectRef, mode: PickMode, order: readonly ObjectRef[] = []) { this.#setSel(sx.pick(this.sel, r, mode, order)); }
+  /** Режим клика по событию мыши: Ctrl (Cmd на macOS) — добавить, Shift — диапазон. */
+  pickMode(e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): PickMode {
+    return e.ctrlKey || e.metaKey ? 'toggle' : e.shiftKey ? 'range' : 'replace';
+  }
+  isSelected(r: Ref): boolean { return sx.has(this.sel, r); }
+  get selectedObjects(): ObjectRef[] { return sx.objectsOf(this.sel); }
+  /** Выделенные слои. */
+  get selectedLayers(): Extract<ObjectRef, { kind: 'layer' }>[] { return this.selectedObjects.filter((r): r is Extract<ObjectRef, { kind: 'layer' }> => r.kind === 'layer'); }
+  /** Слои, которых коснётся действие над слоем l: все выделенные, если l среди них, иначе только он. */
+  layerTargets(shot: string, id: string): Extract<ObjectRef, { kind: 'layer' }>[] {
+    const me = { kind: 'layer' as const, shot, id };
+    return this.isSelected(me) ? this.selectedLayers : [me];
+  }
+  /** Все объекты области в порядке показа: слои шота, клипы монтажа. */
+  areaObjects(area: 'layers' | 'clips', shot?: string): ObjectRef[] {
+    const doc = this.doc;
+    if (!doc) return [];
+    if (area === 'layers') return (doc.shots.find((x) => x.id === shot)?.layers ?? []).map((l) => ({ kind: 'layer' as const, shot: shot!, id: l.id }));
+    return this.clipOrder();
+  }
+  /** Клипы монтажа (шоты и аудио) по времени начала — порядок для Shift-диапазона на таймлайне. */
+  clipOrder(): ObjectRef[] {
+    const doc = this.doc;
+    if (!doc) return [];
+    const items: { r: ObjectRef; t: number }[] = [
+      ...shotSpans(doc).map((x) => ({ r: { kind: 'shot' as const, id: x.shot.id }, t: x.start })),
+      ...doc.audio.map((c) => ({ r: { kind: 'audio' as const, id: c.id }, t: clipSpan(c, this.fileDur(c.file)).a })),
+    ];
+    return items.sort((a, b) => a.t - b.t).map((x) => x.r);
+  }
+  /** Mod+A: выделить всё там, где человек работал; в «Сцене» без выбора области — все слои шота. */
+  selectAll(): boolean {
+    const doc = this.doc;
+    if (!doc) return false;
+    if (this.focusArea === 'keys' || (!this.focusArea && this.mode === 'scene' && this.selection?.kind === 'layer' && this.selectedKeys.length)) return this.selectAllKeys();
+    const area = this.focusArea === 'clips' || (this.mode === 'montage' && this.focusArea !== 'layers') ? 'clips' : 'layers';
+    const shot = this.focusShotId ?? this.shotHere()?.shot.id;
+    const order = this.areaObjects(area, shot ?? undefined);
+    if (!order.length) return false;
+    this.#setSel(sx.selectAll(this.sel, order));
+    return true;
+  }
+  /** Инвертировать выделение в области (Mod+Shift+I). */
+  invertSelection(): boolean {
+    const doc = this.doc;
+    if (!doc) return false;
+    const area = this.focusArea === 'clips' || (this.mode === 'montage' && this.focusArea !== 'layers') ? 'clips' : 'layers';
+    const shot = this.focusShotId ?? this.shotHere()?.shot.id;
+    const order = this.areaObjects(area, shot ?? undefined);
+    if (!order.length) return false;
+    this.#setSel(sx.invert(this.sel, order));
+    return true;
+  }
+  clearSelection() { this.#setSel(sx.clear()); }
+  /** Удалили, отменили или откатили — выделение не должно ссылаться на то, чего нет. */
+  #pruneSelection() {
+    const doc = this.doc;
+    if (!doc || !this.sel.items.length) return;
+    const next = sx.prune(this.sel, (r) => {
+      switch (r.kind) {
+        case 'shot': return doc.shots.some((x) => x.id === r.id);
+        case 'layer': return !!doc.shots.find((x) => x.id === r.shot)?.layers.some((l) => l.id === r.id);
+        case 'audio': return doc.audio.some((x) => x.id === r.id);
+        case 'audioTrack': return doc.audioTracks.some((x) => x.id === r.id);
+        case 'videoTrack': return doc.videoTracks.some((x) => x.id === r.id);
+        case 'marker': return doc.markers.some((x) => x.id === r.id);
+        case 'key': return !!paramRef(doc, r.path)?.param?.keys.some((k) => k.id === r.id);
+      }
+    });
+    if (next !== this.sel) { this.sel = next; this.store?.setEditing(this.selectedLayers.map((l) => l.id)); }
+  }
+  #setSel(next: SelectionSet) {
+    if (next === this.sel) return;
+    this.sel = next;
+    // пока человек держит слои выделенными, Claude их не трогает; выделенный шот (например, чтобы пометить) не блокируется
+    this.store?.setEditing(this.selectedLayers.map((l) => l.id));
     this.changed();
   }
 
@@ -465,8 +545,9 @@ export class AppModel {
   setView(v: ViewKind) { this.view = v; savePref('panes', this.panes); this.changed(); }
   /** Скрытые во вьюпорте слои (только вид: в кадр и экспорт попадают). */
   hiddenLayers = new Set<string>();
-  toggleHidden(id: string) { const s = new Set(this.hiddenLayers); s.has(id) ? s.delete(id) : s.add(id); this.hiddenLayers = s; this.changed(); }
-  toggleSolo(id: string) { this.solo.has(id) ? this.solo.delete(id) : this.solo.add(id); this.solo = new Set(this.solo); this.changed(); }
+  /** Скрыть слой во вьюпорте (вид, не документ). on — задать явно (для действий над несколькими слоями), иначе переключить. */
+  toggleHidden(id: string, on?: boolean) { const s = new Set(this.hiddenLayers); (on ?? !s.has(id)) ? s.add(id) : s.delete(id); this.hiddenLayers = s; this.changed(); }
+  toggleSolo(id: string, on?: boolean) { (on ?? !this.solo.has(id)) ? this.solo.add(id) : this.solo.delete(id); this.solo = new Set(this.solo); this.changed(); }
   setMode(m: AppModel['mode']) { this.mode = m; this.changed(); }
 
   /* ─── плеер ─── */
@@ -614,16 +695,27 @@ export class AppModel {
     if (v === undefined) return;
     this.dispatch([{ type: 'set_key', target: path, key: { time: { s: Math.round(this.time * 10000) / 10000 }, v } }], 'ключ');
   }
+  /** Удалить всё выделенное объектами одной записью истории (шот уносит свои слои). */
   deleteSelection() {
-    const s = this.selection, doc = this.doc;
-    if (!s || !doc) return;
-    const ok =
-      s.kind === 'shot' ? this.dispatch([{ type: 'remove_shot', shot: s.id }]) :
-      s.kind === 'layer' ? this.dispatch([{ type: 'remove_layer', shot: s.shot, layer: s.id }]) :
-      s.kind === 'audio' ? this.dispatch([{ type: 'remove_audio', clip: s.id }], 'удалить аудиоклип') :
-      s.kind === 'audioTrack' ? this.dispatch([{ type: 'remove_audio_track', track: s.id, withClips: true }], 'удалить аудиодорожку') :
-      s.kind === 'marker' ? this.dispatch([{ type: 'remove_marker', marker: s.id, detach: true }]) : false;
-    if (ok) this.select(null);
+    const doc = this.doc;
+    const objs = this.selectedObjects;
+    if (!objs.length || !doc) return;
+    const shots = new Set(objs.filter((r) => r.kind === 'shot').map((r) => r.id));
+    const cmds: Record<string, unknown>[] = [];
+    for (const r of objs) {
+      if (r.kind === 'shot') cmds.push({ type: 'remove_shot', shot: r.id });
+      else if (r.kind === 'layer') { if (!shots.has(r.shot)) cmds.push({ type: 'remove_layer', shot: r.shot, layer: r.id }); }
+      else if (r.kind === 'audio') cmds.push({ type: 'remove_audio', clip: r.id });
+      else if (r.kind === 'audioTrack') cmds.push({ type: 'remove_audio_track', track: r.id, withClips: true });
+      else if (r.kind === 'marker') cmds.push({ type: 'remove_marker', marker: r.id, detach: true });
+    }
+    if (!cmds.length) return;
+    // клип, чья дорожка тоже удаляется, уйдёт вместе с ней
+    const tracks = new Set(objs.filter((r) => r.kind === 'audioTrack').map((r) => r.id));
+    const clean = cmds.filter((c) => !(c.type === 'remove_audio' && tracks.has(doc.audio.find((a) => a.id === c.clip)?.track ?? '')));
+    const one = objs.length === 1;
+    const label = !one ? `удалить выделенное (${objs.length})` : objs[0]!.kind === 'audio' ? 'удалить аудиоклип' : objs[0]!.kind === 'audioTrack' ? 'удалить аудиодорожку' : undefined;
+    if (this.dispatch(clean, label)) this.clearSelection();
   }
 
   /**

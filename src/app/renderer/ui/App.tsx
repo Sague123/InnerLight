@@ -34,7 +34,7 @@ export function App({ model }: { model: AppModel }) {
     if (cmd === 'undo') typing ? document.execCommand('undo') : model.undo();
     if (cmd === 'redo') typing ? document.execCommand('redo') : model.redo();
     if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') {
-      const handled = !typing && model.mode === 'scene' && (cmd === 'copy' ? model.copyKeys() : cmd === 'paste' ? model.pasteKeys() : cmd === 'selectAll' ? model.selectAllKeys() : model.copyKeys() && (model.deleteSelected(), true));
+      const handled = !typing && (cmd === 'selectAll' ? model.selectAll() : model.mode === 'scene' && (cmd === 'copy' ? model.copyKeys() : cmd === 'paste' ? model.pasteKeys() : model.copyKeys() && (model.deleteSelected(), true)));
       if (!handled) window.innerlight.editNative(cmd);
     }
   }), [model]);
@@ -93,7 +93,11 @@ function Welcome({ model }: { model: AppModel }) {
 function Shell({ model }: { model: AppModel }) {
   const l = model.layout;
   return (
-    <div className="app">
+    <div className="app" onMouseDownCapture={(e) => {
+      // где работал последним — от этого зависят «выделить всё» и инверсия
+      const area = (e.target as HTMLElement).closest('[data-area]')?.getAttribute('data-area');
+      if (area) model.focusArea = area as typeof model.focusArea;
+    }}>
       <Header model={model} />
       <div className={`workspace ${l.timelineFull ? 'tl-full' : 'tl-center'} ${l.timelineOpen ? '' : 'tl-collapsed'}`} style={layoutVars(l) as React.CSSProperties}>
         {l.leftOpen && <aside className="panel left" aria-label={model.mode === 'montage' ? 'Библиотека' : 'Слои'}>{model.mode === 'montage' ? <Library model={model} /> : <Layers model={model} />}</aside>}

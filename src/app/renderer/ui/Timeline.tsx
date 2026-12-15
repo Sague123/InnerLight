@@ -4,6 +4,7 @@ import type { AudioClipT, AudioTrackT, ProjectDoc, VideoTrackT } from '../../../
 import { rangeOf } from '../../../core/range.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
+import type { ObjectRef } from '../selection.js';
 import { arrangeShot, clampZoom, gridTicks, isAudioPath, minDuration, retime, shotSpans, snapTime, speedLabel, type SpanPos } from '../timeline-math.js';
 import { BLEND_LABELS, type BlendMode } from '../../../core/registry.js';
 import { useModel } from './App.js';
@@ -199,6 +200,14 @@ export function Timeline({ model }: { model: AppModel }) {
 
   const tc = timeContext(doc);
   const sel = model.selection;
+  /**
+   * Нажатие на объект: обычное заменяет выделение, Ctrl/Cmd добавляет или убирает, Shift — диапазон.
+   * Тянуть можно и с модификатором (Shift при перетаскивании — «без снапа»), поэтому выделение не отменяет перетаскивание.
+   */
+  const pickAt = (e: React.MouseEvent, ref: ObjectRef, order: readonly ObjectRef[] = model.clipOrder()) => {
+    if (e.button !== 0) { if (!model.isSelected(ref)) model.select(ref); return; }
+    model.pick(ref, model.pickMode(e), order);
+  };
   /** Перетаскивание края шота или метки: предпросмотр локально, команда — на отпускании. Shift — без снапа. */
   const dragTime = (e: React.MouseEvent, from: number, onDone: (t: number) => void, division = 2) => {
     e.stopPropagation();
@@ -254,7 +263,7 @@ export function Timeline({ model }: { model: AppModel }) {
   /** Шот целиком: тянуть за середину. Снап к восьмым (Shift — без), соседи меняются местами; Alt — ключи остаются на месте. */
   const moveShot = (e: React.MouseEvent, id: string, start: number) => {
     e.stopPropagation();
-    model.select({ kind: 'shot', id });
+    pickAt(e, { kind: 'shot', id });
     if (e.button !== 0) return;
     e.preventDefault();
     const x0 = e.clientX, y0 = e.clientY;
@@ -320,7 +329,7 @@ export function Timeline({ model }: { model: AppModel }) {
   const base = (c: AudioClipT): ClipPreview => ({ id: c.id, track: c.track, offset: c.offset, in: c.in, dur: c.dur, fadeIn: c.fadeIn, fadeOut: c.fadeOut });
   /** Аудиоклип целиком: по времени (снап к ½ доли, Shift — без) и между дорожками; клик — выделить и встать плейхедом. */
   const dragClip = (e: React.MouseEvent, c: AudioClipT) => {
-    model.select({ kind: 'audio', id: c.id });
+    pickAt(e, { kind: 'audio', id: c.id });
     if (e.button !== 0) { e.stopPropagation(); return; }
     const a0 = spanOf(c).a;
     let a = a0, track = c.track;
@@ -361,7 +370,7 @@ export function Timeline({ model }: { model: AppModel }) {
   const analyzedTrack = sel?.kind === 'audio' ? doc.audio.find((a) => a.id === sel.id) : undefined;
   const range = rangeOf(doc);
   return (
-    <section className="timeline" aria-label="Таймлайн"
+    <section className="timeline" data-area="clips" aria-label="Таймлайн"
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
       onDrop={(e) => {
         e.preventDefault();
@@ -406,7 +415,7 @@ export function Timeline({ model }: { model: AppModel }) {
             const vt = r.vtrack, solo = model.videoSolo.has(vt.id), col = model.videoCollapsed.has(vt.id);
             const stop = (e: React.MouseEvent) => e.stopPropagation();
             return (
-              <div key={r.id} style={{ height: r.h }} className={`a-head v-head ${sel?.kind === 'videoTrack' && sel.id === vt.id ? 'sel' : ''}`} onMouseDown={() => model.select({ kind: 'videoTrack', id: vt.id })}>
+              <div key={r.id} style={{ height: r.h }} className={`a-head v-head ${model.isSelected({ kind: 'videoTrack', id: vt.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'videoTrack', id: vt.id }, doc.videoTracks.map((x) => ({ kind: 'videoTrack' as const, id: x.id })))}>
                 <button className="mini fold" aria-label={`${col ? 'Развернуть' : 'Свернуть'} ${vt.name}`} title={col ? 'Развернуть' : 'Свернуть'} onMouseDown={stop} onClick={() => model.toggleVideoCollapsed(vt.id)}>{col ? '▸' : '▾'}</button>
                 <span className="grow">{vt.name}</span>
                 <button className={`mini ${vt.hidden ? 'on' : ''}`} aria-label={`Скрыть ${vt.name}`} title="Скрыть дорожку — не рисуется ни в превью, ни в экспорте" onMouseDown={stop}
@@ -421,7 +430,7 @@ export function Timeline({ model }: { model: AppModel }) {
           if (r.atrack && !r.band) {
             const at = r.atrack, solo = model.audioSolo.has(at.id);
             return (
-              <div key={r.id} style={{ height: r.h }} className={`a-head ${sel?.kind === 'audioTrack' && sel.id === at.id ? 'sel' : ''}`} onMouseDown={() => model.select({ kind: 'audioTrack', id: at.id })}>
+              <div key={r.id} style={{ height: r.h }} className={`a-head ${model.isSelected({ kind: 'audioTrack', id: at.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'audioTrack', id: at.id }, doc.audioTracks.map((x) => ({ kind: 'audioTrack' as const, id: x.id })))}>
                 <span className="grow">{at.name}</span>
                 <button className={`mini ${at.muted ? 'on' : ''}`} aria-label={`Без звука ${at.name}`} title="Без звука — и в экспорте" onMouseDown={(e) => e.stopPropagation()}
                   onClick={() => model.dispatch([{ type: 'set_audio_track', track: at.id, muted: !at.muted }], at.muted ? 'включить дорожку' : 'заглушить дорожку')}>M</button>
@@ -440,8 +449,8 @@ export function Timeline({ model }: { model: AppModel }) {
               {doc.markers.map((m) => {
                 const t = resolveTime(tc, m.time);
                 const shown = drag && dragWhat === `m:${m.id}` ? drag.t : t;
-                return <div key={m.id} className={`marker ${m.kind === 'auto' ? 'auto' : ''} ${sel?.kind === 'marker' && sel.id === m.id ? 'sel' : ''}`} style={{ left: x(shown), top: top.markers! + 2, borderColor: m.color }} title="Тяни, чтобы сдвинуть; привязанное к метке поедет вместе с ней"
-                  onMouseDown={(e) => { model.select({ kind: 'marker', id: m.id }); setDragWhat(`m:${m.id}`); dragTime(e, t, (nt) => model.dispatch([{ type: 'set_marker', marker: m.id, time: retime(doc, m.time, nt) as never }], 'сдвиг метки')); }}>{m.name || '•'}</div>;
+                return <div key={m.id} className={`marker ${m.kind === 'auto' ? 'auto' : ''} ${model.isSelected({ kind: 'marker', id: m.id }) ? 'sel' : ''}`} style={{ left: x(shown), top: top.markers! + 2, borderColor: m.color }} title="Тяни, чтобы сдвинуть; привязанное к метке поедет вместе с ней"
+                  onMouseDown={(e) => { pickAt(e, { kind: 'marker', id: m.id }, doc.markers.map((x) => ({ kind: 'marker' as const, id: x.id }))); setDragWhat(`m:${m.id}`); dragTime(e, t, (nt) => model.dispatch([{ type: 'set_marker', marker: m.id, time: retime(doc, m.time, nt) as never }], 'сдвиг метки')); }}>{m.name || '•'}</div>;
               })}
               {rows.filter((r) => r.vtrack).map((r) => <div key={r.id} className={`vrow ${r.vtrack!.hidden ? 'hidden' : ''}`} style={{ position: 'absolute', left: 0, top: top[r.id], width, height: r.h }} onMouseDown={seekAt} />)}
               {shotSpans(doc).map(({ shot, start, end }) => {
@@ -453,7 +462,7 @@ export function Timeline({ model }: { model: AppModel }) {
                 const h = vtH(model.videoCollapsed.has(vt.id)) - 8;
                 const op = Number(shot.params.opacity?.value ?? 1), bl = String(shot.params.blend?.value ?? 'normal');
                 return (
-                  <div key={shot.id} className={`clip ${sel?.kind === 'shot' && sel.id === shot.id ? 'sel' : ''} ${model.claude.isMarked(`shots/${shot.id}`) ? 'claude-marked' : ''} ${vt.hidden ? 'off' : ''} ${vt.locked ? 'locked' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: ty + 4, height: h }}
+                  <div key={shot.id} className={`clip ${model.isSelected({ kind: 'shot', id: shot.id }) ? 'sel' : ''} ${model.claude.isMarked(`shots/${shot.id}`) ? 'claude-marked' : ''} ${vt.hidden ? 'off' : ''} ${vt.locked ? 'locked' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: ty + 4, height: h }}
                     onMouseDown={(e) => moveShot(e, shot.id, start)}
                     onDoubleClick={() => model.setMode('scene')}
                     title={`${shot.name}${shot.transition ? ` → переход ${shot.transition.type}` : ''} · тяни за середину — сдвинуть (через соседа — поменяться местами), за края — длина (Alt + край — растянуть скоростью); Shift — без снапа, Alt — ключи остаются`}>
@@ -487,15 +496,15 @@ export function Timeline({ model }: { model: AppModel }) {
                 );
               })}
               {doc.audioTracks.map((at) => (
-                <div key={at.id} className={`clip track ${sel?.kind === 'audioTrack' && sel.id === at.id ? 'sel' : ''}`} style={{ left: 0, width, top: top[`atrack:${at.id}`]! + 1, height: 40 }}
-                  onMouseDown={(e) => { model.select({ kind: 'audioTrack', id: at.id }); seekAt(e); }} aria-label={`Аудиодорожка ${at.name}`} />
+                <div key={at.id} className={`clip track ${model.isSelected({ kind: 'audioTrack', id: at.id }) ? 'sel' : ''}`} style={{ left: 0, width, top: top[`atrack:${at.id}`]! + 1, height: 40 }}
+                  onMouseDown={(e) => { pickAt(e, { kind: 'audioTrack', id: at.id }, doc.audioTracks.map((x) => ({ kind: 'audioTrack' as const, id: x.id }))); seekAt(e); }} aria-label={`Аудиодорожка ${at.name}`} />
               ))}
               {doc.audio.map((c0) => {
                 const c = clipOf(c0), ty = top[`atrack:${c.track}`];
                 if (ty === undefined) return null;
                 const sp = spanOf(c), wpx = Math.max(6, x(sp.b) - x(sp.a));
                 return (
-                  <div key={c.id} className={`clip audioclip ${sel?.kind === 'audio' && sel.id === c.id ? 'sel' : ''} ${c.muted ? 'muted' : ''}`} style={{ left: x(sp.a), width: wpx, top: ty + 2, height: 38 }}
+                  <div key={c.id} className={`clip audioclip ${model.isSelected({ kind: 'audio', id: c.id }) ? 'sel' : ''} ${c.muted ? 'muted' : ''}`} style={{ left: x(sp.a), width: wpx, top: ty + 2, height: 38 }}
                     aria-label={`Аудиоклип ${c.name}`} onMouseDown={(e) => dragClip(e, c0)} onContextMenu={(e) => e.preventDefault()}
                     title={`${c.name} · тяни — сдвинуть (и на другую дорожку), края — обрезать, кружки сверху — появление и затухание; S — разрезать в плейхеде; Shift — без снапа`}>
                     <span className="aname">{c.role === 'sfx' ? 'SFX · ' : c.role === 'voice' ? 'Голос · ' : ''}{c.name}</span>

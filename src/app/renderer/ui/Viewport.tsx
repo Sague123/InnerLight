@@ -53,7 +53,7 @@ export function Viewport({ model }: { model: AppModel }) {
   const n = scene ? model.paneLayout : 1;
   const active = model.panes[model.activePane];
   return (
-    <div className="viewport-wrap">
+    <div className="viewport-wrap" data-area="viewport">
       {scene && (
         <div className="viewbar" role="toolbar" aria-label="Вид">
           <span className="layouts" role="group" aria-label="Раскладка вьюпортов">
@@ -532,8 +532,9 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         if (model.pathPick) { model.pathPick = null; model.changed(); }
       }
       const hit = pickAt(e);
-      if (hit) model.select({ kind: 'layer', shot: hit.shot, id: hit.id });
-      else if (model.mode === 'scene' && model.selection?.kind === 'layer' && !model.pathEdit) model.select(null);
+      // Ctrl/Cmd — добавить слой к выделению или убрать, Shift — диапазон по порядку слоёв шота
+      if (hit) model.pick({ kind: 'layer', shot: hit.shot, id: hit.id }, model.pickMode(e), model.areaObjects('layers', hit.shot));
+      else if (model.mode === 'scene' && model.selection?.kind === 'layer' && !model.pathEdit && model.pickMode(e) === 'replace') model.select(null);
     };
     /** Двойной клик: в свободных видах — подлететь к объекту (мимо — ко всей сцене), в виде из камеры — править текст. */
     const onDbl = (e: MouseEvent) => {

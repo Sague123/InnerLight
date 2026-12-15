@@ -313,7 +313,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const commonEase = eases.size === 1 ? [...eases][0]! : '';
   const anyBroken = selFound.some((f) => f.key.broken);
   return (
-    <section className="timeline scene" aria-label="Таймлайн слоёв">
+    <section className="timeline scene" data-area="keys" aria-label="Таймлайн слоёв">
       <div className="toolbar">
         <strong className="small">{shot ? shot.name : 'Нет шота под плейхедом'}</strong>
         <button className={graph ? 'on' : ''} title="Graph editor · G" onClick={() => { model.graphOpen = !graph; if (!model.graphPath && sel) model.graphPath = sel.path; model.changed(); }}>Graph editor</button>
