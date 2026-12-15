@@ -524,12 +524,12 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const onDown = (e: PointerEvent) => {
       if (model.activePane !== index) { model.activePane = index; model.changed(); }
       down = e.button === 0 && !e.altKey ? { x: e.clientX, y: e.clientY } : null;
-      rdown = e.button === 2 ? { x: e.clientX, y: e.clientY, t: performance.now(), keys: false } : null;
+      rdown = e.button === 2 ? { x: e.clientX, y: e.clientY, t: e.timeStamp, keys: false } : null;
     };
     const onUp = (e: PointerEvent) => {
       if (e.button === 2 && rdown && model.mode === 'scene') {
         // полёт ПКМ + WASD (клавиша или долгое удержание) — не вызов меню
-        const still = Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) <= 4 && !rdown.keys && performance.now() - rdown.t < 1000;
+        const still = Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) <= 4 && !rdown.keys && e.timeStamp - rdown.t < 1000; // время событий, а не обработки: на медленной видеокарте поток занят кадром
         rdown = null;
         if (still) { const hit = pickAt(e); model.openMenu(e, hit ? 'layer' : 'viewport', hit ? { kind: 'layer', shot: hit.shot, id: hit.id } : undefined); }
         return;
