@@ -50,6 +50,9 @@ describe('приложение', () => {
   });
 
   it('импорт трека: копия в media, длина клипа по треку, анализ сам не запускается', async () => {
+    // новый проект по умолчанию берёт файлы ссылкой (этап 17); здесь проверяем режим «копия»
+    expect(await withModel<string>('return m.doc.settings.media;')).toBe('link');
+    expect(await withModel<boolean>(`return m.dispatch([{ type: 'set_settings', media: 'copy' }], 'копировать файлы');`)).toBe(true);
     await withModel(`await m.importAudio(${JSON.stringify([wav])});`);
     await until(`m.doc.audio.length === 1 && m.audio.has(m.doc.audio[0].file)`);
     const st = await withModel<{ file: string; role: string; analysis: unknown; dur: number }>(`const a = m.doc.audio[0]; return { file: a.file, role: a.role, analysis: a.analysis, dur: m.doc.comp.duration };`);
