@@ -170,7 +170,7 @@ export class MediaTextures {
       if (l.type !== 'media') continue;
       const m = mediaOf(doc, l);
       if (!m || m.kind !== 'video' || !m.fps) continue;
-      const t = mediaTime(m, l.params, shot.local);
+      const t = mediaTime(m, l.params, l.time);
       if (t !== null) want.add(`${m.id}|${videoFrameIndex(m, t)}`);
     }
     for (const [k, tex] of this.#exact) if (!want.has(k)) { tex.dispose(); this.#exact.delete(k); }
@@ -178,7 +178,7 @@ export class MediaTextures {
       if (l.type !== 'media') continue;
       const m = mediaOf(doc, l);
       if (!m || m.kind !== 'video' || !m.fps) continue;
-      const t = mediaTime(m, l.params, shot.local);
+      const t = mediaTime(m, l.params, l.time);
       if (t === null) continue;
       const index = videoFrameIndex(m, t);
       const k = `${m.id}|${index}`;

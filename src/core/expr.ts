@@ -15,8 +15,10 @@ export type ExprValue = number | number[];
 
 export interface ExprScope {
   value: ExprValue;
-  /** Время клипа, с. */
+  /** Время клипа, с (в замедленном шоте — время сцены). */
   t: number;
+  /** Реальное время трека, с: по нему идут доли и удары, чтобы реакции на звук не уплывали в слоумо. По умолчанию = t. */
+  real?: number;
   /** Время внутри шота и длина шота, с. */
   local: number;
   dur: number;
@@ -229,11 +231,11 @@ const FUNCS: Record<string, Fn> = {
   /** random([salt]) — постоянное случайное число 0…1 для этого параметра. */
   random: (s, a) => { const x = Math.sin((s.seed + num(a[0] ?? 0, 'random') * 7.13) * 12.9898) * 43758.5453; return x - Math.floor(x); },
   /** pulse(release[, division]) — 1 на каждой доле и спад; division 0.5 — восьмые, 2 — через долю. */
-  pulse: (s, a) => envelope(s.events('beat', num(a[1] ?? 1, 'pulse')), s.t, num(a[0] ?? 0.2, 'pulse')),
-  kick: (s, a) => envelope(s.events('kick', 1), s.t, num(a[0] ?? 0.2, 'kick')),
-  snare: (s, a) => envelope(s.events('snare', 1), s.t, num(a[0] ?? 0.2, 'snare')),
-  hat: (s, a) => envelope(s.events('hat', 1), s.t, num(a[0] ?? 0.1, 'hat')),
-  bass: (s, a) => envelope(s.events('bass', 1), s.t, num(a[0] ?? 0.25, 'bass')),
+  pulse: (s, a) => envelope(s.events('beat', num(a[1] ?? 1, 'pulse')), s.real ?? s.t, num(a[0] ?? 0.2, 'pulse')),
+  kick: (s, a) => envelope(s.events('kick', 1), s.real ?? s.t, num(a[0] ?? 0.2, 'kick')),
+  snare: (s, a) => envelope(s.events('snare', 1), s.real ?? s.t, num(a[0] ?? 0.2, 'snare')),
+  hat: (s, a) => envelope(s.events('hat', 1), s.real ?? s.t, num(a[0] ?? 0.1, 'hat')),
+  bass: (s, a) => envelope(s.events('bass', 1), s.real ?? s.t, num(a[0] ?? 0.25, 'bass')),
   /** marker("имя") — время метки, с. */
   marker: (s, a) => { const n = a[0]; if (typeof n !== 'string') throw new Error('marker("имя")'); return s.marker(n); },
 };
@@ -251,8 +253,8 @@ function run(n: Node, s: ExprScope): V {
         case 'local': return s.local;
         case 'dur': return s.dur;
         case 'progress': return s.dur > 0 ? s.local / s.dur : 0;
-        case 'beat': return beatPos(s, s.t);
-        case 'bar': return beatPos(s, s.t) / s.beatsPerBar;
+        case 'beat': return beatPos(s, s.real ?? s.t);
+        case 'bar': return beatPos(s, s.real ?? s.t) / s.beatsPerBar;
         case 'bpm': return s.bpm;
         case 'fps': return s.fps;
         case 'seed': return s.seed;

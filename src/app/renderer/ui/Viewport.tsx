@@ -277,7 +277,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           for (let i = 0; i <= 60; i++) {
             const t = a + ((b - a) * i) / 60;
             const f = frameShot(evaluate(doc, t, ctx), shot.id);
-            if (f) pts.push(new THREE.Vector3(...cameraPose(f.layers.find((l) => l.type === 'camera'), t, doc.comp.seed).position));
+            if (f) pts.push(new THREE.Vector3(...cameraPose(f.layers.find((l) => l.type === 'camera'), f.time, doc.comp.seed).position));
           }
           pathLine.geometry.dispose();
           pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);

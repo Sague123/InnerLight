@@ -114,12 +114,25 @@ export const BLEND_MODES = ['normal', 'add', 'screen', 'multiply', 'overlay'] as
 export type BlendMode = (typeof BLEND_MODES)[number];
 export const BLEND_LABELS: Record<BlendMode, string> = { normal: 'Обычный', add: 'Сложение', screen: 'Экран', multiply: 'Умножение', overlay: 'Перекрытие' };
 
-/** Параметры самого шота (а не его слоёв): как он ложится на нижние видеодорожки. Один тип — 'shot'. */
+/** Режим времени: скорость (% , интеграл — время источника) или ремап (какой момент источника показывать). */
+export const TIME_MODES = ['speed', 'remap'] as const;
+export type TimeMode = (typeof TIME_MODES)[number];
+/** Параметры «Времени» — одни и те же у шота и у медиа. Скорость: 100 — как есть, 0 — стоп-кадр, минус — назад. */
+const timeParams = (remapLabel: string) => ({
+  timeMode: e('Время', TIME_MODES, 'speed', { ...main, animatable: false }),
+  speed: n('Скорость', 100, { ...main, min: -1600, max: 1600, unit: '%' }),
+  remap: n(remapLabel, 0, { unit: 'с' }),
+});
+
+/** Параметры самого шота (а не его слоёв): как он ложится на нижние видеодорожки и как идёт его время. Один тип — 'shot'. */
 register({
   kind: 'shot', type: 'shot', label: 'Шот',
   params: {
     opacity: n('Непрозрачность', 1, { ...main, min: 0, max: 1 }),
     blend: e('Наложение', BLEND_MODES, 'normal', main),
+    ...timeParams('Момент шота'),
+    // ставят обрезка и разрез замедленного шота, чтобы сцена не прыгала: время сцены = начало + сдвиг + интеграл скорости
+    timeOffset: n('Сдвиг времени сцены', 0, { unit: 'с', animatable: false }),
   },
 });
 
@@ -220,6 +233,8 @@ export const MEDIA_SPACES = ['frame', 'scene'] as const;
 export const MEDIA_FITS = ['none', 'fit', 'fill', 'stretch'] as const;
 /** Что после конца видео или GIF: стоп-кадр, по кругу, исчезнуть. */
 export const MEDIA_ENDS = ['hold', 'loop', 'stop'] as const;
+/** Кадр между кадрами при замедлении: ближайший или смешивание двух соседних. */
+export const MEDIA_FRAME_BLENDS = ['nearest', 'blend'] as const;
 
 register({
   kind: 'layer', type: 'media', label: 'Медиа', stack: ['effect'],
@@ -236,7 +251,8 @@ register({
     cropTop: n('Обрезка сверху', 0, { min: 0, max: 1 }),
     cropBottom: n('Обрезка снизу', 0, { min: 0, max: 1 }),
     start: n('Начало в файле', 0, { min: 0, unit: 'с', animatable: false }),
-    speed: n('Скорость', 1, { min: 0.01, max: 16, animatable: false }),
+    ...timeParams('Момент файла'),
+    frameBlend: e('Слоумо', MEDIA_FRAME_BLENDS, 'nearest', { animatable: false }),
     end: e('После конца', MEDIA_ENDS, 'hold', { animatable: false }),
     lit: b('Освещение (в сцене)', false, { animatable: false }),
   },

@@ -21,17 +21,19 @@ const str = (v: ValueT | undefined, d: string) => (typeof v === 'string' ? v : d
 export const frameCountOf = (m: Pick<MediaT, 'dur' | 'fps'>) => Math.max(1, Math.round((m.dur ?? 0) * (m.fps ?? 0)));
 
 /**
- * Время файла в момент local (с от начала шота): начало в файле + local × скорость.
- * После конца: hold — последний кадр, loop — по кругу, stop — null (слой не виден). У фото — всегда 0.
+ * Что показать в момент файла t (его считает evaluate: начало в файле + скорость или ремап — `LayerFrame.time`).
+ * До начала файла (реверс) — первый кадр; после конца: hold — последний кадр, loop — по кругу, stop — null (слой не виден).
+ * У фото — всегда 0.
  */
-export function mediaTime(m: Pick<MediaT, 'kind' | 'dur' | 'fps'>, params: Record<string, ValueT>, local: number): number | null {
+export function mediaTime(m: Pick<MediaT, 'kind' | 'dur' | 'fps'>, params: Record<string, ValueT>, t: number | undefined): number | null {
   if (m.kind === 'image' || !m.dur) return 0;
-  const t = num(params.start, 0) + Math.max(0, local) * num(params.speed, 1);
   const end = str(params.end, m.kind === 'gif' ? 'loop' : 'hold');
+  const tt = Number.isFinite(t) ? (t as number) : 0;
   // последний момент, который ещё показывает последний кадр
   const last = m.fps ? (frameCountOf(m) - 0.5) / m.fps : m.dur - 1e-6;
-  if (t < m.dur - 1e-9) return Math.min(t, last);
-  if (end === 'loop') return ((t % m.dur) + m.dur) % m.dur;
+  if (end === 'loop' && (tt < 0 || tt >= m.dur - 1e-9)) return Math.min(((tt % m.dur) + m.dur) % m.dur, last);
+  if (tt < 0) return 0;
+  if (tt < m.dur - 1e-9) return Math.min(tt, last);
   if (end === 'stop') return null;
   return last;
 }

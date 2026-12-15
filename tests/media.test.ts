@@ -31,16 +31,18 @@ async function frameVideo(name = 'кадры.mp4', extra: string[] = []) {
 }
 
 describe('время и размер медиа (ядро)', () => {
-  it('видео: начало и скорость; после конца — стоп-кадр, по кругу или исчезнуть', () => {
-    const p = { start: 0.5, speed: 2, end: 'hold' };
-    expect(mediaTime(VIDEO, p, 0.25)).toBeCloseTo(1);
-    expect(videoFrameIndex(VIDEO, mediaTime(VIDEO, p, 0.25)!)).toBe(30);
-    expect(videoFrameIndex(VIDEO, mediaTime(VIDEO, p, 5)!)).toBe(59); // стоп-кадр — последний кадр
-    expect(mediaTime(VIDEO, { ...p, end: 'loop' }, 1)).toBeCloseTo(0.5);
-    expect(mediaTime(VIDEO, { ...p, end: 'stop' }, 1)).toBeNull();
+  it('видео: момент файла → кадр; до начала — первый кадр, после конца — стоп-кадр, по кругу или исчезнуть', () => {
+    const p = { end: 'hold' };
+    expect(mediaTime(VIDEO, p, 1)).toBeCloseTo(1);
+    expect(videoFrameIndex(VIDEO, mediaTime(VIDEO, p, 1)!)).toBe(30);
+    expect(videoFrameIndex(VIDEO, mediaTime(VIDEO, p, 5.5)!)).toBe(59); // стоп-кадр — последний кадр
+    expect(mediaTime(VIDEO, p, -0.4)).toBe(0); // реверс ушёл за начало файла
+    expect(mediaTime(VIDEO, { end: 'loop' }, 2.5)).toBeCloseTo(0.5);
+    expect(mediaTime(VIDEO, { end: 'loop' }, -0.5)).toBeCloseTo(1.5);
+    expect(mediaTime(VIDEO, { end: 'stop' }, 2.5)).toBeNull();
     expect(mediaTime({ kind: 'image', dur: null, fps: null }, p, 3)).toBe(0);
     // 60 к/с проекта из 30 к/с источника: каждый кадр источника — дважды, без пропусков
-    const idx = Array.from({ length: 120 }, (_, i) => videoFrameIndex(VIDEO, mediaTime(VIDEO, { start: 0, speed: 1, end: 'hold' }, i / 60)!));
+    const idx = Array.from({ length: 120 }, (_, i) => videoFrameIndex(VIDEO, mediaTime(VIDEO, { end: 'hold' }, i / 60)!));
     expect(idx.filter((_, i) => i % 2 === 0)).toEqual(Array.from({ length: 60 }, (_, i) => i));
     expect(idx.filter((_, i) => i % 2 === 1)).toEqual(Array.from({ length: 60 }, (_, i) => i));
   });
@@ -173,7 +175,7 @@ describe('команды медиа', () => {
     ok(run(s, { type: 'remove_shot', shot: 's6' }, { type: 'remove_shot', shot: 's5' }, { type: 'remove_shot', shot: 's4' }));
     ok(run(s,
       { type: 'add_shot', id: 'ms', name: 'клип', start: { s: 8 }, end: { s: 12 }, camera: false },
-      { type: 'add_layer', shot: 'ms', layer: { id: 'ml', type: 'media', name: 'клип', source: 'media:v1', params: { speed: 2 } } },
+      { type: 'add_layer', shot: 'ms', layer: { id: 'ml', type: 'media', name: 'клип', source: 'media:v1', params: { speed: 200 } } },
       { type: 'add_audio', clip: { id: 'va', name: 'клип', file: '/clips/клип.mp4', role: 'sfx', offset: 8, dur: 4, link: 'ms' } }));
     const layer = () => s.doc.shots.find((x) => x.id === 'ms')!.layers.find((l) => l.id === 'ml')!;
     const clip = () => s.doc.audio.find((a) => a.id === 'va')!;

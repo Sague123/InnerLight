@@ -167,6 +167,8 @@ export class FrameRenderer {
   #lastPose: CameraPose | null = null;
   #sim = new ParticleSim();
   #t = 0;
+  /** Время сцены шота, который сейчас собирается (для анимации материалов). */
+  #sceneT = 0;
   #view: THREE.Camera | null = null;
   #textPts = new Map<string, Float32Array>();
   #hiddenNow: ReadonlySet<string> | undefined;
@@ -235,7 +237,7 @@ export class FrameRenderer {
   /** Поставить камеру кадра (камеру шота) и вернуть её позу. shot не задан — шот в фокусе. */
   poseCamera(frame: Frame, doc: ProjectDoc, prefer?: string | null): CameraPose | null {
     const shot = FrameRenderer.focusShot(frame, prefer);
-    return shot ? this.#pose(shot, frame.t, doc) : null;
+    return shot ? this.#pose(shot, shot.time, doc) : null;
   }
 
   #pose(shot: ShotFrame, t: number, doc: ProjectDoc): CameraPose {
@@ -290,7 +292,7 @@ export class FrameRenderer {
       else this.#chain.copy(acc[cur]!.texture, null);
     }
     // гизмо, значки и замеры — в камере шота в фокусе
-    if (focus && !o.view) this.#pose(focus, frame.t, doc);
+    if (focus && !o.view) this.#pose(focus, focus.time, doc);
     if (o.overlay) {
       r.setRenderTarget(null);
       r.clearDepth();
@@ -313,9 +315,11 @@ export class FrameRenderer {
   #renderTrack(track: TrackFrame | undefined, t: number, doc: ProjectDoc, o: RenderOptions, out: { screen: boolean; opaque: boolean }) {
     const r = this.renderer;
     const shot = track ? visibleShot(track) : undefined;
-    const pose = shot ? this.#pose(shot, t, doc) : null;
+    // камера и материалы — по времени сцены шота (слоумо, стоп-кадр); частицы сами переводят реальное время в сценное
+    const pose = shot ? this.#pose(shot, shot.time, doc) : null;
     const cam = o.view ?? this.camera;
     this.#t = t;
+    this.#sceneT = shot?.time ?? t;
     this.#view = cam;
     this.#hiddenNow = o.hidden;
     const scene = shot ? this.#build(shot, doc, o.hidden).scene : this.#empty;
@@ -447,6 +451,7 @@ export class FrameRenderer {
       const past = t >= 0 ? frameShot(evaluate(ctx.doc, t), ctx.shot.id) : undefined;
       if (!past || (layerId && !past.layers.some((l) => l.id === layerId))) { const e = this.#chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
       this.#t = t;
+      this.#sceneT = past.time;
       const scene = this.#build(past, ctx.doc, ctx.hidden).scene;
       this.#lightText(past, scene);
       this.#assignChannels(past);
@@ -456,6 +461,7 @@ export class FrameRenderer {
     }
     // вернуть сцену в текущий момент
     this.#t = ctx.t;
+    this.#sceneT = ctx.shot.time;
     const scene = this.#build(ctx.shot, ctx.doc, ctx.hidden).scene;
     this.#lightText(ctx.shot, scene);
     this.#assignChannels(ctx.shot);
@@ -633,7 +639,7 @@ export class FrameRenderer {
   #mediaLayer(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
     const p = l.params;
     const m = mediaOf(doc, l);
-    const t = m ? mediaTime(m, p, shot.local) : null;
+    const t = m ? mediaTime(m, p, l.time) : null;
     const tex = m && t !== null && this.media ? this.media.texture(m, t) : null;
     if (!m || !tex) { group.visible = false; return; }
     const scene = p.space === 'scene', lit = scene && p.lit === true;
@@ -825,8 +831,8 @@ export class FrameRenderer {
       const s = reveal ? revealUnit(reveal, shot.local, i, n) : { offset: [0, 0, 0] as [number, number, number], scale: 1, opacity: 1 };
       const op = Math.max(0, Math.min(1, num(p.opacity, 1) * s.opacity));
       const pair = st!.mats[i]!;
-      pair[0] = syncMaterial(pair[0], face, this.#t, this.assets, op);
-      pair[1] = syncMaterial(pair[1], side, this.#t, this.assets, op);
+      pair[0] = syncMaterial(pair[0], face, this.#sceneT, this.assets, op);
+      pair[1] = syncMaterial(pair[1], side, this.#sceneT, this.assets, op);
       mesh.material = [pair[0], pair[1]];
       mesh.visible = op > 0.003;
       mesh.scale.setScalar(size * s.scale);

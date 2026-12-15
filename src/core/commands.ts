@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { makeInstance, makeLayer, makeParam, makeShot } from './defaults.js';
 import { getAt, type Patch, type Path } from './patch.js';
 import { checkExpr } from './expr.js';
-import { getSpec, isAnimatable, type NodeKind, type ParamSpec } from './registry.js';
+import { evalContext, evaluateParam, shotSceneTime, timeWarp } from './evaluate.js';
+import { getSpec, isAnimatable, TIME_MODES, type NodeKind, type ParamSpec } from './registry.js';
+import { remapToSpeed, speedToRemap, type PlainKey } from './timewarp.js';
 import {
   Analysis, Ease, Handle, NumList, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
   type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
@@ -98,6 +100,11 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('move_key'), target: ParamTarget, key: Id, time: TimeRef }).strict(),
   z.object({ type: z.literal('delete_key'), target: ParamTarget, key: Id }).strict(),
   z.object({ type: z.literal('set_keys'), target: ParamTarget, keys: z.array(NewKey).max(2000) }).strict(),
+  /**
+   * «Время» шота (target: shots/<шот>) или медиа (shots/<шот>/layers/<слой>): режим скорость ↔ ремап.
+   * Кривая нового режима пересчитывается из старой (прямые отрезки — точно, плавные — приближением), картинка во времени та же.
+   */
+  z.object({ type: z.literal('set_time_mode'), target: z.string().regex(/^shots\/[^/]+(\/layers\/[^/]+)?$/), mode: z.enum(TIME_MODES) }).strict(),
   z.object({ type: z.literal('add_behavior'), target: ParamTarget, behavior: z.object({ id: Id.optional(), type: z.string().min(1), params: Values.optional() }).strict() }).strict(),
   z.object({ type: z.literal('set_behavior'), target: ParamTarget, behavior: Id, enabled: z.boolean().optional(), params: Values.optional() }).strict(),
   z.object({ type: z.literal('remove_behavior'), target: ParamTarget, behavior: Id }).strict(),
@@ -345,14 +352,40 @@ function behaviorOf(param: ParamT, id: string): BehaviorT & { index: number } {
 
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
 
+/**
+ * На сколько секунд файла уходит медиа-слой за первые d секунд шота (скорость слоя, с её ключами).
+ * В режиме ремапа — 0: ремап задаёт момент файла напрямую.
+ */
+function mediaAdvance(doc: ProjectDoc, shot: ShotT, l: LayerT, d: number): number {
+  if (l.params.timeMode?.value === 'remap') return 0;
+  const w = timeWarp(evalContext(doc), l.params, `shots/${shot.id}/layers/${l.id}`, resolveTime(at(doc), shot.start));
+  return w ? w(d) : d;
+}
+
+/**
+ * Сдвиг времени сцены шота, если его начало переедет в newStart: сцена в каждый момент остаётся той же.
+ * Скорость: интеграл пойдёт от нового начала, сдвиг добирает разницу. Ремап: момент шота отсчитывается от начала.
+ */
+function sceneOffsetFor(doc: ProjectDoc, shot: ShotT, newStart: number): number {
+  const off = typeof shot.params.timeOffset?.value === 'number' ? shot.params.timeOffset.value : 0;
+  const a0 = resolveTime(at(doc), shot.start);
+  if (shot.params.timeMode?.value === 'remap') return r4(off + a0 - newStart);
+  return r4(shotSceneTime(evalContext(doc), shot, newStart) - newStart);
+}
+function sceneOffsetPatch(shot: ShotT, value: number): Patch[] {
+  const cur = typeof shot.params.timeOffset?.value === 'number' ? shot.params.timeOffset.value : 0;
+  if (Math.abs(cur - value) < 1e-9) return [];
+  const path = P('shots', shot.id, 'params', 'timeOffset');
+  return [shot.params.timeOffset ? { op: 'set', path: [...path, 'value'], value } : { op: 'set', path, value: makeParam(value) }];
+}
+
 /** Слои «Медиа» шота: начало шота сдвинулось на d — файл сдвигается так, чтобы кадры остались на своих местах во времени. */
-function mediaShift(shot: ShotT, base: Path, d: number): Patch[] {
+function mediaShift(doc: ProjectDoc, shot: ShotT, base: Path, d: number): Patch[] {
   if (Math.abs(d) < 1e-9) return [];
   const out: Patch[] = [];
-  for (const l of shot.layers) if (l.type === 'media') {
-    const speed = typeof l.params.speed?.value === 'number' ? l.params.speed.value : 1;
+  for (const l of shot.layers) if (l.type === 'media' && l.params.timeMode?.value !== 'remap') {
     const start = typeof l.params.start?.value === 'number' ? l.params.start.value : 0;
-    const v = r4(Math.max(0, start + d * speed));
+    const v = r4(Math.max(0, start + mediaAdvance(doc, shot, l, d)));
     const path = [...base, 'layers', l.id, 'params', 'start'];
     out.push(l.params.start ? { op: 'set', path: [...path, 'value'], value: v } : { op: 'set', path, value: makeParam(v) });
   }
@@ -458,12 +491,13 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         layers: cloneLayers(shot.layers, ctx),
         post: shot.post.map((i) => ({ ...structuredClone(i), id: ctx.newId('fx') })),
       };
-      // правая часть видео продолжает файл с места разреза
+      // правая часть видео продолжает файл с места разреза, сцена замедленного шота — с того же момента
       const cut = cmd.at - resolveTime(tc, shot.start);
-      for (const l of second.layers) if (l.type === 'media') {
-        const speed = typeof l.params.speed?.value === 'number' ? l.params.speed.value : 1;
+      const off = sceneOffsetFor(doc, shot, cmd.at);
+      if (Math.abs(off) > 1e-9 || second.params.timeOffset) second.params.timeOffset = { ...(second.params.timeOffset ?? makeParam(0)), value: off };
+      for (const [i, l] of second.layers.entries()) if (l.type === 'media' && l.params.timeMode?.value !== 'remap') {
         const start = typeof l.params.start?.value === 'number' ? l.params.start.value : 0;
-        l.params.start = { ...(l.params.start ?? makeParam(0)), value: r4(start + cut * speed) };
+        l.params.start = { ...(l.params.start ?? makeParam(0)), value: r4(Math.max(0, start + mediaAdvance(doc, shot, shot.layers[i]!, cut))) };
       }
       const patches: Patch[] = [
         { op: 'set', path: P('shots', shot.id, 'end'), value: { s: cmd.at } },
@@ -498,7 +532,8 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         const a0 = resolveTime(tc, shot.start);
         const a1 = cmd.start !== undefined ? resolveTime(tc, cmd.start) : a0;
         const b1 = cmd.end !== undefined ? resolveTime(tc, cmd.end) : resolveTime(tc, shot.end);
-        patches.push(...mediaShift(shot, P('shots', shot.id), a1 - a0));
+        patches.push(...mediaShift(doc, shot, P('shots', shot.id), a1 - a0));
+        if (Math.abs(a1 - a0) > 1e-9) patches.push(...sceneOffsetPatch(shot, sceneOffsetFor(doc, shot, a1)));
         // связанный звук: начинается с шотом (но не раньше начала файла), кончается с ним
         for (const c of doc.audio) if (c.link === shot.id) {
           const start = Math.max(c.offset, a1);
@@ -700,6 +735,52 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const i = info.param.keys.findIndex((k) => k.id === cmd.key);
       if (i < 0) throw new CommandError('not_found', `ключ «${cmd.key}» не найден`);
       return { patches: [{ op: 'remove', path: [...info.segs, 'keys'], index: i }], touched: [cmd.target], where: where(info.shot, info.layer) };
+    }
+    case 'set_time_mode': {
+      const segs = cmd.target.split('/');
+      const { shot } = shotOf(doc, segs[1]!);
+      const layer = segs[3] ? layerOf(shot, segs[3]).layer : null;
+      if (layer && layer.type !== 'media') throw new CommandError('invalid', '«Время» есть только у шота и у слоя «Медиа»');
+      const params = layer ? layer.params : shot.params;
+      const cur = params.timeMode?.value === 'remap' ? 'remap' : 'speed';
+      if (cur === cmd.mode) throw new CommandError('empty', `режим уже «${cmd.mode === 'remap' ? 'Ремап' : 'Скорость'}»`);
+      const tc = at(doc);
+      const ectx = evalContext(doc);
+      const a = resolveTime(tc, shot.start), len = Math.max(1e-3, resolveTime(tc, shot.end) - a);
+      const base = P(...segs, 'params');
+      const num0 = (p: ParamT | undefined, d: number) => (typeof p?.value === 'number' ? p.value : d);
+      const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
+      const toKeys = (list: PlainKey[], scale = 1): KeyT[] => list.map((k) => ({
+        id: ctx.newId('k'), time: { s: r6(a + k.s) }, v: r6(k.v * scale), ease: k.ease,
+        ...(k.in ? { in: [r6(k.in[0]), Math.max(-10, Math.min(10, r6(k.in[1])))] as [number, number] } : {}),
+        ...(k.out ? { out: [r6(k.out[0]), Math.max(-10, Math.min(10, r6(k.out[1])))] as [number, number] } : {}),
+      }));
+      const patches: Patch[] = [{ op: 'set', path: [...base, 'timeMode'], value: { ...makeParam(cmd.mode) } }];
+      const setParam = (name: string, value: ParamT) => patches.push({ op: 'set', path: [...base, name], value });
+      const owner = layer ? `shots/${shot.id}/layers/${layer.id}` : `shots/${shot.id}`;
+      if (cmd.mode === 'remap') {
+        // ремап = время источника: у медиа — момент файла (с началом), у шота — момент шота от его начала (без сдвига)
+        const sp = params.speed ?? makeParam(100);
+        const w = timeWarp(ectx, { speed: sp }, owner, a);
+        const start = layer ? num0(params.start, 0) : 0;
+        const R = (x: number) => start + (w ? w(x) : x);
+        const speed = (x: number) => { const v = evaluateParam(ectx, sp, a + x, `${owner}/params/speed`); return typeof v === 'number' ? v / 100 : 1; };
+        const times = [0, len, ...sp.keys.map((k) => resolveTime(tc, k.time) - a).filter((x) => x > 0 && x < len)];
+        const keys = toKeys(speedToRemap(times, R, speed));
+        setParam('remap', { ...makeParam(keys[0]?.v ?? start), keys });
+      } else {
+        const rp = params.remap ?? makeParam(0);
+        const R = (x: number) => { const v = evaluateParam(ectx, rp, a + x, `${owner}/params/remap`); return typeof v === 'number' ? v : 0; };
+        const rk = rp.keys.map((k) => ({ s: resolveTime(tc, k.time) - a, v: typeof k.v === 'number' ? k.v : 0, ease: k.ease }));
+        const keys = toKeys(rk.length ? remapToSpeed(rk.length === 1 ? [rk[0]!, { ...rk[0]!, s: len }] : rk, R) : [{ s: 0, v: 0, ease: 'hold' }], 100);
+        // одна и та же скорость везде — без ключей
+        const flat = keys.every((k) => k.v === keys[0]!.v);
+        setParam('speed', flat ? makeParam(keys[0]?.v ?? 100) : { ...makeParam(keys[0]?.v ?? 100), keys });
+        // скорость считает от начала: у медиа — «Начало в файле», у шота — сдвиг времени сцены
+        if (layer) setParam('start', makeParam(r6(Math.max(0, R(0)))));
+        else setParam('timeOffset', makeParam(r6(num0(params.timeOffset, 0) + R(0))));
+      }
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: where(shot.id, layer?.id) };
     }
     case 'set_keys': {
       const info = paramOf(doc, cmd.target);

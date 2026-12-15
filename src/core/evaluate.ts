@@ -12,6 +12,7 @@ import type { BehaviorT, InstanceT, KeyT, LayerT, ParamT, ProjectDoc, ShotT, Val
 import { lyricText } from './lyrics.js';
 import { pathPoint, segmentProgress } from './curves.js';
 import { beatLength, resolveTime, timeContext, type TimeContext } from './time.js';
+import { integrate } from './timewarp.js';
 
 /* ───────────── Кривые ───────────── */
 
@@ -116,14 +117,15 @@ function withDefaults(kind: NodeKind, type: string, params: Record<string, Value
 }
 
 /** Огибающая поведения в момент t: число (триггер 0…1) или смещение (wiggle). */
-function applyBehavior(ctx: EvalContext, b: BehaviorT, v: ValueT, t: number, salt: string): ValueT {
+function applyBehavior(ctx: EvalContext, b: BehaviorT, v: ValueT, t: number, salt: string, real: number): ValueT {
   const p = withDefaults('behavior', b.type, b.params);
   const mask = (p.mask as number[]) ?? [1, 1, 1];
   const amount = Number(p.amount ?? 0);
   if (b.type === 'trigger') {
-    const ev = lastEvent(eventTimes(ctx, p), t);
+    // реакция на звук — по реальному времени трека, даже в замедленном шоте
+    const ev = lastEvent(eventTimes(ctx, p), real);
     if (ev === undefined) return v;
-    const dt = t - ev, attack = Number(p.attack), release = Number(p.release);
+    const dt = real - ev, attack = Number(p.attack), release = Number(p.release);
     const env = dt < attack ? dt / attack : Math.exp(-(dt - attack) / release);
     const k = env * amount;
     const mul = p.mode === 'multiply';
@@ -146,8 +148,11 @@ function applyBehavior(ctx: EvalContext, b: BehaviorT, v: ValueT, t: number, sal
   return v;
 }
 
-/** Значение параметра в момент t. */
-export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: string): ValueT {
+/**
+ * Значение параметра в момент t. t — время сцены (ключи, wiggle, выражения); real — реальное время трека
+ * (триггеры на доли, удары и метки). Вне замедленного шота они совпадают.
+ */
+export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: string, real = t): ValueT {
   let v: ValueT = param.value;
   const macro = ctx.macroDrives.get(path);
   if (macro !== undefined && typeof v === 'number') v = macro;
@@ -168,18 +173,18 @@ export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: 
         : lerpValue(a.k.v, b.k.v, p);
     }
   }
-  for (const b of param.behaviors) if (b.enabled) v = applyBehavior(ctx, b, v, t, path);
-  if (param.expr) v = applyExpr(ctx, param.expr, v, t, path);
+  for (const b of param.behaviors) if (b.enabled) v = applyBehavior(ctx, b, v, t, path, real);
+  if (param.expr) v = applyExpr(ctx, param.expr, v, t, path, real);
   return v;
 }
 
 /** Выражение поверх значения. При ошибке — значение без выражения (кадр не падает). */
-function applyExpr(ctx: EvalContext, src: string, v: ValueT, t: number, path: string): ValueT {
+function applyExpr(ctx: EvalContext, src: string, v: ValueT, t: number, path: string, real = t): ValueT {
   const isColor = typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
   if (typeof v !== 'number' && !Array.isArray(v) && !isColor) return v;
   try {
     const value = isColor ? hexToRgb(v as string).map((x) => x / 255) : (v as number | number[]);
-    const r = evalExpr(src, exprScope(ctx, t, path, value));
+    const r = evalExpr(src, exprScope(ctx, t, path, value, real));
     return isColor ? rgbToHex((r as number[]).map((x) => x * 255)) : r;
   } catch {
     return v;
@@ -198,7 +203,7 @@ export function exprRuntimeError(ctx: EvalContext, src: string, v: ValueT, t: nu
   }
 }
 
-function exprScope(ctx: EvalContext, t: number, path: string, value: number | number[]): ExprScope {
+function exprScope(ctx: EvalContext, t: number, path: string, value: number | number[], real = t): ExprScope {
   const { doc } = ctx;
   const shotId = /^shots\/([^/]+)/.exec(path)?.[1] ?? '';
   let span = ctx.shotSpan.get(shotId);
@@ -208,7 +213,7 @@ function exprScope(ctx: EvalContext, t: number, path: string, value: number | nu
     ctx.shotSpan.set(shotId, span);
   }
   return {
-    value, t, local: t - span[0], dur: span[1] - span[0],
+    value, t, real, local: t - span[0], dur: span[1] - span[0],
     bpm: doc.grid.bpm, downbeat: doc.grid.downbeat, beatsPerBar: doc.grid.beatsPerBar, fps: doc.comp.fps,
     seed: doc.comp.seed + (strHash(path) % 100000),
     events: (kind, division) => eventTimes(ctx, { source: kind, division }),
@@ -218,6 +223,54 @@ function exprScope(ctx: EvalContext, t: number, path: string, value: number | nu
     },
     noise: noise1,
   };
+}
+
+/* ───────────── Время: скорость и ремап ───────────── */
+
+const num = (v: ValueT | undefined, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+
+/** Подпись кривой времени для кэша таблицы интеграла: сама кривая и всё, от чего зависят её моменты. */
+function warpSig(ctx: EvalContext, param: ParamT, path: string, base: number): string {
+  const { doc } = ctx;
+  const deps = param.behaviors.length || param.expr
+    ? [doc.comp.seed, doc.comp.duration, doc.audio.map((a) => [a.id, a.offset, a.in, a.dur, a.analysis?.onsets.kick.length, a.analysis?.onsets.snare.length, a.analysis?.onsets.hat.length, a.analysis?.onsets.bass?.length]), doc.shots.map((s) => [s.id, s.start, s.end])]
+    : 0;
+  return JSON.stringify([path, base, param, doc.grid, doc.markers, doc.macros, deps]);
+}
+
+/**
+ * Время владельца (шот или медиа) с учётом «Времени»: в момент base + u (u — с от начала владельца)
+ * показывается момент источника, который возвращает функция.
+ * Скорость: интеграл скорости от начала (с учётом знака: минус — назад, 0 — стоп-кадр).
+ * Ремап: значение кривой «момент источника» в этот момент. null — время не меняется (100 %).
+ */
+export function timeWarp(ctx: EvalContext, params: Record<string, ParamT>, path: string, base: number): ((u: number) => number) | null {
+  const mode = params.timeMode?.value === 'remap' ? 'remap' : 'speed';
+  if (mode === 'remap') {
+    const p = params.remap;
+    if (!p) return () => 0;
+    const at = `${path}/params/remap`;
+    return (u) => num(evaluateParam(ctx, p, base + u, at), 0);
+  }
+  const p = params.speed;
+  if (!p) return null;
+  const at = `${path}/params/speed`;
+  if (!p.keys.length && !p.behaviors.some((b) => b.enabled) && !p.expr && !ctx.macroDrives.has(at)) {
+    const k = num(p.value, 100) / 100;
+    return k === 1 ? null : (u) => u * k;
+  }
+  const sig = warpSig(ctx, p, at, base);
+  const f = (x: number) => num(evaluateParam(ctx, p, base + x, at), 100) / 100;
+  const breaks = p.keys.map((k) => resolveTime(ctx.time, k.time) - base).filter((x) => x > 0).sort((a, b) => a - b);
+  return (u) => integrate(sig, f, u, breaks);
+}
+
+/** Время сцены шота в момент трека t (с учётом «Времени» шота). */
+export function shotSceneTime(ctx: EvalContext, shot: ShotT, t: number): number {
+  const start = resolveTime(ctx.time, shot.start);
+  const w = timeWarp(ctx, shot.params, `shots/${shot.id}`, start);
+  const off = num(shot.params.timeOffset?.value, 0);
+  return (w ? start + w(t - start) : t) + off;
 }
 
 /* ───────────── Кадр ───────────── */
@@ -231,6 +284,8 @@ export interface LayerFrame {
   source: string | null;
   params: Record<string, ValueT>;
   stack: InstanceFrame[];
+  /** Только у медиа: момент файла, с (до правила «после конца»; может быть меньше 0 при реверсе). */
+  time?: number;
 }
 export interface ShotFrame {
   id: string;
@@ -242,7 +297,9 @@ export interface ShotFrame {
   blend: string;
   start: number;
   end: number;
-  /** Время внутри шота. */
+  /** Время сцены шота: с учётом его «Времени» (скорость, ремап). Без замедления = t кадра. */
+  time: number;
+  /** Время внутри шота (по времени сцены): time − start. */
   local: number;
   layers: LayerFrame[];
   post: InstanceFrame[];
@@ -283,9 +340,9 @@ export const frameShot = (frame: Frame, shotId: string): ShotFrame | undefined =
 /** Дорожка кадра, на которой виден шот (для правки шота в «Сцене»). */
 export const trackOfShot = (frame: Frame, shotId: string): TrackFrame | undefined => frame.tracks.find((tr) => tr.shots.some((s) => s.id === shotId));
 
-function evalParams(ctx: EvalContext, kind: NodeKind, type: string, params: Record<string, ParamT>, t: number, base: string): Record<string, ValueT> {
+function evalParams(ctx: EvalContext, kind: NodeKind, type: string, params: Record<string, ParamT>, t: number, base: string, real = t): Record<string, ValueT> {
   const out = withDefaults(kind, type, {});
-  for (const [name, p] of Object.entries(params)) out[name] = evaluateParam(ctx, p, t, `${base}/params/${name}`);
+  for (const [name, p] of Object.entries(params)) out[name] = evaluateParam(ctx, p, t, `${base}/params/${name}`, real);
   return out;
 }
 
@@ -294,31 +351,39 @@ function stackKind(layerType: string, instType: string): NodeKind {
   return (spec?.stack ?? []).find((k) => getSpec(k, instType)) ?? 'effect';
 }
 
-function evalInstance(ctx: EvalContext, kind: NodeKind, inst: InstanceT, t: number, base: string): InstanceFrame {
-  return { id: inst.id, type: inst.type, params: evalParams(ctx, kind, inst.type, inst.params, t, `${base}/${inst.id}`) };
+function evalInstance(ctx: EvalContext, kind: NodeKind, inst: InstanceT, t: number, base: string, real = t): InstanceFrame {
+  return { id: inst.id, type: inst.type, params: evalParams(ctx, kind, inst.type, inst.params, t, `${base}/${inst.id}`, real) };
 }
 
 function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
   const start = resolveTime(ctx.time, shot.start), end = resolveTime(ctx.time, shot.end);
   const base = `shots/${shot.id}`;
+  // время сцены: ключи, камера, частицы, текст идут по нему; реакции на звук и слова песни — по реальному t
+  const ts = shotSceneTime(ctx, shot, t);
   const layer = (l: LayerT): LayerFrame => {
     const lb = `${base}/layers/${l.id}`;
-    const params = evalParams(ctx, 'layer', l.type, l.params, t, lb);
+    const params = evalParams(ctx, 'layer', l.type, l.params, ts, lb, t);
     // текст из слов песни (одно слово, строка или строка по мере пения)
     const lyric = l.type === 'text3d' ? lyricText(ctx.doc, ctx.time, l.source, t) : null;
     if (lyric !== null) params.text = lyric;
-    return {
+    const out: LayerFrame = {
       id: l.id, type: l.type, name: l.name, parent: l.parent, source: l.source,
       params,
-      stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, t, `${lb}/stack`)),
+      stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, ts, `${lb}/stack`, t)),
     };
+    if (l.type === 'media') {
+      // момент файла: скорость слоя по времени сцены от начала шота, или ремап
+      const w = timeWarp(ctx, l.params, lb, start);
+      out.time = params.timeMode === 'remap' && w ? w(ts - start) : num(params.start, 0) + (w ? w(ts - start) : ts - start);
+    }
+    return out;
   };
   const own = evalParams(ctx, 'shot', 'shot', shot.params, t, base);
   return {
-    id: shot.id, name: shot.name, track: shot.track, start, end, local: t - start,
+    id: shot.id, name: shot.name, track: shot.track, start, end, time: ts, local: ts - start,
     opacity: Math.min(1, Math.max(0, Number(own.opacity ?? 1))), blend: String(own.blend ?? 'normal'),
     layers: shot.layers.filter((l) => l.enabled).map(layer),
-    post: shot.post.filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, t, `${base}/post`)),
+    post: shot.post.filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, ts, `${base}/post`, t)),
   };
 }
 
