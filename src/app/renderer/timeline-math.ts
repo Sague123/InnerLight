@@ -274,3 +274,14 @@ export function freeAudioTrack(doc: ProjectDoc, a: number, b: number, fileDur: (
 
 /** Звук по расширению: такие файлы — на аудиодорожки, остальные — как медиа. */
 export const isAudioPath = (p: string) => /\.(wav|mp3|m4a|aac|flac|ogg|oga|opus|aif|aiff)$/i.test(p);
+
+/** Подпись времени шота на клипе: «50%», «~%» (кривая скорости), «ремап»; пусто — 100 %. */
+export function speedLabel(shot: ShotT): string {
+  const p = shot.params;
+  if (p.timeMode?.value === 'remap') return ' ⟲ ремап';
+  const sp = p.speed;
+  if (!sp) return '';
+  if (sp.keys.length || sp.behaviors.length || sp.expr) return ' ~%';
+  const v = typeof sp.value === 'number' ? sp.value : 100;
+  return v === 100 ? '' : ` ${Math.round(v * 10) / 10}%`;
+}

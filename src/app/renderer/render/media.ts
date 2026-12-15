@@ -3,7 +3,7 @@
  * Экспорт: видео — точный кадр оригинала через FFmpeg (prepareFrame перед кадром), остальное — как в превью.
  */
 import * as THREE from 'three';
-import { mediaOf, mediaTime, videoFrameIndex } from '../../../core/media.js';
+import { frameCountOf, mediaOf, mediaTime, videoFrameIndex } from '../../../core/media.js';
 import type { MediaT, ProjectDoc } from '../../../core/schema.js';
 import type { ShotFrame } from '../../../core/evaluate.js';
 
@@ -59,6 +59,15 @@ export async function decodeGif(bytes: Uint8Array): Promise<{ frames: ImageBitma
   }
   dec.close();
   return { frames, ends, w, h };
+}
+
+/** Кадры видео, нужные слою в этот момент: текущий и, при смешивании (слоумо), следующий. */
+function frameIndices(m: MediaT, params: Record<string, unknown>, time: number | undefined): number[] {
+  const t = mediaTime(m, params as never, time);
+  if (t === null) return [];
+  const i = videoFrameIndex(m, t);
+  const last = frameCountOf(m) - 1;
+  return params.frameBlend === 'blend' && i < last && t * (m.fps ?? 0) - i > 1e-4 ? [i, i + 1] : [i];
 }
 
 export class MediaTextures {
@@ -133,8 +142,22 @@ export class MediaTextures {
     return p;
   }
 
-  /** Текстура файла на момент t файла (null — не загружен или нечего показывать). */
-  texture(m: MediaT, t: number): THREE.Texture | null {
+  /** Последний запрошенный момент файла и время трека — по ним скорость проигрывания прокси (слоумо, ускорение). */
+  #last = new Map<string, { clock: number; t: number; rate: number }>();
+
+  /**
+   * Смешивание соседних кадров при слоумо (только точные кадры — экспорт и замеры; в превью — ближайший кадр):
+   * следующий кадр и его доля. null — смешивать нечего.
+   */
+  nextFrame(m: MediaT, t: number): { tex: THREE.Texture; w: number } | null {
+    if (m.kind !== 'video' || !this.exact || !m.fps) return null;
+    const i = videoFrameIndex(m, t), w = t * m.fps - i;
+    const tex = this.#exact.get(`${m.id}|${i + 1}`);
+    return tex && w > 1e-4 ? { tex, w: Math.min(1, w) } : null;
+  }
+
+  /** Текстура файла на момент t файла (null — не загружен или нечего показывать). clock — время трека (для скорости прокси). */
+  texture(m: MediaT, t: number, clock?: number): THREE.Texture | null {
     if (m.kind === 'video' && this.exact) return this.#exact.get(`${m.id}|${videoFrameIndex(m, t)}`) ?? null;
     const e = this.#entries.get(key(m));
     if (!e || e.state === 'loading') { if (!e) void this.#load(m); this.stale = true; return null; }
@@ -149,9 +172,22 @@ export class MediaTextures {
     }
     if (e.state === 'video') {
       const el = e.el;
-      if (this.playing) {
+      // скорость картинки: сколько секунд файла за секунду трека (слоумо, ускорение; реверс и стоп — подмоткой)
+      const prev = this.#last.get(m.id);
+      let rate = prev?.rate ?? 1;
+      if (clock !== undefined) {
+        if (prev && clock > prev.clock && clock - prev.clock < 0.25) rate = (t - prev.t) / (clock - prev.clock);
+        this.#last.set(m.id, { clock, t, rate });
+      }
+      const forward = rate >= 1 / 16 && rate <= 16;
+      if (this.playing && forward) {
+        if (Math.abs(el.playbackRate - rate) > 0.01) el.playbackRate = rate;
         if (el.paused) { el.currentTime = t; void el.play().catch(() => {}); }
-        else if (Math.abs(el.currentTime - t) > 0.25) el.currentTime = t;
+        else if (Math.abs(el.currentTime - t) > 0.25 * Math.max(1, rate)) el.currentTime = t;
+      } else if (this.playing) {
+        // назад или стоп-кадр: браузер не играет видео задом — ставим кадр подмоткой
+        if (!el.paused) el.pause();
+        if (!el.seeking && Math.abs(el.currentTime - t) > 0.5 / (m.fps ?? 30)) el.currentTime = t;
       } else {
         if (!el.paused) el.pause();
         if (!el.seeking && Math.abs(el.currentTime - t) > 0.5 / (m.fps ?? 30)) el.currentTime = t;
@@ -170,32 +206,30 @@ export class MediaTextures {
       if (l.type !== 'media') continue;
       const m = mediaOf(doc, l);
       if (!m || m.kind !== 'video' || !m.fps) continue;
-      const t = mediaTime(m, l.params, l.time);
-      if (t !== null) want.add(`${m.id}|${videoFrameIndex(m, t)}`);
+      for (const index of frameIndices(m, l.params, l.time)) want.add(`${m.id}|${index}`);
     }
     for (const [k, tex] of this.#exact) if (!want.has(k)) { tex.dispose(); this.#exact.delete(k); }
     for (const shot of shots) for (const l of shot.layers) {
       if (l.type !== 'media') continue;
       const m = mediaOf(doc, l);
       if (!m || m.kind !== 'video' || !m.fps) continue;
-      const t = mediaTime(m, l.params, l.time);
-      if (t === null) continue;
-      const index = videoFrameIndex(m, t);
-      const k = `${m.id}|${index}`;
-      if (this.#exact.has(k)) continue;
-      // размер кадра — как у файла (до 4K по большей стороне)
-      const s = Math.min(1, 3840 / Math.max(m.w, m.h));
-      const w = Math.max(2, Math.round((m.w * s) / 2) * 2), h = Math.max(2, Math.round((m.h * s) / 2) * 2);
-      const rgba = await this.api.mediaFrame(this.dir, m.file, w, h, m.fps, index);
-      // FFmpeg отдаёт кадр сверху вниз, WebGL ждёт снизу вверх
-      const flipped = new Uint8Array(rgba.length), row = w * 4;
-      for (let y = 0; y < h; y++) flipped.set(rgba.subarray(y * row, y * row + row), (h - 1 - y) * row);
-      const tex = new THREE.DataTexture(flipped, w, h, THREE.RGBAFormat);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.minFilter = THREE.LinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.needsUpdate = true;
-      this.#exact.set(k, tex);
+      for (const index of frameIndices(m, l.params, l.time)) {
+        const k = `${m.id}|${index}`;
+        if (this.#exact.has(k)) continue;
+        // размер кадра — как у файла (до 4K по большей стороне)
+        const s = Math.min(1, 3840 / Math.max(m.w, m.h));
+        const w = Math.max(2, Math.round((m.w * s) / 2) * 2), h = Math.max(2, Math.round((m.h * s) / 2) * 2);
+        const rgba = await this.api.mediaFrame(this.dir, m.file, w, h, m.fps, index);
+        // FFmpeg отдаёт кадр сверху вниз, WebGL ждёт снизу вверх
+        const flipped = new Uint8Array(rgba.length), row = w * 4;
+        for (let y = 0; y < h; y++) flipped.set(rgba.subarray(y * row, y * row + row), (h - 1 - y) * row);
+        const tex = new THREE.DataTexture(flipped, w, h, THREE.RGBAFormat);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.needsUpdate = true;
+        this.#exact.set(k, tex);
+      }
     }
   }
 

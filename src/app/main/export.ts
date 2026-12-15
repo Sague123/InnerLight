@@ -7,7 +7,8 @@ import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 import path from 'node:path';
 import type { ProjectDoc } from '../../core/schema.js';
 import { exportFrames } from '../../core/range.js';
-import { audioInputs, exportExt, FrameSink, resolveFfmpeg, type ExportFormat } from '../../node/export.js';
+import { exportExt, FrameSink, resolveFfmpeg, type ExportFormat } from '../../node/export.js';
+import { exportAudio } from '../../node/media.js';
 import { loadProject } from '../../node/project-file.js';
 import { allowDoc, closeFrameReaders } from './media.js';
 
@@ -75,7 +76,8 @@ export async function runExport(req: ExportRequest, preload: string, page: strin
     doc, dir: req.dir, w: even(doc.comp.w * scale), h: even(doc.comp.h * scale), fps: doc.comp.fps, first, frames: count,
     mb: Math.max(1, Math.min(64, Math.round(req.mb))), shutter: Math.max(0, Math.min(360, req.shutter)),
   };
-  const audio = audioInputs(doc, req.dir, first / doc.comp.fps);
+  // связанный звук видео с изменённым временем картинки — «как пластинка», посчитанным WAV
+  const audio = await exportAudio(doc, req.dir, first / doc.comp.fps);
   const sink = await FrameSink.open({ format: req.format, out: path.resolve(req.out), width: job.w, height: job.h, fps: job.fps, frames: job.frames, audio }, resolveFfmpeg());
   const win = new BrowserWindow({
     show: false, width: 400, height: 300, paintWhenInitiallyHidden: true,

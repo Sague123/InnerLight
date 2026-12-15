@@ -640,13 +640,13 @@ export class FrameRenderer {
     const p = l.params;
     const m = mediaOf(doc, l);
     const t = m ? mediaTime(m, p, l.time) : null;
-    const tex = m && t !== null && this.media ? this.media.texture(m, t) : null;
+    const tex = m && t !== null && this.media ? this.media.texture(m, t, this.#t) : null;
     if (!m || !tex) { group.visible = false; return; }
     const scene = p.space === 'scene', lit = scene && p.lit === true;
     let mesh = group.userData.mesh as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial | THREE.MeshStandardMaterial> | undefined;
     if (mesh && mesh.userData.lit !== lit) { group.remove(mesh); mesh.material.dispose(); mesh.geometry.dispose(); mesh = undefined; }
     if (!mesh) {
-      const mat = lit ? new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, transparent: true, roughness: 0.8, metalness: 0 }) : mediaMaterial();
+      const mat = lit ? withFrameBlend(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, transparent: true, roughness: 0.8, metalness: 0 }), 'il-media-lit') : mediaMaterial();
       mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
       mesh.userData.lit = lit;
       mesh.userData.layer = l.id;
@@ -657,6 +657,11 @@ export class FrameRenderer {
     }
     const mat = mesh.material;
     if (mat.map !== tex) { mat.map = tex; mat.needsUpdate = true; }
+    // слоумо со смешиванием соседних кадров (точные кадры экспорта); иначе — ближайший кадр
+    const next = p.frameBlend === 'blend' && t !== null ? this.media!.nextFrame(m, t) : null;
+    const fb = frameBlendOf(mat);
+    fb.uNext.value = next?.tex ?? tex;
+    fb.uMix.value = next?.w ?? 0;
     mat.opacity = Math.max(0, Math.min(1, num(p.opacity, 1)));
     // обрезка — по UV, плоскость уменьшается на ту же долю
     const cl = Math.min(0.99, num(p.cropLeft, 0)), cr = Math.min(0.99 - cl, num(p.cropRight, 0));
@@ -973,15 +978,31 @@ function lightColor(l: LayerFrame): THREE.Color {
 }
 
 /** Материал медиа без света: цвет файла в «обратной ACES» — после тональной кривой кадра выходит исходный. */
-function mediaMaterial(): THREE.MeshBasicMaterial {
-  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false });
+interface FrameBlend { uNext: { value: THREE.Texture | null }; uMix: { value: number } }
+const frameBlendOf = (mat: THREE.Material) => mat.userData.frameBlend as FrameBlend;
+
+/** Смешивание двух кадров в карте материала: map → mix(map, uNext, uMix). */
+function withFrameBlend<M extends THREE.Material>(mat: M, cacheKey: string, extra?: (sh: THREE.WebGLProgramParametersWithUniforms) => void): M {
+  const fb: FrameBlend = { uNext: { value: null }, uMix: { value: 0 } };
+  mat.userData.frameBlend = fb;
   mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNext = fb.uNext;
+    sh.uniforms.uMix = fb.uMix;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'uniform sampler2D uNext;\nuniform float uMix;\nvoid main() {')
+      .replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'mix( texture2D( map, vMapUv ), texture2D( uNext, vMapUv ), uMix )'));
+    extra?.(sh);
+  };
+  mat.customProgramCacheKey = () => cacheKey;
+  return mat;
+}
+
+function mediaMaterial(): THREE.MeshBasicMaterial {
+  return withFrameBlend(new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false }), 'il-media-aces-inverse', (sh) => {
     sh.fragmentShader = sh.fragmentShader
       .replace('void main() {', `${ACES_INVERSE_GLSL}\nvoid main() {`)
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  gl_FragColor.rgb = ilAcesInverse(gl_FragColor.rgb);');
-  };
-  mat.customProgramCacheKey = () => 'il-media-aces-inverse';
-  return mat;
+  });
 }
 
 function kindOf(l: LayerFrame): string {

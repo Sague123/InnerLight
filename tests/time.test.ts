@@ -11,7 +11,7 @@ const run = (s: Store, ...commands: unknown[]) => ok(s.dispatch({ author: 'user'
 
 /** Шот «a» [2, 10] со слоем, у которого scale = время сцены − 2 (ключи 0 → 8 на краях шота): scale показывает время сцены. */
 function store() {
-  const s = new Store(createProject({ duration: 12, bpm: 120 }));
+  const s = new Store(createProject({ duration: 20, bpm: 120 }));
   run(s,
     { type: 'add_shot', id: 'a', name: 'шот', start: { s: 2 }, end: { s: 10 }, camera: false },
     { type: 'add_layer', shot: 'a', layer: { id: 'tx', type: 'text3d', name: 'текст' } },
@@ -124,6 +124,22 @@ describe('«Время» шота', () => {
     run(s, { type: 'set_shot', shot: 'b', start: { s: 8.5 } });
     expect(scene(s, 9, 'b').scale).toBeCloseTo(r9, 4);
   });
+
+  it('растяжение скоростью (Alt + край): первый и последний кадр те же, ключи скорости переезжают; одним undo назад', () => {
+    const s = store();
+    run(s, { type: 'set_keys', target: 'shots/a/params/speed', keys: [{ time: { s: 2 }, v: 100, ease: 'linear' }, { time: { s: 6 }, v: 50, ease: 'linear' }] });
+    const first = scene(s, 2).scale, mid = scene(s, 6).scale, last = scene(s, 9.999).scale;
+    run(s, { type: 'stretch_shot', shot: 'a', end: 18 }); // вдвое длиннее
+    expect(scene(s, 2).scale).toBeCloseTo(first, 5);
+    expect(scene(s, 10).scale).toBeCloseTo(mid, 3); // середина старого шота — теперь на 10 с
+    expect(scene(s, 17.998).scale).toBeCloseTo(last, 2);
+    expect(s.doc.shots[0]!.params.speed!.keys.map((k) => k.v)).toEqual([50, 25]);
+    run(s, { type: 'stretch_shot', shot: 'a', start: 4 }); // левый край: конец остаётся, начало сцены — тоже
+    expect(scene(s, 4).scale).toBeCloseTo(first, 4);
+    expect(scene(s, 17.998).scale).toBeCloseTo(last, 2);
+    s.undo(); s.undo();
+    expect(scene(s, 6).scale).toBeCloseTo(mid, 5);
+  });
 });
 
 describe('«Время» медиа', () => {
@@ -194,5 +210,44 @@ describe('«Время» шота и частицы', () => {
     run(slow, { type: 'set_param', target: 'shots/a/params/speed', value: 0 });
     const f1 = sim.frame(slow.doc, 'a', 'em', 1)!, f2 = sim.frame(slow.doc, 'a', 'em', 2)!;
     expect(f2.count).toBe(f1.count);
+  });
+});
+
+describe('звук видео «как пластинка»', () => {
+  it('50 %: вдвое длиннее и на октаву ниже; реверс — задом наперёд; 100 % — обычный клип', async () => {
+    const { clipWarp, renderVarispeed } = await import('../src/core/varispeed.js');
+    const MEDIA = { id: 'v1', name: 'клип.mp4', file: '/clips/клип.mp4', kind: 'video', w: 64, h: 36, dur: 4, fps: 30, alpha: false, audio: true };
+    const s = new Store(createProject({ duration: 12, bpm: 120 }));
+    run(s,
+      { type: 'add_media', media: MEDIA },
+      { type: 'add_shot', id: 'm', name: 'клип', start: { s: 2 }, end: { s: 6 }, camera: false },
+      { type: 'add_layer', shot: 'm', layer: { id: 'ml', type: 'media', name: 'клип', source: 'media:v1' } },
+      { type: 'add_audio', clip: { id: 'va', name: 'клип', file: '/clips/клип.mp4', role: 'sfx', offset: 2, dur: 4, link: 'm' } });
+    const clip = () => s.doc.audio.find((a) => a.id === 'va')!;
+    expect(clipWarp(s.doc, clip())).toBeNull();
+    const sr = 8000, tone = new Float32Array(sr * 4).map((_, i) => Math.sin((2 * Math.PI * 1000 * i) / sr));
+    const ramp = new Float32Array(sr * 4).map((_, i) => i / (sr * 4));
+    const crossings = (x: Float32Array, a: number, b: number) => { let n = 0; for (let i = a + 1; i < b; i++) if ((x[i - 1]! < 0) !== (x[i]! < 0)) n++; return n; };
+
+    run(s, { type: 'set_param', target: 'shots/m/layers/ml/params/speed', value: 50 });
+    const w = clipWarp(s.doc, clip())!;
+    expect(w.end - w.start).toBeCloseTo(4);
+    const [out] = renderVarispeed([tone], sr, w, sr);
+    expect(out!.length).toBe(4 * sr); // 2 с файла заняли 4 с
+    // 1 кГц → 500 Гц: 1000 пересечений нуля в секунду
+    expect(crossings(out!, sr, 2 * sr)).toBeGreaterThan(990);
+    expect(crossings(out!, sr, 2 * sr)).toBeLessThan(1010);
+
+    run(s, { type: 'set_param', target: 'shots/m/layers/ml/params/speed', value: -100 }, { type: 'set_param', target: 'shots/m/layers/ml/params/start', value: 3.5 });
+    const [back] = renderVarispeed([ramp], sr, clipWarp(s.doc, clip())!, sr);
+    expect(back![0]!).toBeCloseTo(3.5 / 4, 3);
+    expect(back![sr]!).toBeCloseTo(2.5 / 4, 3); // через секунду — на секунду раньше в файле
+    expect(back![Math.round(3.6 * sr)]).toBe(0); // ушло за начало файла — тишина
+
+    // слоумо всего шота тоже замедляет звук видео
+    run(s, { type: 'set_param', target: 'shots/m/layers/ml/params/speed', value: 100 }, { type: 'set_param', target: 'shots/m/layers/ml/params/start', value: 0 },
+      { type: 'set_param', target: 'shots/m/params/speed', value: 50 });
+    const [slow] = renderVarispeed([ramp], sr, clipWarp(s.doc, clip())!, sr);
+    expect(slow![2 * sr]!).toBeCloseTo(1 / 4, 3);
   });
 });

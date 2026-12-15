@@ -16,7 +16,7 @@ import { resolveFile } from './paths.js';
  * Звук для сведения: файл, где на таймлайне экспорта стоит его нулевая секунда (offset),
  * звучащее окно файла [in, in + dur] (dur = null — до конца), громкость, плавные края.
  */
-export interface AudioInput { path: string; offset: number; gain: number; in?: number; dur?: number | null; fadeIn?: number; fadeOut?: number }
+export interface AudioInput { /** id аудиоклипа документа (если есть). */ clip?: string; path: string; offset: number; gain: number; in?: number; dur?: number | null; fadeIn?: number; fadeOut?: number }
 export type ExportFormat = 'mp4' | 'prores' | 'png';
 /** Расширение файла результата (PNG — папка, без расширения). */
 export const exportExt = (f: ExportFormat) => (f === 'mp4' ? '.mp4' : f === 'prores' ? '.mov' : '');
@@ -42,7 +42,7 @@ export function audioInputs(doc: ProjectDoc, projectDir: string, start = 0): Aud
   return doc.audio
     .filter((a) => a.file && clipGain(doc, a) > 0)
     .map((a) => ({
-      path: resolveFile(projectDir, a.file!), offset: a.offset - start, gain: clipGain(doc, a),
+      clip: a.id, path: resolveFile(projectDir, a.file!), offset: a.offset - start, gain: clipGain(doc, a),
       in: a.in, dur: a.dur, fadeIn: a.fadeIn, fadeOut: a.fadeOut,
     }));
 }

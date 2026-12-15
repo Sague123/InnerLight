@@ -70,6 +70,11 @@ export const Command = z.discriminatedUnion('type', [
    * остаются на своих местах во времени (меняется только, какая часть файла видна).
    */
   z.object({ type: z.literal('set_shot'), shot: Id, name: z.string().max(200).optional(), start: TimeRef.optional(), end: TimeRef.optional(), track: Id.optional(), keepMedia: z.boolean().optional() }).strict(),
+  /**
+   * Растянуть шот скоростью (Rate Stretch): новые края, а сцена целиком (ключи, камера, видео, звук видео) укладывается в них —
+   * скорость шота умножается, ключи скорости и ремапа переезжают. Первый и последний кадр остаются теми же.
+   */
+  z.object({ type: z.literal('stretch_shot'), shot: Id, start: z.number().min(0).optional(), end: z.number().positive().optional() }).strict(),
   // видеодорожки V1, V2… (порядок снизу вверх: верхняя рисуется поверх)
   z.object({ type: z.literal('add_video_track'), index: z.number().int().min(0).optional(), track: z.object({ id: Id.optional(), name: z.string().max(200).optional() }).strict().optional() }).strict(),
   /** hidden — не рисуется в превью и экспорте; locked — шоты дорожки нельзя менять. */
@@ -540,6 +545,42 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
           patches.push({ op: 'set', path: P('audio', c.id, 'in'), value: r4(start - c.offset) });
           patches.push({ op: 'set', path: P('audio', c.id, 'dur'), value: r4(Math.max(0.001, b1 - start)) });
         }
+      }
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: where(shot.id) };
+    }
+    case 'stretch_shot': {
+      const { shot } = shotOf(doc, cmd.shot);
+      const tc = at(doc);
+      const a0 = resolveTime(tc, shot.start), b0 = resolveTime(tc, shot.end);
+      const a1 = cmd.start ?? a0, b1 = cmd.end ?? b0;
+      if (b1 - a1 < 1e-3) throw new CommandError('invalid', 'шот короче 1 мс');
+      if (Math.abs(a1 - a0) < 1e-9 && Math.abs(b1 - b0) < 1e-9) throw new CommandError('empty', 'края не изменились');
+      const k = (b0 - a0) / (b1 - a1); // секунд сцены на секунду трека — во столько раз меняется скорость
+      const base = P('shots', shot.id, 'params');
+      const patches: Patch[] = [
+        { op: 'set', path: P('shots', shot.id, 'start'), value: { s: r4(a1) } },
+        { op: 'set', path: P('shots', shot.id, 'end'), value: { s: r4(b1) } },
+      ];
+      const remap = shot.params.timeMode?.value === 'remap';
+      const off = typeof shot.params.timeOffset?.value === 'number' ? shot.params.timeOffset.value : 0;
+      const retimeKeys = (keys: KeyT[], scaleV: number) => keys.map((key) => ({
+        ...key, time: { s: Math.round((a1 + (resolveTime(tc, key.time) - a0) / k) * 1e6) / 1e6 }, v: typeof key.v === 'number' ? Math.round(key.v * scaleV * 1e6) / 1e6 : key.v,
+      }));
+      if (remap) {
+        const p = shot.params.remap;
+        if (p?.keys.length) patches.push({ op: 'set', path: [...base, 'remap', 'keys'], value: retimeKeys(p.keys, 1) });
+      } else {
+        const p = shot.params.speed ?? makeParam(100);
+        const v = typeof p.value === 'number' ? p.value : 100;
+        patches.push({ op: 'set', path: [...base, 'speed'], value: { ...p, value: Math.round(v * k * 1e6) / 1e6, keys: retimeKeys(p.keys, k) } });
+      }
+      // сцена в новом начале — та же, что была в старом
+      patches.push(...sceneOffsetPatch(shot, r4(off + a0 - a1)));
+      // связанный звук видео звучит на всю новую длину (за картинкой — «как пластинка»)
+      for (const c of doc.audio) if (c.link === shot.id) {
+        const start = Math.max(c.offset, a1);
+        patches.push({ op: 'set', path: P('audio', c.id, 'in'), value: r4(start - c.offset) });
+        patches.push({ op: 'set', path: P('audio', c.id, 'dur'), value: r4(Math.max(0.001, b1 - start)) });
       }
       return { patches, touched: patches.map((p) => p.path.join('/')), where: where(shot.id) };
     }

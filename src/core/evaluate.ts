@@ -273,6 +273,16 @@ export function shotSceneTime(ctx: EvalContext, shot: ShotT, t: number): number 
   return (w ? start + w(t - start) : t) + off;
 }
 
+/**
+ * Момент файла медиа-слоя при времени сцены шота ts: «Начало в файле» + интеграл скорости слоя от начала шота,
+ * или ремап (момент файла напрямую). До правила «после конца» (см. mediaTime).
+ */
+export function mediaFileTime(ctx: EvalContext, shot: ShotT, l: LayerT, ts: number, start = resolveTime(ctx.time, shot.start)): number {
+  const w = timeWarp(ctx, l.params, `shots/${shot.id}/layers/${l.id}`, start);
+  if (l.params.timeMode?.value === 'remap') return w ? w(ts - start) : 0;
+  return num(l.params.start?.value, 0) + (w ? w(ts - start) : ts - start);
+}
+
 /* ───────────── Кадр ───────────── */
 
 export interface InstanceFrame { id: string; type: string; params: Record<string, ValueT> }
@@ -371,11 +381,7 @@ function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
       params,
       stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, ts, `${lb}/stack`, t)),
     };
-    if (l.type === 'media') {
-      // момент файла: скорость слоя по времени сцены от начала шота, или ремап
-      const w = timeWarp(ctx, l.params, lb, start);
-      out.time = params.timeMode === 'remap' && w ? w(ts - start) : num(params.start, 0) + (w ? w(ts - start) : ts - start);
-    }
+    if (l.type === 'media') out.time = mediaFileTime(ctx, shot, l, ts, start);
     return out;
   };
   const own = evalParams(ctx, 'shot', 'shot', shot.params, t, base);

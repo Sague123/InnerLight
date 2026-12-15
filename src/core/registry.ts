@@ -121,7 +121,7 @@ export type TimeMode = (typeof TIME_MODES)[number];
 const timeParams = (remapLabel: string) => ({
   timeMode: e('Время', TIME_MODES, 'speed', { ...main, animatable: false }),
   speed: n('Скорость', 100, { ...main, min: -1600, max: 1600, unit: '%' }),
-  remap: n(remapLabel, 0, { unit: 'с' }),
+  remap: n(remapLabel, 0, { ...main, unit: 'с' }),
 });
 
 /** Параметры самого шота (а не его слоёв): как он ложится на нижние видеодорожки и как идёт его время. Один тип — 'shot'. */

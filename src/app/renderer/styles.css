@@ -118,6 +118,7 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .clip.off { opacity: 0.35; }
 .clip.locked { cursor: not-allowed; background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255,255,255,0.05) 5px 10px); }
 .clip .shot-mix { color: var(--text2); margin-left: 4px; font-size: 10px; }
+.clip .shot-speed { color: var(--accent, #FFB347); margin-left: 4px; font-size: 10px; }
 .timeline .names .grow { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 /* конец клипа: тянется */
 .comp-end { position: absolute; top: 0; width: 9px; margin-left: -4px; cursor: ew-resize; z-index: 4; }
@@ -317,3 +318,6 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .missing-files ul { list-style: none; margin: 8px 0; padding: 0; max-height: 160px; overflow: auto; }
 .missing-files li { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 2px 0; }
 .missing-files li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.time-help { margin: 2px 0 8px 26px; }
+.time-help p { margin: 0 0 6px; line-height: 1.35; }
+.time-help .row { flex-wrap: wrap; gap: 4px; }

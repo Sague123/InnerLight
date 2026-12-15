@@ -1,4 +1,5 @@
 import { clipSpan } from '../../../core/audio.js';
+import { TIME_PRESETS, timePresetCommands, type TimePreset } from '../time-presets.js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { evaluateParam, evalContext, exprRuntimeError } from '../../../core/evaluate.js';
 import { checkExpr } from '../../../core/expr.js';
@@ -116,9 +117,13 @@ function ParamField({ model, path, name, spec, param }: { model: AppModel; path:
           ? <button className={`key ${animated ? 'on' : ''}`} aria-label={keyHere ? 'Убрать ключ' : 'Поставить ключ'} title={keyHere ? 'Убрать ключ в этом моменте' : 'Поставить ключ в этом моменте'} onClick={toggleKey}>{keyHere ? '◆' : '◇'}</button>
           : <span />}
         <span className={`name ${model.graphPath === path ? 'graph' : ''}`} title={`${spec.label}${spec.unit ? `, ${spec.unit}` : ''} — правый клик: меню`}>{spec.label}{marks}</span>
-        <ValueEditor spec={spec} value={shown} onCommit={(v) => model.commitParam(path, v, spec.label)} label={spec.label || name} />
+        <ValueEditor spec={spec} value={shown} onCommit={(v) => name === 'timeMode'
+          // смена режима «Времени» пересчитывает кривую (скорость ↔ ремап), картинка во времени та же
+          ? model.dispatch([{ type: 'set_time_mode', target: path.replace(/\/params\/timeMode$/, ''), mode: v }], v === 'remap' ? 'время: ремап' : 'время: скорость')
+          : model.commitParam(path, v, spec.label)} label={spec.label || name} />
         {anim && <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} onClick={() => setMenu(!menu)}>⋯</button>}
       </div>
+      {name === 'timeMode' && <TimeHelp model={model} owner={path.replace(/\/params\/timeMode$/, '')} />}
       {menu && <ParamMenu model={model} path={path} spec={spec} param={param} shown={shown} onClose={() => setMenu(false)} onExpr={() => setExprOpen(true)} />}
       {(exprOpen || param?.expr) && <ExprEditor model={model} path={path} param={param} onClose={() => setExprOpen(false)} />}
       {param?.behaviors.map((b) => <BehaviorRow key={b.id} model={model} path={path} b={b} />)}
@@ -205,11 +210,28 @@ function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: Beh
   );
 }
 
+/** Под режимом «Времени»: как работает и пресеты в один клик. */
+function TimeHelp({ model, owner }: { model: AppModel; owner: string }) {
+  const run = (p: TimePreset) => {
+    const cmds = timePresetCommands(model.doc!, owner, p, model.time);
+    if (!cmds) { model.toast(p === 'freeze' ? 'Поставь плейхед внутрь шота' : 'Здесь этот пресет не к месту', 'error'); return; }
+    model.dispatch(cmds, `время: ${TIME_PRESETS.find((x) => x.id === p)!.label.toLowerCase()}`);
+  };
+  return (
+    <div className="time-help">
+      <p className="quiet small">Скорость: 100 % — как есть, 0 — стоп-кадр, минус — назад. Ремап — какой момент показывать. Смена режима пересчитывает кривую: прямые отрезки точно, плавные — приближённо.</p>
+      <div className="row wrap small">{TIME_PRESETS.map((p) => <button key={p.id} className="small" title={p.title} onClick={() => run(p.id)}>{p.label}</button>)}</div>
+    </div>
+  );
+}
+
 export function Params({ model, kind, type, base, params, skip = [], before }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT>; skip?: string[]; before?: ReactNode }) {
   const [all, setAll] = useState(false);
   const spec = getSpec(kind, type);
   if (!spec) return <p className="quiet">Неизвестный тип «{type}»</p>;
-  const entries = Object.entries(spec.params).filter(([n]) => !skip.includes(n));
+  // «Время»: видна кривая только своего режима (скорость или ремап)
+  const mode = params.timeMode?.value === 'remap' ? 'remap' : 'speed';
+  const entries = Object.entries(spec.params).filter(([n]) => !skip.includes(n) && !(spec.params.timeMode && n === (mode === 'remap' ? 'speed' : 'remap')));
   const main = entries.filter(([, p]) => p.tier === 'main');
   const focus = entries.some(([n]) => `${base}/params/${n}` === model.focusPath);
   const shown = all || focus || !main.length ? entries : main;
@@ -281,7 +303,7 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
         </select>
       </div>
       <div className="section">
-        <div className="label">Наложение на нижние дорожки</div>
+        <div className="label">Наложение и время</div>
         <Params model={model} kind="shot" type="shot" base={`shots/${id}`} params={shot.params} />
         {doc.videoTracks[0]?.id === shot.track && <p className="quiet small">На нижней дорожке шот ложится на чёрный фон.</p>}
       </div>
