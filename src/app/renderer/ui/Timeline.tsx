@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { clipSpan } from '../../../core/audio.js';
-import type { AudioClipT, AudioTrackT, ProjectDoc, VideoTrackT } from '../../../core/schema.js';
+import type { AudioClipT, AudioTrackT, ProjectDoc, ShotT, VideoTrackT } from '../../../core/schema.js';
 import { rangeOf } from '../../../core/range.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import type { ObjectRef } from '../selection.js';
 import type { SnapExclude } from '../snap.js';
 import { arrangeShot, clampZoom, gridTicks, isAudioPath, minDuration, retime, shotSpans, snapTime, speedLabel, type SpanPos } from '../timeline-math.js';
-import { BLEND_LABELS, type BlendMode } from '../../../core/registry.js';
+import { BLEND_LABELS, getSpec, isAnimatable, type BlendMode, type NodeKind } from '../../../core/registry.js';
+import { InlineCurve } from './InlineCurve.js';
+import { KeyOperations } from './KeyOperations.js';
 import { useModel } from './App.js';
 import { SnapGuide } from './SnapGuide.js';
 import { useWheelZoom, ZoomSlider } from './Zoom.js';
@@ -41,12 +43,76 @@ function rowsOf(doc: ProjectDoc, collapsed: ReadonlySet<string>): Row[] {
   return rows;
 }
 
+const CURVE_HEIGHT = 96;
+const TRACK_CURVE_HEIGHT = 72;
+
+function clipCurves(shot: ShotT) {
+  const base = `shots/${shot.id}`;
+  const ownerCurves = (owner: string, kind: NodeKind, type: string, params: ShotT['params'], name?: string) => {
+    const spec = getSpec(kind, type);
+    const mode = params.timeMode?.value === 'remap' ? 'remap' : 'speed';
+    return Object.entries(spec?.params ?? {}).flatMap(([key, field]) => {
+      if (!isAnimatable(field) || !['number', 'vec2', 'vec3', 'color'].includes(field.type)) return [];
+      const time = !!spec?.params.timeMode && (key === 'speed' || key === 'remap');
+      if (time && key !== mode) return [];
+      const label = time && key === 'remap' ? 'Time Remap' : field.label;
+      const param = params[key];
+      return [{ key, type: field.type, label, name, path: `${owner}/params/${key}`, timeOwner: time ? owner : undefined, animated: !!(param?.keys.length || param?.behaviors.length || param?.expr) }];
+    });
+  };
+  return [
+    ...ownerCurves(base, 'shot', 'shot', shot.params),
+    ...shot.layers.flatMap((layer) => {
+      const owner = `${base}/layers/${layer.id}`;
+      const kinds = getSpec('layer', layer.type)?.stack ?? [];
+      return [
+        ...ownerCurves(owner, 'layer', layer.type, layer.params, layer.name),
+        ...layer.stack.flatMap((item) => {
+          const kind = kinds.find((k) => getSpec(k, item.type));
+          return kind ? ownerCurves(`${owner}/stack/${item.id}`, kind, item.type, item.params, `${layer.name} · ${getSpec(kind, item.type)?.label}`) : [];
+        }),
+      ];
+    }),
+    ...shot.post.flatMap((item) => ownerCurves(`${base}/post/${item.id}`, 'effect', item.type, item.params, getSpec('effect', item.type)?.label)),
+  ];
+}
+
 export function Timeline({ model }: { model: AppModel }) {
   useModel(model);
   const doc = model.doc!;
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
   useWheelZoom(scroller, model);
-  const rows = rowsOf(doc, model.videoCollapsed);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [curveHeights, setCurveHeights] = useState<Record<string, number>>({});
+  const [clipParams, setClipParams] = useState<Record<string, string>>({});
+  const [trackParams, setTrackParams] = useState<Record<string, string>>({});
+  const curves = new Map(doc.shots.map((shot) => [shot.id, clipCurves(shot)]));
+  const curveHeight = (id: string) => curveHeights[id] ?? CURVE_HEIGHT;
+  const rows = rowsOf(doc, model.videoCollapsed).map((row) => {
+    if (!row.vtrack || model.videoCollapsed.has(row.vtrack.id)) return row;
+    const heights = doc.shots.filter((shot) => shot.track === row.vtrack!.id && expanded.has(shot.id)).map((shot) => curveHeight(shot.id) + 32);
+    const hasClips = doc.shots.some((shot) => shot.track === row.vtrack!.id);
+    const trackHeight = trackParams[row.vtrack.id] ? TRACK_CURVE_HEIGHT : hasClips ? 22 : 0;
+    return { ...row, h: row.h + Math.max(0, ...heights) + trackHeight };
+  });
+  const toggleCurve = (id: string) => {
+    const next = new Set(expanded);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setExpanded(next);
+  };
+  const resizeCurve = (e: React.PointerEvent<HTMLButtonElement>, id: string) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const grip = e.currentTarget, initialY = e.clientY, initialHeight = curveHeight(id);
+    const resize = (ev: PointerEvent) => setCurveHeights((current) => ({
+      ...current, [id]: Math.round(Math.min(400, Math.max(48, initialHeight + ev.clientY - initialY))),
+    }));
+    const stop = () => grip.removeEventListener('pointermove', resize);
+    grip.setPointerCapture(e.pointerId);
+    grip.addEventListener('pointermove', resize);
+    grip.addEventListener('lostpointercapture', stop, { once: true });
+  };
   const [drag, setDrag] = useState<{ t: number } | null>(null);
   const [dragWhat, setDragWhat] = useState<string | null>(null);
   const [onsetEdit, setOnsetEdit] = useState<OnsetEdit | null>(null);
@@ -410,6 +476,7 @@ export function Timeline({ model }: { model: AppModel }) {
         <div className="grow" />
         <span className="quiet small">Масштаб</span>
         <button className="ghost small" title="Весь клип по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 20) / doc.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; }); }}>Весь клип</button>
+        {model.selectedKeys.length > 0 && <KeyOperations model={model} />}
         <ZoomSlider model={model} />
       </div>
       <div className="body">
@@ -418,8 +485,11 @@ export function Timeline({ model }: { model: AppModel }) {
           if (r.vtrack) {
             const vt = r.vtrack, solo = model.videoSolo.has(vt.id), col = model.videoCollapsed.has(vt.id);
             const stop = (e: React.MouseEvent) => e.stopPropagation();
+            const options = new Map(doc.shots.filter((shot) => shot.track === vt.id)
+              .flatMap((shot) => curves.get(shot.id) ?? []).map(({ key, type, label }) => [`${key}:${type}`, label]));
             return (
-              <div key={r.id} style={{ height: r.h }} className={`a-head v-head ${model.isSelected({ kind: 'videoTrack', id: vt.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'videoTrack', id: vt.id }, doc.videoTracks.map((x) => ({ kind: 'videoTrack' as const, id: x.id })))} onContextMenu={(e) => model.openMenu(e, 'videoTrack', { kind: 'videoTrack', id: vt.id })}>
+              <section key={r.id} className="track-curve-header" style={{ height: r.h }}>
+              <div style={{ height: vtH(col) }} className={`a-head v-head ${model.isSelected({ kind: 'videoTrack', id: vt.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'videoTrack', id: vt.id }, doc.videoTracks.map((x) => ({ kind: 'videoTrack' as const, id: x.id })))} onContextMenu={(e) => model.openMenu(e, 'videoTrack', { kind: 'videoTrack', id: vt.id })}>
                 <button className="mini fold" aria-label={`${col ? 'Развернуть' : 'Свернуть'} ${vt.name}`} title={col ? 'Развернуть' : 'Свернуть'} onMouseDown={stop} onClick={() => model.toggleVideoCollapsed(vt.id)}>{col ? '▸' : '▾'}</button>
                 <span className="grow">{vt.name}</span>
                 <button className={`mini ${vt.hidden ? 'on' : ''}`} aria-label={`Скрыть ${vt.name}`} title="Скрыть дорожку — не рисуется ни в превью, ни в экспорте" onMouseDown={stop}
@@ -428,6 +498,12 @@ export function Timeline({ model }: { model: AppModel }) {
                 <button className={`mini ${vt.locked ? 'on' : ''}`} aria-label={`Замок ${vt.name}`} title="Замок — шоты дорожки нельзя менять (ни тебе, ни Claude)" onMouseDown={stop}
                   onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, locked: !vt.locked }], vt.locked ? 'снять замок' : 'замок дорожки')}>L</button>
               </div>
+              {!col && options.size > 0 && <select aria-label={`Линия параметра ${vt.name}`} value={trackParams[vt.id] ?? ''} className="track-curve-select"
+                onChange={(e) => setTrackParams({ ...trackParams, [vt.id]: e.target.value })}>
+                <option value="">Линия параметра…</option>
+                {[...options].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>}
+              </section>
             );
           }
           if (r.id === 'addtrack') return <div key={r.id} style={{ height: r.h }}><button className="ghost small" onClick={() => model.addAudioTrack()} title="Новая пустая аудиодорожка">+ Аудиодорожка</button></div>;
@@ -466,15 +542,57 @@ export function Timeline({ model }: { model: AppModel }) {
                 if (!vt || ty === undefined) return null;
                 const h = vtH(model.videoCollapsed.has(vt.id)) - 8;
                 const op = Number(shot.params.opacity?.value ?? 1), bl = String(shot.params.blend?.value ?? 'normal');
+                const collapsed = model.videoCollapsed.has(vt.id);
+                const options = curves.get(shot.id) ?? [];
+                const mode = shot.params.timeMode?.value === 'remap' ? 'remap' : 'speed';
+                const timePath = `shots/${shot.id}/params/${mode}`;
+                const option = options.find((p) => p.path === clipParams[shot.id]) ?? options.find((p) => p.path === timePath);
+                const trackOptions = options.filter(({ key, type }) => `${key}:${type}` === trackParams[trackId]);
+                const trackParam = trackOptions.find((p) => p.animated) ?? trackOptions[0];
+                const layout = rows.find((r) => r.vtrack?.id === trackId)!;
+                const clipOpen = !collapsed && expanded.has(shot.id) && option && b > a;
                 return (
-                  <div key={shot.id} className={`clip ${model.isSelected({ kind: 'shot', id: shot.id }) ? 'sel' : ''} ${model.claude.isMarked(`shots/${shot.id}`) ? 'claude-marked' : ''} ${vt.hidden ? 'off' : ''} ${vt.locked ? 'locked' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: ty + 4, height: h }}
+                  <Fragment key={shot.id}>
+                  <div className={`clip ${model.isSelected({ kind: 'shot', id: shot.id }) ? 'sel' : ''} ${model.claude.isMarked(`shots/${shot.id}`) ? 'claude-marked' : ''} ${vt.hidden ? 'off' : ''} ${vt.locked ? 'locked' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: ty + 4, height: h }}
                     onMouseDown={(e) => moveShot(e, shot.id, start)} onContextMenu={(e) => model.openMenu(e, 'shot', { kind: 'shot', id: shot.id })}
                     onDoubleClick={() => model.setMode('scene')}
                     title={`${shot.name}${shot.transition ? ` → переход ${shot.transition.type}` : ''} · тяни за середину — сдвинуть (через соседа — поменяться местами), за края — длина (Alt + край — растянуть скоростью); Shift — без снапа, Alt — ключи остаются`}>
                     <span className="edge l" aria-label={`Начало шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:start`); dragTime(e, start, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, start: t } : { type: 'set_shot', shot: shot.id, start: retime(doc, shot.start, t) }], rate ? 'растяжение скоростью' : 'начало шота'), 2, { shots: new Set([shot.id]) }); }} />
+                    {!collapsed && <button className="clip-curve-toggle" aria-label={`${clipOpen ? 'Свернуть' : 'Развернуть'} кривые ${shot.name}`}
+                      onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={() => toggleCurve(shot.id)}>{clipOpen ? '▾' : '▸'}</button>}
                     {shot.name}{shot.transition ? ' ⟩' : ''}{speedLabel(shot) && <span className="shot-speed" title="Время шота: скорость или ремап (в инспекторе шота)">{speedLabel(shot)}</span>}{op < 0.999 || bl !== 'normal' ? <span className="shot-mix">{op < 0.999 ? ` ${Math.round(op * 100)}%` : ''}{bl !== 'normal' ? ` · ${BLEND_LABELS[bl as BlendMode] ?? bl}` : ''}</span> : null}
                     <span className="edge r" aria-label={`Конец шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:end`); dragTime(e, end, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, end: t } : { type: 'set_shot', shot: shot.id, end: retime(doc, shot.end, t) }], rate ? 'растяжение скоростью' : 'конец шота'), 2, { shots: new Set([shot.id]) }); }} />
                   </div>
+                  {clipOpen && <div className="clip-curve" style={{ left: x(a), width: x(b) - x(a), top: ty + vtH(false) }}>
+                    <div className="clip-curve-tools">
+                      <select aria-label={`Параметр клипа ${shot.name}`} value={option.path}
+                        onChange={(e) => setClipParams({ ...clipParams, [shot.id]: e.target.value })}>
+                        {options.map((p) => <option key={p.path} value={p.path}>{p.name ? `${p.name} · ` : ''}{p.label}</option>)}
+                      </select>
+                      {option.timeOwner && <select aria-label={`Режим времени ${shot.name}`} value={option.key} disabled={vt.locked}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          if (model.dispatch([{ type: 'set_time_mode', target: option.timeOwner, mode: next }], 'режим времени')) {
+                            setClipParams({ ...clipParams, [shot.id]: `${option.timeOwner}/params/${next}` });
+                          }
+                        }}>
+                        <option value="speed">Скорость</option><option value="remap">Time Remap</option>
+                      </select>}
+                      <button title="Graph editor" onClick={() => model.openGraph(option.path)}>↗</button>
+                    </div>
+                    <InlineCurve model={model} path={option.path} label={`${shot.name} · ${option.label}`} start={a} end={b} height={curveHeight(shot.id)} locked={vt.locked} />
+                    <button className="curve-resize" aria-label={`Высота графика ${shot.name}`} onPointerDown={(e) => resizeCurve(e, shot.id)}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                        e.preventDefault(); e.stopPropagation();
+                        setCurveHeights({ ...curveHeights, [shot.id]: Math.min(400, Math.max(48, curveHeight(shot.id) + (e.key === 'ArrowDown' ? 8 : -8))) });
+                      }} />
+                  </div>}
+                  {!collapsed && trackParam && b > a && <div className="clip-curve track-curve"
+                    style={{ left: x(a), width: x(b) - x(a), top: ty + layout.h - TRACK_CURVE_HEIGHT }}>
+                    <InlineCurve model={model} path={trackParam.path} label={`${shot.name} · ${trackParam.label} · линия дорожки`} start={a} end={b} height={TRACK_CURVE_HEIGHT} locked={vt.locked} />
+                  </div>}
+                  </Fragment>
                 );
               })}
               {top.words !== undefined && doc.words.map((w) => {

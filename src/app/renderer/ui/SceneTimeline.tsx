@@ -1,3 +1,4 @@
+import { applyPending } from '../curve-preview.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { evalContext, evaluateParam } from '../../../core/evaluate.js';
 import { getSpec, type ParamSpec } from '../../../core/registry.js';
@@ -11,12 +12,14 @@ import type { SnapExclude } from '../snap.js';
 import { useModel } from './App.js';
 import { SnapGuide } from './SnapGuide.js';
 import { sceneShot } from './Layers.js';
+import { KeyOperations } from './KeyOperations.js';
+import { Num, ValueEditor } from './Inspector.js';
 import { useWheelZoom, ZoomSlider } from './Zoom.js';
 
 interface Row { id: string; kind: 'ruler' | 'layer' | 'param' | 'hint'; h: number; label: string; layer?: LayerT; path?: string; param?: ParamT; spec?: ParamSpec }
 
 const EASE_LABEL: Record<KeyT['ease'], string> = { bezier: 'По ручкам', linear: 'Линейно', ease: 'Плавно', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом', hold: 'Ступенька' };
-const AXIS = ['#FF6B6B', '#6BD66B', '#4C8DFF'];
+const COLORS = ['#67A9FF', '#FF9F67', '#7BDA9F', '#D1A3FF', '#FF819C', '#E4D475', '#61D6D6', '#B7C2D0'];
 
 /** Параметры слоя, которые показываются на таймлайне: анимированные и открытый в graph editor. */
 function paramRows(shot: ShotT, layer: LayerT, graphPath: string | null): Row[] {
@@ -42,23 +45,6 @@ function paramRows(shot: ShotT, layer: LayerT, graphPath: string | null): Row[] 
 type Cmd = Record<string, unknown>;
 const kid = (path: string, id: string) => `${path}|${id}`;
 
-/** Ключи параметра с применёнными (ещё не отправленными) set_key — для предпросмотра перетаскивания. */
-function applyPending(param: ParamT, path: string, pending: Cmd[] | null): ParamT {
-  if (!pending) return param;
-  let keys = param.keys;
-  for (const c of pending) {
-    if (c.type !== 'set_key' || c.target !== path) continue;
-    const k = c.key as Partial<KeyT> & { id: string } & Record<string, unknown>;
-    keys = keys.map((x) => {
-      if (x.id !== k.id) return x;
-      const n: Record<string, unknown> = { ...x };
-      for (const [f, val] of Object.entries(k)) { if (val === null) delete n[f]; else if (val !== undefined) n[f] = val; }
-      return n as KeyT;
-    });
-  }
-  return { ...param, keys };
-}
-
 /** Таймлайн «Сцены»: слои шота, их ключи, поведения и выражения; переключается в graph editor. */
 export function SceneTimeline({ model, graph = false }: { model: AppModel; graph?: boolean }) {
   useModel(model);
@@ -71,6 +57,8 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   /** Рамка выделения (в координатах контента). */
   const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [bodyH, setBodyH] = useState(200);
+  const [fit, setFit] = useState<[number, number] | null>(null);
+  const [dragRange, setDragRange] = useState<[number, number] | null>(null);
   const tc = timeContext(doc);
 
   const rows: Row[] = [{ id: 'ruler', kind: 'ruler', h: 24, label: 'Такты' }];
@@ -85,7 +73,6 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   let y = 0;
   for (const r of rows) { top[r.id] = y; y += r.h; }
   const height = graph ? Math.max(bodyH, 120) : Math.max(y, bodyH);
-  const width = Math.max(1, doc.comp.duration * model.zoom);
   const x = (t: number) => t * model.zoom;
   const span = shot ? [resolveTime(tc, shot.start), resolveTime(tc, shot.end)] as const : null;
   const selected = new Set(model.selectedKeys.map((k) => kid(k.path, k.id)));
@@ -93,26 +80,31 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   for (const c of pending ?? []) if (c.type === 'set_key') { const k = c.key as KeyT; if (k.time) pendingTime.set(kid(c.target as string, k.id), resolveTime(tc, k.time)); }
   const keyT = (path: string, k: KeyT) => pendingTime.get(kid(path, k.id)) ?? resolveTime(tc, k.time);
 
-  // graph editor: данные выбранного параметра (с предпросмотром перетаскивания)
-  const gref = graph && model.graphPath ? paramRef(doc, model.graphPath) : null;
-  const gparam = gref?.param ? applyPending(gref.param, gref.path, pending) : undefined;
   const GTOP = 24, GH = height - GTOP - 10;
-  const graphData = (() => {
-    if (!gref || !gparam || !span) return null;
-    const ctx = evalContext(doc);
-    const bare: ParamT = { ...gparam, behaviors: [], expr: null };
-    const keys = gparam.keys.map((k) => ({ k, t: resolveTime(tc, k.time), c: comps(k.v) }));
+  const graphPaths = graph ? [...new Set([...model.graphPaths, ...(model.graphPath ? [model.graphPath] : [])])] : [];
+  const ctx = graphPaths.length ? evalContext(doc) : null;
+  let colorIndex = 0;
+  const curves = graphPaths.flatMap((path) => {
+    const ref = paramRef(doc, path);
+    if (!ref?.spec) return [];
+    const original = ref.param ?? { value: ref.spec.default, keys: [], behaviors: [], expr: null };
+    const param = applyPending(original, path, pending);
+    const colors = comps(param.value).map(() => COLORS[colorIndex++ % COLORS.length]!);
+    if (!colors.length) return [];
+    const bare: ParamT = { ...param, behaviors: [], expr: null };
+    const keys = param.keys.map((k) => ({ k, t: resolveTime(tc, k.time), c: comps(k.v) }));
+    const start = resolveTime(tc, ref.shot.start), end = resolveTime(tc, ref.shot.end);
     const vals = keys.flatMap((k) => k.c);
-    const t0 = Math.min(span[0], ...keys.map((k) => k.t)), t1 = Math.max(span[1], ...keys.map((k) => k.t));
-    for (let i = 0; i <= 80; i++) vals.push(...comps(evaluateParam(ctx, bare, t0 + ((t1 - t0) * i) / 80, gref.path)));
-    // ручки выделенных ключей тоже должны помещаться
-    const geoms = gref.param ? findKeys(doc, model.selectedKeys.filter((r) => r.path === gref.path), { path: gref.path, param: gparam }).flatMap((f) => comps(f.key.v).flatMap((_, ci) => handleGeoms(f, ci).map((g) => ({ g, ci })))) : [];
-    vals.push(...geoms.map(({ g }) => g.v));
-    const [lo, hi] = valueRange(vals);
-    return { ctx, bare, keys, lo, hi, geoms };
-  })();
-  const vy = (v: number) => (graphData ? GTOP + (1 - (v - graphData.lo) / (graphData.hi - graphData.lo)) * GH : 0);
-  const yv = (py: number) => (graphData ? graphData.lo + (1 - (py - GTOP) / GH) * (graphData.hi - graphData.lo) : 0);
+    for (let i = 0; i <= 80; i++) vals.push(...comps(evaluateParam(ctx!, bare, start + (end - start) * i / 80, path)));
+    const geoms = findKeys(doc, model.selectedKeys.filter((r) => r.path === path), { path, param })
+      .flatMap((f) => comps(f.key.v).flatMap((_, ci) => handleGeoms(f, ci).map((g) => ({ g, ci }))));
+    return { ref, path, param, bare, keys, geoms, vals, colors };
+  });
+  const graphEnd = curves.reduce((end, c) => c.keys.reduce((last, k) => Math.max(last, k.t), end), doc.comp.duration);
+  const width = Math.max(1, graphEnd * model.zoom + (graph ? 40 : 0));
+  const [loV, hiV] = dragRange ?? fit ?? valueRange(curves.flatMap((c) => c.vals));
+  const vy = (v: number) => GTOP + (1 - (v - loV) / (hiV - loV)) * GH;
+  const yv = (py: number) => loV + (1 - (py - GTOP) / GH) * (hiV - loV);
 
   const draw = useCallback(() => {
     const c = canvas.current, sc = scroller.current;
@@ -125,13 +117,13 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     const left = sc.scrollLeft, t0 = left / model.zoom, t1 = (left + w) / model.zoom;
     const X = (t: number) => t * model.zoom - left;
     // вне шота — темнее
-    if (span) {
+    if (span && !graph) {
       g.fillStyle = 'rgba(0,0,0,0.32)';
       g.fillRect(0, 0, Math.max(0, X(span[0])), height);
       g.fillRect(X(span[1]), 0, w, height);
     }
     if (!graph) for (const r of rows) { g.fillStyle = r.kind === 'layer' ? '#2A2D33' : '#22252A'; g.fillRect(0, top[r.id]! + r.h - 1, w, 1); }
-    const ticks = gridTicks(doc.grid, Math.max(0, t0), Math.min(doc.comp.duration, t1));
+    const ticks = gridTicks(doc.grid, Math.max(0, t0), Math.min(graphEnd, t1));
     const beatPx = (60 / doc.grid.bpm) * model.zoom;
     g.font = '11px "JetBrains Mono", monospace';
     for (const k of ticks) {
@@ -150,31 +142,46 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
       g.fillStyle = '#9AA0AA';
       g.fillText(label.length > 90 ? label.slice(0, 90) + '…' : label, Math.max(4, X(span[0]) + 6), top[r.id]! + 15);
     }
-    // кривые graph editor
-    if (graph && graphData && gref) {
-      g.strokeStyle = '#2F3238';
-      for (let i = 0; i <= 4; i++) { const yy = GTOP + (GH * i) / 4; g.beginPath(); g.moveTo(0, yy); g.lineTo(w, yy); g.stroke(); g.fillStyle = '#6B7280'; g.fillText(yv(yy).toFixed(2), 4, yy - 3); }
-      const n = comps(graphData.bare.value).length || 1;
-      for (let ci = 0; ci < n; ci++) {
-        g.strokeStyle = n === 1 ? '#E6E7EA' : AXIS[ci]!;
-        g.lineWidth = 1.5;
-        g.beginPath();
-        for (let px = 0; px <= w; px += 2) {
-          const t = (left + px) / model.zoom;
-          const v = comps(evaluateParam(graphData.ctx, graphData.bare, t, gref.path))[ci] ?? 0;
-          if (px === 0) g.moveTo(px, vy(v)); else g.lineTo(px, vy(v));
+    if (ctx) {
+      g.save();
+      g.beginPath();
+      g.rect(0, GTOP, w, height - GTOP);
+      g.clip();
+      for (let i = 0; i <= 4; i++) {
+        const yy = GTOP + (GH * i) / 4;
+        g.fillStyle = '#2F3238';
+        g.fillRect(0, yy, w, 1);
+        g.fillStyle = '#9AA0AA';
+        g.fillText(yv(yy).toFixed(2), 4, yy + 12);
+      }
+      for (const { path, param, bare, colors, geoms } of curves) {
+        for (const [ci, color] of colors.entries()) {
+          const drawCurve = (p: ParamT, alpha: number) => {
+            g.globalAlpha = alpha;
+            g.strokeStyle = color;
+            g.lineWidth = 1.5;
+            g.beginPath();
+            for (let px = 0; px <= w; px += 2) {
+              const v = comps(evaluateParam(ctx, p, (left + px) / model.zoom, path))[ci] ?? 0;
+              if (px === 0) g.moveTo(px, vy(v)); else g.lineTo(px, vy(v));
+            }
+            g.stroke();
+          };
+          drawCurve(bare, 1);
+          if (param.expr || param.behaviors.some((b) => b.enabled)) drawCurve(param, 0.4);
         }
-        g.stroke();
+        g.globalAlpha = 1;
+        g.lineWidth = 1;
+        for (const { g: h, ci } of geoms) {
+          const kv = comps(h.key.key.v)[ci] ?? 0;
+          g.strokeStyle = colors[ci]!;
+          g.beginPath(); g.moveTo(X(h.key.t), vy(kv)); g.lineTo(X(h.t), vy(h.v)); g.stroke();
+        }
       }
-      // ручки выделенных ключей: линия от ключа к ручке
-      g.lineWidth = 1;
-      g.strokeStyle = '#8A8F98';
-      for (const { g: h, ci } of graphData.geoms) {
-        const kv = comps(h.key.key.v)[ci] ?? 0;
-        g.beginPath(); g.moveTo(X(h.key.t), vy(kv)); g.lineTo(X(h.t), vy(h.v)); g.stroke();
-      }
+      g.restore();
     }
-  }, [doc, model, model.zoom, rows, top, height, graph, graphData, gref, span]);
+  }, [doc, model, model.zoom, rows, top, height, graph, curves, ctx, span, loV, hiV]);
+
 
   useLayoutEffect(draw);
   useEffect(() => {
@@ -213,11 +220,13 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   /** Общий жест: пока тянут — pending, отпустили — одна запись истории. */
   const gesture = (onMove: (ev: MouseEvent) => Cmd[] | null, label: string) => {
     let last: Cmd[] | null = null;
+    if (graph) setDragRange([loV, hiV]);
     const move = (ev: MouseEvent) => { last = onMove(ev); setPending(last); };
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
       model.endSnap();
       setPending(null);
+      setDragRange(null);
       if (last?.length) model.dispatch(last, label);
     };
     window.addEventListener('mousemove', move);
@@ -230,10 +239,11 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
    */
   const startKeyDrag = (e: React.MouseEvent, path: string, k: KeyT, ci?: number) => {
     e.stopPropagation();
+    if (e.button !== 0) return;
     e.preventDefault();
     const me = { path, id: k.id };
     let refs = model.selectedKeys;
-    if (e.shiftKey) {
+    if (e.shiftKey || e.metaKey || e.ctrlKey) {
       refs = selected.has(kid(path, k.id)) ? refs.filter((r) => !(r.path === path && r.id === k.id)) : [...refs, me];
       setSel(refs);
       if (!refs.some((r) => r.path === path && r.id === k.id)) return;
@@ -249,8 +259,8 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
       if (Math.abs(ev.clientX - x0) < 2 && Math.abs(ev.clientY - y0) < 2) return null;
       // тянем группу: к цели может прилипнуть любой её ключ, сами тянутые ключи целями не считаются
       const nt = snap(t0 + (ev.clientX - x0) / model.zoom, ev.shiftKey, { offsets: times.map((t) => t - t0), exclude: { keys: new Set(refs.map((r) => `${r.path}#${r.id}`)) } });
-      const map = scale ? scaleAround(pivot, (nt - pivot) / (t0 - pivot)) : shiftBy(nt - t0);
-      const dv = ci !== undefined && graphData ? { path, ci, dv: yv(vy(c0[ci]!) + (ev.clientY - y0)) - c0[ci]! } : undefined;
+      const map = scale ? scaleAround(pivot, Math.max(0.001, (nt - pivot) / (t0 - pivot))) : shiftBy(nt - t0);
+      const dv = ci !== undefined && graph ? { path, ci, dv: yv(vy(c0[ci]!) + (ev.clientY - y0)) - c0[ci]! } : undefined;
       return moveKeysCommands(doc, refs, map, dv);
     }, scale ? 'растянуть ключи' : refs.length > 1 ? 'сдвиг ключей' : 'ключ');
   };
@@ -258,6 +268,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   /** Ручка скорости в graph editor; Alt — разорвать с парной ручкой. */
   const startHandleDrag = (e: React.MouseEvent, h: HandleGeom, ci: number) => {
     e.stopPropagation();
+    if (e.button !== 0) return;
     e.preventDefault();
     gesture((ev) => {
       const p = at(ev);
@@ -269,7 +280,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const startBox = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     const p0 = at(e);
-    const add = e.shiftKey;
+    const add = e.shiftKey || e.metaKey || e.ctrlKey;
     let b = { x0: p0.px, y0: p0.py, x1: p0.px, y1: p0.py };
     const move = (ev: MouseEvent) => { const p = at(ev); b = { ...b, x1: p.px, y1: p.py }; setBox(b); };
     const up = () => {
@@ -278,8 +289,10 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
       const [xa, xb] = [Math.min(b.x0, b.x1), Math.max(b.x0, b.x1)], [ya, yb] = [Math.min(b.y0, b.y1), Math.max(b.y0, b.y1)];
       if (xb - xa < 3 && yb - ya < 3) { if (!add && model.selectedKeys.length) setSel([]); return; }
       const inside: KeyRef[] = [];
-      if (graph && graphData && gref) {
-        for (const { k, t, c } of graphData.keys) if (x(t) >= xa && x(t) <= xb && c.some((v) => vy(v) >= ya && vy(v) <= yb)) inside.push({ path: gref.path, id: k.id });
+      if (graph) {
+        for (const { path, keys } of curves) for (const { k, t, c } of keys) {
+          if (x(t) >= xa && x(t) <= xb && c.some((v) => vy(v) >= ya && vy(v) <= yb)) inside.push({ path, id: k.id });
+        }
       } else for (const r of rows) {
         if (r.kind !== 'param' || !r.param || !r.path) continue;
         const cy = top[r.id]! + r.h / 2;
@@ -299,7 +312,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     const t = snap(p.px / model.zoom, e.shiftKey);
     model.endSnap();
     let path: string | undefined;
-    if (graph) path = gref?.path;
+    if (graph) path = curves.find((curve) => curve.path === model.graphPath)?.path ?? curves[0]?.path;
     else path = rows.find((r) => r.kind === 'param' && p.py >= top[r.id]! && p.py < top[r.id]! + r.h)?.path;
     if (!path) return;
     const cmd = addKeyCommand(doc, path, t);
@@ -314,6 +327,23 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const sel = model.selectedKey;
   const selKey = sel ? paramRef(doc, sel.path)?.param?.keys.find((k) => k.id === sel.id) : undefined;
   const selFound = findKeys(doc, model.selectedKeys);
+  const active = selFound.at(-1);
+  const selectedSpec = active && paramRef(doc, active.path)?.spec;
+  const fitSelection = () => {
+    const sc = scroller.current!;
+    const times = selFound.flatMap((f) => [f.t, ...comps(f.key.v).flatMap((_, ci) => handleGeoms(f, ci).map((h) => h.t))]);
+    const left = Math.min(...times), right = Math.max(...times);
+    setFit(valueRange(selFound.flatMap((f) => [...comps(f.key.v), ...comps(f.key.v).flatMap((_, ci) => handleGeoms(f, ci).map((h) => h.v))])));
+    model.zoom = clampZoom((sc.clientWidth - 60) / Math.max(right - left, 1 / doc.comp.fps));
+    model.changed();
+    requestAnimationFrame(() => { sc.scrollLeft = left * model.zoom - 30; });
+  };
+  const choices = graph ? doc.shots.flatMap((sh) => [
+    ...sh.layers.flatMap((l) => paramRows(sh, l, model.graphPath).map((r) => ({ path: r.path!, label: `${l.name} · ${r.label}` }))),
+    ...Object.entries(sh.params).filter(([, p]) => p.keys.length).map(([n]) => ({
+      path: `shots/${sh.id}/params/${n}`, label: `${sh.name} · ${getSpec('shot', 'shot')?.params[n]?.label ?? n}`,
+    })),
+  ]).filter(({ path }) => !graphPaths.includes(path) && !!comps(paramRef(doc, path)?.spec?.default ?? false).length) : [];
   const eases = new Set(selFound.map((f) => f.key.ease));
   const commonEase = eases.size === 1 ? [...eases][0]! : '';
   const anyBroken = selFound.some((f) => f.key.broken);
@@ -326,19 +356,25 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
           <span className="quiet small">{selFound.length > 1 ? `Ключей: ${selFound.length}` : 'Ключ:'}</span>
           <select aria-label="Кривая ключа" value={commonEase} title="Кривая до следующего ключа (у всех выделенных)" onChange={(e) => model.dispatch(easeCommands(doc, model.selectedKeys, e.target.value as KeyT['ease']), 'кривая')}>
             {!commonEase && <option value="">разные</option>}
-            {commonEase === 'bezier' && <option value="bezier">{EASE_LABEL.bezier}</option>}
             {PRESETS.map((k) => <option key={k} value={k}>{EASE_LABEL[k]}</option>)}
           </select>
           <button className={`ghost ${anyBroken ? 'on' : ''}`} title="Связанные ручки двигаются вместе и держат кривую гладкой; разорванные — по отдельности (или Alt при перетаскивании)"
             onClick={() => model.dispatch(selFound.map((f) => ({ type: 'set_key', target: f.path, key: { id: f.key.id, time: f.key.time, v: f.key.v, broken: anyBroken ? null : true } })), anyBroken ? 'связать ручки' : 'разорвать ручки')}>
             {anyBroken ? 'Ручки разорваны' : 'Ручки связаны'}
           </button>
+          {graph && active && selectedSpec && <>
+            <Num label="Время ключа, с" value={active.t} onCommit={(t) => model.dispatch(moveKeysCommands(doc, [{ path: active.path, id: active.key.id }], () => t), 'время ключа')} />
+            <ValueEditor spec={selectedSpec} label="Значение ключа" value={active.key.v} onCommit={(v) => model.dispatch([{ type: 'set_key', target: active.path, key: { id: active.key.id, time: active.key.time, v } }], 'значение ключа')} />
+          </>}
+          <KeyOperations model={model} />
           {selKey && <button className="ghost" onClick={() => model.seek(resolveTime(tc, selKey.time))}>К ключу</button>}
           <button className="ghost" aria-label="Удалить ключ" title="Delete" onClick={() => model.deleteSelected()}>Удалить</button>
         </>}
         <button className={model.snap ? 'on' : ''} title="Shift при перетаскивании — без снапа" onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап ¼ доли</button>
         <div className="grow" />
         {span && <button className="ghost" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 60) / (span[1] - span[0])); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
+        {graph && selFound.length > 0 && <button onClick={fitSelection}>К выделению</button>}
+        {graph && fit && <button onClick={() => setFit(null)}>Автомасштаб значений</button>}
         <ZoomSlider model={model} />
       </div>
       <div className="body">
@@ -346,18 +382,27 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
           {graph ? (
             <div className="graph-names">
               <div style={{ height: 24 }} />
-              {gref ? <>
-                <div className="small" style={{ fontWeight: 600 }}>{gref.layer?.name}</div>
-                <div className="small">{gref.spec?.label}</div>
-                {comps(gref.param?.value ?? 0).length > 1 && comps(gref.param!.value).map((_, i) => <div key={i} className="small mono" style={{ color: AXIS[i] }}>{gref.spec?.type === 'color' ? 'RGB'[i] : 'XYZ'[i]}</div>)}
-                {!gparam?.keys.length && <div className="small quiet">нет ключей — двойной клик по графику</div>}
-              </> : <div className="small quiet" style={{ whiteSpace: 'normal' }}>Выбери параметр: клик по строке параметра или ⋯ → «Открыть в graph editor».</div>}
+              {choices.length > 0 && <select aria-label="Добавить кривую" value="" onChange={(e) => { if (e.target.value) { setFit(null); model.toggleGraphPath(e.target.value); } }}>
+                <option value="">Добавить кривую…</option>
+                {choices.map(({ path, label }) => <option key={path} value={path}>{label}</option>)}
+              </select>}
+              {curves.map(({ path, ref, colors }) => <div key={path} className="graph-legend" data-curve={path}>
+                <button type="button" className={model.graphPath === path ? 'on' : ''} style={{ color: colors[0] }}
+                  onClick={() => { model.graphPath = path; model.changed(); }} title={`${ref.layer?.name ?? ref.shot.name} · ${ref.spec?.label}`}>
+                  {ref.layer?.name ?? ref.shot.name} · {ref.spec?.label}
+                  {colors.length > 1 && colors.map((color, i) => <span key={i} style={{ color }}> {'XYZ'[i]}</span>)}
+                </button>
+                <button type="button" aria-label={`Скрыть кривую ${ref.layer?.name ?? ref.shot.name} · ${ref.spec?.label}`}
+                  onClick={() => { setFit(null); model.graphPaths.add(path); model.toggleGraphPath(path); }}>×</button>
+              </div>)}
+              {!curves.length && <div className="small quiet" style={{ whiteSpace: 'normal' }}>Добавь кривую из списка или открой параметр из инспектора.</div>}
+
             </div>
           ) : rows.map((r) => (
             <div key={r.id} style={{ height: r.h }} className={`n-${r.kind} ${r.path && r.path === model.graphPath ? 'graph' : ''} ${r.layer && model.selection?.kind === 'layer' && model.selection.id === r.layer.id ? 'sel' : ''}`}
               onClick={() => {
                 if (r.kind === 'layer' && r.layer && shot) { model.expanded.has(r.layer.id) ? model.expanded.delete(r.layer.id) : model.expanded.add(r.layer.id); model.select({ kind: 'layer', shot: shot.id, id: r.layer.id }); }
-                if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.changed(); }
+                if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.graphPaths.add(r.path); model.changed(); }
               }}
               onContextMenu={(e) => { if (r.kind === 'layer' && r.layer && shot) model.openMenu(e, 'layer', { kind: 'layer', shot: shot.id, id: r.layer.id }); else model.openMenu(e, 'sceneTimeline'); }}
               onDoubleClick={() => { if (r.kind === 'param' && r.path) model.openGraph(r.path); }}
@@ -391,19 +436,27 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
                     onDoubleClick={(e) => { e.stopPropagation(); model.seek(resolveTime(tc, k.time)); }} />
                 ));
               })}
-              {graph && graphData && gref && graphData.keys.flatMap(({ k, t, c }) => c.map((cv, ci) => (
-                <span key={`${k.id}:${ci}`} role="button" aria-label={`Ключ на графике ${ci}`} aria-pressed={selected.has(kid(gref.path, k.id))} className={`gk ${selected.has(kid(gref.path, k.id)) ? 'sel' : ''} ${k.ease === 'hold' ? 'hold' : k.ease === 'linear' ? 'linear' : 'curve'}`}
-                  style={{ left: x(t), top: vy(cv), borderColor: c.length > 1 ? AXIS[ci] : undefined }}
+              {curves.flatMap(({ path, ref, keys, colors }) => keys.flatMap(({ k, t, c }) => c.map((cv, ci) => {
+                const cy = vy(cv);
+                if (cy < GTOP || cy > height) return null;
+                const on = selected.has(kid(path, k.id));
+                return <span key={`${path}:${k.id}:${ci}`} role="button" aria-label={`Ключ на графике ${ref.layer?.name ?? ref.shot.name} · ${ref.spec?.label}`} aria-pressed={on}
+                  className={`gk ${on ? 'sel' : ''} ${k.ease === 'hold' ? 'hold' : k.ease === 'linear' ? 'linear' : 'curve'}`}
+                  style={{ left: x(t), top: cy, borderColor: colors[ci] }}
                   title={`${EASE_LABEL[k.ease]} · ${cv.toFixed(3)}`}
-                  onMouseDown={(e) => startKeyDrag(e, gref.path, k, ci)}
-                  onDoubleClick={(e) => { e.stopPropagation(); model.seek(t); }} />
-              )))}
-              {graph && graphData && graphData.geoms.map(({ g: h, ci }) => (
-                <span key={`${h.key.key.id}:${h.kind}:${ci}`} role="button" aria-label={`Ручка ${h.kind === 'in' ? 'входа' : 'выхода'} ${ci}`} className="gh"
-                  style={{ left: x(h.t), top: vy(h.v), borderColor: comps(h.key.key.v).length > 1 ? AXIS[ci] : undefined }}
+                  onMouseDown={(e) => startKeyDrag(e, path, k, ci)}
+                  onContextMenu={(e) => { if (!on) setSel([{ path, id: k.id }]); model.openMenu(e, 'key'); }}
+                  onDoubleClick={(e) => { e.stopPropagation(); model.seek(t); }} />;
+              })))}
+              {curves.flatMap(({ path, colors, geoms }) => geoms.map(({ g: h, ci }) => {
+                const cy = vy(h.v);
+                if (cy < GTOP || cy > height) return null;
+                return <span key={`${path}:${h.key.key.id}:${h.kind}:${ci}`} role="button"
+                  aria-label={`Ручка ${h.kind === 'in' ? 'входа' : 'выхода'} ${ci}`} className="gh"
+                  style={{ left: x(h.t), top: cy, borderColor: colors[ci] }}
                   title="Тянуть — форма кривой; Alt — разорвать с парной ручкой"
-                  onMouseDown={(e) => startHandleDrag(e, h, ci)} />
-              ))}
+                  onMouseDown={(e) => startHandleDrag(e, h, ci)} />;
+              }))}
               {box && <div className="select-box" style={{ left: Math.min(box.x0, box.x1), top: Math.min(box.y0, box.y1), width: Math.abs(box.x1 - box.x0), height: Math.abs(box.y1 - box.y0) }} />}
               {model.snapHit && <SnapGuide hit={model.snapHit} left={x(model.snapHit.t)} height={height} />}
               <div className="playhead" ref={head} style={{ left: x(model.time) }} />

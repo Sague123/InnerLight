@@ -1,3 +1,4 @@
+import { KeyOperationDialog } from './KeyOperations.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppModel } from '../model.js';
 import { barBeatLabel, formatTime } from '../timeline-math.js';
@@ -29,7 +30,7 @@ export function App({ model }: { model: AppModel }) {
     if (cmd === 'undo') typing ? document.execCommand('undo') : model.undo();
     if (cmd === 'redo') typing ? document.execCommand('redo') : model.redo();
     if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') {
-      const handled = !typing && (cmd === 'selectAll' ? model.selectAll() : model.mode === 'scene' && (cmd === 'copy' ? model.copyKeys() : cmd === 'paste' ? model.pasteKeys() : model.copyKeys() && (model.deleteSelected(), true)));
+      const handled = !typing && (cmd === 'selectAll' ? model.selectAll() : (model.mode === 'scene' || model.focusArea === 'keys') && (cmd === 'copy' ? model.copyKeys() : cmd === 'paste' ? model.pasteKeys() : model.copyKeys() && (model.deleteSelected(), true)));
       if (!handled) window.innerlight.editNative(cmd);
     }
   }), [model]);
@@ -39,6 +40,7 @@ export function App({ model }: { model: AppModel }) {
       {model.project ? <Shell model={model} /> : <Welcome model={model} />}
       {model.project && model.particles && <ParticleEditor model={model} />}
       {model.project && model.paletteOpen && <Palette model={model} />}
+      {model.keyOperation && <KeyOperationDialog model={model} operation={model.keyOperation} />}
       {model.project && model.menu && <ContextMenu model={model} {...model.menu} />}
       {model.project && model.lyricsOpen && <LyricsDialog model={model} />}
       {model.project && model.helpOpen && <HelpDialog model={model} />}

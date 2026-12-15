@@ -10,7 +10,9 @@ export function paramRef(doc: ProjectDoc, path: string): ParamRef | null {
   if (!shot || s.at(-2) !== 'params') return null;
   const name = s.at(-1)!;
   let kind: NodeKind, type: string, layer: LayerT | undefined, inst: InstanceT | undefined, params: Record<string, ParamT>;
-  if (s[2] === 'post') {
+  if (s[2] === 'params' && s.length === 4) {
+    kind = 'shot'; type = 'shot'; params = shot.params;
+  } else if (s[2] === 'post') {
     inst = shot.post.find((i) => i.id === s[3]);
     if (!inst) return null;
     kind = 'effect'; type = inst.type; params = inst.params;

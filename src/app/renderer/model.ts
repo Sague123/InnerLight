@@ -1,3 +1,4 @@
+import { copyParameters, pasteParameters, pasteStack, type AnimationClipboard } from './animation-clipboard.js';
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
 import type { Sensitivity } from '../../core/analysis/onsets.js';
 import type { ProjectDoc } from '../../core/schema.js';
@@ -21,7 +22,7 @@ import * as sx from './selection.js';
 import { snapTo, type SnapExclude, type SnapTarget } from './snap.js';
 import type { MenuTarget } from './actions.js';
 import type { ObjectRef, PickMode, Ref, SelectionSet } from './selection.js';
-import { copyKeys, deleteKeysCommands, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
+import { copyKeys, deleteKeysCommands, KEY_OPERATIONS, keyOperationCommands, type KeyOperation, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
 import { activeWorkspace, addWorkspace, checkName, normalizeWorkspaces, removeWorkspace, resetActive, withLayout, workspaceForMode, type PanelKind, type WorkMode, type WorkspaceState } from './panels.js';
 
 /** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
@@ -133,8 +134,22 @@ export class AppModel {
   set selectedKey(k: KeyRef | null) { this.selectedKeys = k ? [k] : []; }
   /** Скопированные ключи (Mod+C) — живут, пока открыто окно. */
   keyClip: KeyClip | null = null;
+  animationClip: AnimationClipboard | null = null;
   /** Параметр, открытый в graph editor. */
   graphPath: string | null = null;
+  graphPaths = new Set<string>();
+  keyOperation: KeyOperation | null = null;
+
+  toggleGraphPath(path: string) {
+    if (this.graphPaths.has(path)) {
+      this.graphPaths.delete(path);
+      if (this.graphPath === path) this.graphPath = [...this.graphPaths].at(-1) ?? null;
+    } else {
+      this.graphPaths.add(path);
+      this.graphPath = path;
+    }
+    this.changed();
+  }
   /** Развёрнутые слои на таймлайне сцены. */
   expanded = new Set<string>();
   /** Graph editor вместо строк ключей. */
@@ -233,7 +248,7 @@ export class AppModel {
   /** Открыть панель (или показать, если уже открыта); новую — рядом с подходящей. */
   openPanel(kind: PanelKind, another = false) { this.dock?.open(kind, another); }
   /** Graph editor открывается своей панелью — для этого параметра (если дан). */
-  openGraph(path?: string) { if (path) this.graphPath = path; this.dock?.open('graph'); this.changed(); }
+  openGraph(path?: string) { if (path) { this.graphPath = path; this.graphPaths.add(path); } this.dock?.open('graph'); this.changed(); }
   #focusSaved: unknown | null = null;
   /** «Только вьюпорт»: спрятать все остальные панели; ещё раз — вернуть как было. */
   toggleFocusLayout() {
@@ -305,6 +320,9 @@ export class AppModel {
     this.store = new Store(p.doc, { seq: p.seq });
     this.project = { dir: p.dir, name: p.name, warnings: p.warnings };
     this.sel = sx.EMPTY;
+    this.graphPath = null;
+    this.graphPaths.clear();
+    this.keyOperation = null;
     this.analysis = {};
     this.#time = 0;
     this.#unsub = this.store.subscribe((e) => {
@@ -773,7 +791,7 @@ export class AppModel {
 
   /** Delete: сначала выделенный ключ, потом выделенный объект. */
   deleteSelected() {
-    if (this.mode === 'scene' && this.selectedKeys.length) {
+    if ((this.focusArea === 'keys' || this.mode === 'scene') && this.selectedKeys.length) {
       const cmds = deleteKeysCommands(this.doc!, this.selectedKeys);
       this.selectedKeys = [];
       if (cmds.length) { this.dispatch(cmds, cmds.length > 1 ? `удалить ключи (${cmds.length})` : 'удалить ключ'); return; }
@@ -802,14 +820,55 @@ export class AppModel {
     this.toast(`Скопировано ключей: ${clip.items.length}`);
     return true;
   }
-  pasteKeys() {
+  animationTargets() {
+    const layers = this.selectedLayers.map((l) => `shots/${l.shot}/layers/${l.id}`);
+    const shots = this.selectedObjects.flatMap((s) => s.kind === 'shot' ? [`shots/${s.id}`] : []);
+    return [...layers, ...shots];
+  }
+  copyAnimation(paths: string[], includeValue = false) {
+    const clip = this.doc && copyParameters(this.doc, paths, includeValue);
+    if (!clip) return false;
+    this.animationClip = clip;
+    this.toast(includeValue ? 'Настройки скопированы' : 'Анимация скопирована');
+    return true;
+  }
+  pasteAnimation(path?: string) {
+    if (!this.doc || !this.animationClip) return false;
+    const cmds = pasteParameters(this.doc, this.animationClip, path ? [''] : this.animationTargets(), path);
+    if (!cmds.length) { this.toast('Нет совместимых параметров для вставки', 'error'); return false; }
+    return this.dispatch(cmds, 'вставка анимации');
+  }
+  copyStack(target: string, items: import('../../core/schema.js').InstanceT[]) {
+    const doc = this.doc, shot = doc?.shots.find((s) => s.id === target.split('/')[1]);
+    if (!doc || !shot || !items.length) return;
+    this.animationClip = { kind: 'stack', items: structuredClone(items), start: resolveTime(timeContext(doc), shot.start) };
+    this.toast('Стек скопирован');
+  }
+  pasteStack(target: string) {
+    if (!this.doc || !this.animationClip) return;
+    const cmds = pasteStack(this.doc, this.animationClip, target);
+    if (!cmds.length) { this.toast('Нет совместимых элементов стека', 'error'); return; }
+    this.dispatch(cmds, 'вставка стека');
+  }
+  pasteKeys(path?: string) {
     const doc = this.doc, clip = this.keyClip;
     if (!doc || !clip) return false;
-    const s = this.selection;
-    const cmds = pasteCommands(doc, clip, this.time, s?.kind === 'layer' ? { shot: s.shot, layer: s.id } : undefined);
+    const cmds = pasteCommands(doc, clip, this.time, this.animationTargets(), path);
     if (!cmds.length) { this.toast('Некуда вставить ключи: у выделенного слоя нет таких параметров', 'error'); return true; }
     this.dispatch(cmds, `вставка ключей (${cmds.length})`);
     return true;
+  }
+  runKeyOperation(operation: KeyOperation | 'copy' | 'paste', amount?: number) {
+    if (operation === 'copy') return this.copyKeys();
+    if (operation === 'paste') return this.pasteKeys();
+    const op = KEY_OPERATIONS.find((item) => item.id === operation);
+    if (!op || !this.doc || !this.selectedKeys.length) return false;
+    if ('initial' in op && amount === undefined) {
+      this.keyOperation = operation;
+      this.changed();
+      return true;
+    }
+    return this.dispatch(keyOperationCommands(this.doc, this.selectedKeys, operation, amount ?? 0), op.label);
   }
   /** Сдвиг выделенных ключей на n кадров. */
   nudgeKeys(frames: number) {
