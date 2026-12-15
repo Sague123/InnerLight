@@ -508,14 +508,18 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const pickAt = (e: MouseEvent) => {
       const doc = model.renderDoc;
       if (!doc) return null;
+      const n = ndc(e);
+      if (Math.abs(n.x) > 1 || Math.abs(n.y) > 1) return null; // за краем кадра выбирать нечего
       const shot = FrameRenderer.focusShot(evaluate(doc, model.time), model.focusShotId);
       if (!shot) return null;
       const cam = viewCam() ?? renderer.camera;
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(ndc(e), cam);
-      const icon = model.mode === 'scene' ? (ray.intersectObjects(icons.children)[0]?.object.userData.layer as string | undefined) : undefined;
-      const id = icon ?? renderer.pick(ndc(e), cam, shot.id);
-      return id ? { shot: shot.id, id } : null;
+      try {
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(n, cam);
+        const icon = model.mode === 'scene' ? (ray.intersectObjects(icons.children)[0]?.object.userData.layer as string | undefined) : undefined;
+        const id = icon ?? renderer.pick(n, cam, shot.id);
+        return id ? { shot: shot.id, id } : null;
+      } catch { return null; } // без WebGL выбрать нельзя — меню всё равно откроется
     };
     const onDown = (e: PointerEvent) => {
       if (model.activePane !== index) { model.activePane = index; model.changed(); }

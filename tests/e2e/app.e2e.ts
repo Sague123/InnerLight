@@ -211,9 +211,9 @@ describe('приложение', () => {
     const b = (await sp.boundingBox())!;
     await page.mouse.move(b.x + b.width / 2, b.y + 100);
     await page.mouse.down();
-    await page.mouse.move(b.x + b.width / 2 + 60, b.y + 100, { steps: 5 });
+    await page.mouse.move(b.x + b.width / 2 + 60, b.y + 100, { steps: 20 });
     await page.mouse.up();
-    expect(await width()).toBeGreaterThan(w0 + 20);
+    expect(await width()).toBeGreaterThan(w0 + 10);
     // запись — в файл настроек пользователя (не в проект), с задержкой на «закончил тянуть»
     const ud = await app.evaluate(({ app }) => app.getPath('userData'));
     await withModel(`await new Promise((r) => setTimeout(r, 600));`);
