@@ -525,7 +525,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const onUp = (e: PointerEvent) => {
       if (e.button === 2 && rdown && model.mode === 'scene') {
         // полёт ПКМ + WASD (клавиша или долгое удержание) — не вызов меню
-        const still = Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) <= 4 && !rdown.keys && performance.now() - rdown.t < 350;
+        const still = Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) <= 4 && !rdown.keys && performance.now() - rdown.t < 1000;
         rdown = null;
         if (still) { const hit = pickAt(e); model.openMenu(e, hit ? 'layer' : 'viewport', hit ? { kind: 'layer', shot: hit.shot, id: hit.id } : undefined); }
         return;
@@ -576,7 +576,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     el.addEventListener('pointerup', onUp);
     const noMenu = (e: Event) => e.preventDefault();
     const onRKey = () => { if (rdown) rdown.keys = true; };
-    window.addEventListener('keydown', onRKey);
+    window.addEventListener('keydown', onRKey, true);
     el.addEventListener('contextmenu', noMenu);
     el.addEventListener('dblclick', onDbl);
     const ro = new ResizeObserver(fit);
@@ -587,7 +587,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); unsub();
       cubeEl?.removeEventListener('click', onCube);
-      el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl); el.removeEventListener('contextmenu', noMenu); window.removeEventListener('keydown', onRKey);
+      el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl); el.removeEventListener('contextmenu', noMenu); window.removeEventListener('keydown', onRKey, true);
       gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose(); pathOv.dispose();
       window.removeEventListener('keydown', onAlt); window.removeEventListener('keyup', onAlt);
       model.renderHooks.delete(draw);

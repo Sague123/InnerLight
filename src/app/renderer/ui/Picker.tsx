@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { listSpecs, type NodeKind } from '../../../core/registry.js';
 import { tileMatches } from './Library.js';
 
@@ -39,7 +40,7 @@ export function Picker({ label, text, items, onPick }: { label: string; text: st
   const [q, setQ] = useState('');
   const [hi, setHi] = useState(0);
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number }>({ left: 0, top: 0 });
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), pop = useRef<HTMLDivElement>(null);
   /** Список — поверх всего окна (панели с прокруткой его бы обрезали): под кнопкой, а если внизу тесно — над ней. */
   const toggle = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -49,7 +50,7 @@ export function Picker({ label, text, items, onPick }: { label: string; text: st
   };
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const close = (e: MouseEvent) => { const t = e.target as Node; if (!box.current?.contains(t) && !pop.current?.contains(t)) setOpen(false); };
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
   }, [open]);
@@ -60,8 +61,8 @@ export function Picker({ label, text, items, onPick }: { label: string; text: st
   return (
     <div className="picker" ref={box}>
       <button aria-label={label} aria-haspopup="listbox" aria-expanded={open} onClick={toggle}>{text}</button>
-      {open && (
-        <div className="picker-pop" role="dialog" aria-label={label} style={pos}>
+      {open && createPortal(
+        <div className="picker-pop" role="dialog" aria-label={label} style={pos} ref={pop}>
           <input type="search" autoFocus aria-label={`${label}: поиск`} placeholder="Поиск…" value={q} onChange={(e) => { setQ(e.target.value); setHi(0); }}
             onKeyDown={(e) => {
               e.stopPropagation();
@@ -86,7 +87,8 @@ export function Picker({ label, text, items, onPick }: { label: string; text: st
               </div>
             ))}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
