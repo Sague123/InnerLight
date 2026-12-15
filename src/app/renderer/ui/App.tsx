@@ -27,6 +27,8 @@ export function App({ model }: { model: AppModel }) {
     if (cmd === 'settings' && model.project) { model.projectSetup = 'edit'; model.changed(); }
     if (cmd === 'open') void window.innerlight.openProject().then((p) => model.open(p)).catch((e) => model.toast(e.message, 'error'));
     if (cmd === 'import') void model.importAudio();
+    if (cmd === 'importMedia') void model.importMedia();
+    if (cmd === 'collect') void model.collectFiles();
     // в поле ввода Ctrl/Cmd+Z отменяет набор текста, а не правку проекта
     const typing = !!(document.activeElement as HTMLElement | null)?.closest('input, textarea');
     if (cmd === 'undo') typing ? document.execCommand('undo') : model.undo();
@@ -47,6 +49,14 @@ export function App({ model }: { model: AppModel }) {
       {model.project && model.fxBrowser && <EffectBrowser model={model} />}
       {model.projectSetup && (model.projectSetup === 'new' || model.project) && <ProjectSettings model={model} mode={model.projectSetup} onClose={() => { model.projectSetup = null; model.changed(); }} />}
       {model.project && model.exportOpen && <ExportDialog model={model} onClose={() => { model.exportOpen = false; model.changed(); }} />}
+      {model.project && model.missing.length > 0 && !model.missingHidden && (
+        <div className="missing-files" role="alert" aria-label="Не найдены файлы">
+          <strong>Не найдены файлы ({model.missing.length})</strong> — их слои и звук пропущены, пока файл не найден.
+          <ul>{model.missing.map((f) => <li key={f}><span title={f}>{f.split(/[\\/]/).pop()}</span>
+            <button className="small" onClick={() => void model.locateFile(f)}>Найти файл…</button></li>)}</ul>
+          <button className="ghost small" onClick={() => { model.missingHidden = true; model.changed(); }}>Скрыть</button>
+        </div>
+      )}
       <div className="toasts" role="status">{model.toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}
         {t.action && <button className="small" style={{ marginLeft: 10 }} onClick={() => { t.action!.run(); model.dismissToast(t.id); }}>{t.action.label}</button>}</div>)}</div>
     </>

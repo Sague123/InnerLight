@@ -214,6 +214,34 @@ register({
   params: { asset: txt('Модель', '', { ...main, animatable: false }), animation: txt('Анимация', '', { animatable: false }), ...transform },
 });
 
+/** Где лежит медиа: на весь кадр (как клип в монтажке) или плоскостью в 3D-сцене шота. */
+export const MEDIA_SPACES = ['frame', 'scene'] as const;
+/** Размер в кадре: исходный (пиксель в пиксель), вписать целиком, заполнить кадр, растянуть. */
+export const MEDIA_FITS = ['none', 'fit', 'fill', 'stretch'] as const;
+/** Что после конца видео или GIF: стоп-кадр, по кругу, исчезнуть. */
+export const MEDIA_ENDS = ['hold', 'loop', 'stop'] as const;
+
+register({
+  kind: 'layer', type: 'media', label: 'Медиа', stack: ['effect'],
+  params: {
+    space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false }),
+    fit: e('Размер в кадре', MEDIA_FITS, 'none', { ...main, animatable: false }),
+    // в кадре — пиксели от центра (x вправо, y вверх); в сцене — метры
+    position: v3('Позиция', [0, 0, 0], main),
+    rotation: v3('Поворот', [0, 0, 0], { ...main, unit: '°' }),
+    scale: n('Масштаб', 1, { ...main, min: 0 }),
+    opacity: n('Прозрачность', 1, { ...main, min: 0, max: 1 }),
+    cropLeft: n('Обрезка слева', 0, { min: 0, max: 1 }),
+    cropRight: n('Обрезка справа', 0, { min: 0, max: 1 }),
+    cropTop: n('Обрезка сверху', 0, { min: 0, max: 1 }),
+    cropBottom: n('Обрезка снизу', 0, { min: 0, max: 1 }),
+    start: n('Начало в файле', 0, { min: 0, unit: 'с', animatable: false }),
+    speed: n('Скорость', 1, { min: 0.01, max: 16, animatable: false }),
+    end: e('После конца', MEDIA_ENDS, 'hold', { animatable: false }),
+    lit: b('Освещение (в сцене)', false, { animatable: false }),
+  },
+});
+
 register({
   kind: 'layer', type: 'adjustment', label: 'Корректирующий', stack: ['effect'],
   params: { opacity: n('Сила', 1, { ...main, min: 0, max: 1 }) },

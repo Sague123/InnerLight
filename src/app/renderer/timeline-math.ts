@@ -251,3 +251,26 @@ export function fadeClip(doc: ProjectDoc, id: string, edge: 'in' | 'out', d: num
 export function minDuration(doc: ProjectDoc): number {
   return Math.max(0.1, ...shotSpans(doc).map((s) => s.end));
 }
+
+/**
+ * Куда положить шот длиной len с момента start: на выбранную дорожку, если там свободно, иначе — на первую свободную выше;
+ * все заняты — track: null (нужна новая дорожка сверху).
+ */
+export function mediaPlacement(doc: ProjectDoc, start: number, len: number, prefer = doc.videoTracks[0]?.id): { track: string | null; start: number; end: number } {
+  const end = start + len;
+  const order = doc.videoTracks.map((t) => t.id);
+  const from = Math.max(0, prefer ? order.indexOf(prefer) : 0);
+  for (const id of order.slice(from)) {
+    if (doc.videoTracks.find((t) => t.id === id)?.locked) continue;
+    if (shotSpans(doc, id).every((s) => end <= s.start + 1e-3 || start >= s.end - 1e-3)) return { track: id, start, end };
+  }
+  return { track: null, start, end };
+}
+
+/** Свободная аудиодорожка под звук видео (иначе null — новая). */
+export function freeAudioTrack(doc: ProjectDoc, a: number, b: number, fileDur: (file: string | null) => number | undefined): string | null {
+  return doc.audioTracks.find((t) => trackFree(doc, t.id, a, b, null, fileDur))?.id ?? null;
+}
+
+/** Звук по расширению: такие файлы — на аудиодорожки, остальные — как медиа. */
+export const isAudioPath = (p: string) => /\.(wav|mp3|m4a|aac|flac|ogg|oga|opus|aif|aiff)$/i.test(p);

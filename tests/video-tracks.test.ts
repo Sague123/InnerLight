@@ -14,8 +14,8 @@ const V1 = 'vt1';
 
 /** Документ v3 из текущего: без дорожек видео, настроек и параметров шота. */
 function toV3(doc: ProjectDoc): unknown {
-  const { videoTracks: _t, settings: _s, version: _v, shots, ...rest } = structuredClone(doc);
-  return { ...rest, version: 3, shots: shots.map(({ track: _tr, params: _p, ...sh }) => sh) };
+  const { videoTracks: _t, settings: _s, media: _m, version: _v, shots, audio, ...rest } = structuredClone(doc);
+  return { ...rest, version: 3, audio: audio.map(({ link: _l, ...c }) => c), shots: shots.map(({ track: _tr, params: _p, ...sh }) => sh) };
 }
 
 describe('миграция v3 → v4', () => {

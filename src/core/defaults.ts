@@ -49,6 +49,7 @@ export function createProject(o: NewProjectOptions = {}): ProjectDoc {
     videoTracks: [{ id: FIRST_VIDEO_TRACK, name: 'V1', hidden: false, locked: false }],
     audioTracks: [],
     audio: [],
+    media: [],
     markers: [],
     words: [],
     shots: [],

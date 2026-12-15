@@ -20,6 +20,9 @@ import { BLEND_MODES, type BlendMode } from '../../../core/registry.js';
 import type { ProjectDoc } from '../../../core/schema.js';
 import { collectPost, FINISH_SHADER, TEXT_FX_NATIVE, type PostState } from './post.js';
 import { layoutText, revealUnit, TEXT_PX, textPoints, type TextLayout } from './text.js';
+import { mediaFrameSize, mediaOf, mediaTime } from '../../../core/media.js';
+import { ACES_INVERSE_GLSL } from './aces.js';
+import type { MediaTextures } from './media.js';
 
 /**
  * Рисует Frame из evaluate(doc, t). Сам ничего не анимирует: всё, что меняется во времени,
@@ -169,6 +172,8 @@ export class FrameRenderer {
   #hiddenNow: ReadonlySet<string> | undefined;
   /** Файлы проекта (HDRI, текстуры); read задаёт тот, кто знает папку проекта. */
   readonly assets = new AssetStore();
+  /** Текстуры фото, GIF и видео (превью или точные кадры экспорта); null — медиа не рисуется. */
+  media: MediaTextures | null = null;
   #env: EnvCache;
   #chain: FxChain;
   #layerPass: FnPass;
@@ -537,7 +542,8 @@ export class FrameRenderer {
     }
     for (const l of shot.layers) {
       const obj = objects.get(l.id)!;
-      const parent = l.parent ? objects.get(l.parent) : undefined;
+      // медиа на весь кадр привязано к камере, а не к родителю
+      const parent = l.parent && !(l.type === 'media' && l.params.space !== 'scene') ? objects.get(l.parent) : undefined;
       const want = parent ?? scene;
       if (obj.parent !== want) want.add(obj);
     }
@@ -611,8 +617,87 @@ export class FrameRenderer {
       this.#particles(obj as THREE.Group, l, shot, doc);
       return;
     }
+    if (l.type === 'media') {
+      this.#mediaLayer(obj as THREE.Group, l, shot, doc);
+      return;
+    }
     // пока не рисуются: частицы (этап 7), модели, код-слои; корректирующий слой действует через пост
     obj.visible = false;
+  }
+
+  /**
+   * Слой «Медиа». На весь кадр: плоскость перед камерой шота в пикселях кадра; если в списке слоёв она раньше 3D-слоёв —
+   * фоном (далеко, за объектами), иначе поверх всего. В сцене: плоскость 1 м по высоте, без света (или со светом — «Освещение»).
+   * Без света цвет файла сохраняется: материал отдаёт обратный ACES, и тональная кривая кадра возвращает исходный цвет.
+   */
+  #mediaLayer(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
+    const p = l.params;
+    const m = mediaOf(doc, l);
+    const t = m ? mediaTime(m, p, shot.local) : null;
+    const tex = m && t !== null && this.media ? this.media.texture(m, t) : null;
+    if (!m || !tex) { group.visible = false; return; }
+    const scene = p.space === 'scene', lit = scene && p.lit === true;
+    let mesh = group.userData.mesh as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial | THREE.MeshStandardMaterial> | undefined;
+    if (mesh && mesh.userData.lit !== lit) { group.remove(mesh); mesh.material.dispose(); mesh.geometry.dispose(); mesh = undefined; }
+    if (!mesh) {
+      const mat = lit ? new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, transparent: true, roughness: 0.8, metalness: 0 }) : mediaMaterial();
+      mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+      mesh.userData.lit = lit;
+      mesh.userData.layer = l.id;
+      mesh.castShadow = lit;
+      mesh.receiveShadow = lit;
+      group.add(mesh);
+      group.userData.mesh = mesh;
+    }
+    const mat = mesh.material;
+    if (mat.map !== tex) { mat.map = tex; mat.needsUpdate = true; }
+    mat.opacity = Math.max(0, Math.min(1, num(p.opacity, 1)));
+    // обрезка — по UV, плоскость уменьшается на ту же долю
+    const cl = Math.min(0.99, num(p.cropLeft, 0)), cr = Math.min(0.99 - cl, num(p.cropRight, 0));
+    const cb = Math.min(0.99, num(p.cropBottom, 0)), ct = Math.min(0.99 - cb, num(p.cropTop, 0));
+    const ck = `${cl}|${cr}|${cb}|${ct}`;
+    if (mesh.userData.crop !== ck) {
+      const uv = mesh.geometry.attributes.uv as THREE.BufferAttribute;
+      // PlaneGeometry: вершины (−,+), (+,+), (−,−), (+,−)
+      uv.setXY(0, cl, 1 - ct); uv.setXY(1, 1 - cr, 1 - ct); uv.setXY(2, cl, cb); uv.setXY(3, 1 - cr, cb);
+      uv.needsUpdate = true;
+      mesh.userData.crop = ck;
+    }
+    const fw = 1 - cl - cr, fh = 1 - cb - ct;
+    const scale = Math.max(0, num(p.scale, 1));
+    const pos = v3(p.position), rot = v3(p.rotation).map(deg) as [number, number, number];
+    group.visible = true;
+    if (scene) {
+      const aspect = m.w / m.h;
+      mat.depthTest = true;
+      mat.depthWrite = !m.alpha && mat.opacity >= 0.999;
+      mesh.renderOrder = 0;
+      mesh.position.set(((cl - cr) / 2) * aspect, (cb - ct) / 2, 0);
+      mesh.scale.set(aspect * fw, fh, 1);
+      group.position.set(...pos);
+      group.rotation.set(...rot, 'YXZ');
+      group.scale.setScalar(scale);
+      return;
+    }
+    // на весь кадр: пиксели кадра → мир на расстоянии d перед камерой шота
+    const cam = this.camera;
+    const index = shot.layers.findIndex((x) => x.id === l.id);
+    const behind = !shot.layers.slice(0, index).some((x) => x.type === 'text3d' || x.type === 'emitter' || x.type === 'model' || (x.type === 'media' && x.params.space === 'scene'));
+    const d = behind ? cam.far * 0.8 : cam.near * 4;
+    const k = (2 * d * Math.tan(deg(cam.fov) / 2)) / doc.comp.h;
+    const size = mediaFrameSize(m, str(p.fit, 'none'), doc.comp);
+    cam.updateMatrixWorld();
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    group.position.copy(cam.position).addScaledVector(fwd, d).addScaledVector(right, pos[0] * k).addScaledVector(up, pos[1] * k);
+    group.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rot[2]));
+    group.scale.set(size.w * k * scale, size.h * k * scale, 1);
+    mesh.position.set((cl - cr) / 2, (cb - ct) / 2, 0);
+    mesh.scale.set(fw, fh, 1);
+    mat.depthTest = behind;
+    mat.depthWrite = false;
+    mesh.renderOrder = behind ? -1000 + index : 1000 + index;
   }
 
   #text(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
@@ -879,6 +964,18 @@ function lightColor(l: LayerFrame): THREE.Color {
   const k = kelvinTint(num(l.params.temperature, 6500));
   const c = new THREE.Color(str(l.params.color, '#FFFFFF'));
   return c.setRGB(c.r * k[0], c.g * k[1], c.b * k[2]);
+}
+
+/** Материал медиа без света: цвет файла в «обратной ACES» — после тональной кривой кадра выходит исходный. */
+function mediaMaterial(): THREE.MeshBasicMaterial {
+  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false });
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', `${ACES_INVERSE_GLSL}\nvoid main() {`)
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  gl_FragColor.rgb = ilAcesInverse(gl_FragColor.rgb);');
+  };
+  mat.customProgramCacheKey = () => 'il-media-aces-inverse';
+  return mat;
 }
 
 function kindOf(l: LayerFrame): string {

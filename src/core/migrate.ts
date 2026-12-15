@@ -191,7 +191,8 @@ export function migrateV2(v2: ProjectV2Doc): MigrationResult<ProjectV3Doc> {
 }
 
 /**
- * v3 → v4: все шоты встают на одну видеодорожку V1 с непрозрачностью 100 % и обычным наложением — кадр тот же.
+ * v3 → v4: все шоты встают на одну видеодорожку V1 с непрозрачностью 100 % и обычным наложением — кадр тот же;
+ * файлов медиа нет, аудиоклипы ни с чем не связаны.
  * Настройки проекта: файлы в старых проектах уже лежат в media/, поэтому новые тоже копируются (поменять — в настройках проекта).
  */
 export function migrateV3(v3: ProjectV3Doc): MigrationResult {
@@ -200,9 +201,10 @@ export function migrateV3(v3: ProjectV3Doc): MigrationResult {
   let track: string;
   do track = `vt${++n}`; while (ids.has(track));
   const shots = v3.shots.map((sh) => ({ ...sh, track, params: defaultParams('shot', 'shot') }));
-  const { version: _v, shots: _s, ...rest } = v3;
+  const { version: _v, shots: _s, audio: _a, ...rest } = v3;
+  const audio = v3.audio.map((c) => ({ ...c, link: null }));
   return {
-    doc: { ...rest, version: SCHEMA_VERSION, settings: { media: 'copy', exportFormat: 'mp4' }, videoTracks: [{ id: track, name: 'V1', hidden: false, locked: false }], shots },
+    doc: { ...rest, version: SCHEMA_VERSION, settings: { media: 'copy', exportFormat: 'mp4' }, videoTracks: [{ id: track, name: 'V1', hidden: false, locked: false }], shots, audio, media: [] },
     warnings: [],
   };
 }

@@ -14,6 +14,7 @@ import { itemsOf, Picker } from './Picker.js';
 import { LIGHT_PRESETS } from '../light-presets.js';
 import { MATERIAL_PRESETS } from '../../../core/material-presets.js';
 import { BUILTIN_HDRI } from '../render/assets.js';
+import { isLinkedFile, mediaOf } from '../../../core/media.js';
 
 /** Инспектор строится из реестра: любой новый тип слоя или эффекта сразу получает поля. */
 export function Inspector({ model }: { model: AppModel }) {
@@ -51,6 +52,13 @@ const OPTION_LABEL: Record<string, string> = {
   linear: 'Линейно', ease: 'Плавно', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом',
   left: 'Влево', right: 'Вправо', up: 'Вверх', down: 'Вниз', center: 'По центру',
 };
+/** Подписи, которые зависят от набора вариантов (одно и то же слово в разных параметрах значит разное). */
+const OPTION_SET_LABEL: Record<string, Record<string, string>> = {
+  'frame|scene': { frame: 'Весь кадр', scene: 'Плоскость в 3D' },
+  'none|fit|fill|stretch': { none: 'Исходный размер', fit: 'Вписать', fill: 'Заполнить', stretch: 'Растянуть' },
+  'hold|loop|stop': { hold: 'Стоп-кадр', loop: 'По кругу', stop: 'Исчезнуть' },
+};
+const optionLabel = (options: readonly string[], o: string) => OPTION_SET_LABEL[options.join('|')]?.[o] ?? OPTION_LABEL[o] ?? o;
 
 function Num({ value, onCommit, step = 0.01, min, max, label }: { value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; label: string }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -83,7 +91,7 @@ function ValueEditor({ spec, value, onCommit, label }: { spec: ParamSpec; value:
     }
     case 'color': return <input type="color" aria-label={label} defaultValue={String(value)} key={String(value)} onBlur={(e) => e.target.value.toUpperCase() !== String(value).toUpperCase() && onCommit(e.target.value.toUpperCase())} />;
     case 'bool': return <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onCommit(e.target.checked)} />;
-    case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{OPTION_LABEL[o] ?? o}</option>)}</select>;
+    case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{optionLabel(spec.options ?? [], o)}</option>)}</select>;
     case 'text': return <Text label={label} value={String(value)} onCommit={onCommit} />;
     default: return <span className="mono small quiet">{Array.isArray(value) ? value.join(', ') || '—' : String(value)}</span>;
   }
@@ -415,6 +423,32 @@ function MaterialSection({ model, base, layer }: { model: AppModel; base: string
   );
 }
 
+const KIND_NAME = { image: 'Фото', gif: 'GIF', video: 'Видео' } as const;
+
+/** Файл слоя «Медиа»: что за файл, где лежит, найден ли; замена на другой файл проекта или «Найти файл…». */
+function MediaFilePanel({ model, shot, layer }: { model: AppModel; shot: string; layer: LayerT }) {
+  const doc = model.doc!;
+  const m = mediaOf(doc, layer);
+  if (!m) return <p className="quiet small">Файл слоя удалён из проекта.</p>;
+  const missing = model.missing.includes(m.file);
+  const err = model.media?.error(m) ?? null;
+  const facts = [KIND_NAME[m.kind], `${m.w}×${m.h}`, m.dur ? `${m.dur.toFixed(2)} с` : null, m.fps ? `${Math.round(m.fps * 100) / 100} к/с` : null, m.alpha ? 'с прозрачностью' : null, m.audio ? 'со звуком' : null].filter(Boolean).join(' · ');
+  return (
+    <div className="kv" style={{ marginBottom: 10 }}>
+      <span className="quiet">Файл</span>
+      <select aria-label="Файл медиа" value={m.id} onChange={(e) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, source: `media:${e.target.value}` }], 'файл слоя')}>
+        {doc.media.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+      </select>
+      <span className="quiet">Что это</span><span className="small">{facts}</span>
+      <span className="quiet">Где</span>
+      <span className="small mono" title={m.file} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{isLinkedFile(m.file) ? 'ссылка: ' : 'в проекте: '}{m.file}</span>
+      {(missing || err) && <><span className="quiet">⚠</span><span className="small" style={{ color: 'var(--danger, #ff6b6b)' }}>{missing ? 'Файл не найден' : `Не открылся: ${err}`}</span></>}
+      <span />
+      <button className="small" onClick={() => void model.locateFile(m.file)}>{missing ? 'Найти файл…' : 'Заменить файл…'}</button>
+    </div>
+  );
+}
+
 function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; layer: LayerT }) {
   const base = `shots/${shot}/layers/${layer.id}`;
   const spec = getSpec('layer', layer.type);
@@ -437,6 +471,7 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
       </div>
       {layer.type === 'text3d' && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
       {layer.type === 'emitter' && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
+      {layer.type === 'media' && <MediaFilePanel model={model} shot={shot} layer={layer} />}
       {layer.type === 'light' && (
         <div className="kv" style={{ marginBottom: 10 }}>
           <span className="quiet">Пресет</span>

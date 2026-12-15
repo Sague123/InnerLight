@@ -77,7 +77,7 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
 - В конце — finish_task с кратким итогом. Отвечай по-русски, коротко.
 
 ДОКУМЕНТ
-- Клип: шоты на видеодорожках V1, V2… (videoTracks, снизу вверх); в шоте — слои (camera, text3d, light, environment, emitter, adjustment, model). Порядок слоёв = порядок в списке.
+- Клип: шоты на видеодорожках V1, V2… (videoTracks, снизу вверх); в шоте — слои (camera, text3d, light, environment, emitter, adjustment, model, media). Порядок слоёв = порядок в списке.
 - Путь параметра: shots/<шот>/layers/<слой>/params/<имя>; у элемента стека: shots/<шот>/layers/<слой>/stack/<id>/params/<имя>; пост шота: shots/<шот>/post/<id>/params/<имя>; сведение шота: shots/<шот>/params/opacity (0…1) и shots/<шот>/params/blend (normal|add|screen|multiply|overlay) — анимируются как любые параметры.
 - Дорожки: шоты одной дорожки не пересекаются, на разных — могут. Верхняя дорожка ложится поверх нижних с прозрачным фоном (где в шоте пусто — видно нижнее); нижняя — на чёрном. Скрытая дорожка (hidden) не рисуется и в экспорте. Замкнутая (locked) — её шоты менять нельзя никому; не пытайся, попроси человека снять замок.
 - Время (TimeRef): {"s": секунды} | {"beat": доля от первой доли, 0 = первая} | {"marker": id, "offset": с}. Под музыку предпочитай доли.
@@ -86,7 +86,7 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
 - Выражения: value, t, local, dur, progress, beat, bar; sin, cos, noise, wiggle(f,a), pulse(release), kick(release), snare(), hat(), bass(), marker("имя"), linear(x,x0,x1,y0,y1), smoothstep, clamp, lerp. Пример: value * (1 + kick(0.15) * 0.3).
 
 КОМАНДЫ (apply.commands — массив объектов)
-- {"type":"add_shot","id"?,"name","start":TimeRef,"end":TimeRef,"track"?} — новый шот (с камерой), без track — на V1; set_shot {shot, name?, start?, end?, track?}; move_shot {shot, start, end, track?, withKeys?}; remove_shot {shot}; split_shot {shot, at: с}
+- {"type":"add_shot","id"?,"name","start":TimeRef,"end":TimeRef,"track"?} — новый шот (с камерой), без track — на V1; set_shot {shot, name?, start?, end?, track?, keepMedia?}; move_shot {shot, start, end, track?, withKeys?, withLinked?}; remove_shot {shot}; split_shot {shot, at: с}. С медиа как в монтажке: set_shot подрезает (видео и связанный звук остаются на местах), split_shot продолжает видео во второй части, move_shot везёт связанный звук, remove_shot удаляет его.
 - Видеодорожки: add_video_track {track?:{id?, name?}, index?} (без index — сверху); set_video_track {track, name?, hidden?, locked?}; move_video_track {track, index}; remove_video_track {track, withShots?}. Отмеченная дорожка (videoTracks/<id>) даёт доступ к её шотам и к новым шотам на ней.
 - {"type":"set_transition","shot","transition":{"type":"fade|flash|zoom|whip|silhouette","dur":с,"params"?} | null} — переход в конце шота
 - {"type":"add_layer","shot","index"?,"layer":{"id"?,"type","name","params"?:{имя: значение}}}; set_layer {shot, layer, name?, enabled?, parent?}; move_layer {shot, layer, index}; remove_layer {shot, layer}
@@ -103,6 +103,7 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
   add_audio_track {track?:{name?}, index?}; set_audio_track {track, name?, gain?, muted?}; move_audio_track {track, index}; remove_audio_track {track, withClips?}
   {"type":"add_audio","clip":{"track"?,"name","file","role":"music|sfx|voice","offset"?,"in"?,"dur"?,"gain"?}} — файлы импортирует человек, ты берёшь file у существующих клипов; без track — новая дорожка
   set_audio {clip, track?, offset?, in?, dur?, gain?, muted?, fadeIn?, fadeOut?, role?, name?}; split_audio {clip, at: с}; remove_audio {clip}
+- Медиа (фото, GIF, видео; doc.media в get_project): файлы добавляет только человек — ты не можешь добавить файл или сменить путь. Слой: add_layer {"type":"media","source":"media:<id>","params"?} или set_layer {shot, layer, source} — сменить файл слоя. Параметры слоя media: space frame|scene (на весь кадр в пикселях кадра от центра / плоскость 1 м в 3D), fit none|fit|fill|stretch (none — исходный размер в пикселях), position, rotation, scale, opacity, cropLeft/Right/Top/Bottom (0…1), start (с файла), speed, end hold|loop|stop (после конца файла: стоп-кадр / по кругу / исчезнуть), lit (свет сцены, только scene). Слой media на весь кадр, стоящий в списке раньше 3D-слоёв, — фон за ними, иначе поверх. set_media {media, name} — переименовать; remove_media {media, withLayers?}. Связанный звук видео — аудиоклип с link: <шот>.
 - {"type":"set_onsets","clip","band":"kick|bass|snare|hat","times":[с от начала файла]} — поправить удары полосы (весь список)
 - {"type":"add_note","note":{"t":TimeRef,"text"}} — заметка человеку на таймлайне
 Типы эффектов, модулей частиц, аниматоров и их параметры — list_types. Частицы: слой emitter + стек модулей (spawnRate/spawnBurst, shape, init, gravity, curl, attract, drag, overLife, render) — порядок важен.

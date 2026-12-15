@@ -47,6 +47,7 @@ export function Layers({ model }: { model: AppModel }) {
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
         <button className="ghost" style={{ padding: '2px 4px', fontWeight: 600 }} onClick={() => model.select({ kind: 'shot', id: shot.id })} title="Свойства и пост шота">{shot.name}</button>
         <Picker label="Добавить слой" text="+ Слой" items={itemsOf(['layer'])} onPick={(type) => {
+          if (type === 'media') return void model.importMedia(undefined, { t: model.time }, 'frame');
           const { id, commands } = addLayerCommands(model.doc!, shot.id, type, getSpec('layer', type)!.label);
           if (model.dispatch(commands, 'слой')) model.select({ kind: 'layer', shot: shot.id, id });
         }} />

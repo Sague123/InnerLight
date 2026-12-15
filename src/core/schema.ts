@@ -57,6 +57,27 @@ export const Instance = z
   .object({ id: Id, type: z.string().min(1), enabled: z.boolean(), params: z.record(z.string(), Param) })
   .strict();
 
+/**
+ * Файл медиа: фото, GIF или видео. file — 'media/…' внутри папки проекта или путь ОС (ссылка на файл на месте).
+ * Размер, длительность, частота, альфа и звук — из файла при импорте. Добавлено в v4.
+ */
+export const Media = z
+  .object({
+    id: Id,
+    name: z.string().max(200),
+    file: z.string().min(1).max(4096),
+    kind: z.enum(['image', 'gif', 'video']),
+    w: z.number().int().positive(),
+    h: z.number().int().positive(),
+    /** Длительность (с); у фото — null. */
+    dur: z.number().positive().nullable(),
+    /** Кадров в секунду у видео; у фото и GIF — null (у GIF кадры со своими длительностями). */
+    fps: z.number().positive().max(1000).nullable(),
+    alpha: z.boolean(),
+    audio: z.boolean(),
+  })
+  .strict();
+
 export const Layer = z
   .object({
     id: Id,
@@ -157,6 +178,8 @@ export const AudioClip = z
     fadeOut: z.number().min(0),
     /** Результат анализа файла (время — от начала файла) — только если человек запустил анализ этого клипа. */
     analysis: Analysis.nullable(),
+    /** Звук видео: id шота, с которым клип связан (двигаются вместе). null — обычный звук. Добавлено в v4. */
+    link: Id.nullable(),
   })
   .strict();
 
@@ -252,6 +275,8 @@ export const Project = z
     audioTracks: z.array(AudioTrack),
     /** Аудиоклипы (на дорожках audioTracks). */
     audio: z.array(AudioClip),
+    /** Файлы медиа (фото, GIF, видео), на которые ссылаются слои «Медиа» (source: 'media:<id>'). */
+    media: z.array(Media),
     markers: z.array(Marker),
     words: z.array(Word),
     shots: z.array(Shot),
@@ -281,6 +306,10 @@ export const Project = z
     for (const t of doc.videoTracks) claim(t.id, 'video track');
     const vtracks = new Set(doc.videoTracks.map((t) => t.id));
     for (const a of doc.audio) claim(a.id, 'audio');
+    for (const m of doc.media) claim(m.id, 'media');
+    const media = new Set(doc.media.map((m) => m.id));
+    const shotIds = new Set(doc.shots.map((s) => s.id));
+    for (const a of doc.audio) if (a.link !== null && !shotIds.has(a.link)) issue(`аудиоклип ${a.id}: связан с несуществующим шотом «${a.link}»`);
     const tracks = new Set(doc.audioTracks.map((t) => t.id));
     const byTrack = new Map<string, { id: string; a: number; b: number }[]>();
     for (const a of doc.audio) {
@@ -330,6 +359,10 @@ export const Project = z
         if (!spec) { issue(`${where}: неизвестный тип слоя «${l.type}»`); continue; }
         if (l.parent && (!layerIds.has(l.parent) || l.parent === l.id)) issue(`${where}: родитель «${l.parent}» не найден в шоте`);
         checkParams(spec, l.params, where, issue);
+        if (l.type === 'media') {
+          const id = l.source?.startsWith('media:') ? l.source.slice(6) : null;
+          if (!id || !media.has(id)) issue(`${where}: слою «Медиа» нужен source 'media:<id>' существующего файла`);
+        }
         for (const inst of l.stack) {
           claim(inst.id, `stack в ${l.id}`);
           const kind = (['effect', 'module', 'animator', 'material'] as const).find((k) => getSpec(k, inst.type) && spec.stack?.includes(k));
@@ -373,6 +406,7 @@ export type AudioTrackT = z.infer<typeof AudioTrack>;
 export type VideoTrackT = z.infer<typeof VideoTrack>;
 export type SettingsT = z.infer<typeof Settings>;
 export type AudioClipT = z.infer<typeof AudioClip>;
+export type MediaT = z.infer<typeof Media>;
 export type AnalysisT = z.infer<typeof Analysis>;
 export type GridT = z.infer<typeof Grid>;
 export type TransitionT = z.infer<typeof Transition>;

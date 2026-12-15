@@ -1,7 +1,8 @@
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
 import type { Sensitivity } from '../../core/analysis/onsets.js';
 import type { ProjectDoc } from '../../core/schema.js';
-import { Store, type JournalEntry } from '../../core/store.js';
+import { collectIds, Store, type JournalEntry } from '../../core/store.js';
+import { isLinkedFile } from '../../core/media.js';
 import type { InnerlightApi, OpenedProject } from '../preload/preload.js';
 import { AudioEngine } from './audio.js';
 import { evalContext, evaluateParam } from '../../core/evaluate.js';
@@ -9,10 +10,11 @@ import { resolveTime, timeContext } from '../../core/time.js';
 import type { ValueT } from '../../core/schema.js';
 import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
-import { fadeClip, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
+import { fadeClip, freeAudioTrack, mediaPlacement, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
 import { clipSpan } from '../../core/audio.js';
 import { loopTarget, playStart } from '../../core/range.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
+import { decodeGif, loadImage, MediaTextures } from './render/media.js';
 import { Command, compile } from '../../core/commands.js';
 import { applyPatches } from '../../core/patch.js';
 import { copyKeys, deleteKeysCommands, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
@@ -148,6 +150,19 @@ export class AppModel {
   previewScale = 1;
   /** Пререндер: готовые кадры в памяти. */
   readonly cache = new PreviewCache<ImageBitmap>();
+  #media: MediaTextures | null = null;
+  /** Текстуры фото, GIF и видео превью — общие для всех панелей; новые на каждый открытый проект. */
+  get media(): MediaTextures | null {
+    const dir = this.project?.dir;
+    if (!dir) return null;
+    if (this.#media?.dir !== dir) {
+      this.#media?.dispose();
+      this.#media = new MediaTextures(this.api, dir);
+      this.#media.onReady = () => { this.cache.clear(); this.renderNow(); this.changed(); };
+      this.#media.onFrame = () => { if (!this.prerender) this.renderNow(); };
+    }
+    return this.#media;
+  }
   /** Идёт пререндер: кадры [from, to] и следующий. */
   prerender: { from: number; to: number; next: number } | null = null;
 
@@ -229,7 +244,57 @@ export class AppModel {
     });
     this.changed();
     for (const w of p.warnings) this.toast(`Проект обновлён до новой версии: ${w}`);
+    await this.checkMissing();
     await this.loadAudio();
+  }
+
+  /** Файлы проекта (медиа и звук), которых нет на диске: показываются полосой «Не найдены файлы». */
+  missing: string[] = [];
+  missingHidden = false;
+  /** Все файлы документа (медиа и звук) без повторов. */
+  #files(doc: ProjectDoc) { return [...new Set([...doc.media.map((m) => m.file), ...doc.audio.flatMap((a) => (a.file ? [a.file] : []))])]; }
+  async checkMissing() {
+    const doc = this.doc, dir = this.project?.dir;
+    if (!doc || !dir) return;
+    try { this.missing = await this.api.mediaMissing(dir, this.#files(doc)); } catch { this.missing = []; }
+    this.changed();
+  }
+  /** Команды: везде, где стоит путь from, — путь to (медиа и аудиоклипы). */
+  #repath(doc: ProjectDoc, map: Record<string, string>): unknown[] {
+    const cmds: unknown[] = [];
+    for (const m of doc.media) if (map[m.file] && map[m.file] !== m.file) cmds.push({ type: 'set_media', media: m.id, file: map[m.file] });
+    for (const a of doc.audio) if (a.file && map[a.file] && map[a.file] !== a.file) cmds.push({ type: 'set_audio', clip: a.id, file: map[a.file] });
+    return cmds;
+  }
+  /** «Найти файл…»: человек показывает, где теперь файл; путь меняется во всех местах, где он стоит. */
+  async locateFile(file: string) {
+    const doc = this.doc, dir = this.project?.dir;
+    if (!doc || !dir) return;
+    const to = await this.api.mediaLocate(dir, file, doc.settings.media);
+    if (!to) return;
+    const cmds = this.#repath(doc, { [file]: to });
+    if (cmds.length && this.dispatch(cmds, 'найти файл')) {
+      this.media?.load(this.doc!);
+      await this.checkMissing();
+      await this.loadAudio();
+    }
+  }
+  /** «Собрать файлы» (как в After Effects): копии всех внешних файлов — в media/ проекта, пути в документе — на копии. */
+  async collectFiles() {
+    const doc = this.doc, dir = this.project?.dir;
+    if (!doc || !dir) return;
+    const external = this.#files(doc).filter((f) => isLinkedFile(f) && !this.missing.includes(f));
+    if (!external.length) return this.toast(this.missing.length ? 'Внешних файлов нет; не найденные файлы сначала найди' : 'Все файлы уже в папке проекта');
+    let map: Record<string, string>;
+    try { map = await this.api.mediaCollect(dir, external); }
+    catch (e) { return this.toast(`Не удалось собрать файлы: ${(e as Error).message}`, 'error'); }
+    const cmds = this.#repath(this.doc!, map);
+    if (cmds.length && this.dispatch(cmds, 'собрать файлы')) {
+      this.media?.load(this.doc!);
+      await this.loadAudio();
+      this.toast(`Собрано в media/: ${Object.keys(map).length} ${Object.keys(map).length === 1 ? 'файл' : 'файлов'}. Проект можно переносить целиком.`);
+    }
+    await this.checkMissing();
   }
 
   async close() {
@@ -246,7 +311,7 @@ export class AppModel {
     if (!doc || !dir) return;
     for (const tr of doc.audio) {
       if (!tr.file || this.audio.has(tr.file)) continue;
-      try { await this.audio.load(tr.file, () => this.api.readMedia(dir, tr.file!)); }
+      try { await this.audio.load(tr.file, () => this.#readAudio(dir, tr.file!)); }
       catch (e) { this.toast(`Не удалось прочитать «${tr.name}»: ${(e as Error).message}`, 'error'); }
     }
     this.changed();
@@ -565,10 +630,77 @@ export class AppModel {
    * Добавить аудио. at — куда бросили файл: момент и дорожка (если на ней свободно). Без at: первая музыка — с нуля,
    * остальное — в плейхед; дорожка — новая. Файлы сначала загружаются, чтобы у клипа сразу была длина.
    */
+  /** Байты звука для плеера: у видео — звуковая дорожка, извлечённая в cache/. */
+  async #readAudio(dir: string, file: string): Promise<Uint8Array> {
+    const video = this.doc?.media.some((m) => m.file === file && m.kind === 'video');
+    return this.api.readMedia(dir, video ? await this.api.mediaAudio(dir, file) : file);
+  }
+
+  /**
+   * Импорт фото, GIF и видео (ссылкой или копией — по настройке проекта). Каждый файл — свой шот с одним слоем «Медиа»
+   * в исходном размере: фото — 1 с, GIF и видео — на свою длину; у видео со звуком — связанный аудиоклип.
+   * at — момент и дорожка (перетаскивание на таймлайн); без него — плейхед и активная дорожка.
+   * into — слоем в шот под плейхедом (если он есть): 'scene' — плоскостью в 3D (перетаскивание во вьюпорт), 'frame' — на весь кадр («+ Слой»).
+   */
+  async importMedia(paths?: string[], at?: { t: number; track?: string }, into: 'scene' | 'frame' | null = null) {
+    const dir = this.project?.dir, doc0 = this.doc;
+    if (!dir || !doc0) return;
+    const got = await this.api.importMedia(dir, doc0.settings.media, paths);
+    for (const g of got) if ('error' in g) this.toast(`«${g.name}»: ${g.error}`, 'error');
+    const files = got.filter((g): g is Extract<typeof g, { info: unknown }> => 'info' in g);
+    if (paths?.length && !got.length) this.toast('Это не фото и не видео: подходят PNG, JPG, WEBP, HEIC, AVIF, GIF, MP4, MOV, WEBM, MKV', 'error');
+    if (!files.length) return;
+    const before = doc0.comp.duration;
+    let t = r4(Math.max(0, at?.t ?? this.time));
+    let selected: { kind: 'layer'; shot: string; id: string } | null = null;
+    for (const f of files) {
+      const info = { ...f.info };
+      // фото: размер после поворота по EXIF (как его покажет браузер); GIF: длина по кадрам декодера
+      try {
+        if (info.kind === 'image' && !/\.(heic|heif)$/i.test(f.file)) { const img = await loadImage(await this.api.readMedia(dir, f.file), f.file); info.w = img.naturalWidth; info.h = img.naturalHeight; }
+        if (info.kind === 'gif') { const g = await decodeGif(await this.api.readMedia(dir, f.file)); info.dur = g.ends[g.ends.length - 1]! || info.dur; for (const b of g.frames) b.close(); }
+      } catch { /* остаётся то, что сказал FFmpeg */ }
+      const doc = this.doc!;
+      const taken = collectIds(doc);
+      const fresh = (p: string) => { let n = 1; while (taken.has(`${p}${n}`)) n++; taken.add(`${p}${n}`); return `${p}${n}`; };
+      const mediaId = fresh('m'), layerId = fresh('l');
+      const len = info.kind === 'image' ? 1 : Math.max(1 / doc.comp.fps, r4(info.dur ?? 1));
+      const cmds: unknown[] = [{ type: 'add_media', media: { id: mediaId, name: f.name, file: f.file, kind: info.kind, w: info.w, h: info.h, dur: info.dur, fps: info.fps, alpha: info.alpha, audio: info.audio } }];
+      const layer = { id: layerId, type: 'media', name: f.name, source: `media:${mediaId}`, params: { ...(info.kind === 'gif' ? { end: 'loop' } : {}), ...(into === 'scene' ? { space: 'scene' } : {}) } };
+      const here = into ? this.shotHere(t) : undefined;
+      if (here) {
+        cmds.push({ type: 'add_layer', shot: here.shot.id, layer });
+        this.dispatch(cmds, `медиа ${f.name}`);
+        selected = { kind: 'layer', shot: here.shot.id, id: layerId };
+        continue;
+      }
+      const shotId = fresh('s');
+      const place = mediaPlacement(doc, t, len, at?.track ?? this.activeVideoTrack);
+      let track = place.track;
+      if (!track) { track = fresh('vt'); cmds.push({ type: 'add_video_track', track: { id: track } }); }
+      if (place.end > doc.comp.duration + 1e-6) cmds.push({ type: 'set_comp', duration: Math.ceil(place.end * 100) / 100 });
+      cmds.push({ type: 'add_shot', id: shotId, name: f.name, start: { s: r4(place.start) }, end: { s: r4(place.end) }, track, camera: false });
+      cmds.push({ type: 'add_layer', shot: shotId, layer });
+      if (info.kind === 'video' && info.audio) {
+        const at2 = freeAudioTrack(doc, place.start, place.end, (x) => (x ? this.audio.duration(x) || undefined : undefined));
+        cmds.push({ type: 'add_audio', clip: { name: f.name, file: f.file, role: 'sfx', offset: r4(place.start), dur: r4(len), link: shotId, ...(at2 ? { track: at2 } : {}) } });
+      }
+      if (!this.dispatch(cmds, `медиа ${f.name}`)) return;
+      selected = { kind: 'layer', shot: shotId, id: layerId };
+      t = r4(place.end); // несколько файлов — друг за другом
+    }
+    void this.loadAudio();
+    this.media?.load(this.doc!);
+    if (selected) this.select(selected);
+    const after = this.doc!.comp.duration;
+    if (after > before + 1e-6) this.toast(`Клип удлинён до ${after.toFixed(2)} с под медиа`, 'info');
+    this.changed();
+  }
+
   async importAudio(paths?: string[], at?: { t: number; track?: string }) {
     const dir = this.project?.dir;
     if (!dir) return;
-    const files = await this.api.importAudio(dir, paths);
+    const files = await this.api.importAudio(dir, paths, this.doc?.settings.media ?? 'link');
     if (paths?.length && !files.length) this.toast('Это не аудио: подходят WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, AIFF', 'error');
     if (!files.length) return;
     for (const f of files) {

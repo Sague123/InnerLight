@@ -53,6 +53,8 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'range.play', label: 'Играть отрезок с начала', group: 'Отрезок', when: (m) => !!m.doc?.comp.range, run: (m) => { const r = rangeOf(m.doc!); if (r) { m.pause(); m.seek(r.a); m.play(); } } },
     { id: 'grid.tap', label: 'Tap tempo', group: 'Сетка', run: (m) => m.tap() },
     { id: 'audio.import', label: 'Добавить аудио…', group: 'Монтаж', run: (m) => void m.importAudio() },
+    { id: 'media.import', label: 'Добавить медиа (фото, GIF, видео)…', group: 'Монтаж', run: (m) => void m.importMedia() },
+    { id: 'media.collect', label: 'Собрать файлы в проект', group: 'Проект', run: (m) => void m.collectFiles() },
     { id: 'audio.analyze', label: 'Анализ выделенной дорожки', group: 'Монтаж', when: (m) => m.selection?.kind === 'audio', run: (m) => { if (m.selection?.kind === 'audio') void m.analyze(m.selection.id); } },
     { id: 'edit.delete', label: 'Удалить выделенное', group: 'Правка', run: (m) => m.deleteSelected() },
     { id: 'edit.undo', label: 'Отменить', group: 'Правка', run: (m) => m.undo() },

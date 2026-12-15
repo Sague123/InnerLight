@@ -8,6 +8,7 @@ import { resolveTime, timeContext } from '../../../core/time.js';
 import type { ClaudeEvent } from '../../../node/claude-cli.js';
 import type { ToolContent, ToolResult } from '../../../node/mcp-http.js';
 import type { AppModel } from '../model.js';
+import { isLinkedFile } from '../../../core/media.js';
 import { frameBase64, measureLayer, stripBase64 } from './snapshot.js';
 
 export interface ChatMsg { id: number; role: 'user' | 'claude' | 'tool' | 'system'; text: string; error?: boolean }
@@ -177,7 +178,10 @@ export class ClaudeSession {
           comp: doc.comp, grid: doc.grid, settings: doc.settings,
           videoTracks: doc.videoTracks,
           audioTracks: doc.audioTracks,
-          audio: doc.audio.map((t) => ({ id: t.id, track: t.track, name: t.name, role: t.role, offset: t.offset, in: t.in, dur: t.dur ?? (this.m.fileDur(t.file) !== undefined ? r3(this.m.fileDur(t.file)! - t.in) : null),
+          // файлы фото/GIF/видео: добавляет только человек; слой «Медиа» берёт файл через source 'media:<id>'
+          media: doc.media.map((m) => ({ id: m.id, name: m.name, kind: m.kind, w: m.w, h: m.h, dur: m.dur, fps: m.fps, alpha: m.alpha, audio: m.audio,
+            linked: isLinkedFile(m.file), ...(this.m.missing.includes(m.file) ? { missing: true } : {}) })),
+          audio: doc.audio.map((t) => ({ id: t.id, track: t.track, name: t.name, role: t.role, link: t.link, offset: t.offset, in: t.in, dur: t.dur ?? (this.m.fileDur(t.file) !== undefined ? r3(this.m.fileDur(t.file)! - t.in) : null),
             startSec: r3(t.offset + t.in), gain: t.gain, muted: t.muted, fadeIn: t.fadeIn, fadeOut: t.fadeOut,
             analysis: t.analysis ? { bpm: t.analysis.bpm, downbeat: t.analysis.downbeat, sections: t.analysis.sections, onsets: { kick: t.analysis.onsets.kick.length, snare: t.analysis.onsets.snare.length, hat: t.analysis.onsets.hat.length, bass: t.analysis.onsets.bass?.length ?? 0 } } : null })),
           markers: doc.markers.map((m) => ({ id: m.id, name: m.name, time: m.time, sec: r3(resolveTime(tc, m.time)) })),
@@ -239,14 +243,14 @@ export class ClaudeSession {
       }
       case 'render_frame': {
         const t = Number(a.t ?? this.m.time);
-        return { content: [{ type: 'image', data: frameBase64(doc, t, Number(a.width ?? 768)), mimeType: 'image/png' }, { type: 'text', text: `кадр ${r3(t)} с` }] };
+        return { content: [{ type: 'image', data: await frameBase64(doc, this.m.project?.dir ?? null, t, Number(a.width ?? 768)), mimeType: 'image/png' }, { type: 'text', text: `кадр ${r3(t)} с` }] };
       }
       case 'render_strip': {
-        const s = stripBase64(doc, Number(a.from ?? 0), Number(a.to ?? doc.comp.duration), Number(a.count ?? 8));
+        const s = await stripBase64(doc, this.m.project?.dir ?? null, Number(a.from ?? 0), Number(a.to ?? doc.comp.duration), Number(a.count ?? 8));
         const content: ToolContent[] = [{ type: 'image', data: s.png, mimeType: 'image/png' }, { type: 'text', text: `кадры: ${s.times.join(', ')} с` }];
         return { content };
       }
-      case 'measure': return json(measureLayer(doc, Number(a.t ?? 0), String(a.shot ?? ''), String(a.layer ?? '')));
+      case 'measure': return json(await measureLayer(doc, this.m.project?.dir ?? null, Number(a.t ?? 0), String(a.shot ?? ''), String(a.layer ?? '')));
       case 'analyze_audio': {
         const id = String(a.clip ?? a.track ?? '');
         if (!doc.audio.some((t) => t.id === id)) return text(`нет аудиоклипа ${id}`, true);

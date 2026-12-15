@@ -4,7 +4,7 @@ import type { AudioClipT, AudioTrackT, ProjectDoc, VideoTrackT } from '../../../
 import { rangeOf } from '../../../core/range.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
-import { arrangeShot, clampZoom, gridTicks, minDuration, retime, shotSpans, snapTime, type SpanPos } from '../timeline-math.js';
+import { arrangeShot, clampZoom, gridTicks, isAudioPath, minDuration, retime, shotSpans, snapTime, type SpanPos } from '../timeline-math.js';
 import { BLEND_LABELS, type BlendMode } from '../../../core/registry.js';
 import { useModel } from './App.js';
 import { useWheelZoom, ZoomSlider } from './Zoom.js';
@@ -282,7 +282,7 @@ export function Timeline({ model }: { model: AppModel }) {
       if (!res.length) return;
       const cmds = res.map((r) => {
         const sh = doc.shots.find((s) => s.id === r.id)!;
-        return { type: 'move_shot' as const, shot: r.id, start: retime(doc, sh.start, r.start), end: retime(doc, sh.end, r.end), ...(r.id === id && moved ? { track } : {}), withKeys: !keepKeys };
+        return { type: 'move_shot' as const, shot: r.id, start: retime(doc, sh.start, r.start), end: retime(doc, sh.end, r.end), ...(r.id === id && moved ? { track } : {}), withKeys: !keepKeys, withLinked: !keepKeys };
       });
       model.dispatch(cmds, moved ? 'шот на другую дорожку' : res.length > 1 ? 'перестановка шотов' : 'сдвиг шота');
     };
@@ -367,15 +367,20 @@ export function Timeline({ model }: { model: AppModel }) {
         e.preventDefault();
         const paths = [...e.dataTransfer.files].map((f) => window.innerlight.pathForFile(f)).filter(Boolean);
         if (!paths.length) return;
-        // брошено на таймлайн — звук встаёт туда (на дорожку под курсором, если там свободно)
+        // брошено на таймлайн — звук и медиа встают туда (на дорожку под курсором, если там свободно)
         const sc = scroller.current!, rect = sc.getBoundingClientRect();
         const inside = e.clientX >= rect.left && e.clientY >= rect.top;
         const raw = (e.clientX - rect.left + sc.scrollLeft) / model.zoom;
         const t = model.snap ? snapTime(doc.grid, raw, 2) : raw;
-        void model.importAudio(paths, inside ? { t, ...(trackAtY(e.clientY) ? { track: trackAtY(e.clientY)! } : {}) } : undefined);
+        const sound = paths.filter(isAudioPath), media = paths.filter((p) => !isAudioPath(p));
+        void (async () => {
+          if (sound.length) await model.importAudio(sound, inside ? { t, ...(trackAtY(e.clientY) ? { track: trackAtY(e.clientY)! } : {}) } : undefined);
+          if (media.length) await model.importMedia(media, inside ? { t, ...(vtrackAtY(e.clientY) ? { track: vtrackAtY(e.clientY)! } : {}) } : undefined);
+        })();
       }}>
       <div className="toolbar">
         <button onClick={() => void model.importAudio()} title="Ctrl/Cmd+I">+ Аудио</button>
+        <button onClick={() => void model.importMedia()} title="Фото, GIF, видео (Ctrl/Cmd+Shift+M). Можно перетащить файлы на таймлайн или во вьюпорт">+ Медиа</button>
         <button onClick={() => model.addShot(1)}>+ Шот</button>
         <button onClick={() => model.splitShot()} title="S">Разрезать · S</button>
         <button onClick={() => model.addMarker()} title="M">Метка · M</button>

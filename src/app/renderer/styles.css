@@ -311,3 +311,9 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .stack-item > .row > label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stack-item > .row > .row { flex-shrink: 0; gap: 2px; }
 .stack-item > .row button.small { padding: 2px 6px; }
+
+/* полоса «Не найдены файлы» */
+.missing-files { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 40; max-width: 560px; padding: 10px 14px; border-radius: 8px; background: #3a1f1f; border: 1px solid #7a3a3a; color: #f3dede; font-size: 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4); }
+.missing-files ul { list-style: none; margin: 8px 0; padding: 0; max-height: 160px; overflow: auto; }
+.missing-files li { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 2px 0; }
+.missing-files li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

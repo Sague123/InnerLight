@@ -98,7 +98,7 @@ export interface StoreOptions {
 /* ───────────── Вспомогательное ───────────── */
 
 /** Пути верхнего уровня, которые можно пометить целиком. */
-const ROOT_MARKS = new Set(['shots', 'videoTracks', 'audio', 'audioTracks', 'markers', 'words', 'macros', 'grid', 'comp', 'comp/range', 'settings']);
+const ROOT_MARKS = new Set(['shots', 'videoTracks', 'audio', 'audioTracks', 'markers', 'words', 'macros', 'grid', 'comp', 'comp/range', 'settings', 'media']);
 
 const under = (path: string, root: string) => path === root || path.startsWith(root + '/');
 const isMeta = (path: string) => path.startsWith('meta/');
@@ -183,7 +183,8 @@ function rebaseRemove(draft: unknown, part: PatchRec): Patch {
   return p;
 }
 
-function collectIds(doc: ProjectDoc): Set<string> {
+/** Все id документа (новые id выдаются в обход занятых). */
+export function collectIds(doc: ProjectDoc): Set<string> {
   const ids = new Set<string>();
   const walk = (x: unknown) => {
     if (Array.isArray(x)) x.forEach(walk);
@@ -511,7 +512,7 @@ export class Store {
 
   #markExists(path: string): boolean {
     if (ROOT_MARKS.has(path)) return true;
-    if (!/^(shots|videoTracks|audio|audioTracks|markers|words|macros)\//.test(path)) return false;
+    if (!/^(shots|videoTracks|audio|audioTracks|media|markers|words|macros)\//.test(path)) return false;
     return getAt(this.#doc, path.split('/')) !== undefined;
   }
 

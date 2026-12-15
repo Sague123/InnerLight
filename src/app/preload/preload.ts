@@ -3,6 +3,7 @@ import type { ProjectDoc } from '../../core/schema.js';
 import type { ClaudeEvent } from '../../node/claude-cli.js';
 import type { ToolResult } from '../../node/mcp-http.js';
 import type { ProjectSetup } from '../shared/project-setup.js';
+import type { MediaInfo } from '../../node/media.js';
 import type { JournalEntry } from '../../core/store.js';
 
 export interface OpenedProject {
@@ -23,7 +24,18 @@ const api = {
   appendJournal: (dir: string, entries: JournalEntry[]): Promise<void> => ipcRenderer.invoke('project:append', dir, entries),
   saveProject: (dir: string, doc: ProjectDoc, seq: number): Promise<void> => ipcRenderer.invoke('project:save', dir, doc, seq),
   /** Без paths — диалог выбора; с paths — файлы, перетащенные в окно. */
-  importAudio: (dir: string, paths?: string[]): Promise<{ file: string; name: string }[]> => ipcRenderer.invoke('media:import', dir, paths),
+  importAudio: (dir: string, paths?: string[], mode?: 'link' | 'copy'): Promise<{ file: string; name: string }[]> => ipcRenderer.invoke('media:import', dir, paths, mode),
+  /** Фото, GIF, видео по правилу проекта (ссылка или копия); каждый файл — со сведениями из FFmpeg или с ошибкой. */
+  importMedia: (dir: string, mode: 'link' | 'copy', paths?: string[]): Promise<({ name: string; file: string; info: MediaInfo } | { name: string; error: string })[]> => ipcRenderer.invoke('media:importMedia', dir, mode, paths),
+  /** Чем показывать файл: read — путь для readMedia (фото, HEIC → PNG из cache/), url — прокси для <video>. */
+  mediaPreview: (dir: string, file: string, kind: 'image' | 'gif' | 'video', alpha: boolean): Promise<{ read?: string; url?: string }> => ipcRenderer.invoke('media:preview', dir, file, kind, alpha),
+  /** Точный кадр видео для экспорта: RGBA сверху вниз. */
+  /** Звук видео для плеера: путь для readMedia (FLAC из cache/). */
+  mediaAudio: (dir: string, file: string): Promise<string> => ipcRenderer.invoke('media:audio', dir, file),
+  mediaFrame: (dir: string, file: string, w: number, h: number, fps: number, index: number): Promise<Uint8Array> => ipcRenderer.invoke('media:frame', dir, file, w, h, fps, index),
+  mediaMissing: (dir: string, files: string[]): Promise<string[]> => ipcRenderer.invoke('media:missing', dir, files),
+  mediaLocate: (dir: string, file: string, mode: 'link' | 'copy'): Promise<string | null> => ipcRenderer.invoke('media:locate', dir, file, mode),
+  mediaCollect: (dir: string, files: string[]): Promise<Record<string, string>> => ipcRenderer.invoke('media:collect', dir, files),
   pathForFile: (f: File): string => webUtils.getPathForFile(f),
   autoOpen: (): Promise<string | null> => ipcRenderer.invoke('app:autoOpen'),
   showFile: (file: string): Promise<void> => ipcRenderer.invoke('app:showFile', file),

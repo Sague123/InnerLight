@@ -10,6 +10,7 @@ import path from 'node:path';
 import { clipGain } from '../core/audio.js';
 import { clipFrames } from '../core/range.js';
 import type { ProjectDoc } from '../core/schema.js';
+import { resolveFile } from './paths.js';
 
 /**
  * Звук для сведения: файл, где на таймлайне экспорта стоит его нулевая секунда (offset),
@@ -41,7 +42,7 @@ export function audioInputs(doc: ProjectDoc, projectDir: string, start = 0): Aud
   return doc.audio
     .filter((a) => a.file && clipGain(doc, a) > 0)
     .map((a) => ({
-      path: path.join(projectDir, ...a.file!.split('/')), offset: a.offset - start, gain: clipGain(doc, a),
+      path: resolveFile(projectDir, a.file!), offset: a.offset - start, gain: clipGain(doc, a),
       in: a.in, dur: a.dur, fadeIn: a.fadeIn, fadeOut: a.fadeOut,
     }));
 }

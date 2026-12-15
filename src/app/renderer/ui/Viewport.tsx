@@ -12,7 +12,7 @@ import { Grid, type GridPlane } from '../render/grid.js';
 import { NavControls, OrthoNav } from '../render/nav-controls.js';
 import { handleCommand, handlePoint, keyMoveCommand, PathOverlay, sortedKeys } from '../render/path-edit.js';
 import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview-cache.js';
-import { shotAt } from '../timeline-math.js';
+import { isAudioPath, shotAt } from '../timeline-math.js';
 import { useModel } from './App.js';
 import { Transport } from './Transport.js';
 import { iconPosition, iconSprite, lightGizmo } from '../render/scene-icons.js';
@@ -107,6 +107,15 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     }
     renderer.assets.read = (rel) => window.innerlight.readMedia(model.project!.dir, rel);
     renderer.assets.onReady = () => { model.cache.clear(); model.renderNow(); };
+    /** Медиа превью: загрузка всего из документа, видео играет вместе с плеером. */
+    const syncMedia = (doc: ProjectDoc) => {
+      const media = model.media;
+      renderer.media = media;
+      if (!media) return;
+      media.playing = model.playing;
+      media.stale = false;
+      media.load(doc);
+    };
     const el = canvas.current!;
     const curView = (): ViewKind => (model.mode === 'scene' ? model.panes[index]?.view ?? 'camera' : 'camera');
     // свободная перспектива и ортографические виды
@@ -213,15 +222,20 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       return true;
     };
     /** Один кадр пререндера в память. */
-    const prerenderStep = (doc: ProjectDoc, i: number) => {
+    const prerenderStep = (doc: ProjectDoc, i: number): boolean => {
       const frame = evaluate(doc, i / doc.comp.fps);
+      syncMedia(doc);
+      if (renderer.media) renderer.media.playing = false;
       renderer.poseCamera(frame, doc);
       renderer.render(frame, doc, {});
+      // видео ещё перематывается — кадр не готов, повторим после перемотки
+      if (renderer.media?.stale) return false;
       const key = cache.key;
       void createImageBitmap(canvas.current!).then((bmp) => {
         if (cache.key !== key) { bmp.close(); return; }
         if (!cache.put(i, bmp) && model.prerender) { model.prerender = null; model.toast('Пререндер остановлен: кончилась память под кадры (1,5 ГБ). Возьми отрезок короче или качество ½.', 'error'); }
       });
+      return true;
     };
     const viewCam = () => { const v = curView(); return v === 'camera' ? undefined : v === 'free' ? persp : ortho; };
     const quality = (): PreviewQuality => (primary ? model.previewQuality : model.panes[index]?.quality ?? 'half');
@@ -368,6 +382,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       if (primary && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
       showCached(undefined);
       const frame = evaluate(doc, t);
+      syncMedia(doc);
       const v = curView();
       const hidden = new Set<string>();
       const shot = FrameRenderer.focusShot(frame, model.focusShotId);
@@ -450,7 +465,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         if (pr && !model.playing) {
           // пререндер: сколько успеем за ~30 мс, потом отдаём окну
           const t0 = performance.now();
-          while (pr.next <= pr.to && performance.now() - t0 < 30) { if (!cache.has(pr.next)) prerenderStep(doc, pr.next); pr.next++; }
+          while (pr.next <= pr.to && performance.now() - t0 < 30) { if (!cache.has(pr.next) && !prerenderStep(doc, pr.next)) break; pr.next++; }
           if (pr.next > pr.to) { model.prerender = null; model.seek(pr.from / doc.comp.fps); }
           lastKey = '';
           if (!model.prerender || t0 - lastCacheNotify > 250) { lastCacheNotify = t0; model.changed(); }
@@ -575,7 +590,18 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   const q = primary ? model.previewQuality : pane?.quality ?? 'half';
   const setQ = (v: PreviewQuality) => (primary ? model.setPreviewQuality(v) : model.setPaneQuality(index, v));
   return (
-    <div className={`viewport ${multi && model.activePane === index ? 'active' : ''}`} ref={box} aria-label={`Вьюпорт ${index + 1}: ${viewName}`}>
+    <div className={`viewport ${multi && model.activePane === index ? 'active' : ''}`} ref={box} aria-label={`Вьюпорт ${index + 1}: ${viewName}`}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+      onDrop={(e) => {
+        // во вьюпорт: фото и видео — плоскостью в 3D в шот под плейхедом (шота нет — новым шотом), звук — как обычно
+        e.preventDefault();
+        const paths = [...e.dataTransfer.files].map((f) => window.innerlight.pathForFile(f)).filter(Boolean);
+        const sound = paths.filter(isAudioPath), media = paths.filter((p) => !isAudioPath(p));
+        void (async () => {
+          if (sound.length) await model.importAudio(sound);
+          if (media.length) await model.importMedia(media, { t: model.time }, 'scene');
+        })();
+      }}>
       <canvas ref={canvas} data-testid={primary ? 'viewport' : `viewport-${index}`} />
       {primary && <canvas ref={cached} className="cached" aria-hidden style={{ visibility: 'hidden' }} />}
       {(hud || (scene && view !== 'camera') || multi) && <span className="hud">{[primary ? hud : '', scene && (view !== 'camera' || multi) ? viewName : '', model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}

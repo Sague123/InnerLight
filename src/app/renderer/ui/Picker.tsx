@@ -13,7 +13,7 @@ const GROUPS: Record<string, Record<string, string>> = {
   effect: FX_CATEGORY,
   module: { spawnRate: 'Рождение', spawnBurst: 'Рождение', shape: 'Рождение', init: 'Рождение', gravity: 'Силы', curl: 'Силы', attract: 'Силы', drag: 'Силы', overLife: 'Вид', render: 'Вид' },
   animator: { reveal: 'Текст' },
-  layer: { camera: 'Основа', light: 'Основа', environment: 'Основа', text3d: 'Объекты', model: 'Объекты', emitter: 'Объекты', adjustment: 'Обработка' },
+  layer: { camera: 'Основа', light: 'Основа', environment: 'Основа', text3d: 'Объекты', model: 'Объекты', emitter: 'Объекты', media: 'Объекты', adjustment: 'Обработка' },
 };
 export const FX_WORDS: Record<string, string> = {
   glow: 'glow свечение ореол', bloom: 'bloom блум сияние', flash: 'flash вспышка белый', blur: 'blur размытие расфокус', zoomBlur: 'zoom radial радиальное движение',
@@ -23,7 +23,7 @@ export const FX_WORDS: Record<string, string> = {
   spawnRate: 'rate emit поток спавн', spawnBurst: 'burst вспышки удар', shape: 'shape форма объём текст', init: 'init скорость размер цвет жизнь', gravity: 'gravity гравитация падение',
   curl: 'curl noise турбулентность вихрь шум', attract: 'attract притяжение точка', drag: 'drag сопротивление торможение', overLife: 'life fade затухание размер цвет', render: 'render отрисовка вид точки штрихи',
   reveal: 'reveal появление буквы',
-  camera: 'camera камера', light: 'light свет', environment: 'hdri environment окружение фон', text3d: 'text текст надпись', model: 'model модель gltf glb', emitter: 'particles частицы эмиттер', adjustment: 'adjustment корректирующий',
+  camera: 'camera камера', light: 'light свет', environment: 'hdri environment окружение фон', text3d: 'text текст надпись', model: 'model модель gltf glb', media: 'media медиа фото видео gif картинка изображение', emitter: 'particles частицы эмиттер', adjustment: 'adjustment корректирующий',
 };
 
 export function itemsOf(kinds: readonly NodeKind[], filter: (type: string) => boolean = () => true, note: (type: string) => string | undefined = () => undefined): PickItem[] {

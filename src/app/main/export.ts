@@ -9,6 +9,7 @@ import type { ProjectDoc } from '../../core/schema.js';
 import { exportFrames } from '../../core/range.js';
 import { audioInputs, exportExt, FrameSink, resolveFfmpeg, type ExportFormat } from '../../node/export.js';
 import { loadProject } from '../../node/project-file.js';
+import { allowDoc, closeFrameReaders } from './media.js';
 
 export interface ExportRequest {
   dir: string;
@@ -58,6 +59,7 @@ export function registerExportIpc() {
     if (!r) return;
     current = null;
     r.win.destroy();
+    closeFrameReaders();
     if (error) { await r.sink.abort(); r.reject(new Error(error)); return; }
     try { await r.sink.finish(); r.resolve(); } catch (err) { await r.sink.abort(); r.reject(err as Error); }
   });
@@ -66,6 +68,7 @@ export function registerExportIpc() {
 export async function runExport(req: ExportRequest, preload: string, page: string, onProgress: (p: ExportProgress) => void): Promise<void> {
   if (current) throw new Error('экспорт уже идёт');
   const { doc } = await loadProject(req.dir);
+  allowDoc(doc); // экспорт без окна (из командной строки) читает внешние файлы проекта
   const scale = Math.max(0.1, Math.min(1, req.scale));
   const { first, count } = exportFrames(doc, !!req.range);
   const job: ExportJob = {
@@ -91,6 +94,7 @@ export async function cancelExport() {
   r.cancelled = true;
   current = null;
   r.win.destroy();
+  closeFrameReaders();
   await r.sink.abort();
   r.reject(new Error('экспорт отменён'));
 }

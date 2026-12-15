@@ -241,10 +241,14 @@ void main() {
   col *= vec3(1.0 + uTemp * 0.1 - uTint * 0.02, 1.0 + uTint * 0.05, 1.0 - uTemp * 0.1 - uTint * 0.02);
   float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(luma), col, uSaturation);
-  col = (col - 0.18 * A) * uContrast + 0.18 * A;
-  col = max(col, 0.0);
-  col = uGain * (col + uLift * (A - min(col, A)));
-  col = pow(max(col, 0.0), vec3(1.0 / uGamma));
+  // контраст, lift / gain / gamma — только если заданы: нейтральный цветокор не обрезает отрицательные значения
+  // (они нужны, чтобы чистые цвета фото и видео прошли через ACES без сдвига, см. aces.ts)
+  if (uContrast != 1.0 || uLift != 0.0 || uGain != 1.0 || uGamma != 1.0) {
+    col = (col - 0.18 * A) * uContrast + 0.18 * A;
+    col = max(col, 0.0);
+    col = uGain * (col + uLift * (A - min(col, A)));
+    col = pow(max(col, 0.0), vec3(1.0 / uGamma));
+  }
 
   // виньетка
   if (uVignette > 0.0) {
