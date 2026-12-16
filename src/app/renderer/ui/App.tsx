@@ -1,3 +1,4 @@
+import { Icon } from './Icons.js';
 import { KeyOperationDialog } from './KeyOperations.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppModel } from '../model.js';
@@ -120,7 +121,7 @@ function Header({ model }: { model: AppModel }) {
       <div className="grow" />
       <PanelsMenu model={model} />
       <button className="ghost" aria-label="Справка" title="Справка: управление и клавиши (F1)" onClick={() => { model.helpOpen = true; model.changed(); }}>?</button>
-      <button className="ghost" aria-label="Настройки проекта" title="Настройки проекта: кадр, частота, длина, экспорт, файлы" onClick={() => { model.projectSetup = 'edit'; model.changed(); }}>⚙</button>
+      <button className="ghost" aria-label="Настройки проекта" title="Настройки проекта: кадр, частота, длина, экспорт, файлы" onClick={() => { model.projectSetup = 'edit'; model.changed(); }}><Icon name="settings" /></button>
       <button className="ghost" onClick={() => void window.innerlight.reveal(model.project!.dir)} title="Открыть папку проекта">Папка</button>
       <button className="primary" title="Mod+E" onClick={() => { model.exportOpen = true; model.changed(); }}>Экспорт…</button>
     </header>

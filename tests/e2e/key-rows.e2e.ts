@@ -15,6 +15,15 @@ it('показывает только параметры с ключами и п
  const {app,page}=await launch(dir);
  try {
    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0]!.setContentSize(1920,1080));
+   const toolbar = page.locator('.timeline .toolbar');
+   for (const name of ['+ Аудио', '+ Медиа', '+ Шот', 'Разрезать · S', 'Текст песни…']) expect(await toolbar.getByRole('button',{name,exact:true}).count()).toBe(0);
+   await page.getByRole('button',{name:'Лезвие'}).click();
+   expect(await page.getByRole('button',{name:'Лезвие'}).getAttribute('aria-pressed')).toBe('true');
+   expect(await page.getByRole('button',{name:'Импорт аудио…'}).count()).toBe(1);
+   await page.locator('.dv-tab',{hasText:'Библиотека'}).click();
+   await page.getByRole('button', {name:'Шоты', exact:true}).click();
+   expect(await page.locator('.tile').filter({hasText:'Шот · 1 такт'}).count()).toBe(1);
+   await page.getByRole('button',{name:'Выбор'}).click();
    await page.getByRole('button',{name:'Развернуть кривые Клип'}).click();
    expect(await page.locator('.clip-extra-curve').count()).toBe(0);
    const command = (s: string) => page.evaluate(`window.__innerlight.dispatch([${s}], 'тест')`);

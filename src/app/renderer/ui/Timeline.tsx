@@ -553,15 +553,10 @@ export function Timeline({ model }: { model: AppModel }) {
         })();
       }}>
       <div className="toolbar">
-        <button onClick={() => void model.importAudio()} title="Ctrl/Cmd+I">+ Аудио</button>
-        <button onClick={() => void model.importMedia()} title="Фото, GIF, видео (Ctrl/Cmd+Shift+M). Можно перетащить файлы на таймлайн или во вьюпорт">+ Медиа</button>
-        <button onClick={() => model.addShot(1)}>+ Шот</button>
-        <button onClick={() => model.splitShot()} title="S">Разрезать · S</button>
         <button onClick={() => model.addMarker()} title="M">Метка · M</button>
         <button onClick={() => model.setRangeEdge('in')} title="Вход отрезка в плейхед: плеер крутит отрезок, экспорт может взять только его">Вход · I</button>
         <button onClick={() => model.setRangeEdge('out')} title="Выход отрезка в плейхед">Выход · O</button>
         {doc.comp.range && <button className="ghost" onClick={() => model.clearRange()} title="Убрать отрезок (Alt+X)">× отрезок</button>}
-        <button onClick={() => { model.lyricsOpen = true; model.changed(); }} title="Вставить текст песни и разложить по долям или тапом">Текст песни…</button>
         <button className={model.snap ? 'on' : ''} onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап к долям</button>
         <label className="row small quiet" style={{ gap: 4 }} title="Длина клипа (с). Ещё — тянуть конец клипа на таймлайне">Длина
           <input key={doc.comp.duration} className="dur-input" type="number" aria-label="Длина клипа" min={0.1} step={0.1} defaultValue={doc.comp.duration}
