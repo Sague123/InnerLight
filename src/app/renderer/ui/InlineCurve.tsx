@@ -8,8 +8,8 @@ import { valueRange } from '../timeline-math.js';
 import { applyPending } from '../curve-preview.js';
 
 /** Graph in a shot segment. The timeline owns the time scale and row layout. */
-export function InlineCurve({ model, path, label, start, end, height, locked = false }: {
-  model: AppModel; path: string; label: string; start: number; end: number; height: number; locked?: boolean;
+export function InlineCurve({ model, path, label, start, end, height, locked = false, compact = false }: {
+  model: AppModel; path: string; label: string; start: number; end: number; height: number; locked?: boolean; compact?: boolean;
 }) {
   const doc = model.doc!;
   const ref = paramRef(doc, path);
@@ -38,7 +38,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
   const colors = path.endsWith('/params/speed') ? ['#c36df0', '#FF9F67', '#7BDA9F'] : ['#67A9FF', '#FF9F67', '#7BDA9F'];
   useEffect(() => {
     const c = canvas.current;
-    if (!c) return;
+    if (!c || compact) return;
     const g = c.getContext('2d')!;
     g.clearRect(0, 0, c.width, c.height);
     const cy = (v: number) => y(v) * c.height / height;
@@ -104,10 +104,10 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
       const cmd = addKeyCommand(doc, path, Math.min(end, Math.max(start, snapped)));
       if (cmd) model.dispatch([cmd], label);
     }}>
-    <canvas ref={canvas} width={Math.min(2048, Math.max(1, Math.round((end - start) * model.zoom)))} height={height} />
+    {!compact && <canvas ref={canvas} width={Math.min(2048, Math.max(1, Math.round((end - start) * model.zoom)))} height={height} />}
     {keys.filter(({ t }) => t >= start && t <= end).flatMap(({ key, t }) => comps(key.v).map((v, ci) => (
       <span key={`${key.id}:${ci}`} role="button" aria-label={`Ключ ${label}`} aria-pressed={isSelected(key.id)}
-        className={`gk ${isSelected(key.id) ? 'sel' : ''}`} style={{ left: `${x(t)}%`, top: y(v), borderColor: colors[ci] }}
+        className={`gk ${isSelected(key.id) ? 'sel' : ''}`} style={{ left: `${x(t)}%`, top: compact ? height / 2 : y(v), borderColor: colors[ci] }}
         title={`${t.toFixed(3)} с · ${v.toFixed(3)}`}
         onPointerDown={(e) => {
           if (e.button !== 0 || locked) return;
@@ -127,7 +127,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
               exclude: { keys: new Set(local.map((k) => `${k.path}#${k.id}`)) },
             });
             const dt = Math.max(Math.min(0, start - Math.min(...times)), Math.min(Math.max(0, end - Math.max(...times)), snapped - t));
-            return moveKeysCommands(doc, local, shiftBy(dt), { path, ci, dv: (top - ev.clientY) / (height - 16) * (hi - lo) });
+            return moveKeysCommands(doc, local, shiftBy(dt), { path, ci, dv: compact ? 0 : (top - ev.clientY) / (height - 16) * (hi - lo) });
           }, label);
         }}
         onContextMenu={(e) => {
@@ -137,7 +137,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
         }}
         onDoubleClick={(e) => { e.stopPropagation(); model.seek(t); }} />
     )))}
-    {!locked && geoms.map(({ g, ci }) => (
+    {!locked && !compact && geoms.map(({ g, ci }) => (
       <span key={`${g.key.key.id}:${g.kind}:${ci}`} className="gh" role="button" aria-label={`Ручка ${g.kind === 'in' ? 'входа' : 'выхода'}`}
         style={{ left: `${x(g.t)}%`, top: y(g.v), borderColor: colors[ci] }}
         onPointerDown={(e) => {

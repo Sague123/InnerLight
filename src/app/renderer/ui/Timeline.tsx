@@ -58,7 +58,7 @@ function clipCurves(shot: ShotT) {
       if (time && key !== mode) return [];
       const label = time && key === 'remap' ? 'Time Remap' : field.label;
       const param = params[key];
-      return [{ key, type: field.type, label, name, path: `${owner}/params/${key}`, timeOwner: time ? owner : undefined, animated: !!(param?.keys.length || param?.behaviors.length || param?.expr) }];
+      return [{ key, type: field.type, label, name, path: `${owner}/params/${key}`, timeOwner: time ? owner : undefined, animated: !!(param?.keys.length || param?.behaviors.length || param?.expr), keyed: !!param?.keys.length }];
     });
   };
   return [
@@ -100,6 +100,7 @@ export function Timeline({ model }: { model: AppModel }) {
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
   }, [focused]);
+  const [foldedCurves, setFoldedCurves] = useState<ReadonlySet<string>>(new Set());
   const [groups, setGroups] = useState({ main: true, effects: true });
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [curveHeights, setCurveHeights] = useState<Record<string, number>>({});
@@ -132,17 +133,17 @@ export function Timeline({ model }: { model: AppModel }) {
     }
     add({ kind: 'main', label: 'Основные', height: 20 });
     if (groups.main) {
-      if (active) add({ kind: 'curve', label: active.label, height: curveHeight(shot.id) + 12, item: active, active: true });
-      for (const item of options.filter((p) => !isEffectCurve(p.path) && p.path !== active?.path))
-        add({ kind: 'curve', label: item.name ? `${item.name} · ${item.label}` : item.label, height: 52, item });
+      if (active?.keyed) add({ kind: 'curve', label: active.label, height: foldedCurves.has(active.path) ? 24 : curveHeight(shot.id) + 32, item: active, active: true });
+      for (const item of options.filter((p) => p.keyed && !isEffectCurve(p.path) && p.path !== active?.path))
+        add({ kind: 'curve', label: item.name ? `${item.name} · ${item.label}` : item.label, height: foldedCurves.has(item.path) ? 24 : 52, item });
     }
     add({ kind: 'effects', label: 'Эффекты', height: 20 });
     if (groups.effects) {
       let lastOwner = '';
-      for (const item of options.filter((p) => isEffectCurve(p.path))) {
+      for (const item of options.filter((p) => p.keyed && isEffectCurve(p.path))) {
         const owner = item.path.slice(0, item.path.lastIndexOf('/params/'));
         if (owner !== lastOwner) { add({ kind: 'effect', label: item.name ?? 'Эффект', height: 20 }); lastOwner = owner; }
-        add({ kind: 'curve', label: item.label, height: 52, item });
+        add({ kind: 'curve', label: item.label, height: foldedCurves.has(item.path) ? 24 : 52, item });
       }
     }
     return { entries, height: top };
@@ -611,7 +612,7 @@ export function Timeline({ model }: { model: AppModel }) {
                 return <div className="clip-row-names" style={{ top: videoHeight(vt.id, col), height: layout.height }}>
                   {layout.entries.map((entry, index) => entry.kind === 'main' || entry.kind === 'effects'
                     ? <button key={index} className="clip-row-heading" style={{ display: 'block', width: '100%', textAlign: 'left' }} aria-expanded={groups[entry.kind]} onClick={() => setGroups({ ...groups, [entry.kind]: !groups[entry.kind as 'main' | 'effects'] })}>{groups[entry.kind] ? '▾' : '▸'} {entry.label}</button>
-                    : <div key={index} className={entry.kind === 'effect' ? 'clip-row-heading' : 'clip-row-name'} style={{ height: entry.height }} title={entry.label}>{entry.kind === 'curve' && '∿ '}{entry.label}</div>)}
+                    : <div key={index} className={entry.kind === 'effect' ? 'clip-row-heading' : 'clip-row-name'} style={{ height: entry.height }} title={entry.label}>{entry.kind === 'curve' && entry.item && <button className="mini" aria-label={`${foldedCurves.has(entry.item.path) ? 'Развернуть' : 'Свернуть'} график ${entry.label}`} onClick={() => setFoldedCurves((old) => { const next = new Set(old); if (next.has(entry.item!.path)) next.delete(entry.item!.path); else next.add(entry.item!.path); return next; })}>{foldedCurves.has(entry.item.path) ? '▸' : '▾'}</button>}{entry.label}</div>)}
                 </div>;
               })()}
               {!col && <button className="video-track-resize" aria-label={`Высота дорожки ${vt.name}`} title="Изменить высоту дорожки" style={{ top: videoHeight(vt.id, col) - 4 }} onPointerDown={(e) => resizeVideo(e, vt.id)} />}
@@ -679,8 +680,8 @@ export function Timeline({ model }: { model: AppModel }) {
                     {shot.name}{shot.transition ? ' ⟩' : ''}{speedLabel(shot) && <span className="shot-speed" title="Время шота: скорость или ремап (в инспекторе шота)">{speedLabel(shot)}</span>}{op < 0.999 || bl !== 'normal' ? <span className="shot-mix">{op < 0.999 ? ` ${Math.round(op * 100)}%` : ''}{bl !== 'normal' ? ` · ${BLEND_LABELS[bl as BlendMode] ?? bl}` : ''}</span> : null}
                     <span className="edge r" aria-label={`Конец шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:end`); dragTime(e, end, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, end: t } : { type: 'set_shot', shot: shot.id, end: retime(doc, shot.end, t) }], rate ? 'растяжение скоростью' : 'конец шота'), 2, { shots: new Set([shot.id]) }); }} />
                   </div>
-                  {clipOpen && (focused || groups.main) && <div className="clip-curve" style={{ left: x(a), width: x(b) - x(a), top: ty + videoHeight(vt.id, false) + (focused ? 0 : 20) }}>
-                    <div className="clip-curve-tools">
+                  {clipOpen && (focused || (groups.main && option.keyed)) && <div className="clip-curve" style={{ left: x(a), width: x(b) - x(a), top: ty + videoHeight(vt.id, false) + (focused ? 0 : 20) }}>
+                    <div className="clip-curve-tools" style={{ display: !focused && foldedCurves.has(option.path) ? 'none' : undefined }}>
                       <select aria-label={`Параметр клипа ${shot.name}`} value={option.path}
                         onChange={(e) => setClipParams({ ...clipParams, [shot.id]: e.target.value })}>
                         <optgroup label="Основные">{options.filter((p) => !p.path.includes('/stack/') && !p.path.includes('/post/')).map((p) =>
@@ -697,17 +698,17 @@ export function Timeline({ model }: { model: AppModel }) {
                       </select>}
                       <button title="Graph editor" onClick={() => model.openGraph(option.path)}>↗</button>
                     </div>
-                    <InlineCurve model={model} path={option.path} label={`${shot.name} · ${option.label}`} start={a} end={b} height={curveHeight(shot.id)} locked={vt.locked} />
-                    <button className="curve-resize" aria-label={`Высота графика ${shot.name}`} onPointerDown={(e) => resizeCurve(e, shot.id)}
+                    <InlineCurve model={model} path={option.path} label={`${shot.name} · ${option.label}`} start={a} end={b} height={!focused && foldedCurves.has(option.path) ? 24 : curveHeight(shot.id)} compact={!focused && foldedCurves.has(option.path)} locked={vt.locked} />
+                    {(focused || !foldedCurves.has(option.path)) && <button className="curve-resize" aria-label={`Высота графика ${shot.name}`} onPointerDown={(e) => resizeCurve(e, shot.id)}
                       onKeyDown={(e) => {
                         if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
                         e.preventDefault(); e.stopPropagation();
                         setCurveHeights({ ...curveHeights, [shot.id]: Math.min(400, Math.max(48, curveHeight(shot.id) + (e.key === 'ArrowDown' ? 8 : -8))) });
-                      }} />
+                      }} /> }
                   </div>}
                   {clipOpen && !focused && groupLayout(shot).entries.filter((entry) => entry.kind === 'curve' && !entry.active && entry.item).map((entry) =>
                     <div key={entry.item!.path} className="clip-extra-curve" style={{ left: x(a), width: x(b) - x(a), top: ty + videoHeight(vt.id, false) + entry.top }}>
-                      <InlineCurve model={model} path={entry.item!.path} label={`${shot.name} · ${entry.label}`} start={a} end={b} height={entry.height} locked={vt.locked} />
+                      <InlineCurve model={model} path={entry.item!.path} label={`${shot.name} · ${entry.label}`} start={a} end={b} height={entry.height} compact={foldedCurves.has(entry.item!.path)} locked={vt.locked} />
                     </div>)}
                   {!collapsed && trackParam && b > a && <div className="clip-curve track-curve"
                     style={{ left: x(a), width: x(b) - x(a), top: ty + layout.h - TRACK_CURVE_HEIGHT }}>

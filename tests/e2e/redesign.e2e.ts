@@ -63,7 +63,7 @@ it('открывает реальные панели и показывает м�
     await expect.poll(() => page.locator('.timeline .clip-thumb').count(), { timeout: 30000 }).toBe(4);
     await expect.poll(() => page.evaluate("window.__innerlight.audio.has('media/sound0.wav')"), { timeout: 30000 }).toBe(true);
     await page.waitForTimeout(1500);
-    expect(await page.locator('.clip-extra-curve').count()).toBeGreaterThan(2);
+    expect(await page.locator('.clip-extra-curve').count()).toBe(2);
     expect(await page.getByRole('button', { name: /Основные/ }).last().getAttribute('aria-expanded')).toBe('true');
     expect(await page.getByRole('button', { name: /Эффекты/ }).last().getAttribute('aria-expanded')).toBe('true');
     await page.screenshot({ path: path.join(screenshotDir, 'timeline-1920.png') });
@@ -88,7 +88,7 @@ it('открывает реальные панели и показывает м�
     }
     await page.keyboard.press('Escape');
     await page.locator('.timeline .clip', { hasText: 'Ангар' }).first().click({ position: { x: 80, y: 12 } });
-    expect(await page.locator('.clip-extra-curve').count()).toBeGreaterThan(2);
+    expect(await page.locator('.clip-extra-curve').count()).toBe(2);
     expect(await page.evaluate("window.__innerlight.doc.shots.find(s => s.id === 'shot1').params.speed.keys.map(k => k.v)")).toEqual([-100, 500]);
     await page.locator('.timeline .scroller').evaluate((el) => { el.scrollTop = 0; });
     await page.waitForTimeout(150);
