@@ -88,6 +88,7 @@ export class AppModel {
   set selection(s: Selection) { this.#setSel(sx.selectOne(this.sel, s)); }
   /** Область, где человек работал последним: от неё зависят «выделить всё» и инверсия. */
   focusArea: 'layers' | 'clips' | 'keys' | 'viewport' | null = null;
+  timelineTool: 'select' | 'blade' | 'marker' = 'select';
   zoom = 90; // px на секунду
   snap = true;
   saveState: 'saved' | 'saving' | 'error' = 'saved';

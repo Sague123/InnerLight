@@ -70,10 +70,36 @@ export function Num({ value, onCommit, step = 0.01, min, max, label }: { value: 
     if (Number.isFinite(v) && v !== value) onCommit(v);
   };
   return (
-    <input type="number" aria-label={label} step={step} min={min} max={max}
-      value={draft ?? String(Math.round(value * 1000) / 1000)}
-      onChange={(e) => setDraft(e.target.value)} onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setDraft(null); }} />
+    <span className="number-control">
+      <span className="number-drag" role="button" tabIndex={0} aria-label={`Изменить ${label} перетаскиванием`}
+        title="Тянуть для изменения; число можно ввести с клавиатуры"
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          const node = e.currentTarget, initial = e.clientX;
+          let next = value;
+          node.setPointerCapture(e.pointerId);
+          const move = (event: PointerEvent) => {
+            const raw = value + (event.clientX - initial) * step;
+            next = Math.max(min ?? -Infinity, Math.min(max ?? Infinity, Math.round(raw * 10000) / 10000));
+            setDraft(String(next));
+          };
+          const done = (event: Event) => {
+            node.removeEventListener('pointermove', move);
+            node.removeEventListener('pointerup', done);
+            node.removeEventListener('lostpointercapture', done);
+            setDraft(null);
+            if (event.type === 'pointerup' && next !== value) onCommit(next);
+          };
+          node.addEventListener('pointermove', move);
+          node.addEventListener('pointerup', done);
+          node.addEventListener('lostpointercapture', done);
+        }}>↔</span>
+      <input type="number" aria-label={label} step={step} min={min} max={max}
+        value={draft ?? String(Math.round(value * 1000) / 1000)}
+        onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setDraft(null); }} />
+    </span>
   );
 }
 
@@ -381,6 +407,24 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
       <EffectsSection model={model} target={`shots/${id}`} items={shot.post} title="Пост шота" where="пост шота" />
     </Panel>
   );
+}
+
+/** Стек выбранного слоя или пост выбранного шота в отдельной панели. */
+export function EffectsPanel({ model }: { model: AppModel }) {
+  const selection = model.selection;
+  const doc = model.doc!;
+  if (selection?.kind === 'shot') {
+    const shot = doc.shots.find((item) => item.id === selection.id);
+    if (shot) return <EffectsSection model={model} target={`shots/${shot.id}`} items={shot.post} title="Стек эффектов" where="пост шота" />;
+  }
+  if (selection?.kind === 'layer') {
+    const layer = doc.shots.find((shot) => shot.id === selection.shot)?.layers.find((item) => item.id === selection.id);
+    if (layer && getSpec('layer', layer.type)?.stack?.includes('effect')) {
+      const items = layer.stack.filter((item) => getSpec('effect', item.type) && !getSpec('animator', item.type) && !getSpec('module', item.type));
+      return <EffectsSection model={model} target={`shots/${selection.shot}/layers/${layer.id}`} items={items} all={layer.stack} title="Стек эффектов" where={layer.name} />;
+    }
+  }
+  return <p className="quiet">Выберите шот или слой с поддержкой эффектов.</p>;
 }
 
 /** Время в своей привязке: секунды, доли или метка со сдвигом. Переключатель единиц сохраняет момент. */

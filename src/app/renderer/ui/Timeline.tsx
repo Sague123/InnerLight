@@ -82,12 +82,29 @@ export function Timeline({ model }: { model: AppModel }) {
   const doc = model.doc!;
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
   useWheelZoom(scroller, model);
+  const [focused, setFocused] = useState(false);
+  const [viewportHeight, setViewportHeight] = useState(200);
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    const observer = new ResizeObserver(() => setViewportHeight(node.clientHeight));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!focused) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.stopImmediatePropagation(); setFocused(false); }
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [focused]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [curveHeights, setCurveHeights] = useState<Record<string, number>>({});
   const [clipParams, setClipParams] = useState<Record<string, string>>({});
   const [trackParams, setTrackParams] = useState<Record<string, string>>({});
   const curves = new Map(doc.shots.map((shot) => [shot.id, clipCurves(shot)]));
-  const curveHeight = (id: string) => curveHeights[id] ?? CURVE_HEIGHT;
+  const curveHeight = (id: string) => focused ? Math.max((curveHeights[id] ?? CURVE_HEIGHT) + 32, viewportHeight - 80) : curveHeights[id] ?? CURVE_HEIGHT;
   const rows = rowsOf(doc, model.videoCollapsed).map((row) => {
     if (!row.vtrack || model.videoCollapsed.has(row.vtrack.id)) return row;
     const heights = doc.shots.filter((shot) => shot.track === row.vtrack!.id && expanded.has(shot.id)).map((shot) => curveHeight(shot.id) + 32);
@@ -258,6 +275,7 @@ export function Timeline({ model }: { model: AppModel }) {
     const rect = sc.getBoundingClientRect();
     const t = (e.clientX - rect.left + sc.scrollLeft) / model.zoom;
     model.seek(t);
+    if (e.button === 0 && model.timelineTool === 'marker') model.addMarker();
   };
   const scrub = (e: React.MouseEvent) => {
     seekAt(e);
@@ -332,6 +350,15 @@ export function Timeline({ model }: { model: AppModel }) {
   /** Шот целиком: тянуть за середину. Снап к восьмым (Shift — без), соседи меняются местами; Alt — ключи остаются на месте. */
   const moveShot = (e: React.MouseEvent, id: string, start: number) => {
     e.stopPropagation();
+    if (e.button === 0 && model.timelineTool !== 'select') {
+      const sc = scroller.current!;
+      const t = Math.max(0, (e.clientX - sc.getBoundingClientRect().left + sc.scrollLeft) / model.zoom);
+      model.select({ kind: 'shot', id });
+      model.seek(t);
+      if (model.timelineTool === 'blade') model.splitShot();
+      else model.addMarker();
+      return;
+    }
     pickAt(e, { kind: 'shot', id });
     if (expanded.size && !expanded.has(id) && !e.ctrlKey && !e.metaKey && !e.shiftKey) setExpanded(new Set([id]));
     if (e.button !== 0) return;
@@ -494,6 +521,11 @@ export function Timeline({ model }: { model: AppModel }) {
               <div style={{ height: vtH(col) }} className={`a-head v-head ${model.isSelected({ kind: 'videoTrack', id: vt.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'videoTrack', id: vt.id }, doc.videoTracks.map((x) => ({ kind: 'videoTrack' as const, id: x.id })))} onContextMenu={(e) => model.openMenu(e, 'videoTrack', { kind: 'videoTrack', id: vt.id })}>
                 <button className="mini fold" aria-label={`${col ? 'Развернуть' : 'Свернуть'} ${vt.name}`} title={col ? 'Развернуть' : 'Свернуть'} onMouseDown={stop} onClick={() => model.toggleVideoCollapsed(vt.id)}>{col ? '▸' : '▾'}</button>
                 <span className="grow">{vt.name}</span>
+                {doc.shots.some((shot) => shot.track === vt.id && expanded.has(shot.id)) && <button className={`mini ${focused ? 'on' : ''}`}
+                  aria-label="Фокус Velocity" aria-pressed={focused} title="Фокус Velocity · повторный клик или Esc — обычная высота"
+                  onMouseDown={stop} onClick={() => {
+                    setFocused((current) => !current);
+                  }}>∿</button>}
                 <button className={`mini ${vt.hidden ? 'on' : ''}`} aria-label={`Скрыть ${vt.name}`} title="Скрыть дорожку — не рисуется ни в превью, ни в экспорте" onMouseDown={stop}
                   onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, hidden: !vt.hidden }], vt.hidden ? 'показать дорожку' : 'скрыть дорожку')}>H</button>
                 <button className={`mini ${solo ? 'on' : ''}`} aria-label={`Solo ${vt.name}`} title="Solo — смотреть только эту дорожку; в экспорт не влияет" onMouseDown={stop} onClick={() => model.toggleVideoSolo(vt.id)}>S</button>
@@ -551,7 +583,7 @@ export function Timeline({ model }: { model: AppModel }) {
                 const options = curves.get(shot.id) ?? [];
                 const mode = shot.params.timeMode?.value === 'remap' ? 'remap' : 'speed';
                 const timePath = `shots/${shot.id}/params/${mode}`;
-                const option = options.find((p) => p.path === clipParams[shot.id]) ?? options.find((p) => p.path === timePath);
+                const option = focused ? options.find((p) => p.path === timePath) : options.find((p) => p.path === clipParams[shot.id]) ?? options.find((p) => p.path === timePath);
                 const trackOptions = options.filter(({ key, type }) => `${key}:${type}` === trackParams[trackId]);
                 const trackParam = trackOptions.find((p) => p.animated) ?? trackOptions[0];
                 const layout = rows.find((r) => r.vtrack?.id === trackId)!;

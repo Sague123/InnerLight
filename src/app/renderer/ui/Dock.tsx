@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { AppModel, DockHandle } from '../model.js';
 import { activeWorkspace, DEFAULT_STEPS, freeId, kindOf, panelDef, panelTitle, type PanelKind } from '../panels.js';
 import { ClaudePanel } from './ClaudePanel.js';
-import { Inspector } from './Inspector.js';
+import { EffectsPanel, Inspector } from './Inspector.js';
 import { Layers } from './Layers.js';
 import { Library } from './Library.js';
 import { SceneTimeline } from './SceneTimeline.js';
@@ -18,6 +18,7 @@ const NEAR: Record<PanelKind, { near: PanelKind[]; edge: 'left' | 'right' | 'bel
   library: { near: ['layers', 'library', 'inspector'], edge: 'left' },
   layers: { near: ['library', 'layers', 'inspector'], edge: 'left' },
   inspector: { near: ['inspector', 'claude', 'library', 'layers'], edge: 'right' },
+  effects: { near: ['inspector', 'claude'], edge: 'right' },
   claude: { near: ['inspector', 'claude'], edge: 'right' },
   timeline: { near: ['timeline', 'sceneTimeline'], edge: 'below' },
   sceneTimeline: { near: ['sceneTimeline', 'timeline'], edge: 'below' },
@@ -54,6 +55,7 @@ export function Dock({ model }: { model: AppModel }) {
       library: live(() => <Body kind="library"><Library model={model} /></Body>),
       layers: live(() => <Body kind="layers"><Layers model={model} /></Body>),
       inspector: live(() => <Body kind="inspector"><Inspector model={model} /></Body>),
+      effects: live(() => <Body kind="effects"><EffectsPanel model={model} /></Body>),
       claude: (p) => <ClaudeTab model={model} api={p.api} />,
       timeline: live(() => <Timeline model={model} />),
       sceneTimeline: live(() => <SceneTimeline model={model} />),

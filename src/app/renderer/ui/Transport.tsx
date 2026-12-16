@@ -23,6 +23,13 @@ export function Transport({ model }: { model: AppModel }) {
         <button className="ghost" aria-label="Доля вперёд" title="Доля вперёд (Shift+→)" onClick={() => model.stepBeat(1)}>»</button>
       </span>
       <div className="grow" />
+      <div className="transport-tools" role="group" aria-label="Инструменты таймлайна">
+        {([['select', 'Выбор', '↖'], ['blade', 'Лезвие', '✂'], ['marker', 'Метка', '⚑']] as const).map(([id, label, icon]) =>
+          <button key={id} className={model.timelineTool === id ? 'on' : 'ghost'} aria-label={label}
+            aria-pressed={model.timelineTool === id} title={label} onClick={() => { model.timelineTool = id; model.changed(); }}>{icon}</button>)}
+        <button className={model.snap ? 'on' : 'ghost'} aria-label="Магнит" aria-pressed={model.snap}
+          title="Привязка к долям, меткам и краям клипов" onClick={() => { model.snap = !model.snap; model.changed(); }}>∪</button>
+      </div>
       <span className="quiet mono small" ref={bar}>{barBeatLabel(doc.grid, model.time)}</span>
     </div>
   );

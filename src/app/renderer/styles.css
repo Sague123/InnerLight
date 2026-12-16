@@ -55,7 +55,7 @@ header.top { min-width: 0; overflow: hidden; display: flex; align-items: center;
   --dv-separator-border: var(--line);
   --dv-sash-color: var(--line);
   --dv-active-sash-color: var(--accent);
-  --dv-drag-over-background-color: rgba(76, 141, 255, 0.22);
+  --dv-drag-over-background-color: rgba(245, 180, 72, 0.25);
 }
 .dock .dv-groupview { border: 1px solid var(--line); }
 .dock-empty { padding: 24px; color: var(--quiet); text-align: center; }
@@ -370,3 +370,11 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .param-tools input { min-width: 0; }
 .group-param { display: flex; align-items: flex-start; gap: 4px; }
 .group-param > .param { flex: 1; min-width: 0; }
+
+.transport-tools { display: flex; align-items: center; gap: 3px; margin-right: 12px; }
+.transport-tools button { min-width: 26px; padding: 2px 5px; }
+
+.number-control { display: flex; align-items: center; min-width: 0; }
+.number-control input { width: 100%; min-width: 0; }
+.number-drag { flex: none; color: var(--quiet); cursor: ew-resize; touch-action: none; padding: 0 3px; }
+.number-drag:hover, .number-drag:focus-visible { color: var(--accent); }
