@@ -32,6 +32,7 @@ export const ICON_PATHS: Record<string, string> = {
   power: 'M12 3v8 M7 6.3a8 8 0 1 0 10 0',
   close: 'M6 6l12 12 M18 6L6 18',
   up: 'M6 14l6-6 6 6', down: 'M6 10l6 6 6-6',
+  copy: 'M8 8h11v11H8z M5 16H4V4h12v1',
 };
 
 /** Ключ значка для слоя (у света — по типу источника). */

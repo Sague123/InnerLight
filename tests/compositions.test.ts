@@ -66,3 +66,16 @@ it('переносит только ключи слоя, сохраняя ссы
  expect(s.undo().ok).toBe(true);
  expect(s.doc.compositions[0]!.layers[0]!.params.scale!.keys.map(k=>k.time)).toEqual([{marker:'m',offset:0},{beat:5}]);
 });
+
+it('не дублирует объект с ключом, привязанным к общей метке', () => {
+ const s = new Store(createProject({duration:12}));
+ const run = (...commands: unknown[]) => { const r=s.dispatch({author:'user',commands}); expect(r.ok,r.ok?'':r.error.message).toBe(true); };
+ run({type:'add_marker',marker:{id:'m',time:{s:2},name:'метка'}},
+ {type:'add_shot',id:'s',name:'3D',start:{s:0},end:{s:8},camera:false},
+ {type:'add_layer',shot:'s',layer:{id:'a',type:'text3d',name:'A'}},
+ {type:'extract_composition',shot:'s',id:'c',kind:'3d'},
+ {type:'set_keys',target:'compositions/c/layers/a/params/scale',keys:[{id:'ka',time:{marker:'m',offset:0},v:1}]});
+ const before=structuredClone(s.doc);
+ expect(s.dispatch({author:'user',commands:[{type:'duplicate_local_layer',comp:'c',layer:'a'}]}).ok).toBe(false);
+ expect(s.doc).toEqual(before);
+});

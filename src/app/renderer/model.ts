@@ -85,6 +85,7 @@ export class AppModel {
   activeComposition: string | null = null;
   openCompositions: string[] = [];
   private compositionViews = new Map<string, { time: number; zoom: number }>();
+  private compositionSolo = new Map<string, Set<string>>();
   timelineScroll = new Map<string, { left: number; top: number }>();
   get compositionViewKey() { return this.activeComposition ?? 'main'; }
   switchComposition(id: string | null) {
@@ -92,10 +93,12 @@ export class AppModel {
     if (!doc || id === this.activeComposition || (id && !doc.compositions.some((c) => c.id === id))) return;
     this.pause();
     this.compositionViews.set(this.compositionViewKey, { time: this.#time, zoom: this.zoom });
+    this.compositionSolo.set(this.compositionViewKey, new Set(this.solo));
     this.activeComposition = id;
     if (id && !this.openCompositions.includes(id)) this.openCompositions = [...this.openCompositions, id];
     const saved = this.compositionViews.get(this.compositionViewKey);
     this.#time = saved?.time ?? 0; this.zoom = saved?.zoom ?? 90;
+    this.solo = new Set(this.compositionSolo.get(this.compositionViewKey) ?? []);
     const instance = id ? doc.shots.find((s) => s.comp === id) : undefined;
     this.sel = sx.selectOne(sx.EMPTY, instance ? { kind: 'shot', id: instance.id } : null);
     this.selectedKeys = []; this.graphPath = null; this.graphPaths.clear();
@@ -356,7 +359,7 @@ export class AppModel {
     this.keyOperation = null;
     this.analysis = {};
     this.#time = 0;
-    this.activeComposition = null; this.openCompositions = []; this.compositionViews.clear(); this.timelineScroll.clear();
+    this.activeComposition = null; this.openCompositions = []; this.compositionViews.clear(); this.compositionSolo.clear(); this.timelineScroll.clear();
     this.#unsub = this.store.subscribe((e) => {
       if (e.type === 'journal') { this.#pending.push(e.entry); this.#scheduleSave(); }
       if (e.type === 'change' && this.activeComposition && !e.doc.compositions.some((c) => c.id === this.activeComposition)) {
@@ -364,6 +367,7 @@ export class AppModel {
         this.openCompositions = this.openCompositions.filter((id) => e.doc.compositions.some((c) => c.id === id));
         const main = this.compositionViews.get('main');
         if (main) { this.#time = main.time; this.zoom = main.zoom; }
+        this.solo = new Set(this.compositionSolo.get('main') ?? []);
       }
       if (e.type === 'change' && this.activeComposition) {
         const duration = e.doc.compositions.find((c) => c.id === this.activeComposition)?.duration;

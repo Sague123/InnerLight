@@ -60,6 +60,8 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(['text3d', 'light', 'camera']), name: z.string().max(200), params: Values.optional() }).strict() }).strict(),
   z.object({ type: z.literal('remove_local_layer'), comp: Id, layer: Id }).strict(),
   z.object({ type: z.literal('move_local_layer_order'), comp: Id, layer: Id, index: z.number().int().min(0) }).strict(),
+  z.object({ type: z.literal('set_local_layer'), comp: Id, layer: Id, name: z.string().max(200).optional(), enabled: z.boolean().optional() }).strict(),
+  z.object({ type: z.literal('duplicate_local_layer'), comp: Id, layer: Id }).strict(),
   /** Отрезок вход/выход (плеер крутит его, экспорт может взять только его); null — убрать. */
   z.object({ type: z.literal('set_range'), range: z.object({ in: TimeRef, out: TimeRef }).strict().nullable() }).strict(),
   /** Настройки проекта: новые файлы ссылкой или копией в media/, формат экспорта по умолчанию. */
@@ -470,6 +472,25 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const comp = doc.compositions.find((c) => c.id === cmd.comp);
       if (!comp || comp.kind !== '3d') throw new CommandError('not_found', '3D-композиция не найдена');
       return { patches: moveIn(comp.layers, cmd.layer, cmd.index, P('compositions', comp.id, 'layers')), touched: [], where: { global: true } };
+    }
+    case 'set_local_layer': {
+      const comp = doc.compositions.find((c) => c.id === cmd.comp);
+      if (!comp?.layers.some((l) => l.id === cmd.layer)) throw new CommandError('not_found', 'объект композиции не найден');
+      const patches: Patch[] = [];
+      for (const key of ['name', 'enabled'] as const) if (cmd[key] !== undefined) patches.push({ op: 'set', path: P('compositions', cmd.comp, 'layers', cmd.layer, key), value: cmd[key] });
+      if (!patches.length) throw new CommandError('empty', 'нет изменений объекта');
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
+    }
+    case 'duplicate_local_layer': {
+      const comp = doc.compositions.find((c) => c.id === cmd.comp);
+      const index = comp?.layers.findIndex((l) => l.id === cmd.layer) ?? -1;
+      if (!comp || comp.kind !== '3d' || index < 0) throw new CommandError('not_found', 'объект композиции не найден');
+      const source = comp.layers[index]!;
+      const prefix = `compositions/${comp.id}/layers/${source.id}`;
+      if (source.parent || comp.layers.some((l) => l.parent === source.id) || source.source || source.stack.length || Object.values(source.params).some((p) => p.expr || p.behaviors.length || p.keys.some((k) => !('s' in k.time))) || doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'дублирование объектов со связями, привязанными ключами, стеком или выражениями пока не поддержано');
+      const copy = structuredClone(source); copy.id = ctx.newId('l'); copy.name = `${source.name} копия`.slice(0, 200);
+      for (const param of Object.values(copy.params)) for (const key of param.keys) key.id = ctx.newId('k');
+      return { patches: [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: index + 1, value: copy }], touched: [], created: [`compositions/${comp.id}/layers/${copy.id}`], where: { global: true } };
     }
     case 'move_local_layer': {
       const comp = doc.compositions.find((c) => c.id === cmd.comp);
