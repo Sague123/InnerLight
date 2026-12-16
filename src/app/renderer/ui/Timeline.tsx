@@ -14,7 +14,8 @@ import { InlineCurve } from './InlineCurve.js';
 import { KeyOperations } from './KeyOperations.js';
 import { useModel } from './App.js';
 import { SnapGuide } from './SnapGuide.js';
-import { useWheelZoom, ZoomSlider } from './Zoom.js';
+import { HeadTools } from './TimelineHead.js';
+import { useWheelZoom, ZoomMenu } from './Zoom.js';
 
 type Band = 'kick' | 'bass' | 'snare' | 'hat';
 interface Row { id: string; name: string; h: number; atrack?: AudioTrackT; band?: Band; vtrack?: VideoTrackT }
@@ -573,10 +574,11 @@ export function Timeline({ model }: { model: AppModel }) {
             onBlur={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) model.setDuration(v); else e.target.value = String(doc.comp.duration); }} />с</label>
         {analyzedTrack && <button className="primary" disabled={model.analysis[analyzedTrack.id]?.status === 'running' || !analyzedTrack.file || !model.audio.has(analyzedTrack.file)} onClick={() => void model.analyze(analyzedTrack.id)}>{model.analysis[analyzedTrack.id]?.status === 'running' ? 'Анализ…' : 'Анализ аудио…'}</button>}
         <div className="grow" />
-        <span className="quiet small">Масштаб</span>
-        <button className="ghost small" title="Весь клип по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 20) / doc.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; }); }}>Весь клип</button>
-        {model.selectedKeys.length > 0 && <KeyOperations model={model} />}
-        <ZoomSlider model={model} />
+        <HeadTools>
+          <KeyOperations model={model} always />
+          <ZoomMenu model={model} />
+          <button className="ghost small" title="Весь клип по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 20) / doc.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; }); }}>Весь клип</button>
+        </HeadTools>
       </div>
       <div className="body">
         <div className="names" ref={names}>{rows.map((r) => {

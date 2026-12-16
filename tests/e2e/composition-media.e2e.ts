@@ -25,9 +25,9 @@ it('переносит медиа в локальную 2D-композицию,
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0]!.setContentSize(1920,1080));
   await page.getByRole('button',{name:'Открыть композицию 2D Композиция'}).click();
   for (const text of ['Длительность, с','Частота кадров, FPS','Ширина, px','Высота, px']) expect(await page.getByText(text,{exact:true}).isVisible()).toBe(true);
-  expect(await page.getByLabel('Кадр композиции').textContent()).toContain('Кадр 0 · 60 FPS');
+  expect(await page.getByLabel('Кадр композиции').textContent()).toBe('кадр 0');
   await page.getByRole('button',{name:'Кадр вперёд'}).click();
-  expect(await page.getByLabel('Кадр композиции').textContent()).toContain('Кадр 1 · 60 FPS');
+  expect(await page.getByLabel('Кадр композиции').textContent()).toBe('кадр 1');
   await page.getByRole('button',{name:'В начало'}).click();
   expect(await page.getByText('Импорт файлов…',{exact:true}).isVisible()).toBe(true);
   expect(await page.getByRole('button',{name:'Добавить video.mp4 в прекомп'}).isVisible()).toBe(true);

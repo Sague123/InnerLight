@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { KEY_OPERATIONS, type KeyOperation } from '../keys-edit.js';
 import type { AppModel } from '../model.js';
 
-export function KeyOperations({ model }: { model: AppModel }) {
-  return <select aria-label="Операции с ключами" value="" onChange={(e) => model.runKeyOperation(e.target.value as KeyOperation | 'copy' | 'paste')}>
-    <option value="">Операции с ключами…</option>
+/** «Ключи» в шапке таймлайна; без выделенных ключей (и без скопированных) недоступны. */
+export function KeyOperations({ model, always = false }: { model: AppModel; always?: boolean }) {
+  const idle = always && !model.selectedKeys.length && !model.keyClip;
+  return <select aria-label="Операции с ключами" title={idle ? 'Операции с ключами: сначала выдели ключи на таймлайне' : 'Операции с ключами: сдвиг, растяжение, реверс, копирование'} disabled={idle} value="" onChange={(e) => model.runKeyOperation(e.target.value as KeyOperation | 'copy' | 'paste')}>
+    <option value="">Ключи</option>
     {KEY_OPERATIONS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
     <option value="copy">Копировать ключи</option>
     <option value="paste" disabled={!model.keyClip}>Вставить ключи</option>
