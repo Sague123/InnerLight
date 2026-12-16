@@ -14,7 +14,8 @@ import { SnapGuide } from './SnapGuide.js';
 import { sceneShot } from './Layers.js';
 import { KeyOperations } from './KeyOperations.js';
 import { Num, ValueEditor } from './Inspector.js';
-import { useWheelZoom, ZoomSlider } from './Zoom.js';
+import { HeadTools } from './TimelineHead.js';
+import { useWheelZoom, ZoomMenu } from './Zoom.js';
 
 interface Row { id: string; kind: 'ruler' | 'layer' | 'param' | 'hint'; h: number; label: string; layer?: LayerT; path?: string; param?: ParamT; spec?: ParamSpec }
 
@@ -397,16 +398,18 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
             <Num label="Время ключа, с" value={active.t} onCommit={(t) => model.dispatch(moveKeysCommands(doc, [{ path: active.path, id: active.key.id }], () => t), 'время ключа')} />
             <ValueEditor spec={selectedSpec} label="Значение ключа" value={active.key.v} onCommit={(v) => model.dispatch([{ type: 'set_key', target: active.path, key: { id: active.key.id, time: active.key.time, v } }], 'значение ключа')} />
           </>}
-          <KeyOperations model={model} />
+          <HeadTools><KeyOperations model={model} /></HeadTools>
           {selKey && <button className="ghost" onClick={() => model.seek(resolveTime(tc, selKey.time))}>К ключу</button>}
           <button className="ghost" aria-label="Удалить ключ" title="Delete" onClick={() => model.deleteSelected()}>Удалить</button>
         </>}
         <button className={model.snap ? 'on' : ''} title="Shift при перетаскивании — без снапа" onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап ¼ доли</button>
         <div className="grow" />
-        {span && <button className="ghost" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 60) / (span[1] - span[0])); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
         {graph && selFound.length > 0 && <button onClick={fitSelection}>К выделению</button>}
         {graph && fit && <button onClick={() => setFit(null)}>Автомасштаб значений</button>}
-        <ZoomSlider model={model} />
+        <HeadTools>
+          <ZoomMenu model={model} />
+          {span && <button className="ghost small" title="Весь шот по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 60) / (span[1] - span[0])); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
+        </HeadTools>
       </div>
       <div className="body">
         <div className="names" ref={names}>

@@ -1,6 +1,6 @@
 import 'dockview-react/dist/styles/dockview.css';
 import { DockviewReact, themeDark, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppModel, DockHandle } from '../model.js';
 import { activeWorkspace, DEFAULT_STEPS, freeId, kindOf, panelDef, panelTitle, type PanelKind } from '../panels.js';
 import { ClaudePanel } from './ClaudePanel.js';
@@ -10,6 +10,7 @@ import { Library } from './Library.js';
 import { ProjectMedia } from './ProjectMedia.js';
 import { SceneTimeline } from './SceneTimeline.js';
 import { Timeline } from './Timeline.js';
+import { HeadSlot } from './TimelineHead.js';
 import { Viewport } from './Viewport.js';
 import { useModel } from './App.js';
 
@@ -43,17 +44,28 @@ function ClaudeTab({ model, api }: { model: AppModel; api: IDockviewPanelProps['
   return <Body kind="claude"><ClaudePanel model={model} /></Body>;
 }
 
+/** Шапка таймлайна: слева вкладки «Главная» и прекомпов (при нехватке места прокручиваются), справа — слот для операций с ключами и масштаба. */
 function CompositionTimeline({ model }: { model: AppModel }) {
   const doc = model.doc!;
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  // выбранная вкладка не должна оставаться за краем прокрутки
+  useEffect(() => { tabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [model.activeComposition, model.openCompositions.length]);
   return <div className="composition-timeline">
-    <div className="composition-tabs" role="tablist" aria-label="Композиции">
-      <button role="tab" aria-selected={!model.activeComposition} onClick={() => model.switchComposition(null)}>Главная</button>
-      {model.openCompositions.map((id) => {
-        const comp = doc.compositions.find((c) => c.id === id);
-        return comp && <button key={id} role="tab" aria-selected={model.activeComposition === id} onClick={() => model.switchComposition(id)}>{comp.name}</button>;
-      })}
+    <div className="timeline-head">
+      <div className="composition-tabs" role="tablist" aria-label="Композиции" ref={tabs}
+        onWheel={(e) => { const el = e.currentTarget; if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollLeft += e.deltaY; }}>
+        <button role="tab" aria-selected={!model.activeComposition} onClick={() => model.switchComposition(null)}>Главная</button>
+        {model.openCompositions.map((id) => {
+          const comp = doc.compositions.find((c) => c.id === id);
+          return comp && <button key={id} role="tab" title={comp.name} aria-selected={model.activeComposition === id} onClick={() => model.switchComposition(id)}>{comp.name}</button>;
+        })}
+      </div>
+      <div className="timeline-head-tools" ref={setSlot} />
     </div>
-    {model.activeComposition ? <SceneTimeline key={model.activeComposition} model={model} /> : <Timeline key="main" model={model} />}
+    <HeadSlot.Provider value={slot}>
+      {model.activeComposition ? <SceneTimeline key={model.activeComposition} model={model} /> : <Timeline key="main" model={model} />}
+    </HeadSlot.Provider>
   </div>;
 }
 
