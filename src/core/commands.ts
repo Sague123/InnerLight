@@ -159,6 +159,16 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_media'), media: Id, name: z.string().max(200).optional(), file: z.string().min(1).max(4096).optional() }).strict(),
   /** Удалить файл из проекта; если на него ссылаются слои — только withLayers: true (слои удаляются). */
   z.object({ type: z.literal('remove_media'), media: Id, withLayers: z.boolean().optional() }).strict(),
+  // браузер проекта: папки и вложение шотов (только ссылки; файлы и кадр не трогаются)
+  z.object({ type: z.literal('add_folder'), id: Id.optional(), name: z.string().min(1).max(200), tab: z.enum(['media', 'shots']), parent: Id.nullable().optional() }).strict(),
+  z.object({ type: z.literal('rename_folder'), folder: Id, name: z.string().min(1).max(200) }).strict(),
+  /** Папка уходит, а её содержимое и подпапки поднимаются на уровень выше. */
+  z.object({ type: z.literal('remove_folder'), folder: Id }).strict(),
+  z.object({ type: z.literal('move_folder'), folder: Id, parent: Id.nullable() }).strict(),
+  /** items — ссылки `media:<id>`, `audio:<файл>`, `shot:<id>`; folder null — на корень вкладки. */
+  z.object({ type: z.literal('move_to_folder'), items: z.array(z.string().min(1).max(4100)).min(1).max(500), folder: Id.nullable() }).strict(),
+  z.object({ type: z.literal('nest_shot'), parent: Id, child: Id }).strict(),
+  z.object({ type: z.literal('unnest_shot'), parent: Id, child: Id }).strict(),
   /** Разрезать клип в момент at (с, время клипа): правая часть — новый клип на той же дорожке. */
   z.object({ type: z.literal('split_audio'), clip: Id, at: z.number(), newId: Id.optional() }).strict(),
   z.object({ type: z.literal('remove_audio'), clip: Id }).strict(),
@@ -320,6 +330,42 @@ function ownerCleanup(doc: ProjectDoc, prefix: string): Patch[] {
     ...Object.keys(doc.meta.owner).filter(hit).map((k) => ({ op: 'unset' as const, path: P('meta', 'owner', k) })),
     ...Object.keys(doc.meta.created).filter(hit).map((k) => ({ op: 'unset' as const, path: P('meta', 'created', k) })),
   ];
+}
+
+/** Убрать из папок и вложений ссылки на то, что удаляется (`shot:<id>`, `media:<id>`): так в браузере не остаётся мёртвых ссылок. */
+function browserCleanup(doc: ProjectDoc, refs: string[]): Patch[] {
+  const gone = new Set(refs);
+  const shotIds = new Set(refs.filter((r) => r.startsWith('shot:')).map((r) => r.slice(5)));
+  const patches: Patch[] = [];
+  for (const f of doc.browser.folders) if (f.items.some((i) => gone.has(i))) patches.push({ op: 'set', path: P('browser', 'folders', f.id, 'items'), value: f.items.filter((i) => !gone.has(i)) });
+  for (let i = doc.browser.nests.length - 1; i >= 0; i--) {
+    const n = doc.browser.nests[i]!;
+    if (shotIds.has(n.parent) || shotIds.has(n.child)) patches.push({ op: 'remove', path: P('browser', 'nests'), index: i });
+  }
+  return patches;
+}
+
+/** Где сейчас лежит элемент и что с ним разрешено делать: ссылка должна указывать на живое медиа/шот (аудио — любой файл). */
+function browserItem(doc: ProjectDoc, item: string): 'media' | 'shots' {
+  const [kind, ...rest] = item.split(':'), ref = rest.join(':');
+  if (kind === 'media') { mediaOf(doc, ref); return 'media'; }
+  if (kind === 'audio' && ref) return 'media';
+  if (kind === 'shot') { if (!doc.shots.some((s) => s.id === ref)) throw new CommandError('not_found', `шот «${ref}» не найден`); return 'shots'; }
+  throw new CommandError('invalid', `элемент «${item}»: нужна ссылка media:<id>, audio:<файл> или shot:<id>`);
+}
+function folderOf(doc: ProjectDoc, id: string) {
+  const index = doc.browser.folders.findIndex((f) => f.id === id);
+  if (index < 0) throw new CommandError('not_found', `папка «${id}» не найдена`);
+  return { folder: doc.browser.folders[index]!, index };
+}
+/** Все папки внутри folder (включая её саму): для проверки «папку нельзя положить в себя». */
+function folderTree(doc: ProjectDoc, id: string): Set<string> {
+  const out = new Set([id]);
+  for (let grew = true; grew;) { grew = false; for (const f of doc.browser.folders) if (f.parent && out.has(f.parent) && !out.has(f.id)) { out.add(f.id); grew = true; } }
+  return out;
+}
+function humanOnly(ctx: CompileCtx, what: string) {
+  if (ctx.author === 'claude') throw new CommandError('not_granted', `${what} — раскладка браузера принадлежит человеку`);
 }
 
 const idOrIndex = (el: unknown, i: number) =>
@@ -667,7 +713,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const { index } = shotOf(doc, cmd.shot);
       // звук видео уходит вместе с шотом
       const linked = doc.audio.filter((a) => a.link === cmd.shot).map((a) => a.id);
-      return { patches: [...removeClips(doc, linked), { op: 'remove', path: P('shots'), index }, ...ownerCleanup(doc, `shots/${cmd.shot}`)], touched: [], where: where(cmd.shot) };
+      return { patches: [...removeClips(doc, linked), { op: 'remove', path: P('shots'), index }, ...ownerCleanup(doc, `shots/${cmd.shot}`), ...browserCleanup(doc, [`shot:${cmd.shot}`])], touched: [], where: where(cmd.shot) };
     }
     case 'split_shot': {
       const { shot, index } = shotOf(doc, cmd.shot);
@@ -807,6 +853,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const patches: Patch[] = [];
       // с конца: индексы ещё не съехали
       for (const sh of [...shots].reverse()) patches.push({ op: 'remove', path: P('shots'), index: doc.shots.indexOf(sh) }, ...ownerCleanup(doc, `shots/${sh.id}`));
+      patches.push(...browserCleanup(doc, shots.map((sh) => `shot:${sh.id}`)));
       patches.push({ op: 'remove', path: P('videoTracks'), index }, ...ownerCleanup(doc, `videoTracks/${cmd.track}`));
       return { patches, touched: [], where: { global: true } };
     }
@@ -1090,6 +1137,76 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       return { patches, touched: [`audio/${clip.id}`], created: [`audio/${id}`], where: { global: true } };
     }
     /* ─── медиа ─── */
+    /* ─── браузер проекта ─── */
+    case 'add_folder': {
+      humanOnly(ctx, 'папки создаёт человек');
+      const parent = cmd.parent ?? null;
+      if (parent && folderOf(doc, parent).folder.tab !== cmd.tab) throw new CommandError('invalid', 'подпапка должна быть на той же вкладке, что и родитель');
+      const id = cmd.id ?? ctx.newId('fld');
+      const folder = { id, name: cmd.name.trim() || 'Папка', tab: cmd.tab, parent, items: [] as string[] };
+      return { patches: [{ op: 'insert', path: P('browser', 'folders'), index: doc.browser.folders.length, value: folder }], touched: [], where: { global: true } };
+    }
+    case 'rename_folder': {
+      humanOnly(ctx, 'папки переименовывает человек');
+      const { folder } = folderOf(doc, cmd.folder);
+      if (folder.name === cmd.name) throw new CommandError('empty', 'у папки уже такое имя');
+      return { patches: [{ op: 'set', path: P('browser', 'folders', folder.id, 'name'), value: cmd.name }], touched: [], where: { global: true } };
+    }
+    case 'remove_folder': {
+      humanOnly(ctx, 'папки убирает человек');
+      const { folder, index } = folderOf(doc, cmd.folder);
+      const patches: Patch[] = [];
+      // подпапки и содержимое поднимаются на уровень выше — ничего не пропадает
+      for (const f of doc.browser.folders) if (f.parent === folder.id) patches.push({ op: 'set', path: P('browser', 'folders', f.id, 'parent'), value: folder.parent });
+      if (folder.parent && folder.items.length) patches.push({ op: 'set', path: P('browser', 'folders', folder.parent, 'items'), value: [...folderOf(doc, folder.parent).folder.items, ...folder.items] });
+      patches.push({ op: 'remove', path: P('browser', 'folders'), index });
+      return { patches, touched: [], where: { global: true } };
+    }
+    case 'move_folder': {
+      humanOnly(ctx, 'папки двигает человек');
+      const { folder } = folderOf(doc, cmd.folder);
+      if (cmd.parent) {
+        if (folderTree(doc, folder.id).has(cmd.parent)) throw new CommandError('invalid', 'папку нельзя положить в саму себя или в свою подпапку');
+        if (folderOf(doc, cmd.parent).folder.tab !== folder.tab) throw new CommandError('invalid', 'папка остаётся на своей вкладке');
+      }
+      if (folder.parent === cmd.parent) throw new CommandError('empty', 'папка уже здесь');
+      return { patches: [{ op: 'set', path: P('browser', 'folders', folder.id, 'parent'), value: cmd.parent }], touched: [], where: { global: true } };
+    }
+    case 'move_to_folder': {
+      humanOnly(ctx, 'элементы раскладывает человек');
+      const items = [...new Set(cmd.items)];
+      const target = cmd.folder ? folderOf(doc, cmd.folder).folder : null;
+      const tabs = new Set(items.map((i) => browserItem(doc, i)));
+      if (tabs.size > 1) throw new CommandError('invalid', 'медиа и шоты лежат на разных вкладках — одной командой их не переложить');
+      if (target && !tabs.has(target.tab)) throw new CommandError('invalid', `в папку вкладки «${target.tab}» такое не кладётся`);
+      const patches: Patch[] = [];
+      // сначала вынимаем из прежних папок (в том числе из целевой — порядок элементов задаётся этой командой), потом кладём
+      const moved = new Map<string, string[]>();
+      for (const f of doc.browser.folders) moved.set(f.id, f.items);
+      for (const f of doc.browser.folders) { const keep = (moved.get(f.id) ?? []).filter((i) => !items.includes(i)); if (keep.length !== f.items.length) moved.set(f.id, keep); }
+      if (target) moved.set(target.id, [...(moved.get(target.id) ?? []), ...items]);
+      for (const f of doc.browser.folders) { const next = moved.get(f.id)!; if (next.length !== f.items.length || next.some((v, i) => v !== f.items[i])) patches.push({ op: 'set', path: P('browser', 'folders', f.id, 'items'), value: next }); }
+      if (!patches.length) throw new CommandError('empty', 'всё уже лежит там');
+      return { patches, touched: [], where: { global: true } };
+    }
+    case 'nest_shot': {
+      humanOnly(ctx, 'вложение шотов задаёт человек');
+      if (cmd.parent === cmd.child) throw new CommandError('invalid', 'шот нельзя вложить в самого себя');
+      if (!doc.shots.some((s) => s.id === cmd.parent)) throw new CommandError('not_found', `шот «${cmd.parent}» не найден`);
+      if (!doc.shots.some((s) => s.id === cmd.child)) throw new CommandError('not_found', `шот «${cmd.child}» не найден`);
+      if (doc.browser.nests.some((n) => n.parent === cmd.parent && n.child === cmd.child)) throw new CommandError('conflict', 'этот шот уже вложен');
+      // child не должен содержать parent (прямо или через других) — иначе получится круг
+      const below = new Set([cmd.child]);
+      for (let grew = true; grew;) { grew = false; for (const n of doc.browser.nests) if (below.has(n.parent) && !below.has(n.child)) { below.add(n.child); grew = true; } }
+      if (below.has(cmd.parent)) throw new CommandError('conflict', 'получится круг: вкладываемый шот уже содержит этот');
+      return { patches: [{ op: 'insert', path: P('browser', 'nests'), index: doc.browser.nests.length, value: { parent: cmd.parent, child: cmd.child } }], touched: [], where: { global: true } };
+    }
+    case 'unnest_shot': {
+      humanOnly(ctx, 'вложение шотов убирает человек');
+      const index = doc.browser.nests.findIndex((n) => n.parent === cmd.parent && n.child === cmd.child);
+      if (index < 0) throw new CommandError('not_found', 'такого вложения нет');
+      return { patches: [{ op: 'remove', path: P('browser', 'nests'), index }], touched: [], where: { global: true } };
+    }
     case 'add_audio_asset': {
       if (ctx.author === 'claude') throw new CommandError('not_granted', 'файлы добавляет человек');
       if (doc.audioAssets.some((asset) => asset.file === cmd.asset.file)) throw new CommandError('conflict', 'файл уже импортирован');
@@ -1121,7 +1238,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         // слои с конца шота: индексы не съезжают
         patches.push({ op: 'remove', path: P('shots', u.shot, 'layers'), index: u.at }, ...ownerCleanup(doc, `shots/${u.shot}/layers/${u.layer}`));
       }
-      patches.push({ op: 'remove', path: P('media'), index }, ...ownerCleanup(doc, `media/${cmd.media}`));
+      patches.push({ op: 'remove', path: P('media'), index }, ...ownerCleanup(doc, `media/${cmd.media}`), ...browserCleanup(doc, [`media:${cmd.media}`]));
       return { patches, touched: [], where: { global: true } };
     }
     case 'remove_audio': {

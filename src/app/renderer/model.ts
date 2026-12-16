@@ -12,6 +12,7 @@ import { resolveTime, timeContext } from '../../core/time.js';
 import type { ValueT } from '../../core/schema.js';
 import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
+import { newFolderName } from './browser.js';
 import { fadeClip, freeAudioTrack, mediaPlacement, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
 import { clipSpan } from '../../core/audio.js';
 import { loopTarget, playStart, rangeOf } from '../../core/range.js';
@@ -846,16 +847,18 @@ export class AppModel {
   stepBeat(n: number) { const doc = this.doc; if (doc) this.seek(snapTime(doc.grid, this.time + (n * 60) / doc.grid.bpm)); }
 
   /* ─── монтаж ─── */
-  addShot(bars = 1) {
+  /** at — с какого момента искать место (по умолчанию плейхед). */
+  addShot(bars = 1, at?: number) {
     const doc = this.doc;
     if (!doc) return;
     const track = this.activeVideoTrack;
-    let r = newShotRange(doc, this.time, bars, this.snap, track);
+    const t0 = at ?? this.time;
+    let r = newShotRange(doc, t0, bars, this.snap, track);
     const cmds: unknown[] = [];
     if (!r || r.end - r.start < bars * doc.grid.beatsPerBar * (60 / doc.grid.bpm) - 1e-3) {
       // упёрлись в конец клипа — клип удлиняется под шот (той же записью истории)
       const room = { ...doc, comp: { ...doc.comp, duration: doc.comp.duration + bars * doc.grid.beatsPerBar * (60 / doc.grid.bpm) + 1 } };
-      const r2 = newShotRange(room, this.time, bars, this.snap, track);
+      const r2 = newShotRange(room, t0, bars, this.snap, track);
       if (r2 && r2.end > doc.comp.duration + 1e-6) { r = r2; cmds.push({ type: 'set_comp', duration: Math.ceil(r2.end * 100) / 100 }); }
     }
     if (!r) return this.toast('Здесь на этой дорожке уже есть шот — выбери другую дорожку или место', 'error');
@@ -866,6 +869,58 @@ export class AppModel {
       if (created) this.select({ kind: 'shot', id: created.id });
     }
   }
+  /**
+   * Открыть шот из браузера (двойной щелчок): так же, как двойной щелчок по клипу на таймлайне.
+   * Из вкладки композиции — сначала назад на главную; плейхед встаёт на начало шота, шот выделяется;
+   * шот-экземпляр композиции открывает её вкладку, обычный — режим «Сцена».
+   */
+  openShot(id: string): boolean {
+    const doc = this.doc, shot = doc?.shots.find((s) => s.id === id);
+    if (!doc || !shot) return false;
+    if (this.activeComposition) this.switchComposition(null);
+    this.seek(resolveTime(timeContext(doc), shot.start));
+    this.select({ kind: 'shot', id });
+    if (shot.comp && doc.compositions.some((c) => c.id === shot.comp)) this.switchComposition(shot.comp);
+    else this.setMode('scene');
+    return true;
+  }
+  /** Новый шот из браузера: на плейхеде, а если там занято — сразу после последнего шота активной дорожки (кнопку можно нажимать подряд). */
+  addShotFromBrowser() {
+    const doc = this.doc;
+    if (!doc) return;
+    const track = this.activeVideoTrack;
+    const busy = !newShotRange(doc, this.time, 1, this.snap, track);
+    const last = shotSpans(doc, track).at(-1);
+    this.addShot(1, busy && last ? last.end : undefined);
+  }
+  /** Выделить шот и поставить плейхед на его начало, не меняя режим (одиночный щелчок в браузере). */
+  focusShot(id: string) {
+    const doc = this.doc, shot = doc?.shots.find((s) => s.id === id);
+    if (!doc || !shot) return;
+    if (this.activeComposition) this.switchComposition(null);
+    this.seek(resolveTime(timeContext(doc), shot.start));
+    this.select({ kind: 'shot', id });
+  }
+
+  /* ─── браузер проекта: папки и вложение (только ссылки, исходные файлы не трогаются) ─── */
+  /** Новая папка на вкладке; возвращает её id. */
+  addFolder(tab: 'media' | 'shots', parent: string | null = null, name?: string): string | null {
+    const doc = this.doc;
+    if (!doc) return null;
+    // id выдаёт Store (счётчик), новая папка — последняя в списке
+    if (!this.dispatch([{ type: 'add_folder', name: name ?? newFolderName(doc, tab), tab, parent }], 'новая папка')) return null;
+    return this.doc!.browser.folders.at(-1)!.id;
+  }
+  renameFolder(folder: string, name: string) {
+    const old = this.doc?.browser.folders.find((f) => f.id === folder);
+    const next = name.trim();
+    if (old && next && next !== old.name) this.dispatch([{ type: 'rename_folder', folder, name: next }], 'имя папки');
+  }
+  removeFolder(folder: string) { this.dispatch([{ type: 'remove_folder', folder }], 'убрать папку'); }
+  moveFolder(folder: string, parent: string | null) { return this.dispatch([{ type: 'move_folder', folder, parent }], 'переложить папку'); }
+  moveToFolder(items: string[], folder: string | null) { return this.dispatch([{ type: 'move_to_folder', items, folder }], 'переложить в папку'); }
+  nestShot(parent: string, child: string) { return this.dispatch([{ type: 'nest_shot', parent, child }], 'вложить шот'); }
+  unnestShot(parent: string, child: string) { return this.dispatch([{ type: 'unnest_shot', parent, child }], 'убрать вложение'); }
   splitShot() {
     const doc = this.doc;
     if (!doc) return;

@@ -690,3 +690,84 @@ header.top > .quiet { flex: 0 1 160px; }
 .vp-head .vp-zoom { color: var(--text2); min-width: 4ch; text-align: right; }
 .vp-head button { height: 20px; padding: 0 6px; font-size: 11px; background: transparent; border-color: transparent; color: var(--text2); }
 .vp-head button:hover:not(:disabled) { background: var(--raised); border-color: var(--line); }
+/* ─── Браузер проекта («Проект»): вкладки «Медиа» и «Шоты», поиск, папки, список и плитки ─── */
+.browser { display: flex; flex-direction: column; gap: 8px; min-height: 100%; min-width: 0; }
+.browser .br-title { margin: 0; font-size: 14px; font-weight: 600; }
+.br-glyph { flex: none; vertical-align: -3px; }
+.br-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.br-tabs { display: flex; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; flex: none; }
+.br-tabs button { border: 1px solid transparent; background: none; color: var(--text2); padding: 3px 11px; border-radius: 6px; font-size: 12px; }
+.br-tabs button.on { background: var(--raised); border-color: #3b3f47; color: var(--text); font-weight: 600; }
+.br-search { flex: 1 1 84px; min-width: 70px; display: flex; align-items: center; gap: 6px; padding: 0 8px; height: 26px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; color: var(--quiet); }
+.br-search:focus-within { border-color: var(--accent-line); }
+.br-search input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; outline: none; font-size: 12px; color: var(--text); }
+.br-import { margin-left: auto; padding: 3px 10px; height: 26px; font-size: 12px; white-space: nowrap; color: var(--text); display: inline-flex; align-items: center; gap: 5px; }
+.br-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.br-tools .ico { flex: none; width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; border-color: transparent; color: var(--quiet); }
+.br-tools .ico:hover { color: var(--text); }
+.br-tools .ico.on { color: var(--text); background: var(--raised); border-color: var(--line); }
+.br-tools .br-size { flex: none; width: 64px; }
+.br-tools { flex-wrap: wrap; row-gap: 4px; }
+.br-tools .br-spacer { flex: 1; }
+.browser .mini { padding: 2px 7px; font-size: 11px; line-height: 16px; white-space: nowrap; }
+.browser .mini.ghost { color: var(--quiet); border-color: transparent; }
+.browser .mini.ghost:hover { color: var(--text); border-color: var(--line); }
+.br-body { flex: 1; min-height: 80px; border-radius: 6px; outline: 1px dashed transparent; outline-offset: 2px; }
+.br-body.drop { outline-color: var(--accent-line); }
+.br-empty { padding: 8px 2px; line-height: 1.45; }
+
+.br-frow { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px; cursor: default; user-select: none; }
+.br-frow:hover { background: var(--raised); }
+.br-frow.drop, .br-item.drop { background: rgba(77, 139, 255, 0.14); outline: 1px solid #4d8bff; }
+.br-twist-s { width: 10px; color: var(--quiet); font-size: 10px; }
+.br-ficon { color: var(--text2); display: inline-flex; }
+.br-fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 12px; }
+.br-rename { flex: 1; min-width: 0; padding: 1px 5px; font-size: 12px; }
+.br-count { margin-left: auto; }
+.br-fbody { margin-left: 9px; padding-left: 6px; }
+
+.br-items.list { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 3px; }
+.br-items.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--s) * 1.25), 1fr)); gap: 6px; margin: 4px 0 6px; }
+.br-item { position: relative; display: flex; align-items: center; gap: 7px; padding: 2px 5px; border-radius: 7px; border: 1px solid transparent; cursor: default; user-select: none; }
+.br-item:hover { background: var(--raised); }
+.br-item.sel { background: rgba(77, 139, 255, 0.12); border-color: #4d8bff; }
+.br-item.flash { animation: br-flash 1.8s ease-out; }
+@keyframes br-flash { 0%, 55% { background: rgba(77, 139, 255, 0.18); border-color: #4d8bff; } 100% { background: transparent; border-color: transparent; } }
+.br-thumb { position: relative; flex: none; width: var(--s); max-width: 38%; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: #2a2d34; display: flex; align-items: center; justify-content: center; }
+.br-thumb .clip-thumb, .br-mini .clip-thumb { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; }
+.br-mark { font: 700 12px Unbounded, Inter, sans-serif; color: var(--text2); letter-spacing: 0.04em; text-align: center; padding: 0 2px; overflow: hidden; }
+.br-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.3; }
+.br-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.br-meta small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.br-add { padding: 1px 6px; font-size: 10px; flex: none; }
+.br-x { padding: 0 6px; line-height: 16px; flex: none; background: none; border-color: transparent; color: var(--quiet); }
+.br-x:hover { color: var(--text); }
+.br-twist { padding: 0; width: 16px; height: 18px; flex: none; background: none; border: 0; color: var(--quiet); font-size: 11px; }
+
+/* плитки: значок сверху, подпись под ним, «На дорожку» — маленькой кнопкой в углу значка */
+.br-items.tiles .br-item { flex-direction: column; align-items: stretch; gap: 4px; padding: 4px; }
+.br-items.tiles .br-thumb { width: 100%; max-width: none; }
+.br-items.tiles .br-add { position: absolute; top: 7px; right: 7px; background: rgba(22, 23, 26, 0.82); }
+.br-items.tiles .br-twist { position: absolute; top: 7px; left: 7px; z-index: 1; background: rgba(22, 23, 26, 0.82); border-radius: 4px; }
+.br-items.tiles .br-x { position: absolute; top: 7px; right: 7px; background: rgba(22, 23, 26, 0.82); }
+.br-items.tiles .br-meta { flex: none; }
+
+/* раскрытый шот: вложенные шоты и использованные медиа ссылками (значок цепочки) */
+.br-shot { display: block; }
+.br-items.tiles .br-shot { grid-column: 1 / -1; }
+.br-items.tiles .br-shot > .br-item { flex-direction: row; align-items: center; }
+.br-items.tiles .br-shot > .br-item .br-thumb { width: var(--s); max-width: 38%; }
+.br-items.tiles .br-shot > .br-item .br-twist, .br-items.tiles .br-shot > .br-item .br-x { position: static; background: none; }
+.br-sub { margin: 0 0 3px 18px; display: flex; flex-direction: column; gap: 0; }
+.br-sub > p { margin: 0 0 2px; }
+.br-link, .br-nest { display: flex; align-items: center; gap: 6px; text-align: left; padding: 1px 6px; min-height: 22px; background: none; border: 1px solid transparent; color: var(--text2); min-width: 0; border-radius: 6px; cursor: default; user-select: none; width: 100%; }
+.br-link:hover, .br-nest:hover { background: var(--raised); }
+.br-link .br-glyph, .br-nest .br-glyph { color: var(--quiet); width: 13px; height: 13px; }
+.br-link .br-name, .br-nest .br-name { flex: 0 1 auto; }
+.br-link small, .br-nest small { flex: none; font-size: 11px; }
+.br-nest .br-x { margin-left: auto; padding: 0 4px; }
+.br-nest.sel { background: rgba(77, 139, 255, 0.12); border-color: #4d8bff; }
+.br-nest.drop { background: rgba(77, 139, 255, 0.14); outline: 1px solid #4d8bff; }
+.br-nest .br-twist { width: 12px; }
+.br-menu .br-menu-head { padding: 4px 10px 2px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--quiet); }
+.br-menu button:disabled { opacity: 0.4; }

@@ -202,7 +202,7 @@ describe('приложение', () => {
   });
 
   it('раскладка: границы панелей тянутся, раскладка пишется в настройки пользователя и сбрасывается', async () => {
-    // левая группа вкладок («Медиа проекта», «Библиотека», «Слои»): её ширина, какая бы вкладка ни была открыта
+    // левая группа вкладок («Браузер», «Библиотека», «Слои»): её ширина, какая бы вкладка ни была открыта
     const width = () => withModel<number>(`const tab = [...document.querySelectorAll('.dv-tab')].find((el) => el.textContent.trim() === 'Библиотека'); return Math.round(tab.closest('.dv-groupview').getBoundingClientRect().width);`);
     const w0 = await width();
     expect(w0).toBeCloseTo(250, -1);

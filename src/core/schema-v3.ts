@@ -15,4 +15,4 @@ export const ProjectV3 = z
 export type ShotV3T = Omit<ShotT, 'track' | 'params'>;
 export type AudioClipV3T = Omit<AudioClipT, 'link'>;
 /** Документ v3: как v4, но шоты без дорожки и параметров, клипы без связи с шотом, нет видеодорожек, медиа и настроек проекта. */
-export type ProjectV3Doc = Omit<ProjectDoc, 'version' | 'shots' | 'videoTracks' | 'settings' | 'media' | 'audio' | 'audioAssets' | 'compositions'> & { version: 3; shots: ShotV3T[]; audio: AudioClipV3T[] };
+export type ProjectV3Doc = Omit<ProjectDoc, 'version' | 'shots' | 'videoTracks' | 'settings' | 'media' | 'audio' | 'audioAssets' | 'compositions' | 'browser'> & { version: 3; shots: ShotV3T[]; audio: AudioClipV3T[] };

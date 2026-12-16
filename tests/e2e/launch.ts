@@ -35,7 +35,7 @@ export async function webglOk(page: Page): Promise<boolean> {
   return failed === 0;
 }
 
-/** Вкладка dockview по названию (после редизайна «Библиотека», «Медиа проекта» и «Слои» — вкладки одной левой панели «Монтажа»). */
+/** Вкладка dockview по названию (после редизайна «Библиотека», «Браузер» и «Слои» — вкладки одной левой панели «Монтажа»). */
 export const openTab = (page: Page, title: string) => page.locator('.dv-tab', { hasText: new RegExp(`^${title}$`) }).click();
 
 /**

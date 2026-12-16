@@ -39,8 +39,8 @@ it('переносит медиа в локальную 2D-композицию,
   await page.getByRole('button',{name:'Отменить',exact:true}).click();
   expect(await page.evaluate('window.__innerlight.doc.compositions[0].layers.length')).toBe(1);
   const parentBefore=await page.evaluate('JSON.stringify(window.__innerlight.doc.shots)');
-  const section=page.locator('section[aria-label="Медиа проекта"]');
-  if (!await section.isVisible()) { await page.getByRole('button',{name:'Панели',exact:true}).click(); await page.getByRole('menuitemcheckbox',{name:'Медиа проекта'}).click(); }
+  const section=page.locator('section[aria-label="Браузер проекта"]');
+  if (!await section.isVisible()) { await page.getByRole('button',{name:'Панели',exact:true}).click(); await page.getByRole('menuitemcheckbox',{name:'Браузер'}).click(); }
   const source=section.locator('[draggable=true]',{hasText:'video.mp4'}); const a=(await source.boundingBox())!;
   const target=(await page.locator('.timeline.scene .scroller').boundingBox())!;
   const beforeFrame=await page.evaluate('window.__frame(3.5,160)');

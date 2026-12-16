@@ -20,7 +20,7 @@ export interface PanelDef {
 
 export const PANELS: readonly PanelDef[] = [
   { kind: 'viewport', title: 'Вьюпорт', multi: false, hint: 'Превью кадра и 3D-вид', area: 'viewport' },
-  { kind: 'projectMedia', title: 'Медиа проекта', multi: false, hint: 'Импортированные ресурсы проекта' },
+  { kind: 'projectMedia', title: 'Браузер', multi: false, hint: 'Медиа и шоты проекта, папки, импорт' },
   { kind: 'library', title: 'Библиотека', multi: true, hint: 'Эффекты и пресеты для шота' },
   { kind: 'layers', title: 'Слои', multi: true, hint: 'Слои шота под плейхедом', area: 'layers' },
   { kind: 'inspector', title: 'Инспектор', multi: true, hint: 'Параметры выбранного объекта' },
