@@ -493,3 +493,14 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .br-nest .br-twist { width: 12px; }
 .br-menu .br-menu-head { padding: 4px 10px 2px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--quiet); }
 .br-menu button:disabled { opacity: 0.4; }
+
+/* карандаш «Переименовать» и ⋯ на строке шота — при наведении и фокусе; «Источник» у ссылки на файл; окно настроек шота */
+.br-acts { display: inline-flex; gap: 1px; flex: none; margin-left: auto; opacity: 0; }
+.br-item:hover .br-acts, .br-nest:hover .br-acts, .br-acts:focus-within, .br-item.sel .br-acts { opacity: 1; }
+.br-act { width: 20px; height: 20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; border-color: transparent; color: var(--quiet); }
+.br-act:hover { color: var(--text); background: var(--raised); }
+.br-nest .br-x { margin-left: 0; }
+.br-item .br-rename, .br-nest .br-rename { flex: 1; font-size: 12px; }
+.br-src { color: var(--accent); font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; }
+.br-settings { width: 340px; }
+.br-settings .kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 10px; align-items: center; }
