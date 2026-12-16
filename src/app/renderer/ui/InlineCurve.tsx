@@ -35,7 +35,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
   const x = (t: number) => (t - start) / (end - start) * 100;
   const y = (v: number) => 8 + (hi - v) / (hi - lo) * (height - 16);
   const valueAt = (clientY: number) => hi - (clientY - plot.current!.getBoundingClientRect().top - 8) / (height - 16) * (hi - lo);
-  const colors = ['#67A9FF', '#FF9F67', '#7BDA9F'];
+  const colors = path.endsWith('/params/speed') ? ['#c36df0', '#FF9F67', '#7BDA9F'] : ['#67A9FF', '#FF9F67', '#7BDA9F'];
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;

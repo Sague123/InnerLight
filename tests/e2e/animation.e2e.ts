@@ -82,7 +82,11 @@ it('редактирует скорость и Time Remap под клипом, �
   const remap = page.locator('.inline-curve[aria-label="Клип 1 · Time Remap"]');
   await remap.dblclick({ position: { x: 100, y: 45 } });
   expect(await model<number>('return m.doc.shots[0].params.remap.keys.length;')).toBeGreaterThan(2);
-  await page.getByRole('button', { name: 'Свернуть кривые Клип 1', exact: true }).click();
+  const secondClip = page.locator('.timeline .clip', { hasText: 'Клип 2' }).first();
+  await secondClip.click({ position: { x: 35, y: 12 } });
+  expect(await page.locator('.inline-curve[aria-label="Клип 1 · Time Remap"]').count()).toBe(0);
+  expect(await page.locator('.inline-curve[aria-label="Клип 2 · Скорость"]').count()).toBe(1);
+  await page.getByRole('button', { name: 'Свернуть кривые Клип 2', exact: true }).click();
   await page.getByRole('combobox', { name: /Линия параметра/ }).selectOption('scale:number');
   for (const [i, label] of ['Клип 1', 'Клип 2', 'Клип 3'].entries()) {
     const lane = page.locator(`.inline-curve[aria-label="${label} · Масштаб · линия дорожки"]`);

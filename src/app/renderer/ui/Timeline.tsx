@@ -95,10 +95,12 @@ export function Timeline({ model }: { model: AppModel }) {
     return { ...row, h: row.h + Math.max(0, ...heights) + trackHeight };
   });
   const toggleCurve = (id: string) => {
-    const next = new Set(expanded);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setExpanded(next);
+    if (expanded.has(id)) {
+      setExpanded(new Set());
+    } else {
+      model.select({ kind: 'shot', id });
+      setExpanded(new Set([id]));
+    }
   };
   const resizeCurve = (e: React.PointerEvent<HTMLButtonElement>, id: string) => {
     if (e.button !== 0) return;
@@ -331,6 +333,7 @@ export function Timeline({ model }: { model: AppModel }) {
   const moveShot = (e: React.MouseEvent, id: string, start: number) => {
     e.stopPropagation();
     pickAt(e, { kind: 'shot', id });
+    if (expanded.size && !expanded.has(id) && !e.ctrlKey && !e.metaKey && !e.shiftKey) setExpanded(new Set([id]));
     if (e.button !== 0) return;
     e.preventDefault();
     const x0 = e.clientX, y0 = e.clientY;
