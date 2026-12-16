@@ -1,30 +1,15 @@
 import { useState } from 'react';
 import { allActions } from '../actions.js';
+import { SYSTEM_KEYS } from '../hotkeys.js';
 import type { AppModel } from '../model.js';
+import { prettyCombo, type Os } from '../keys-label.js';
 import { tileMatches } from './Library.js';
-
-type Os = 'mac' | 'win';
-
-/** Сочетание из настроек (Mod+Shift+Z) — в принятом на системе виде: ⌘⇧Z на Mac, Ctrl+Shift+Z на Windows. */
-export function prettyCombo(combo: string, os: Os): string {
-  const map: Record<string, [string, string]> = {
-    Mod: ['⌘', 'Ctrl'], Alt: ['⌥', 'Alt'], Shift: ['⇧', 'Shift'], Ctrl: ['⌃', 'Ctrl'],
-    ArrowLeft: ['←', '←'], ArrowRight: ['→', '→'], ArrowUp: ['↑', '↑'], ArrowDown: ['↓', '↓'],
-    Space: ['Пробел', 'Пробел'], Escape: ['Esc', 'Esc'], Enter: ['↩', 'Enter'], Delete: ['⌦', 'Delete'], Backspace: ['⌫', 'Backspace'],
-    ЛКМ: ['клик', 'ЛКМ'], ПКМ: ['ПКМ (два пальца / ⌃+клик)', 'ПКМ'], СКМ: ['средняя кнопка', 'СКМ'],
-  };
-  const parts = combo.split('+').map((p) => map[p]?.[os === 'mac' ? 0 : 1] ?? p);
-  return os === 'mac' ? parts.join(parts.some((p) => p.length > 1 && !/^[⌘⌥⇧⌃]$/.test(p)) ? ' ' : '') : parts.join('+');
-}
 
 /** Приёмы мышью и трекпадом — то, чего нет в списке действий. */
 const GESTURES: { group: string; items: [string[], string][] }[] = [
-  { group: 'Общее', items: [
-    [['Mod+Z'], 'отменить'], [['Shift+Mod+Z'], 'повторить'], [['F1'], 'эта справка'],
-  ] },
   { group: 'Панели', items: [
     [['Тянуть вкладку'], 'в другую панель (станет вкладкой), к краю или в середину — разделить; за пределы — плавающая панель'],
-    [['Панели ▾'], 'открыть и закрыть панели, ещё одна такая же, свои рабочие пространства, сброс раскладки'],
+    [['Панели'], 'открыть и закрыть панели, ещё одна такая же, свои рабочие пространства, сброс раскладки'],
     [['Монтаж', 'Сцена'], 'стандартные рабочие пространства; Tab переключает между ними'],
     [['Mod+\\'], 'только вьюпорт / вернуть панели'],
   ] },
@@ -94,47 +79,33 @@ export function HelpDialog({ model }: { model: AppModel }) {
   const [os, setOs] = useState<Os>(window.innerlight.platform === 'darwin' ? 'mac' : 'win');
   const [q, setQ] = useState('');
   const close = () => { model.helpOpen = false; model.changed(); };
+  // сочетания живут в одном месте — «Горячие клавиши»; здесь остаются приёмы мышью и трекпадом
+  const known = new Set([...allActions().flatMap((a) => a.keys), ...SYSTEM_KEYS.flatMap((k) => k.keys)]);
   const match = (keys: string[], text: string) => !q || tileMatches({ name: text, mark: keys.join(' '), words: keys.map((k) => prettyCombo(k, os)).join(' ') }, q);
-  const groups = new Map<string, { keys: string[]; label: string }[]>();
-  for (const a of allActions()) {
-    if (!a.keys.length) continue;
-    const g = groups.get(a.group) ?? [];
-    g.push({ keys: a.keys, label: a.label });
-    groups.set(a.group, g);
-  }
   const Keys = ({ keys }: { keys: string[] }) => <span className="keys">{keys.map((k, i) => <kbd key={i}>{prettyCombo(k, os)}</kbd>)}</span>;
   return (
     <div className="palette-back" onMouseDown={close}>
       <div className="palette help" role="dialog" aria-label="Справка" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') close(); }}>
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-          <h3 style={{ margin: 0 }}>Справка: управление</h3>
+          <h3 style={{ margin: 0 }}>Управление мышью и трекпадом</h3>
           <span className="chips" role="group" aria-label="Система" style={{ margin: 0 }}>
             <button className={os === 'mac' ? 'on' : ''} aria-pressed={os === 'mac'} onClick={() => setOs('mac')}>macOS</button>
             <button className={os === 'win' ? 'on' : ''} aria-pressed={os === 'win'} onClick={() => setOs('win')}>Windows</button>
           </span>
         </div>
-        <input type="search" autoFocus className="search" aria-label="Поиск по справке" placeholder="Поиск: ключ, полёт, масштаб, копировать…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" autoFocus className="search" aria-label="Поиск по справке" placeholder="Поиск: ключ, полёт, масштаб, привязка…" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="help-body">
+          <p className="small">Все сочетания клавиш — одним списком с поиском: <button className="link" onClick={() => { model.helpOpen = false; model.hotkeysOpen = true; model.changed(); }}>Горячие клавиши</button>.</p>
           <p className="quiet small">{os === 'mac'
             ? 'На трекпаде: правая кнопка — клик двумя пальцами или ⌃+клик; средней кнопки нет — сдвиг вида ⌥⇧+клик.'
             : 'Mod в подсказках программы — это Ctrl. Средняя кнопка мыши — сдвиг вида.'}</p>
           {GESTURES.map((g) => {
-            const items = g.items.filter(([k, t]) => match(k, t));
+            const items = g.items.filter(([k, t]) => !k.every((x) => known.has(x)) && match(k, t));
             if (!items.length) return null;
             return (
               <section key={g.group}>
                 <h4>{g.group}</h4>
                 {items.map(([k, t], i) => <div key={i} className="help-row"><Keys keys={k} /><span>{t}</span></div>)}
-              </section>
-            );
-          })}
-          {[...groups].map(([g, items]) => {
-            const shown = items.filter((it) => match(it.keys, it.label));
-            if (!shown.length) return null;
-            return (
-              <section key={g}>
-                <h4>Клавиши · {g}</h4>
-                {shown.map((it, i) => <div key={i} className="help-row"><Keys keys={it.keys} /><span>{it.label}</span></div>)}
               </section>
             );
           })}
