@@ -55,6 +55,7 @@ export const Command = z.discriminatedUnion('type', [
   // клип
   z.object({ type: z.literal('set_comp'), duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
   z.object({ type: z.literal('set_local_comp'), comp: Id, duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
+  z.object({ type: z.literal('set_local_layer_range'), comp: Id, layer: Id, start: z.number().min(0), end: z.number().positive() }).strict(),
   /** Отрезок вход/выход (плеер крутит его, экспорт может взять только его); null — убрать. */
   z.object({ type: z.literal('set_range'), range: z.object({ in: TimeRef, out: TimeRef }).strict().nullable() }).strict(),
   /** Настройки проекта: новые файлы ссылкой или копией в media/, формат экспорта по умолчанию. */
@@ -441,6 +442,13 @@ function removeClip(doc: ProjectDoc, id: string): Patch[] {
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   switch (cmd.type) {
     /* ─── клип ─── */
+    case 'set_local_layer_range': {
+      const comp = doc.compositions.find((c) => c.id === cmd.comp);
+      const layer = comp?.layers.find((l) => l.id === cmd.layer);
+      if (!comp || !layer) throw new CommandError('not_found', 'локальный слой не найден');
+      if (cmd.end <= cmd.start || cmd.end > comp.duration + 1e-6) throw new CommandError('invalid', 'интервал вне композиции');
+      return { patches: [{ op: 'set', path: P('compositions', comp.id, 'layers', layer.id, 'localRange'), value: { start: cmd.start, end: cmd.end } }], touched: [`compositions/${comp.id}/layers/${layer.id}/localRange`], where: { global: true } };
+    }
     case 'set_local_comp': {
       if (!doc.compositions.some((c) => c.id === cmd.comp)) throw new CommandError('not_found', `нет композиции «${cmd.comp}»`);
       const patches: Patch[] = [];

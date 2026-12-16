@@ -85,6 +85,8 @@ export const Layer = z
     name: z.string().max(200),
     enabled: z.boolean(),
     parent: Id.nullable(),
+    /** Видимый интервал слоя в локальном времени композиции; отсутствие означает всю композицию. */
+    localRange: z.object({ start: z.number().min(0), end: z.number().positive() }).strict().refine((r) => r.end > r.start).optional(),
     /** 'lyric:<wordId>' для текста, путь к ассету и т.п. */
     source: z.string().max(500).nullable(),
     params: z.record(z.string(), Param),

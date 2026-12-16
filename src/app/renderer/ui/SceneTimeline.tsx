@@ -1,5 +1,5 @@
 import { applyPending } from '../curve-preview.js';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { evalContext, evaluateParam } from '../../../core/evaluate.js';
 import { getSpec, type ParamSpec } from '../../../core/registry.js';
 import type { KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from '../../../core/schema.js';
@@ -82,6 +82,28 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   for (const r of rows) { top[r.id] = y; y += r.h; }
   const height = graph ? Math.max(bodyH, 120) : Math.max(y, bodyH);
   const x = (t: number) => t * model.zoom;
+  const local2d = doc.compositions.find((c) => c.id === model.activeComposition && c.kind === '2d');
+  const [layerPreview, setLayerPreview] = useState<{ id: string; start: number; end: number } | null>(null);
+  const dragLocalLayer = (e: React.MouseEvent, layer: LayerT, edge: 'move' | 'start' | 'end') => {
+    if (!local2d || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const original = layer.localRange ?? { start: 0, end: local2d.duration };
+    const from = e.clientX;
+    let next = { ...original };
+    const move = (ev: MouseEvent) => {
+      const dt = (ev.clientX - from) / model.zoom;
+      if (edge === 'move') { const d = Math.max(-original.start, Math.min(local2d.duration - original.end, dt)); next = { start: original.start + d, end: original.end + d }; }
+      else if (edge === 'start') next = { ...original, start: Math.max(0, Math.min(original.end - 1 / local2d.fps, original.start + dt)) };
+      else next = { ...original, end: Math.min(local2d.duration, Math.max(original.start + 1 / local2d.fps, original.end + dt)) };
+      setLayerPreview({ id: layer.id, ...next });
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setLayerPreview(null);
+      const start = Math.round(next.start * 10000) / 10000, end = Math.round(next.end * 10000) / 10000;
+      if (Math.abs(start - original.start) > 0.0001 || Math.abs(end - original.end) > 0.0001) model.dispatch([{ type: 'set_local_layer_range', comp: local2d.id, layer: layer.id, start, end }], 'интервал слоя');
+    };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+  };
   const span = shot ? [resolveTime(tc, shot.start), resolveTime(tc, shot.end)] as const : null;
   const selected = new Set(model.selectedKeys.map((k) => kid(k.path, k.id)));
   const pendingTime = new Map<string, number>();
@@ -431,7 +453,13 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
                 if (r.kind === 'layer' && r.layer && shot) {
                   // сводка ключей слоя
                   const all = Object.values(r.layer.params).flatMap((p) => p.keys).concat(r.layer.stack.flatMap((i) => Object.values(i.params).flatMap((p) => p.keys)));
-                  return all.map((k, i) => <span key={`${r.id}:${i}`} className="kdot" style={{ left: x(resolveTime(tc, k.time)), top: top[r.id]! + 9 }} />);
+                  const range = layerPreview?.id === r.layer.id ? layerPreview : r.layer.localRange ?? { start: 0, end: local2d?.duration ?? 0 };
+                  return <Fragment key={r.id}>
+                    {local2d && <div className="local-layer-block" role="button" aria-label={`Интервал слоя ${r.layer.name}`} style={{ left: x(range.start), width: x(range.end - range.start), top: top[r.id]! + 3 }} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'move')}>
+                      <span className="local-layer-edge left" aria-label={`Начало слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'start')} />{r.layer.name}<span className="local-layer-edge right" aria-label={`Конец слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'end')} />
+                    </div>}
+                    {all.map((k, i) => <span key={`${r.id}:${i}`} className="kdot" style={{ left: x(resolveTime(tc, k.time)), top: top[r.id]! + 9 }} />)}
+                  </Fragment>;
                 }
                 if (r.kind !== 'param' || !r.param || !r.path) return null;
                 const path = r.path;

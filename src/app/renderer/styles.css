@@ -194,6 +194,9 @@ header.top { min-width: 0; overflow: hidden; display: flex; align-items: center;
 .timeline .names .graph-names { padding: 0 10px; display: flex; flex-direction: column; gap: 4px; }
 .timeline .names .graph-names div { border: 0; padding: 0; height: auto; }
 .kf { position: absolute; width: 11px; height: 11px; margin-left: -5.5px; background: #c9cdd3; transform: rotate(45deg); border-radius: 1px; cursor: ew-resize; z-index: 3; }
+.local-layer-block { position: absolute; height: 20px; overflow: hidden; background: #405668; border: 1px solid #6f8293; border-radius: 3px; color: #e5e8eb; padding: 1px 9px; white-space: nowrap; cursor: grab; user-select: none; z-index: 2; }
+.local-layer-edge { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.local-layer-edge.left { left: 0; } .local-layer-edge.right { right: 0; }
 .kf.hold { border-radius: 0; background: #9aa0aa; }
 .kf.sel { background: var(--accent); box-shadow: 0 0 0 2px #0e1420, 0 0 0 3px var(--accent); }
 .kdot { position: absolute; width: 6px; height: 6px; margin-left: -3px; background: #6b7280; transform: rotate(45deg); pointer-events: none; }

@@ -391,7 +391,7 @@ function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
   return {
     id: shot.id, name: shot.name, track: shot.track, start, end, time: ts, local: ts - start,
     opacity: Math.min(1, Math.max(0, Number(own.opacity ?? 1))), blend: String(own.blend ?? 'normal'),
-    layers: (comp?.layers ?? shot.layers).filter((l) => l.enabled).map(layer),
+    layers: (comp?.layers ?? shot.layers).filter((l) => l.enabled && (!l.localRange || (sceneTime >= l.localRange.start && sceneTime < l.localRange.end))).map(layer),
     post: (comp?.post ?? shot.post).filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, sceneTime, `${sceneBase}/post`, t)),
   };
 }
