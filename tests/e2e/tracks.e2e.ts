@@ -156,7 +156,9 @@ describe('этап 16: видеодорожки', () => {
   });
 
   it('настройки проекта: пресет 9:16, 25 к/с, ProRes, копия — одной правкой; отмена возвращает', async () => {
-    await page.getByRole('button', { name: 'Настройки проекта', exact: true }).click();
+    // кнопка ⚙ переехала в меню «Настройки» верхней панели
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Настройки проекта…' }).click();
     const dlg = page.getByRole('dialog', { name: 'Настройки проекта' });
     await dlg.getByLabel('Формат кадра').selectOption('9:16');
     await dlg.getByLabel('Частота кадров').selectOption('25');

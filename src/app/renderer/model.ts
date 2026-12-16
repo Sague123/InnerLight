@@ -202,6 +202,7 @@ export class AppModel {
 
   /** Окно справки. */
   helpOpen = false;
+  hotkeysOpen = false;
   /** Окно текста песни. */
   lyricsOpen = false;
   /** Claude в приложении (ставится в main.tsx). */

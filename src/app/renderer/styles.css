@@ -26,11 +26,50 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
 .quiet { color: var(--quiet); }
 .small { font-size: 12px; }
 
-.app { display: grid; grid-template-rows: 52px 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; }
-header.top { min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.app { display: grid; grid-template-rows: 36px 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; }
+header.top { min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header.top > * { flex: none; }
+/* пустое место — между левой и правой частью: «Экспорт» всегда у правого края */
+header.top > .grow { flex: 1 1 0; min-width: 0; }
+header.top button { white-space: nowrap; font-size: 12.5px; }
+.brand { display: flex; align-items: center; gap: 7px; margin-right: 4px; }
+.brand-name { font-size: 13px; letter-spacing: 0.01em; }
+/* рабочее пространство: компактный переключатель; янтарный — только активное */
 .tabs { display: flex; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
 .tabs button { border: 0; background: none; color: var(--text2); padding: 6px 14px; border-radius: 6px; }
 .tabs button.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+header.top .tabs { padding: 1px; border-radius: 7px; max-width: 36vw; overflow: hidden; }
+header.top .tabs button { padding: 3px 11px; border-radius: 6px; font-size: 12.5px; flex: none; }
+/* меню — плоские кнопки с текстом, как в строке меню приложения; открытое — нейтральный фон, не янтарный */
+.menubar { display: flex; gap: 1px; margin-left: 4px; }
+header.top .menubtn { background: none; border: 0; border-radius: 6px; padding: 4px 9px; color: var(--text2); }
+header.top .menubtn:hover, header.top .menubtn.open { background: var(--raised); color: var(--text); }
+header.top .menubtn.open { box-shadow: inset 0 0 0 1px var(--line); }
+header.top .projectinfo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; margin-left: 6px; }
+header.top .tools { display: flex; align-items: center; gap: 2px; }
+header.top .tools .icon { padding: 2px 7px; font-size: 15px; line-height: 1; border: 0; }
+header.top button.export { padding: 4px 14px; margin-left: 6px; }
+/* узкое окно: имя проекта уходит в «Ещё», у знака остаётся только значок */
+header.top.tier-tight .projectinfo { display: none; }
+header.top.tier-tight .brand-name { display: none; }
+header.top.tier-tight { gap: 4px; }
+/* выпадающее меню и окно «Панели» */
+.dropdown { position: fixed; z-index: 70; min-width: 220px; max-width: min(360px, calc(100vw - 12px)); overflow-y: auto; padding: 4px; background: var(--panel); border: 1px solid #3a3e46; border-radius: 8px; box-shadow: 0 12px 32px rgba(0,0,0,0.5); outline: none; }
+.dropdown .mitem { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 5px; padding: 5px 8px; color: var(--text); font-size: 12.5px; }
+.dropdown .mitem:focus, .dropdown .mitem:hover:not(:disabled) { background: var(--raised); outline: none; }
+.dropdown .mitem:disabled { opacity: 0.4; }
+.dropdown .mitem .tick { width: 12px; flex: none; color: var(--accent); font-size: 11px; text-align: center; }
+.dropdown .mitem.group .tick { color: var(--quiet); }
+.dropdown .mitem .mtext { flex: 1; min-width: 0; }
+.dropdown .mitem kbd { flex: none; }
+.dropdown .sep { height: 1px; margin: 4px 2px; background: var(--line); }
+.dropdown .mlabel { padding: 6px 8px 3px 28px; font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--quiet); overflow-wrap: anywhere; }
+.dropdown .mlabel.info { text-transform: none; letter-spacing: 0; font-size: 12px; padding-top: 3px; }
+.dropdown.panels-pop { width: 320px; padding: 0; }
+.dropdown .mcustom { padding: 2px 10px 8px 22px; }
+.panels-body { padding: 10px 12px; }
+.dropdown .mcustom .panels-body { padding: 0; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
 .grow { flex: 1; }
 .timecode { font-family: var(--mono); font-size: 15px; min-width: 76px; }
 .pill { padding: 3px 8px; border-radius: 6px; background: var(--raised); font-family: var(--mono); font-size: 12px; }
@@ -61,9 +100,7 @@ header.top { min-width: 0; overflow: hidden; display: flex; align-items: center;
 .dock .dv-groupview { border: 1px solid var(--line); }
 .dock-empty { padding: 24px; color: var(--quiet); text-align: center; }
 .panel-body { height: 100%; overflow: auto; padding: 12px; background: var(--panel); min-height: 0; }
-.panels-menu { position: relative; display: inline-block; }
-.panels-pop { position: absolute; right: 0; top: 100%; margin-top: 6px; z-index: 50; width: 300px; max-height: 70vh; overflow: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.45); }
-.panels-pop .label { margin: 6px 0 4px; }
+.panels-body .label { margin: 6px 0 4px; }
 .panels-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
 .panels-row label { display: flex; align-items: center; gap: 8px; flex: 1; cursor: pointer; }
 .panels-row input[type=text] { flex: 1; }
@@ -249,8 +286,6 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .viewport canvas.cached { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
 .viewport .previewbar { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 6px; align-items: center; opacity: 0.85; }
 .viewport .previewbar select, .viewport .previewbar button { font-size: 11px; padding: 2px 8px; height: 24px; background: rgba(11,11,14,0.72); }
-header.top button { white-space: nowrap; }
-header.top > .quiet { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline .toolbar > * { flex-shrink: 0; }
 input.search { width: 100%; margin-bottom: 8px; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }

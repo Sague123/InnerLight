@@ -8,10 +8,11 @@ import { ExportDialog } from './ExportDialog.js';
 import { ContextMenu } from './ContextMenu.js';
 import { Dock } from './Dock.js';
 import { Palette } from './Palette.js';
-import { PanelsMenu } from './PanelsMenu.js';
+import { TopBar } from './TopBar.js';
 import { ParticleEditor } from './ParticleEditor.js';
 import { LyricsDialog } from './LyricsDialog.js';
 import { HelpDialog } from './HelpDialog.js';
+import { HotkeysDialog } from './HotkeysDialog.js';
 import { ProjectSettings } from './ProjectSettings.js';
 import { EffectBrowser } from './EffectBrowser.js';
 
@@ -45,6 +46,7 @@ export function App({ model }: { model: AppModel }) {
       {model.project && model.menu && <ContextMenu model={model} {...model.menu} />}
       {model.project && model.lyricsOpen && <LyricsDialog model={model} />}
       {model.project && model.helpOpen && <HelpDialog model={model} />}
+      {model.project && model.hotkeysOpen && <HotkeysDialog model={model} />}
       {model.project && model.fxBrowser && <EffectBrowser model={model} />}
       {model.projectSetup && (model.projectSetup === 'new' || model.project) && <ProjectSettings model={model} mode={model.projectSetup} onClose={() => { model.projectSetup = null; model.changed(); }} />}
       {model.project && model.exportOpen && <ExportDialog model={model} onClose={() => { model.exportOpen = false; model.changed(); }} />}
@@ -96,35 +98,9 @@ function Shell({ model }: { model: AppModel }) {
       const area = (e.target as HTMLElement).closest('[data-area]')?.getAttribute('data-area');
       if (area) model.focusArea = area as typeof model.focusArea;
     }}>
-      <Header model={model} />
+      <TopBar model={model} />
       <Dock model={model} />
     </div>
-  );
-}
-
-function Header({ model }: { model: AppModel }) {
-  const doc = model.doc!;
-  return (
-    <header className="top">
-      <strong>InnerLight</strong>
-      <div className="tabs" role="tablist" aria-label="Рабочее пространство">
-        {model.workspaces.items.map((w) => {
-          const on = w.name === model.workspaces.active;
-          return <button key={w.name} role="tab" aria-selected={on} className={on ? 'active' : ''} title={w.builtin ? `Стандартное пространство «${w.name}»` : `Своё пространство · режим ${w.mode === 'scene' ? 'Сцена' : 'Монтаж'}`} onClick={() => model.setWorkspace(w.name)}>{w.name}</button>;
-        })}
-      </div>
-      <span className="quiet" title={model.project?.dir}>{model.project?.name} · {model.saveState === 'saved' ? 'сохранено' : model.saveState === 'saving' ? 'сохраняю…' : 'ошибка сохранения'}</span>
-      <div className="grow" />
-      <button aria-label="Отменить" title="Отменить (Ctrl/Cmd+Z)" disabled={!model.store?.canUndo} onClick={() => model.undo()}>↶</button>
-      <button aria-label="Повторить" title="Повторить (Shift+Ctrl/Cmd+Z)" disabled={!model.store?.canRedo} onClick={() => model.redo()}>↷</button>
-      <span className="pill" title={doc.grid.source === 'manual' ? 'сетка задана вручную' : 'сетка из анализа'}>{doc.grid.bpm} BPM</span>
-      <div className="grow" />
-      <PanelsMenu model={model} />
-      <button className="ghost" aria-label="Справка" title="Справка: управление и клавиши (F1)" onClick={() => { model.helpOpen = true; model.changed(); }}>?</button>
-      <button className="ghost" aria-label="Настройки проекта" title="Настройки проекта: кадр, частота, длина, экспорт, файлы" onClick={() => { model.projectSetup = 'edit'; model.changed(); }}><Icon name="settings" /></button>
-      <button className="ghost" onClick={() => void window.innerlight.reveal(model.project!.dir)} title="Открыть папку проекта">Папка</button>
-      <button className="primary" title="Mod+E" onClick={() => { model.exportOpen = true; model.changed(); }}>Экспорт…</button>
-    </header>
   );
 }
 
@@ -133,7 +109,7 @@ function useKeys(model: AppModel) {
     const mac = window.innerlight.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (!model.project || model.menu || model.paletteOpen || model.exportOpen || model.lyricsOpen || model.helpOpen || model.fxBrowser) return;
+      if (!model.project || model.menu || model.paletteOpen || model.exportOpen || model.lyricsOpen || model.helpOpen || model.hotkeysOpen || model.fxBrowser) return;
       const combo = comboOf(e, mac);
       // в полях ввода работает только палитра
       if (el.closest('input, select, textarea') && combo !== 'Mod+K') return;

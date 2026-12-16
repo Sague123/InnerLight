@@ -201,11 +201,12 @@ describe('сцена', () => {
     const dlg = page.getByRole('dialog', { name: 'Справка' });
     await dlg.waitFor();
     await dlg.getByRole('button', { name: 'macOS' }).click();
-    expect(await dlg.locator('kbd', { hasText: '⌘Z' }).count()).toBeGreaterThan(0);
+    // список сочетаний живёт в «Горячих клавишах»; здесь — приёмы мышью, они тоже подписаны под систему
+    expect(await dlg.locator('kbd', { hasText: '⌥ клик' }).count()).toBeGreaterThan(0);
     await dlg.getByRole('button', { name: 'Windows' }).click();
-    expect(await dlg.locator('kbd', { hasText: 'Ctrl+Z' }).count()).toBeGreaterThan(0);
+    expect(await dlg.locator('kbd', { hasText: 'Alt+ЛКМ' }).count()).toBeGreaterThan(0);
     await shot('help');
-    await dlg.getByRole('searchbox').fill('копир');
+    await dlg.getByRole('searchbox').fill('орбит');
     expect(await dlg.locator('.help-row').count()).toBeGreaterThan(0);
     await page.keyboard.press('Escape');
     expect(await M<boolean>(`return m.helpOpen;`)).toBe(false);
