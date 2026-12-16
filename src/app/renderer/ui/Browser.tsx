@@ -7,7 +7,7 @@ import {
   nestedShots, nestTargets, refKind, refValue, shotRef, shotSpan, shotTrackName, SIZE_DEFAULT, SIZE_MAX, SIZE_MIN, tabItems, usedMedia,
   type BrowserTab, type BrowserView,
 } from '../browser.js';
-import { isAudioPath } from '../timeline-math.js';
+import { isAudioPath, retime } from '../timeline-math.js';
 import { ClipThumbnail } from './ClipThumbnail.js';
 
 /** Что тянем внутри браузера: ссылки на элементы (JSON-массив) или папку. Для таймлайна по-прежнему ставятся x-innerlight-media / -audio. */
@@ -26,6 +26,8 @@ const GLYPHS: Record<string, React.ReactNode> = {
   list: <><path d="M5.5 4h8M5.5 8h8M5.5 12h8" /><circle cx="2.8" cy="4" r=".6" /><circle cx="2.8" cy="8" r=".6" /><circle cx="2.8" cy="12" r=".6" /></>,
   folder: <path d="M2 4.5a1 1 0 011-1h3l1.5 1.5H13a1 1 0 011 1v6a1 1 0 01-1 1H3a1 1 0 01-1-1z" />,
   link: <><path d="M6.8 9.2a2.6 2.6 0 003.7 0l2-2a2.6 2.6 0 00-3.7-3.7l-.8.8" /><path d="M9.2 6.8a2.6 2.6 0 00-3.7 0l-2 2a2.6 2.6 0 003.7 3.7l.8-.8" /></>,
+  pencil: <path d="M10.5 3.2l2.3 2.3M3 13l.6-2.7 7-7 2.1 2.1-7 7z" />,
+  dots: <><circle cx="3.5" cy="8" r=".9" /><circle cx="8" cy="8" r=".9" /><circle cx="12.5" cy="8" r=".9" /></>,
   note: <><path d="M6 11.5V3.5l6-1.5v8" /><circle cx="4.5" cy="11.5" r="1.6" /><circle cx="10.5" cy="10" r="1.6" /></>,
 };
 function Glyph({ name }: { name: keyof typeof GLYPHS }) {
@@ -50,6 +52,8 @@ export function Browser({ model }: { model: AppModel }) {
   const [drop, setDrop] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null); // ключ строки шота
+  const [settingsFor, setSettingsFor] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
 
   const setTab = (t: BrowserTab) => { setTabState(t); savePref('browserTab', t); };
@@ -196,14 +200,28 @@ export function Browser({ model }: { model: AppModel }) {
     const pick = () => { setActiveKey(key); model.focusShot(shot.id); };
     const menuOf = (e: React.MouseEvent) => { pick(); open(e, shot.name, [
       { label: 'Открыть', run: choose(() => model.openShot(shot.id)) },
+      { label: 'Настройки шота…', run: choose(() => setSettingsFor(shot.id)) },
+      { label: 'Переименовать', run: choose(() => setRenaming(key)) },
       { label: isOpen ? 'Свернуть' : 'Раскрыть', run: choose(() => toggleShot(key)) },
-      ...(via ? ['-' as const, { label: `Убрать из «${via.name}»`, run: choose(() => model.unnestShot(via.id, shot.id)) }] : []),
+      ...(via ? ['-' as const, { label: `Убрать из шота «${via.name}»`, run: choose(() => model.unnestShot(via.id, shot.id)) }] : []),
       '-', { heading: 'Вложить в' },
       ...(targets.length ? targets.map((t) => ({ label: t.name, run: choose(() => { model.nestShot(t.id, shot.id); if (!expanded.has(`${t.id}`)) setExpanded((p) => new Set(p).add(`${t.id}`)); }) })) : [{ label: 'Некуда', disabled: true, run: () => {} }]),
       '-', ...moveEntries([ref], 'shots'),
     ]); };
     const twist = (cls: string) => (
       <button className={cls} aria-label={`${isOpen ? 'Свернуть' : 'Раскрыть'} ${shot.name}`} aria-expanded={isOpen} onClick={(e) => { e.stopPropagation(); toggleShot(key); }} onDoubleClick={(e) => e.stopPropagation()}>{isOpen ? '▾' : '▸'}</button>
+    );
+    const commitName = (v: string) => { setRenaming(null); const n = v.trim(); if (n && n !== shot.name) model.dispatch([{ type: 'set_shot', shot: shot.id, name: n }], 'имя шота'); };
+    // имя: обычная подпись или поле ввода прямо в строке; карандаш и ⋯ видны при наведении и фокусе
+    const nameCell = renaming === key
+      ? <input type="text" className="br-rename" aria-label={`Новое имя шота ${shot.name}`} autoFocus defaultValue={shot.name} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onFocus={(e) => e.currentTarget.select()}
+          onBlur={(e) => commitName(e.currentTarget.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = shot.name; e.currentTarget.blur(); } }} />
+      : <span className="br-name">{shot.name}</span>;
+    const tools = renaming === key ? null : (
+      <span className="br-acts">
+        <button className="br-act" aria-label={`Переименовать ${shot.name}`} title="Переименовать" onClick={(e) => { e.stopPropagation(); setRenaming(key); }} onDoubleClick={(e) => e.stopPropagation()}><Glyph name="pencil" /></button>
+        <button className="br-act" aria-label={`Действия с шотом ${shot.name}`} aria-haspopup="menu" title="Действия" onClick={(e) => { e.stopPropagation(); menuOf(e); }} onDoubleClick={(e) => e.stopPropagation()}><Glyph name="dots" /></button>
+      </span>
     );
     const title = `${shot.name}\n${shotTrackName(doc, shot)} · ${fmtTime(span.start)}–${fmtTime(span.end)}\nДвойной щелчок — открыть шот`;
     const handlers = {
@@ -217,18 +235,20 @@ export function Browser({ model }: { model: AppModel }) {
           <div className={`br-nest ${highlighted ? 'sel' : ''} ${drop === `n:${key}` ? 'drop' : ''}`} data-ref={ref} data-kind="shot" role="treeitem" aria-expanded={isOpen} aria-selected={highlighted} aria-label={`Шот ${shot.name}`} title={title} {...handlers}>
             {hasInside ? twist('br-twist') : <span className="br-twist" />}
             <Glyph name="link" />
-            <span className="br-name">{shot.name}</span>
+            {nameCell}
             <small className="quiet">{fmtDur(span.end - span.start)}</small>
-            <button className="br-x" aria-label={`Убрать ${shot.name} из ${via.name}`} title="Убрать вложение (шот останется в проекте)" onClick={(e) => { e.stopPropagation(); model.unnestShot(via.id, shot.id); }} onDoubleClick={(e) => e.stopPropagation()}>×</button>
+            {tools}
+            <button className="br-x" aria-label={`Убрать из шота ${via.name}: ${shot.name}`} title="Убрать из шота — удаляется только связь; сам шот и исходные файлы остаются" onClick={(e) => { e.stopPropagation(); model.unnestShot(via.id, shot.id); }} onDoubleClick={(e) => e.stopPropagation()}>×</button>
           </div>
         ) : (
           <div className={`br-item ${highlighted ? 'sel' : ''} ${drop === `n:${key}` ? 'drop' : ''}`} data-ref={ref} data-kind="shot" role="treeitem" aria-expanded={isOpen} aria-selected={highlighted} aria-label={`Шот ${shot.name}`} title={title} {...handlers}>
             {twist('br-twist')}
             {thumb(used[0], String(doc.shots.indexOf(shot) + 1).padStart(2, '0'), '#20283A')}
             <div className="br-meta">
-              <span className="br-name">{shot.name}</span>
-              <small className="quiet">{fmtDur(span.end - span.start)} · {doc.comp.fps} FPS{children.length ? ` · вложено: ${children.length}` : ''}</small>
+              {nameCell}
+              <small className="quiet">Шот · {fmtDur(span.end - span.start)} · {doc.comp.fps} FPS{children.length ? ` · вложено: ${children.length}` : ''}</small>
             </div>
+            {tools}
           </div>
         )}
         {isOpen && (
@@ -238,6 +258,7 @@ export function Browser({ model }: { model: AppModel }) {
               <button key={m.id} className="br-link" aria-label={`Медиа ${m.name} шота ${shot.name}`} title={`${isLinkedFile(m.file) ? 'ссылка на файл' : 'файл в проекте'}: ${m.file}`}
                 onClick={() => { setTab('media'); setFlash(mediaRef(m.id)); }}>
                 <Glyph name="link" />
+                <small className="br-src">Источник</small>
                 <span className="br-name">{m.name}</span><small className="quiet">{mediaInfo(m).replace(` · ${KIND_LABEL.image}`, '')}{missing(m.file) ? ' · нет файла' : ''}</small>
               </button>
             ))}
@@ -339,6 +360,7 @@ export function Browser({ model }: { model: AppModel }) {
           ? <p className="quiet small br-empty">{tab === 'media' ? 'Пока пусто. «Импорт» добавит фото, видео и звук — файлы остаются там, где лежат (или копируются, если так выбрано в настройках проекта).' : 'Шотов пока нет. «+ Шот» создаст шот на таймлайне, он сразу появится здесь; двойной щелчок откроет его.'}</p>
           : <div role="tree" aria-label={tab === 'media' ? 'Медиа проекта' : 'Шоты проекта'}>{level(null, rootLoose)}</div>}
       </div>
+      {settingsFor && doc.shots.some((x) => x.id === settingsFor) && <ShotSettings model={model} id={settingsFor} onClose={() => setSettingsFor(null)} />}
       {menu && (
         <div className="ctx-backdrop" onMouseDown={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }} onKeyDown={(e) => { if (e.key === 'Escape') setMenu(null); }}>
           <BrowserMenu menu={menu} close={() => setMenu(null)} />
@@ -384,6 +406,54 @@ function BrowserMenu({ menu, close }: { menu: MenuState; close: () => void }) {
         : 'heading' in it
           ? <div key={`h${i}`} className="br-menu-head" role="presentation">{it.heading}</div>
           : <button key={`${i}:${it.label}`} role="menuitem" disabled={it.disabled} onClick={it.run}><span className="ctx-label">{it.label}</span></button>)}
+    </div>
+  );
+}
+
+/**
+ * Настройки шота: название и длительность — свойства самого шота (set_shot). Размер кадра и частота — те, что уже есть:
+ * у шота-композиции это поля композиции (set_local_comp, те же, что в инспекторе), у обычного шота они общие с проектом
+ * (открывается существующее окно «Настройки проекта»). Второй копии этих данных нет.
+ */
+function ShotSettings({ model, id, onClose }: { model: AppModel; id: string; onClose: () => void }) {
+  const doc = model.doc!;
+  const shot = doc.shots.find((x) => x.id === id)!;
+  const comp = shot.comp ? doc.compositions.find((c) => c.id === shot.comp) : undefined;
+  const span = shotSpan(doc, shot);
+  const dur = Math.round((span.end - span.start) * 10000) / 10000;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+  const num = (label: string, value: number, min: number, commit: (v: number) => void, step = 'any') => (
+    <input type="number" aria-label={label} key={`${label}:${value}`} defaultValue={value} min={min} step={step}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); }}
+      onBlur={(e) => { const v = Number(e.currentTarget.value); if (Number.isFinite(v) && v >= min && Math.abs(v - value) > 1e-9) commit(v); else e.currentTarget.value = String(value); }} />
+  );
+  return (
+    <div className="palette-back" onMouseDown={onClose}>
+      <div className="palette br-settings" role="dialog" aria-label={`Настройки шота ${shot.name}`} onMouseDown={(e) => e.stopPropagation()}>
+        <h3 style={{ margin: '0 0 12px' }}>Настройки шота</h3>
+        <div className="kv">
+          <span className="quiet">Название</span>
+          <input type="text" aria-label="Название шота" key={shot.name} defaultValue={shot.name}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); }}
+            onBlur={(e) => { const n = e.currentTarget.value.trim(); if (n && n !== shot.name) model.dispatch([{ type: 'set_shot', shot: shot.id, name: n }], 'имя шота'); else e.currentTarget.value = shot.name; }} />
+          <span className="quiet">Длительность, с</span>
+          {num('Длительность шота, с', dur, 0.01, (v) => model.dispatch([{ type: 'set_shot', shot: shot.id, end: retime(doc, shot.end, span.start + v) }], 'длительность шота'))}
+          {comp ? <>
+            <span className="quiet">Ширина, px</span>{num('Ширина кадра, px', comp.w, 16, (v) => model.dispatch([{ type: 'set_local_comp', comp: comp.id, w: Math.round(v) }], 'ширина композиции'), '1')}
+            <span className="quiet">Высота, px</span>{num('Высота кадра, px', comp.h, 16, (v) => model.dispatch([{ type: 'set_local_comp', comp: comp.id, h: Math.round(v) }], 'высота композиции'), '1')}
+            <span className="quiet">FPS</span>{num('FPS шота', comp.fps, 1, (v) => model.dispatch([{ type: 'set_local_comp', comp: comp.id, fps: v }], 'fps композиции'))}
+          </> : <>
+            <span className="quiet">Размер кадра</span><span aria-label="Размер кадра шота">{doc.comp.w}×{doc.comp.h}</span>
+            <span className="quiet">FPS</span><span aria-label="FPS шота">{doc.comp.fps}</span>
+          </>}
+        </div>
+        {!comp && <p className="quiet small" style={{ margin: '10px 0 0' }}>У этого шота своего кадра нет: размер и частота общие с проектом. <button className="mini" onClick={() => { onClose(); model.projectSetup = 'edit'; model.changed(); }}>Настройки проекта…</button></p>}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}><button className="primary" onClick={onClose}>Готово</button></div>
+      </div>
     </div>
   );
 }

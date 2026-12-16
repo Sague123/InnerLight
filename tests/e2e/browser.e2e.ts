@@ -105,7 +105,7 @@ it('импорт, новый шот, двойной щелчок, папки, в
     await br().getByRole('button', { name: 'Новый шот' }).click();
     expect(await shotRow('Шот 1').count()).toBe(1); // без перезагрузки и переключения вкладок
     expect(await model<number>('m.doc.shots.length')).toBe(1);
-    expect(await shotRow('Шот 1').locator('small').textContent()).toBe('00:02.00 · 60 FPS'); // длительность и частота кадров
+    expect(await shotRow('Шот 1').locator('small').textContent()).toBe('Шот · 00:02.00 · 60 FPS'); // длительность и частота кадров
     await model<void>('m.seek(9)'); // плейхед уехал: открытие обязано вернуть его к шоту
     await br().getByRole('button', { name: 'Новый шот' }).click();
     await br().getByRole('button', { name: 'Новый шот' }).click();
@@ -173,7 +173,7 @@ it('импорт, новый шот, двойной щелчок, папки, в
     // вложение — компактная строка со значком ссылки, без карточки с кадром
     const nested = sub.locator('[data-kind=shot]').first();
     expect(await nested.locator('.br-thumb').count()).toBe(0);
-    expect(await nested.locator('svg.br-glyph').count()).toBe(1);
+    expect(await nested.locator(':scope > svg.br-glyph').count()).toBe(1);
     expect((await nested.boundingBox())!.height).toBeLessThan(32);
     // выделена только строка, по которой кликнули (Шот 3 стоит и в папке, и внутри Шота 1)
     const lit = br().locator('[data-kind=shot].sel');
