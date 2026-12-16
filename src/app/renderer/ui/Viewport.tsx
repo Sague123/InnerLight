@@ -14,7 +14,7 @@ import { handleCommand, handlePoint, keyMoveCommand, PathOverlay, sortedKeys } f
 import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview-cache.js';
 import { isAudioPath, shotAt } from '../timeline-math.js';
 import { useModel } from './App.js';
-import { Transport } from './Transport.js';
+import { Icon } from './Icons.js';
 import { iconPosition, iconSprite, lightGizmo } from '../render/scene-icons.js';
 
 export const VIEWS: [ViewKind, string, string][] = [['camera', 'Камера', '1'], ['free', 'Свободный', '2'], ['top', 'Сверху', '3'], ['side', 'Сбоку', '4'], ['front', 'Спереди', '5']];
@@ -78,7 +78,6 @@ export function Viewport({ model }: { model: AppModel }) {
       <div className={`panes panes-${n}`}>
         {Array.from({ length: n }, (_, i) => <ViewPane key={`${n}:${i}`} model={model} index={i} multi={n > 1} />)}
       </div>
-      <Transport model={model} />
     </div>
   );
 }
@@ -90,6 +89,7 @@ export function Viewport({ model }: { model: AppModel }) {
 function ViewPane({ model, index, multi }: { model: AppModel; index: number; multi: boolean }) {
   useModel(model);
   const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), cached = useRef<HTMLCanvasElement>(null), cube = useRef<SVGSVGElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
   const [hud, setHud] = useState('');
   const [failed, setFailed] = useState<string | null>(null);
   const [fps, setFps] = useState(0);
@@ -603,11 +603,23 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     };
   }, [model, index, primary, multi]);
 
+  // оверлей плеера лежит по низу самого кадра (канвас по центру панели), а не панели
+  useEffect(() => {
+    const c = canvas.current, o = overlay.current, b = box.current;
+    if (!c || !o || !b) return;
+    const place = () => { o.style.left = `${c.offsetLeft}px`; o.style.width = `${c.offsetWidth}px`; o.style.top = `${c.offsetTop + c.offsetHeight}px`; };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(c); ro.observe(b);
+    return () => ro.disconnect();
+  }, [primary]);
+
   const doc = model.renderDoc!;
   const commitText = () => {
     if (edit && paramRef(doc, edit.path)) model.commitParam(edit.path, edit.text, 'текст');
     setEdit(null);
   };
+  const prerenderPercent = model.prerender ? Math.round(((model.prerender.next - model.prerender.from) / (model.prerender.to - model.prerender.from + 1)) * 100) : 0;
   const viewName = VIEWS.find((v) => v[0] === view)![1];
   const q = primary ? model.previewQuality : pane?.quality ?? 'half';
   const setQ = (v: PreviewQuality) => (primary ? model.setPreviewQuality(v) : model.setPaneQuality(index, v));
@@ -627,7 +639,20 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       <canvas ref={canvas} data-testid={primary ? 'viewport' : `viewport-${index}`} />
       {primary && <canvas ref={cached} className="cached" aria-hidden style={{ visibility: 'hidden' }} />}
       {(hud || (scene && view !== 'camera') || multi) && <span className="hud">{[primary ? hud : '', scene && (view !== 'camera' || multi) ? viewName : '', model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}
-      <span className="hud fps mono small" title="Кадров в секунду в превью">{fps} fps{q === 'auto' && primary && model.previewScale < 1 ? ` · ${model.previewScale === 0.5 ? '½' : '¼'}` : ''}</span>
+      <div className="view-actions">
+        {primary && <>
+          <select aria-label="Качество превью" title="Качество превью" value={model.previewQuality} onChange={(e) => model.setPreviewQuality(e.target.value as PreviewQuality)}><option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option></select>
+          {model.prerender
+            ? <button className="on prerender" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер <span className="prerender-bar" role="progressbar" aria-valuenow={prerenderPercent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${prerenderPercent}%` }} /></span> {prerenderPercent} % ✕</button>
+            : <button className="prerender" onClick={() => model.startPrerender()} title="Отрендерить выделенный шот или клип в память">Пререндер</button>}
+        </>}
+              <span className="hud fps mono small" title="Кадров в секунду в превью">{fps} fps{q === 'auto' && primary && model.previewScale < 1 ? ` · ${model.previewScale === 0.5 ? '½' : '¼'}` : ''}</span>
+      </div>
+      {primary && <div className="frame-overlay" ref={overlay} role="toolbar" aria-label="Плеер">
+        <button aria-label="Кадр назад" title="Кадр назад (←)" onClick={() => model.step(-1)}><Icon name="back" /></button>
+        <button className="play" aria-label={model.playing ? 'Пауза' : 'Воспроизвести'} title={`${model.playing ? 'Пауза' : 'Воспроизвести'} (Пробел)`} onClick={() => model.toggle()}><Icon name={model.playing ? 'pause' : 'play'} /></button>
+        <button aria-label="Кадр вперёд" title="Кадр вперёд (→)" onClick={() => model.step(1)}><Icon name="next" /></button>
+      </div>}
       <svg ref={cube} className="axis-cube" viewBox="-36 -36 72 72" width="72" height="72" role="group" aria-label="Оси: клик — смотреть вдоль оси" style={{ display: 'none' }}>
         {AXES.filter((a) => a.label).map((a) => <line key={a.id} data-line={a.id} x1="0" y1="0" x2="0" y2="0" stroke={a.color} strokeWidth="2" />)}
         {AXES.map((a) => (

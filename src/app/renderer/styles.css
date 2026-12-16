@@ -295,29 +295,23 @@ input.search { width: 100%; margin-bottom: 8px; }
 .layers .item .tag { display: inline-flex; align-items: center; justify-content: center; }
 .type-chips button { display: inline-flex; align-items: center; gap: 4px; }
 .layers .ico svg { display: block; }
-/* плеер: слева инструменты, по центру группа кнопок с временем и кадром, справа превью и пререндер; в узком окне вторая строка */
-.transport-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 12px; row-gap: 4px; padding: 4px 6px 0; container-type: inline-size; }
-.transport-bar .transport-tools { justify-self: start; min-width: 0; flex-wrap: wrap; }
-.transport-center { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.transport-readout { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
-.transport-readout .timecode { font-variant-numeric: tabular-nums; }
-.transport-bar .transport { gap: 4px; }
-.transport-bar .transport button { height: 30px; min-width: 30px; border-radius: 7px; border-color: transparent; }
-.transport-bar .transport button:hover:not(:disabled) { background: var(--raised); border-color: var(--line); }
-.transport-bar .transport .play { min-width: 48px; background: var(--accent); border-color: var(--accent); }
-.transport-bar .transport .play:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); filter: brightness(1.08); }
-.transport-side { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
-.transport-side select, .transport-side button { height: 24px; padding: 2px 8px; font-size: 11px; }
-.transport-side .sep { width: 1px; align-self: stretch; margin: 2px 0; background: var(--line); }
-.transport-side .prerender { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* оверлей плеера по низу кадра: виден при наведении на вьюпорт, пока курсор на кнопках или в них фокус с клавиатуры; места не занимает */
+.frame-overlay { position: absolute; z-index: 6; display: flex; justify-content: center; align-items: center; gap: 6px; padding: 8px 0 12px; transform: translateY(-100%); opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+.viewport:hover .frame-overlay, .frame-overlay:hover, .frame-overlay:has(:focus-visible) { opacity: 1; }
+.frame-overlay button { pointer-events: auto; height: 32px; min-width: 32px; background: rgba(11,11,14,0.55); border-color: rgba(255,255,255,0.14); backdrop-filter: blur(4px); }
+.frame-overlay .play { min-width: 48px; background: rgba(255,159,67,0.78); border-color: transparent; color: var(--accent-ink); }
+.frame-overlay button:hover:not(:disabled) { background: rgba(11,11,14,0.78); }
+.frame-overlay .play:hover:not(:disabled) { background: var(--accent); }
+/* компактные действия в углу вьюпорта: качество, пререндер (прогресс — только во время него), fps */
+.view-actions { position: absolute; right: 12px; top: 8px; display: flex; align-items: center; gap: 6px; z-index: 6; }
+.view-actions select, .view-actions button { height: 24px; padding: 2px 8px; font-size: 11px; background: rgba(11,11,14,0.72); }
+.view-actions .hud.fps { position: static; }
+.view-actions .prerender { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .prerender-bar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--bg); overflow: hidden; }
 .prerender-bar i { display: block; height: 100%; background: var(--accent); }
-@container (max-width: 700px) {
-  .transport-bar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .transport-center { grid-column: 1 / -1; grid-row: 1; justify-self: center; }
-  .transport-bar .transport-tools { grid-row: 2; }
-  .transport-side { grid-row: 2; }
-}
+/* время у плейхеда на линейке */
+.playhead-time { position: absolute; top: 2px; left: 5px; padding: 1px 6px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); font: 600 11px var(--mono); white-space: nowrap; pointer-events: none; }
+.playhead-time.flip { left: auto; right: 5px; }
 
 .palette.help { width: 720px; max-height: 80vh; display: flex; flex-direction: column; padding: 16px; }
 .help-body { overflow: auto; min-height: 0; }

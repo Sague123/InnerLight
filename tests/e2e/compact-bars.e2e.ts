@@ -43,17 +43,6 @@ async function expectHeadFits() {
   boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => expect(apart(a, b), 'элементы шапки перекрываются').toBe(true)));
 }
 
-/** Плеер: три части не перекрываются и лежат внутри панели. */
-async function expectPlayerFits() {
-  const bar = await box(page.locator('.transport-bar'));
-  const parts = [page.locator('.transport-tools'), page.locator('.transport-center'), page.locator('.transport-side')];
-  const boxes: Box[] = [];
-  for (const p of parts) { const b = await box(p); expect(inside(b, bar), 'часть плеера за краем').toBe(true); boxes.push(b); }
-  boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => expect(apart(a, b), 'части плеера перекрываются').toBe(true)));
-  for (const b of await page.locator('.transport-bar button, .transport-bar select').all()) expect(inside(await box(b), bar), 'кнопка плеера за краем').toBe(true);
-  return { bar, group: boxes[1]! };
-}
-
 let gl = true;
 beforeAll(async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'innerlight-compact-'));
@@ -73,32 +62,89 @@ beforeAll(async () => {
 }, 90000);
 afterAll(async () => { await app?.close(); });
 
-it('плеер: инструменты слева, группа кнопок с временем и кадром по центру, превью и пререндер справа; ничего не перекрывается в обычном и узком окне', async () => {
+it('вьюпорт: плеер — оверлей по низу кадра при наведении, кадр не меняет размер; время у плейхеда; качество и пререндер компактно', async () => {
   await resize(1600, 900);
   await page.evaluate('window.__innerlight.seek(1.25)');
-  expect((await page.locator('.transport-bar .timecode').textContent())).toBe('00:01.25');
-  expect(await page.getByLabel('Кадр композиции').textContent()).toBe('кадр 75');
-  // дублей времени нет: один таймкод и номер кадра; такт и частота остались в подсказках
-  const text = (await page.locator('.transport-bar').innerText()).replace(/\s+/g, ' ');
-  expect(text).toContain('00:01.25 · кадр 75');
-  expect(text).not.toMatch(/такт|FPS/);
-  expect((text.match(/\d\d:\d\d\.\d\d/g) ?? []).length).toBe(1);
-  expect(await page.getByLabel('Кадр композиции').getAttribute('title')).toContain('60 FPS');
-  expect(await page.locator('.transport-bar .timecode').getAttribute('title')).toContain('такт 1');
-  // группа «в начало · кадр назад · play · кадр вперёд» — по центру панели
-  expect(await page.locator('.transport-tools button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['Выбор', 'Лезвие', 'Метка', 'Магнит']);
-  const names = await page.locator('.transport-bar .transport button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
-  expect(names).toEqual(['В начало', 'Кадр назад', 'Воспроизвести', 'Кадр вперёд']);
-  const normal = await expectPlayerFits();
-  expect(Math.abs(normal.group.x + normal.group.width / 2 - (normal.bar.x + normal.bar.width / 2))).toBeLessThan(2); // группа с временем — по центру
-  const readout = await box(page.locator('.transport-readout')), buttons = await box(page.locator('.transport-bar .transport'));
-  expect(readout.x).toBeGreaterThanOrEqual(right(buttons)); // время рядом с группой, справа от неё
+  const canvas = page.getByTestId('viewport'), overlay = page.locator('.frame-overlay');
+  const away = async () => { await page.mouse.move(800, 760); await page.waitForTimeout(350); };
+  const opacity = () => overlay.evaluate((el) => Number((el.ownerDocument.defaultView as unknown as { getComputedStyle(e: unknown): { opacity: string } }).getComputedStyle(el).opacity));
+  // постоянной нижней полосы плеера нет
+  expect(await page.locator('.transport-bar').count()).toBe(0);
+  await away();
+  const clean = await box(canvas);
+  expect(await opacity()).toBe(0);
+  const framePng = await frame(1);
+  // наведение на кадр: три кнопки внизу самого изображения, размер кадра прежний
+  const c = clean;
+  await page.mouse.move(c.x + c.width / 2, c.y + c.height / 3);
+  await page.waitForTimeout(350);
+  expect(await opacity()).toBe(1);
+  expect(await box(canvas)).toEqual(clean);
+  const names = await overlay.locator('button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+  expect(names).toEqual(['Кадр назад', 'Воспроизвести', 'Кадр вперёд']);
+  const ob = await box(overlay);
+  expect(ob.x).toBeGreaterThanOrEqual(clean.x - 1); expect(right(ob)).toBeLessThanOrEqual(right(clean) + 1);
+  expect(bottom(ob)).toBeLessThanOrEqual(bottom(clean) + 1); expect(ob.y).toBeGreaterThan(clean.y + clean.height / 2);
+  expect(Math.abs(ob.x + ob.width / 2 - (clean.x + clean.width / 2))).toBeLessThan(2);
+  // пока курсор на кнопке — панель остаётся
+  const play = await box(page.getByRole('button', { name: 'Воспроизвести' }));
+  await page.mouse.move(play.x + play.width / 2, play.y + play.height / 2);
+  await page.waitForTimeout(400);
+  expect(await opacity()).toBe(1);
   await mkdir(path.join(out, 'compact-bars'), { recursive: true });
-  await page.screenshot({ path: path.join(out, 'compact-bars', 'normal.png') });
-  for (const w of [1024, 760, 560]) {
-    await resize(w, 700);
-    await expectPlayerFits();
-    if (w === 760) await page.screenshot({ path: path.join(out, 'compact-bars', 'narrow.png') });
+  await page.locator('[data-area="viewport"]').screenshot({ path: path.join(out, 'compact-bars', 'viewport-hover.png') });
+  // оверлей не попадает в кадр (экспорт и снимки читают Frame, а не DOM)
+  expect(await frame(1)).toBe(framePng);
+  await away();
+  expect(await opacity()).toBe(0);
+  // фокус с клавиатуры держит панель
+  await page.keyboard.press('Shift');
+  await page.getByRole('button', { name: 'Кадр вперёд' }).focus();
+  await page.waitForTimeout(350);
+  expect(await opacity()).toBe(1);
+  await page.evaluate('document.activeElement.blur()');
+  await away();
+  expect(await opacity()).toBe(0);
+  // горячие клавиши работают и без наведения
+  const t0 = await read<number>('m.time');
+  await page.keyboard.press('ArrowRight');
+  expect(await read<number>('m.time')).toBeGreaterThan(t0);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(300);
+  expect(await read<boolean>('m.playing')).toBe(true);
+  await page.keyboard.press('Space');
+  expect(await read<boolean>('m.playing')).toBe(false);
+  await page.keyboard.press('Home');
+  expect(await read<number>('m.time')).toBe(0);
+  // качество и пререндер — компактные действия в углу вьюпорта; прогресса без пререндера нет
+  const vb = await box(page.locator('.viewport').first());
+  for (const l of [page.getByRole('combobox', { name: 'Качество превью' }), page.getByRole('button', { name: 'Пререндер', exact: true })]) {
+    const b = await box(l); expect(inside(b, vb)).toBe(true); expect(b.height).toBeLessThanOrEqual(26);
+  }
+  expect(await page.locator('.prerender-bar').count()).toBe(0);
+  // инструменты монтажа — в панели инструментов таймлайна
+  expect(await page.locator('.timeline .toolbar .transport-tools button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['Выбор', 'Лезвие', 'Метка', 'Магнит']);
+  // время у плейхеда на линейке; номер кадра — только при крупном масштабе
+  await page.evaluate('window.__innerlight.seek(1.25); window.__innerlight.zoom = 90; window.__innerlight.changed()');
+  await page.waitForTimeout(250);
+  const badge = page.locator('.timeline .playhead-time');
+  expect(await badge.textContent()).toBe('00:01.25');
+  const bb = await box(badge), ruler = await box(page.getByLabel('Линейка времени'));
+  expect(inside(bb, ruler)).toBe(true);
+  await page.evaluate('window.__innerlight.zoom = 900; window.__innerlight.changed()');
+  await page.waitForTimeout(250);
+  expect(await badge.textContent()).toBe('00:01.25 · кадр 75');
+  await page.evaluate('window.__innerlight.zoom = 90; window.__innerlight.changed()');
+  // узкое окно: кадр не пропадает, оверлей внутри кадра
+  for (const w of [1024, 760]) {
+    await resize(w, 720);
+    await away();
+    const cb = await box(canvas);
+    await page.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2);
+    await page.waitForTimeout(350);
+    const o = await box(overlay);
+    expect(inside(o, { x: cb.x - 1, y: cb.y - 1, width: cb.width + 2, height: cb.height + 2 })).toBe(true);
+    if (w === 1024) await page.screenshot({ path: path.join(out, 'compact-bars', 'narrow.png') });
   }
   await resize(1600, 900);
 });
@@ -175,17 +221,16 @@ it('разрез клипа лезвием и смена кадров после
   const fps = await read<number>('m.doc.comp.fps');
   await speed(50);
   const t0 = await read<number>('m.time');
+  const vp = await box(page.getByTestId('viewport'));
+  await page.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2); // оверлей виден при наведении
   await page.getByRole('button', { name: 'Кадр вперёд' }).click();
   const t1 = await read<number>('m.time');
   expect(t1 - t0).toBeCloseTo(1 / fps, 4);
-  expect(await page.getByLabel('Кадр композиции').textContent()).toBe(`кадр ${Math.floor(t1 * fps + 1e-6)}`);
-  expect(await page.locator('.transport-bar .timecode').textContent()).toBe(formatTime(t1));
+  expect(await page.locator('.timeline .playhead-time').textContent()).toBe(formatTime(t1));
   await page.getByRole('button', { name: 'Кадр назад' }).click();
   expect(await read<number>('m.time')).toBeCloseTo(t0, 4);
-  expect(await page.getByLabel('Кадр композиции').textContent()).toBe(`кадр ${Math.floor(t0 * fps + 1e-6)}`);
-  await page.getByRole('button', { name: 'В начало' }).click();
+  await page.keyboard.press('Home');
   expect(await read<number>('m.time')).toBe(0);
-  expect(await page.getByLabel('Кадр композиции').textContent()).toBe('кадр 0');
   if (!gl) return;
   // при 50 % за те же 2 с сцена проходит вдвое меньший путь: кадр на 2 с при скорости 50 % совпадает с кадром на 1 с при 100 %
   const half = await frame(2);

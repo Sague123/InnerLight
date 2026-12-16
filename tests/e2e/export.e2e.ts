@@ -140,7 +140,7 @@ describe('экспорт', () => {
     const seen: number[] = [];
     for (let i = 0; i < 20; i++) {
       await page.waitForTimeout(150);
-      const [m, sec] = (await page.locator('.transport-bar .timecode').textContent())!.split(':').map(Number);
+      const [m, sec] = (await page.locator('.timeline .playhead-time').textContent())!.slice(0, 8).split(':').map(Number);
       seen.push(m! * 60 + sec!);
     }
     await page.keyboard.press('Space');
