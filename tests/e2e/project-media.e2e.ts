@@ -26,5 +26,24 @@ it('сохраняет три импортированных ресурса и �
     await page.getByRole('button',{name:'Добавить image.png на видеодорожку'}).click();
     expect(await page.evaluate('window.__innerlight.doc.shots.length')).toBe(1);
     expect(await page.evaluate('window.__innerlight.doc.media.length')).toBe(2);
+    await page.getByRole('button',{name:'Добавить audio.wav на аудиодорожку'}).click();
+    await expect.poll(() => page.evaluate('window.__innerlight.doc.audio.length')).toBe(1);
+    expect(await page.evaluate('window.__innerlight.doc.audioAssets.length')).toBe(1);
+    const source = page.locator('[draggable=true]', { hasText: 'video.mp4' });
+    const from = (await source.boundingBox())!;
+    const track = (await page.locator('.timeline .v-head').first().boundingBox())!;
+    const scroll = (await page.locator('.timeline .scroller').boundingBox())!;
+    await page.mouse.move(from.x + 10, from.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(scroll.x + 300, track.y + track.height / 2, { steps: 20 });
+    await page.mouse.up();
+    await expect.poll(() => page.evaluate('window.__innerlight.doc.shots.length')).toBe(2);
+    const audioSource = (await page.locator('[draggable=true]', { hasText: 'audio.wav' }).boundingBox())!;
+    const audioTrack = (await page.locator('.timeline .a-head:not(.v-head)').first().boundingBox())!;
+    await page.mouse.move(audioSource.x + 10, audioSource.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(scroll.x + 500, audioTrack.y + audioTrack.height / 2, { steps: 20 });
+    await page.mouse.up();
+    await expect.poll(() => page.evaluate('window.__innerlight.doc.audio.length')).toBe(2);
   } finally { await app.close(); await rm(dir,{recursive:true,force:true}); }
 },120000);

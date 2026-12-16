@@ -21,7 +21,7 @@ const key = (p: string) => { const n = path.normalize(path.resolve(p)); return p
 export const allow = (p: string) => { allowed.add(key(p)); };
 /** Разрешить внешние файлы, на которые ссылается проект (при открытии и перед экспортом). */
 export function allowDoc(doc: ProjectDoc) {
-  for (const f of [...doc.media.map((m) => m.file), ...doc.audio.map((a) => a.file)]) if (f && isLinkedFile(f)) allow(f);
+  for (const f of [...doc.media.map((m) => m.file), ...doc.audioAssets.map((a) => a.file), ...doc.audio.map((a) => a.file)]) if (f && isLinkedFile(f)) allow(f);
 }
 
 /** Путь документа → путь на диске, если окну можно его читать. */

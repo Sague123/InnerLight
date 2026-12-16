@@ -7,6 +7,7 @@ import { ClaudePanel } from './ClaudePanel.js';
 import { EffectsPanel, Inspector } from './Inspector.js';
 import { Layers } from './Layers.js';
 import { Library } from './Library.js';
+import { ProjectMedia } from './ProjectMedia.js';
 import { SceneTimeline } from './SceneTimeline.js';
 import { Timeline } from './Timeline.js';
 import { Viewport } from './Viewport.js';
@@ -15,6 +16,7 @@ import { useModel } from './App.js';
 /** Куда ставить новую панель: рядом с первой найденной из списка (в её группу), иначе к краю окна. */
 const NEAR: Record<PanelKind, { near: PanelKind[]; edge: 'left' | 'right' | 'below' }> = {
   viewport: { near: [], edge: 'left' },
+  projectMedia: { near: ['library', 'layers'], edge: 'left' },
   library: { near: ['layers', 'library', 'inspector'], edge: 'left' },
   layers: { near: ['library', 'layers', 'inspector'], edge: 'left' },
   inspector: { near: ['inspector', 'claude', 'library', 'layers'], edge: 'right' },
@@ -53,6 +55,7 @@ export function Dock({ model }: { model: AppModel }) {
     const live = (render: (p: IDockviewPanelProps) => React.ReactNode): React.FunctionComponent<IDockviewPanelProps> => function Panel(p) { useModel(model); return <>{render(p)}</>; };
     return {
       viewport: live(() => <Viewport model={model} />),
+      projectMedia: live(() => <Body kind="projectMedia"><ProjectMedia model={model} /></Body>),
       library: live(() => <Body kind="library"><Library model={model} /></Body>),
       layers: live(() => <Body kind="layers"><Layers model={model} /></Body>),
       inspector: live(() => <Body kind="inspector"><Inspector model={model} /></Body>),

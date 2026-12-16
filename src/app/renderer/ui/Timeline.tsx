@@ -525,9 +525,19 @@ export function Timeline({ model }: { model: AppModel }) {
   const range = rangeOf(doc);
   return (
     <section className="timeline" data-area="clips" aria-label="Таймлайн"
-      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+      onDragOver={(e) => { if (e.dataTransfer.types.some((type) => type === 'Files' || type.startsWith('application/x-innerlight-'))) e.preventDefault(); }}
       onDrop={(e) => {
         e.preventDefault();
+        const mediaId = e.dataTransfer.getData('application/x-innerlight-media');
+        const audioFile = e.dataTransfer.getData('application/x-innerlight-audio');
+        if (mediaId || audioFile) {
+          const sc = scroller.current!, rect = sc.getBoundingClientRect();
+          if (e.clientX < rect.left || e.clientY < rect.top) return;
+          const t = Math.max(0, (e.clientX - rect.left + sc.scrollLeft) / model.zoom);
+          if (mediaId) { const track = vtrackAtY(e.clientY); if (track) model.placeLibraryMedia(mediaId, { t, track }); else model.toast('Перетащите медиа на видеодорожку', 'error'); }
+          else { const track = trackAtY(e.clientY); const asset = [...doc.audioAssets, ...doc.audio].find((item) => item.file === audioFile); if (track && asset?.file) void model.placeLibraryAudio({ file: asset.file, name: asset.name }, { t, track }); else model.toast('Перетащите звук на аудиодорожку', 'error'); }
+          return;
+        }
         const paths = [...e.dataTransfer.files].map((f) => window.innerlight.pathForFile(f)).filter(Boolean);
         if (!paths.length) return;
         // брошено на таймлайн — звук и медиа встают туда (на дорожку под курсором, если там свободно)

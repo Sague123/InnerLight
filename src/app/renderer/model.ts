@@ -1022,24 +1022,26 @@ export class AppModel {
     this.changed();
   }
 
-  async placeLibraryAudio(asset: { file: string; name: string }) {
+  async placeLibraryAudio(asset: { file: string; name: string }, at?: { t: number; track: string }) {
     const doc = this.doc, dir = this.project?.dir;
     if (!doc || !dir) return;
     try { await this.audio.load(asset.file, () => this.api.readMedia(dir, asset.file)); }
     catch (e) { this.toast(`Не удалось прочитать «${asset.name}»: ${(e as Error).message}`, 'error'); return; }
     const len = this.audio.duration(asset.file) || undefined;
-    const start = Math.max(0, this.time);
+    const start = Math.max(0, at?.t ?? this.time);
+    if (at && len && !trackFree(doc, at.track, start, start + len, null, (x) => (x ? this.audio.duration(x) || undefined : undefined))) { this.toast('На аудиодорожке занято', 'error'); return; }
     const cmds: unknown[] = [];
     if (len && start + len > doc.comp.duration) cmds.push({ type: 'set_comp', duration: Math.ceil((start + len) * 100) / 100 });
-    cmds.push({ type: 'add_audio', clip: { name: asset.name, file: asset.file, role: 'sfx', offset: start, ...(len ? { dur: r4(len) } : {}) } });
+    cmds.push({ type: 'add_audio', clip: { name: asset.name, file: asset.file, role: 'sfx', offset: start, ...(at ? { track: at.track } : {}), ...(len ? { dur: r4(len) } : {}) } });
     this.dispatch(cmds, `аудио ${asset.name}`);
   }
 
-  placeLibraryMedia(id: string) {
+  placeLibraryMedia(id: string, at?: { t: number; track: string }) {
     const doc = this.doc, media = doc?.media.find((m) => m.id === id);
     if (!doc || !media) return;
     const len = media.kind === 'image' ? 1 : Math.max(1 / doc.comp.fps, media.dur ?? 1);
-    const place = mediaPlacement(doc, this.time, len, this.activeVideoTrack);
+    const place = mediaPlacement(doc, at?.t ?? this.time, len, at?.track ?? this.activeVideoTrack);
+    if (at && (place.track !== at.track || Math.abs(place.start - at.t) > 0.0001)) { this.toast('На видеодорожке занято', 'error'); return; }
     const taken = collectIds(doc);
     const fresh = (p: string) => { let n = 1; while (taken.has(`${p}${n}`)) n++; taken.add(`${p}${n}`); return `${p}${n}`; };
     let track = place.track;
