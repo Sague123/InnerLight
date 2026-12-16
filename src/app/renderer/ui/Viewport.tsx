@@ -630,14 +630,14 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           </g>
         ))}
       </svg>
-      <div className="previewbar">
+      {!primary && <div className="previewbar">
         <select aria-label={primary ? 'Качество превью' : `Качество вьюпорта ${index + 1}`} title="Качество превью. Авто — снижает разрешение, когда превью не успевает играть" value={q} onChange={(e) => setQ(e.target.value as PreviewQuality)}>
           <option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option>
         </select>
         {primary && (model.prerender
           ? <button className="on" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер {Math.round(((model.prerender.next - model.prerender.from) / (model.prerender.to - model.prerender.from + 1)) * 100)} % ✕</button>
           : <button onClick={() => model.startPrerender()} title="Отрендерить выделенный шот (или весь клип) в память — играет без рывков. Сбрасывается при любой правке.">Пререндер</button>)}
-      </div>
+      </div>}
       {model.safeZones && scene && view === 'camera' && <div className="safe" aria-hidden><div style={{ inset: '5%' }} /><div style={{ inset: '10%' }} /></div>}
       {edit && (
         <input className="text-edit" autoFocus aria-label="Текст слоя" style={{ left: edit.x, top: edit.y }} value={edit.text}

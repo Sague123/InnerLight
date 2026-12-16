@@ -40,10 +40,10 @@ export function Inspector({ model }: { model: AppModel }) {
     </Panel>;
     if (composition) return <Panel title={composition.name} sub={`${composition.kind.toUpperCase()}-композиция`}>
       <div className="section"><div className="label">Настройки композиции</div>
-        <Num label="Длительность композиции" value={composition.duration} min={0.01} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, duration: v }], 'длительность композиции')} />
-        <Num label="FPS композиции" value={composition.fps} min={1} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, fps: v }], 'fps композиции')} />
-        <Num label="Ширина композиции" value={composition.w} min={16} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, w: Math.round(v) }], 'ширина композиции')} />
-        <Num label="Высота композиции" value={composition.h} min={16} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, h: Math.round(v) }], 'высота композиции')} />
+        <label className="composition-setting"><span>Длительность, с</span><Num label="Длительность композиции" value={composition.duration} min={0.01} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, duration: v }], 'длительность композиции')} /></label>
+        <label className="composition-setting"><span>Частота кадров, FPS</span><Num label="FPS композиции" value={composition.fps} min={1} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, fps: v }], 'fps композиции')} /></label>
+        <label className="composition-setting"><span>Ширина, px</span><Num label="Ширина композиции" value={composition.w} min={16} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, w: Math.round(v) }], 'ширина композиции')} /></label>
+        <label className="composition-setting"><span>Высота, px</span><Num label="Высота композиции" value={composition.h} min={16} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, h: Math.round(v) }], 'высота композиции')} /></label>
       </div><p className="quiet">Выберите объект на локальном таймлайне.</p></Panel>;
   }
   if (s?.kind === 'shot') { const shot = doc.shots.find((x) => x.id === s.id); if (shot) return <ShotPanel model={model} id={shot.id} />; }

@@ -71,7 +71,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
 
   const rows: Row[] = [{ id: 'ruler', kind: 'ruler', h: 24, label: 'Такты' }];
   if (shot) for (const l of shot.layers) {
-    rows.push({ id: l.id, kind: 'layer', h: 26, label: l.name, layer: l });
+    rows.push({ id: l.id, kind: 'layer', h: doc.compositions.some((c) => c.id === model.activeComposition && c.kind === '2d') ? 38 : 26, label: l.name, layer: l });
     if (model.expanded.has(l.id)) {
       const pr = paramRows(shot, l, model.graphPath, model.activeComposition);
       rows.push(...(pr.length ? pr : [{ id: `${l.id}:hint`, kind: 'hint' as const, h: 22, label: 'нет анимации' }]));
@@ -461,7 +461,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
                     {local2d && <div className={`local-layer-block ${model.selection?.kind === 'layer' && model.selection.id === r.layer.id ? 'selected' : ''}`} role="button" aria-label={`Интервал слоя ${r.layer.name}`} style={{ left: x(range.start), width: x(range.end - range.start), top: top[r.id]! + 3 }} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'move')}>
                       <span className="local-layer-edge left" aria-label={`Начало слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'start')} />{r.layer.name}<span className="local-layer-edge right" aria-label={`Конец слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'end')} />
                     </div>}
-                    {all.map((k, i) => <span key={`${r.id}:${i}`} className="kdot" style={{ left: x(resolveTime(tc, k.time)), top: top[r.id]! + 9 }} />)}
+                    {all.map((k, i) => <span key={`${r.id}:${i}`} className="kdot" style={{ left: x(resolveTime(tc, k.time)), top: top[r.id]! + (local2d ? 15 : 9) }} />)}
                   </Fragment>;
                 }
                 if (r.kind !== 'param' || !r.param || !r.path) return null;
