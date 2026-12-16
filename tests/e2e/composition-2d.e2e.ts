@@ -29,7 +29,7 @@ it('2D: локальные настройки и воспроизведение 
   await page.evaluate('window.__innerlight.seek(3)');
   await page.getByRole('button',{name:'Открыть композицию 2D Композиция'}).click();
   expect(await page.getByRole('tab',{name:'2D Композиция'}).getAttribute('aria-selected')).toBe('true');
-  expect(await page.locator('.timeline.scene').getByText('Локальное изображение').count()).toBe(1);
+  expect(await page.locator('.timeline.scene .n-layer').getByText('Локальное изображение').count()).toBe(1);
   expect(await page.locator('.timeline.scene').getByText('3D Сцена').count()).toBe(0);
   const fps=page.getByLabel('FPS композиции',{exact:true}); await fps.fill('12'); await fps.press('Enter');
   const duration=page.getByLabel('Длительность композиции',{exact:true}); await duration.fill('2'); await duration.press('Enter');
