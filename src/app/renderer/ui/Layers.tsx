@@ -38,7 +38,8 @@ export function Layers({ model }: { model: AppModel }) {
         if (added) model.select({ kind: 'layer', shot: shot.id, id: added.id });
       }
     }} />}
-    {shot.layers.map((layer) => <div key={layer.id} className="row"><button className="ghost grow" style={{ textAlign: 'left' }} onClick={() => model.select({ kind: 'layer', shot: shot.id, id: layer.id })}>{layer.name}</button>
+    {shot.layers.map((layer, index) => <div key={layer.id} className="row"><button className="ghost grow" style={{ textAlign: 'left' }} onClick={() => model.select({ kind: 'layer', shot: shot.id, id: layer.id })}>{layer.name}</button>
+      {model.doc!.compositions.find((c) => c.id === model.activeComposition)?.kind === '3d' && <><button className="ghost" aria-label={`Выше ${layer.name}`} disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_local_layer_order', comp: model.activeComposition, layer: layer.id, index: index - 1 }], 'порядок объектов')}><Icon name="up" /></button><button className="ghost" aria-label={`Ниже ${layer.name}`} disabled={index === shot.layers.length - 1} onClick={() => model.dispatch([{ type: 'move_local_layer_order', comp: model.activeComposition, layer: layer.id, index: index + 1 }], 'порядок объектов')}><Icon name="down" /></button></>}
       {model.doc!.compositions.find((c) => c.id === model.activeComposition)?.kind === '3d' && <button className="ghost" aria-label={`Удалить объект ${layer.name}`} onClick={() => { if (model.dispatch([{ type: 'remove_local_layer', comp: model.activeComposition, layer: layer.id }], 'удалить объект')) model.select({ kind: 'shot', id: shot.id }); }}><Icon name="close" /></button>}
     </div>)}
   </div>;

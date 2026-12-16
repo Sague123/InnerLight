@@ -59,6 +59,7 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('move_local_layer'), comp: Id, layer: Id, delta: z.number() }).strict(),
   z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(['text3d', 'light', 'camera']), name: z.string().max(200), params: Values.optional() }).strict() }).strict(),
   z.object({ type: z.literal('remove_local_layer'), comp: Id, layer: Id }).strict(),
+  z.object({ type: z.literal('move_local_layer_order'), comp: Id, layer: Id, index: z.number().int().min(0) }).strict(),
   /** Отрезок вход/выход (плеер крутит его, экспорт может взять только его); null — убрать. */
   z.object({ type: z.literal('set_range'), range: z.object({ in: TimeRef, out: TimeRef }).strict().nullable() }).strict(),
   /** Настройки проекта: новые файлы ссылкой или копией в media/, формат экспорта по умолчанию. */
@@ -464,6 +465,11 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       if (doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'сначала удалите привязки к объекту');
       const unparent: Patch[] = comp.layers.filter((l) => l.parent === layer.id).map((l) => ({ op: 'set', path: P('compositions', comp.id, 'layers', l.id, 'parent'), value: null }));
       return { patches: [...unparent, { op: 'remove', path: P('compositions', comp.id, 'layers'), index }, ...ownerCleanup(doc, prefix)], touched: [], where: { global: true } };
+    }
+    case 'move_local_layer_order': {
+      const comp = doc.compositions.find((c) => c.id === cmd.comp);
+      if (!comp || comp.kind !== '3d') throw new CommandError('not_found', '3D-композиция не найдена');
+      return { patches: moveIn(comp.layers, cmd.layer, cmd.index, P('compositions', comp.id, 'layers')), touched: [], where: { global: true } };
     }
     case 'move_local_layer': {
       const comp = doc.compositions.find((c) => c.id === cmd.comp);
