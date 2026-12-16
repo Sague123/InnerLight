@@ -45,6 +45,7 @@ function ClaudeTab({ model, api }: { model: AppModel; api: IDockviewPanelProps['
 export function Dock({ model }: { model: AppModel }) {
   const apiRef = useRef<DockviewApi | null>(null);
   const loading = useRef(false);
+  const neighbors = useRef(new Map<string, string[]>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // панели рисуются порталами dockview, а не детьми App: каждая подписывается на модель сама
@@ -99,7 +100,8 @@ export function Dock({ model }: { model: AppModel }) {
         if (mine.length && !(another && panelDef(kind).multi)) { api().getPanel(mine[0]!)?.api.setActive(); return mine[0]!; }
         const id = freeId(kind, taken);
         const { near, edge } = NEAR[kind];
-        const ref = near.map((k) => taken.find((t) => kindOf(t) === k)).find(Boolean);
+        const previous = neighbors.current.get(id)?.find((peer) => taken.includes(peer));
+        const ref = previous ?? near.map((k) => taken.find((t) => kindOf(t) === k)).find(Boolean);
         add(kind, id, ref ? { referencePanel: ref, direction: 'within' } : { direction: edge }, ref ? undefined : kind === 'timeline' || kind === 'sceneTimeline' || kind === 'graph' ? 260 : 300);
         return id;
       },
@@ -123,12 +125,19 @@ export function Dock({ model }: { model: AppModel }) {
     model.dock = handle;
     handle.load();
     // раскладку запоминаем, когда пользователь закончил её менять (тянуть границу — десятки событий)
+    const rememberNeighbors = () => {
+      for (const panel of e.api.panels) {
+        const peers = panel.group.panels.filter((peer) => peer.id !== panel.id).map((peer) => peer.id);
+        neighbors.current.set(panel.id, peers);
+      }
+    };
     e.api.onDidLayoutChange(() => {
       if (loading.current) return;
+      rememberNeighbors();
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => model.rememberLayout(e.api.toJSON()), 150);
     });
-    e.api.onDidAddPanel(() => model.changed());
+    e.api.onDidAddPanel(() => { rememberNeighbors(); model.changed(); });
     e.api.onDidRemovePanel(() => model.changed());
   };
 

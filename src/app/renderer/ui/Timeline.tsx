@@ -116,9 +116,22 @@ export function Timeline({ model }: { model: AppModel }) {
       height + (row.vtrack ? videoHeight(row.vtrack.id, model.videoCollapsed.has(row.vtrack.id)) : row.h), 0);
     return Math.max(48, viewportHeight - preceding - videoHeight(shot?.track ?? '', false) - 32);
   };
+  const isEffectCurve = (path: string) => path.includes('/stack/') || path.includes('/post/');
+  const extraCurves = (shot: ShotT) => {
+    if (focused) return [];
+    const options = curves.get(shot.id) ?? [];
+    const mode = shot.params.timeMode?.value === 'remap' ? 'remap' : 'speed';
+    const active = options.find((p) => p.path === clipParams[shot.id])?.path ?? `shots/${shot.id}/params/${mode}`;
+    return options.filter((p) => p.animated && p.path !== active)
+      .sort((a, b) => Number(isEffectCurve(a.path)) - Number(isEffectCurve(b.path)));
+  };
+  const extraHeight = (shot: ShotT) => {
+    const extra = extraCurves(shot);
+    return extra.length * 52 + (extra.some((item) => isEffectCurve(item.path)) ? 20 : 0);
+  };
   const rows = rowsOf(doc, model.videoCollapsed).map((row) => {
     if (!row.vtrack || model.videoCollapsed.has(row.vtrack.id)) return row;
-    const heights = doc.shots.filter((shot) => shot.track === row.vtrack!.id && expanded.has(shot.id)).map((shot) => curveHeight(shot.id) + 32);
+    const heights = doc.shots.filter((shot) => shot.track === row.vtrack!.id && expanded.has(shot.id)).map((shot) => curveHeight(shot.id) + 32 + extraHeight(shot));
     const trackHeight = trackParams[row.vtrack.id] ? TRACK_CURVE_HEIGHT : 0;
     return { ...row, h: videoHeight(row.vtrack.id, false) + Math.max(0, ...heights) + trackHeight };
   });
@@ -563,6 +576,24 @@ export function Timeline({ model }: { model: AppModel }) {
                   {[...options].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </select>}
               </div>
+              {!col && (() => {
+                const shot = doc.shots.find((item) => item.track === vt.id && expanded.has(item.id));
+                if (!shot || focused) return null;
+                const extra = extraCurves(shot);
+                const mode = shot.params.timeMode?.value === 'remap' ? 'remap' : 'speed';
+                const activePath = clipParams[shot.id] ?? `shots/${shot.id}/params/${mode}`;
+                const active = curves.get(shot.id)?.find((item) => item.path === activePath);
+                return <div className="clip-row-names" style={{ top: videoHeight(vt.id, col), height: curveHeight(shot.id) + 32 + extraHeight(shot) }}>
+                  <div className="clip-row-heading">Основные</div>
+                  <div className="clip-row-name" style={{ height: curveHeight(shot.id) + 12 }}>∿ {active?.label ?? 'Скорость'}</div>
+                  {extra.map((item, index) => <Fragment key={item.path}>
+                    {isEffectCurve(item.path) && (index === 0 || !isEffectCurve(extra[index - 1]!.path)) && <div className="clip-row-heading">Эффекты</div>}
+                    <div className="clip-row-name" style={{ height: 52 }} title={`${item.name ?? ''} · ${item.label}`}>
+                      {item.name ? `${item.name} · ` : ''}{item.label}
+                    </div>
+                  </Fragment>)}
+                </div>;
+              })()}
               {!col && <button className="video-track-resize" aria-label={`Высота дорожки ${vt.name}`} title="Изменить высоту дорожки" style={{ top: videoHeight(vt.id, col) - 4 }} onPointerDown={(e) => resizeVideo(e, vt.id)} />}
               {!col && trackParams[vt.id] && <div className="track-curve-label">{options.get(trackParams[vt.id]!)}</div>}
               </section>
@@ -656,6 +687,14 @@ export function Timeline({ model }: { model: AppModel }) {
                         setCurveHeights({ ...curveHeights, [shot.id]: Math.min(400, Math.max(48, curveHeight(shot.id) + (e.key === 'ArrowDown' ? 8 : -8))) });
                       }} />
                   </div>}
+                  {clipOpen && !focused && extraCurves(shot).map((item, index) =>
+                    <div key={item.path} className="clip-extra-curve" style={{
+                      left: x(a), width: x(b) - x(a),
+                      top: ty + videoHeight(vt.id, false) + 32 + curveHeight(shot.id) + (isEffectCurve(item.path) ? 20 : 0) + index * 52,
+                    }}>
+                      <InlineCurve model={model} path={item.path} label={`${shot.name} · ${item.name ? `${item.name} · ` : ''}${item.label}`}
+                        start={a} end={b} height={52} locked={vt.locked} />
+                    </div>)}
                   {!collapsed && trackParam && b > a && <div className="clip-curve track-curve"
                     style={{ left: x(a), width: x(b) - x(a), top: ty + layout.h - TRACK_CURVE_HEIGHT }}>
                     <InlineCurve model={model} path={trackParam.path} label={`${shot.name} · ${trackParam.label} · линия дорожки`} start={a} end={b} height={TRACK_CURVE_HEIGHT} locked={vt.locked} />

@@ -6,18 +6,19 @@ import { expect, it } from 'vitest';
 import { Store } from '../../src/core/store.js';
 import { createProject } from '../../src/core/defaults.js';
 import { saveProject } from '../../src/node/project-file.js';
-import { launch } from './launch.js';
+import { resolveFfmpeg } from '../../src/node/export.js';
+import { launch, out } from './launch.js';
 
 it('открывает реальные панели и показывает многодорожечный монтаж', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'innerlight-ux-demo-'));
-  const screenshotDir = '/workspace/scratch/innerlight-redesign-pass3';
+  const screenshotDir = process.env.INNERLIGHT_SCREENSHOT_DIR ?? path.join(out, 'redesign');
   await mkdir(path.join(dir, 'media'), { recursive: true });
   for (let i = 0; i < 4; i++) {
-    execFileSync('/usr/bin/ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=size=640x360:rate=1:duration=1`,
+    execFileSync(resolveFfmpeg(), ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=size=640x360:rate=1:duration=1`,
       '-frames:v', '1', '-threads', '1', path.join(dir, 'media', `frame${i}.png`)]);
   }
   for (let i = 0; i < 3; i++) {
-    execFileSync('/usr/bin/ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
+    execFileSync(resolveFfmpeg(), ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
       `sine=frequency=${220 + i * 110}:duration=12:sample_rate=44100`,
       '-af', 'tremolo=f=3:d=0.9', path.join(dir, 'media', `sound${i}.wav`)]);
   }
@@ -34,6 +35,15 @@ it('открывает реальные панели и показывает м�
     { type: 'add_layer', shot: 'warehouse', layer: { id: 'title', type: 'media', name: 'Ангар', source: 'media:image0', params: { space: 'frame', fit: 'fill' } } },
     { type: 'add_stack', target: 'shots/warehouse', item: { type: 'bloom', id: 'glow' } },
     { type: 'set_stack', target: 'shots/warehouse', item: 'glow', enabled: false },
+    { type: 'set_keys', target: 'shots/warehouse/post/glow/params/intensity', keys: [
+      { time: { s: 4.5 }, v: 0.3, ease: 'linear' }, { time: { s: 6 }, v: 1, ease: 'linear' },
+    ] },
+    { type: 'set_keys', target: 'shots/warehouse/params/opacity', keys: [
+      { time: { s: 4.5 }, v: 0.4, ease: 'linear' }, { time: { s: 7 }, v: 0.8, ease: 'linear' },
+    ] },
+    { type: 'set_keys', target: 'shots/shot1/params/speed', keys: [
+      { time: { s: 1 }, v: -100, ease: 'linear' }, { time: { s: 2 }, v: 500, ease: 'linear' },
+    ] },
     { type: 'set_keys', target: 'shots/warehouse/params/speed', keys: [
       { time: { s: 4 }, v: 100, ease: 'linear' },
       { time: { s: 5 }, v: 300, ease: 'linear' },
@@ -53,11 +63,32 @@ it('открывает реальные панели и показывает м�
     await expect.poll(() => page.locator('.clip-thumb').count(), { timeout: 30000 }).toBe(4);
     await expect.poll(() => page.evaluate("window.__innerlight.audio.has('media/sound0.wav')"), { timeout: 30000 }).toBe(true);
     await page.waitForTimeout(1500);
+    expect(await page.locator('.clip-extra-curve').count()).toBe(2);
+    expect(await page.locator('.clip-row-heading').allTextContents()).toEqual(['Основные', 'Эффекты']);
     await page.screenshot({ path: path.join(screenshotDir, 'timeline-1920.png') });
 
     await page.getByRole('button', { name: 'Фокус Velocity' }).click();
     await page.screenshot({ path: path.join(screenshotDir, 'velocity-focus-1920.png') });
-    await page.getByRole('button', { name: 'Фокус Velocity' }).click();
+    expect(await page.locator('.clip-extra-curve').count()).toBe(0);
+    const other = page.locator('.timeline .clip', { hasText: 'Клип 1' }).first();
+    await other.click({ position: { x: 80, y: 12 } });
+    expect(await page.getByRole('button', { name: 'Фокус Velocity' }).getAttribute('aria-pressed')).toBe('true');
+    const otherGraph = page.locator('.inline-curve[aria-label="Клип 1 · Скорость"]');
+    expect(await otherGraph.getByRole('button', { name: 'Ключ Клип 1 · Скорость' }).count()).toBe(2);
+    const otherKeys = otherGraph.getByRole('button', { name: 'Ключ Клип 1 · Скорость' });
+    const titles = await Promise.all((await otherKeys.all()).map((key) => key.getAttribute('title')));
+    expect(titles.some((title) => title?.includes('-100.000'))).toBe(true);
+    expect(titles.some((title) => title?.includes('500.000'))).toBe(true);
+    const graphBox = (await otherGraph.boundingBox())!;
+    for (const key of await otherKeys.all()) {
+      const box = (await key.boundingBox())!;
+      expect(box.y + box.height / 2).toBeGreaterThan(graphBox.y);
+      expect(box.y + box.height / 2).toBeLessThan(graphBox.y + graphBox.height);
+    }
+    await page.keyboard.press('Escape');
+    await page.locator('.timeline .clip', { hasText: 'Ангар' }).first().click({ position: { x: 80, y: 12 } });
+    expect(await page.locator('.clip-extra-curve').count()).toBe(2);
+    expect(await page.evaluate("window.__innerlight.doc.shots.find(s => s.id === 'shot1').params.speed.keys.map(k => k.v)")).toEqual([-100, 500]);
     const resize = page.getByRole('button', { name: /^Высота дорожки/ }).last();
     const grip = (await resize.boundingBox())!;
     const clip = page.locator('.timeline .clip', { hasText: 'Ангар' }).first();
@@ -85,6 +116,37 @@ it('открывает реальные панели и показывает м�
     await expect.poll(() => page.evaluate("window.__innerlight.dock.has('effects')")).toBe(false);
     await effectToggle.check();
     await expect.poll(() => page.evaluate("window.__innerlight.dock.has('effects')")).toBe(true);
+    await page.getByRole('button', { name: 'Панели', exact: true }).click();
+    const group = (title: string) => page.evaluate(`(() => {
+      const tab = [...document.querySelectorAll('.dv-tab')].find((el) => el.textContent?.trim() === ${JSON.stringify(title)});
+      return [...(tab?.closest('.dv-groupview')?.querySelectorAll('.dv-tab') ?? [])].map((el) => el.textContent?.trim());
+    })()`) as Promise<string[]>;
+    const drag = async (targetX: number, targetY: number, screenshot?: string) => {
+      const tab = page.locator('.dv-tab', { hasText: /^Эффекты$/ });
+      const from = (await tab.boundingBox())!;
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(targetX, targetY, { steps: 15 });
+      await page.waitForTimeout(500);
+      if (screenshot) await page.screenshot({ path: path.join(screenshotDir, screenshot) });
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+    };
+    const viewport = (await page.locator('[data-area=viewport]').first().boundingBox())!;
+    await drag(viewport.x + viewport.width - 25, viewport.y + viewport.height / 2, 'dock-edge-1920.png');
+    expect(await group('Эффекты')).not.toContain('Инспектор');
+    await page.locator('.dv-tab', { hasText: /^Инспектор$/ }).click();
+    const inspector = (await page.locator('[data-panel=inspector]').boundingBox())!;
+    await drag(inspector.x + inspector.width / 2, inspector.y + inspector.height / 2, 'dock-tabs-1920.png');
+    expect(await group('Эффекты')).toContain('Инспектор');
+    await page.getByRole('button', { name: 'Панели', exact: true }).click();
+    await effectToggle.uncheck();
+    await expect.poll(() => page.evaluate("window.__innerlight.dock.has('effects')")).toBe(false);
+    await effectToggle.check();
+    await expect.poll(() => group('Эффекты')).toContain('Инспектор');
+    await page.getByRole('button', { name: 'Панели', exact: true }).click();
+
+
   } finally {
     await app.close();
     await rm(dir, { recursive: true, force: true });

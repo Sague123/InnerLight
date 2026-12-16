@@ -386,3 +386,8 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .crop-group summary { cursor: pointer; color: var(--text2); margin-bottom: 6px; }
 
 .clip-thumb { display: block; width: 48px; height: calc(100% - 4px); margin-right: 5px; flex: none; object-fit: cover; pointer-events: none; border-radius: 2px; }
+
+.timeline .names .clip-row-names { position: absolute; left: 0; right: 0; display: block; padding: 0; border: 0; overflow: hidden; }
+.timeline .names .clip-row-heading { height: 20px; padding: 0 8px; color: var(--text2); background: #24262b; }
+.timeline .names .clip-row-name { padding: 2px 8px 0 18px; align-items: flex-start; color: var(--quiet); }
+.clip-extra-curve { position: absolute; background: #22252a; box-shadow: inset 1px 0 var(--line), inset -1px 0 var(--line); z-index: 1; }
