@@ -36,7 +36,11 @@ it('переносит медиа в локальную 2D-композицию,
   const added=await page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.name==='video.mp4')") as {localRange: {start: number; end: number}};
   expect(added.localRange.end-added.localRange.start).toBeCloseTo(2,4);
   expect(await page.evaluate('window.__frame(3.5,160)')).not.toBe(beforeFrame);
-  await mkdir(path.join(out,'composition-media'),{recursive:true}); await page.screenshot({path:path.join(out,'composition-media','2d-media-test.png')});
+  await page.locator('.timeline.scene .n-layer',{hasText:'video.mp4'}).click();
+  expect(await page.getByLabel('Позиция X',{exact:true}).isVisible()).toBe(true);
+  expect(await page.getByLabel('Позиция Y',{exact:true}).isVisible()).toBe(true);
+  expect(await page.getByLabel('Позиция Z',{exact:true}).count()).toBe(0);
+  await mkdir(path.join(out,'composition-media'),{recursive:true}); await page.screenshot({path:path.join(out,'composition-media','2d-visual.png')});
   const b=(await layer.boundingBox())!; await page.mouse.move(b.x+b.width/2,b.y+b.height/2); await page.mouse.down(); await page.mouse.move(b.x+b.width/2+40,b.y+b.height/2,{steps:10}); await page.mouse.up();
   await expect.poll(()=>page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.name==='video.mp4').localRange.start")).toBeGreaterThan(added.localRange.start);
   await page.getByRole('button',{name:'Отменить',exact:true}).click();

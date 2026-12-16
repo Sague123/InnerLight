@@ -128,7 +128,7 @@ export function ValueEditor({ spec, value, onCommit, label, xyOnly = false }: { 
     case 'number': return <Num label={label} value={Number(value)} min={spec.min} max={spec.max} step={spec.step ?? 0.01} onCommit={onCommit} />;
     case 'vec2': case 'vec3': {
       const arr = (Array.isArray(value) ? value : spec.default) as number[];
-      return <div className={`vec ${spec.type === 'vec2' || xyOnly ? 'two' : ''}`}>{arr.slice(0, xyOnly ? 2 : undefined).map((x, i) => <Num key={i} label={`${label} ${'XYZ'[i]}`} value={x} onCommit={(v) => onCommit(arr.map((y, j) => (j === i ? v : y)))} />)}</div>;
+      return <div className={`vec ${spec.type === 'vec2' || xyOnly ? 'two' : ''}`}>{arr.slice(0, xyOnly ? 2 : undefined).map((x, i) => { const field = <Num label={`${label} ${'XYZ'[i]}`} value={x} onCommit={(v) => onCommit(arr.map((y, j) => (j === i ? v : y)))} />; return xyOnly ? <span className="axis-value" key={i}><span className="axis-label">{'XYZ'[i]}</span>{field}</span> : <Num key={i} label={`${label} ${'XYZ'[i]}`} value={x} onCommit={(v) => onCommit(arr.map((y, j) => (j === i ? v : y)))} />; })}</div>;
     }
     case 'color': return <input type="color" aria-label={label} defaultValue={String(value)} key={String(value)} onBlur={(e) => e.target.value.toUpperCase() !== String(value).toUpperCase() && onCommit(e.target.value.toUpperCase())} />;
     case 'bool': return <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onCommit(e.target.checked)} />;

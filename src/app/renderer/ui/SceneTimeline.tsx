@@ -379,7 +379,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const commonEase = eases.size === 1 ? [...eases][0]! : '';
   const anyBroken = selFound.some((f) => f.key.broken);
   return (
-    <section className={`timeline scene ${graph ? 'graph-panel' : ''}`} data-area="keys" aria-label={graph ? 'Graph editor' : 'Таймлайн слоёв'}>
+    <section className={`timeline scene ${local2d && !graph ? 'local-2d' : ''} ${graph ? 'graph-panel' : ''}`} data-area="keys" aria-label={graph ? 'Graph editor' : 'Таймлайн слоёв'}>
       <div className="toolbar">
         <strong className="small">{shot ? shot.name : 'Нет шота под плейхедом'}</strong>
         {!graph && <button className={model.graphOpen ? 'on' : ''} title="Graph editor — отдельная панель, её можно перетащить куда угодно · G" onClick={() => { if (model.graphOpen) model.dock?.toggle('graph'); else model.openGraph(model.graphPath ?? sel?.path); }}>Graph editor</button>}
@@ -458,7 +458,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
                   const all = Object.values(r.layer.params).flatMap((p) => p.keys).concat(r.layer.stack.flatMap((i) => Object.values(i.params).flatMap((p) => p.keys)));
                   const range = layerPreview?.id === r.layer.id ? layerPreview : r.layer.localRange ?? { start: 0, end: local2d?.duration ?? 0 };
                   return <Fragment key={r.id}>
-                    {local2d && <div className="local-layer-block" role="button" aria-label={`Интервал слоя ${r.layer.name}`} style={{ left: x(range.start), width: x(range.end - range.start), top: top[r.id]! + 3 }} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'move')}>
+                    {local2d && <div className={`local-layer-block ${model.selection?.kind === 'layer' && model.selection.id === r.layer.id ? 'selected' : ''}`} role="button" aria-label={`Интервал слоя ${r.layer.name}`} style={{ left: x(range.start), width: x(range.end - range.start), top: top[r.id]! + 3 }} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'move')}>
                       <span className="local-layer-edge left" aria-label={`Начало слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'start')} />{r.layer.name}<span className="local-layer-edge right" aria-label={`Конец слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'end')} />
                     </div>}
                     {all.map((k, i) => <span key={`${r.id}:${i}`} className="kdot" style={{ left: x(resolveTime(tc, k.time)), top: top[r.id]! + 9 }} />)}
