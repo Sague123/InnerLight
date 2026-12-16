@@ -26,7 +26,7 @@ export class CommandError extends Error {
 
 /** Путь к параметру слоя, элемента стека слоя или поста шота. */
 const ParamTarget = z.string().regex(
-  /^shots\/[^/]+\/((layers\/[^/]+(\/stack\/[^/]+)?|post\/[^/]+)\/)?params\/[^/]+$/,
+  /^(?:shots\/[^/]+\/((layers\/[^/]+(\/stack\/[^/]+)?|post\/[^/]+)\/)?params\/[^/]+|compositions\/[^/]+\/(layers\/[^/]+(\/stack\/[^/]+)?|post\/[^/]+)\/params\/[^/]+)$/,
   'target: путь к параметру (shots/<шот>/layers/<слой>[/stack/<элемент>]/params/<имя>, shots/<шот>/post/<элемент>/params/<имя> или shots/<шот>/params/<имя>)',
 );
 /** Владелец стека: слой (shots/<шот>/layers/<слой>) или пост шота (shots/<шот>). */
@@ -54,6 +54,7 @@ const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 export const Command = z.discriminatedUnion('type', [
   // клип
   z.object({ type: z.literal('set_comp'), duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
+  z.object({ type: z.literal('set_local_comp'), comp: Id, duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
   /** Отрезок вход/выход (плеер крутит его, экспорт может взять только его); null — убрать. */
   z.object({ type: z.literal('set_range'), range: z.object({ in: TimeRef, out: TimeRef }).strict().nullable() }).strict(),
   /** Настройки проекта: новые файлы ссылкой или копией в media/, формат экспорта по умолчанию. */
@@ -61,6 +62,7 @@ export const Command = z.discriminatedUnion('type', [
   // шоты
   /** track — видеодорожка (по умолчанию V1, нижняя); без дорожек в проекте создаётся V1. */
   z.object({ type: z.literal('add_shot'), id: Id.optional(), name: z.string().max(200), start: TimeRef, end: TimeRef, track: Id.optional(), camera: z.boolean().optional() }).strict(),
+  z.object({ type: z.literal('extract_composition'), shot: Id, id: Id.optional(), kind: z.enum(['2d', '3d']) }).strict(),
   z.object({ type: z.literal('remove_shot'), shot: Id }).strict(),
   z.object({ type: z.literal('split_shot'), shot: Id, at: z.number().positive(), newId: Id.optional() }).strict(),
   /** Передвинуть шот целиком: новые начало и конец; withKeys (по умолчанию да) — ключи и заданные моменты внутри шота едут вместе с ним. */
@@ -136,6 +138,7 @@ export const Command = z.discriminatedUnion('type', [
     fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional(), link: Id.nullable().optional(),
   }).strict(),
   /** Файл медиа (фото, GIF, видео) — добавляет только человек (импорт); Claude берёт уже добавленные. */
+  z.object({ type: z.literal('add_audio_asset'), asset: z.object({ name: z.string().max(200), file: z.string().min(1).max(4096) }).strict() }).strict(),
   z.object({
     type: z.literal('add_media'),
     media: z.object({
@@ -256,16 +259,20 @@ function stackOf(doc: ProjectDoc, target: string): StackInfo {
 interface ParamInfo { segs: Path; shot: string; layer?: string; spec?: ParamSpec; param?: ParamT }
 function paramOf(doc: ProjectDoc, target: string): ParamInfo {
   const segs = target.split('/');
-  const { shot } = shotOf(doc, segs[1]!);
+  const composition = segs[0] === 'compositions' ? doc.compositions.find((c) => c.id === segs[1]) : undefined;
+  if (segs[0] === 'compositions' && !composition) throw new CommandError('not_found', `композиция «${segs[1]}» не найдена`);
+  const shot = composition ? null : shotOf(doc, segs[1]!).shot;
+  const scene = composition ?? shot!;
   const name = segs[segs.length - 1]!;
   let kind: NodeKind, type: string, layerId: string | undefined;
   if (segs[2] === 'params') { kind = 'shot'; type = 'shot'; }
   else if (segs[2] === 'post') {
-    const inst = shot.post.find((i) => i.id === segs[3]);
+    const inst = scene.post.find((i) => i.id === segs[3]);
     if (!inst) throw new CommandError('not_found', `эффект «${segs[3]}» в посте шота не найден`);
     kind = 'effect'; type = inst.type;
   } else {
-    const { layer } = layerOf(shot, segs[3]!);
+    const layer = scene.layers.find((item) => item.id === segs[3]);
+    if (!layer) throw new CommandError('not_found', `слой «${segs[3]}» не найден`);
     layerId = layer.id;
     if (segs[4] === 'stack') {
       const inst = layer.stack.find((i) => i.id === segs[5]);
@@ -277,7 +284,7 @@ function paramOf(doc: ProjectDoc, target: string): ParamInfo {
   const spec = nodeSpec?.params[name];
   if (!spec && !nodeSpec?.dynamic) throw new CommandError('not_found', `у «${type}» нет параметра «${name}»`);
   const param = getAt(doc, segs) as ParamT | undefined;
-  return { segs, shot: shot.id, ...(layerId ? { layer: layerId } : {}), ...(spec ? { spec } : {}), ...(param ? { param } : {}) };
+  return { segs, shot: scene.id, ...(layerId ? { layer: layerId } : {}), ...(spec ? { spec } : {}), ...(param ? { param } : {}) };
 }
 
 function needParam(doc: ProjectDoc, target: string): ParamInfo & { param: ParamT } {
@@ -434,6 +441,13 @@ function removeClip(doc: ProjectDoc, id: string): Patch[] {
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   switch (cmd.type) {
     /* ─── клип ─── */
+    case 'set_local_comp': {
+      if (!doc.compositions.some((c) => c.id === cmd.comp)) throw new CommandError('not_found', `нет композиции «${cmd.comp}»`);
+      const patches: Patch[] = [];
+      for (const k of ['duration', 'fps', 'w', 'h'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('compositions', cmd.comp, k), value: cmd[k] });
+      if (!patches.length) throw new CommandError('empty', 'нет новых настроек композиции');
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
+    }
     case 'set_comp': {
       const patches: Patch[] = [];
       for (const k of ['duration', 'fps', 'w', 'h'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('comp', k), value: cmd[k] });
@@ -459,6 +473,31 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     }
 
     /* ─── шоты ─── */
+    case 'extract_composition': {
+      const { shot } = shotOf(doc, cmd.shot);
+      unlockedTrack(doc, shot.track);
+      if (shot.comp) throw new CommandError('conflict', 'шот уже ссылается на композицию');
+      const prefix = `shots/${shot.id}/`;
+      if (doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix))))
+        throw new CommandError('conflict', 'сначала уберите привязки и разрешения, связанные с шотом');
+      const params = [...shot.layers.flatMap((l) => [...Object.values(l.params), ...l.stack.flatMap((i) => Object.values(i.params))]), ...shot.post.flatMap((i) => Object.values(i.params))];
+      if (params.some((p) => p.expr || p.behaviors.length)) throw new CommandError('conflict', 'перенос выражений и поведений пока не поддержан');
+      const start = resolveTime(timeContext(doc), shot.start), end = resolveTime(timeContext(doc), shot.end);
+      const layers = structuredClone(shot.layers), post = structuredClone(shot.post);
+      const copied = [...layers.flatMap((l) => [...Object.values(l.params), ...l.stack.flatMap((i) => Object.values(i.params))]), ...post.flatMap((i) => Object.values(i.params))];
+      for (const p of copied) for (const key of p.keys) key.time = { s: resolveTime(timeContext(doc), key.time) - start };
+      const id = cmd.id ?? ctx.newId('comp');
+      const comp = { id, name: shot.name, kind: cmd.kind, w: doc.comp.w, h: doc.comp.h, fps: doc.comp.fps, duration: end - start, background: '#14121c', layers, post };
+      const moveMeta = (record: typeof doc.meta.owner) => Object.fromEntries(Object.entries(record).map(([key, value]) => [key.startsWith(`${prefix}layers/`) || key.startsWith(`${prefix}post/`) ? `compositions/${id}/${key.slice(prefix.length)}` : key, value]));
+      return { patches: [
+        { op: 'set', path: P('shots', shot.id, 'layers'), value: [] },
+        { op: 'set', path: P('shots', shot.id, 'post'), value: [] },
+        { op: 'insert', path: P('compositions'), index: doc.compositions.length, value: comp },
+        { op: 'set', path: P('shots', shot.id, 'comp'), value: id },
+        { op: 'set', path: P('meta', 'owner'), value: moveMeta(doc.meta.owner) },
+        { op: 'set', path: P('meta', 'created'), value: moveMeta(doc.meta.created) },
+      ], touched: [`shots/${shot.id}`], created: [`compositions/${id}`], where: { global: true } };
+    }
     case 'add_shot': {
       const id = cmd.id ?? ctx.newId('s');
       const patches: Patch[] = [];
@@ -936,6 +975,11 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       return { patches, touched: [`audio/${clip.id}`], created: [`audio/${id}`], where: { global: true } };
     }
     /* ─── медиа ─── */
+    case 'add_audio_asset': {
+      if (ctx.author === 'claude') throw new CommandError('not_granted', 'файлы добавляет человек');
+      if (doc.audioAssets.some((asset) => asset.file === cmd.asset.file)) throw new CommandError('conflict', 'файл уже импортирован');
+      return { patches: [{ op: 'insert', path: P('audioAssets'), index: doc.audioAssets.length, value: cmd.asset }], touched: [], where: { global: true } };
+    }
     case 'add_media': {
       if (ctx.author === 'claude') throw new CommandError('not_granted', 'файлы медиа добавляет человек (импорт); бери уже добавленные из get_project');
       const id = cmd.media.id ?? ctx.newId('m');

@@ -11,6 +11,11 @@ import { tileMatches } from './Library.js';
 /** Шот «Сцены»: выделенный или под плейхедом. */
 export function sceneShot(model: AppModel) {
   const doc = model.doc!;
+  if (model.activeComposition) {
+    const comp = doc.compositions.find((c) => c.id === model.activeComposition);
+    const instance = doc.shots.find((s) => s.comp === comp?.id);
+    if (comp && instance) return { ...instance, start: { s: 0 }, end: { s: comp.duration }, layers: comp.layers, post: comp.post };
+  }
   const s = model.selection;
   // в «Сцене» шот — тот, что под плейхедом; если плейхед вне шотов — выделенный
   const id = model.shotHere()?.shot.id ?? (s?.kind === 'shot' ? s.id : s?.kind === 'layer' ? s.shot : undefined);
@@ -24,6 +29,11 @@ export function Layers({ model }: { model: AppModel }) {
   const [q, setQ] = useState('');
   const [types, setTypes] = useState<Set<string>>(new Set());
   if (!shot) return <div><h3>Слои</h3><p className="quiet small">Поставь плейхед в шот или выдели шот на таймлайне.</p></div>;
+  if (model.activeComposition) return <div className="layers" data-area="layers">
+    <h3>Объекты композиции</h3>
+    <p className="quiet small">Параметры и ключи доступны в инспекторе и на локальном таймлайне. Добавление и удаление объектов пока не подключено.</p>
+    {shot.layers.map((layer) => <button key={layer.id} className="ghost" style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => model.select({ kind: 'layer', shot: shot.id, id: layer.id })}>{layer.name}</button>)}
+  </div>;
   const s = model.selection;
   const touched = model.store!.touchedBy('claude');
   /** Последнюю камеру шота удалять нельзя. */

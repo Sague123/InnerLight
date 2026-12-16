@@ -30,8 +30,9 @@ describe('интеграл скорости', () => {
     // ступенька (ключ «стоп») посреди шага таблицы: с разбивкой по ключу — точно
     const step = (x: number) => (x < 1.003 ? 1 : 0.5);
     expect(integrate('ступенька', step, 3, [1.003])).toBeCloseTo(1.003 + 0.5 * 1.997, 8);
-    // до начала — по скорости на старте
-    expect(integrate('лин', (x) => 1 - x / 8, -1)).toBeCloseTo(-1);
+    // До начала интеграл следует той же кривой, включая ключи за видимым краем.
+    expect(integrate('лин', (x) => 1 - x / 8, -1)).toBeCloseTo(-1.0625);
+    expect(integrate('скрытая ступенька', (x) => (x < -0.503 ? 2 : 1), -1, [-0.503])).toBeCloseTo(-1.497, 8);
   });
 
   it('скорость → ремап: линейная скорость даёт точную параболу, обратно — те же значения', () => {
@@ -123,6 +124,29 @@ describe('«Время» шота', () => {
     const r9 = scene(s, 9, 'b').scale;
     run(s, { type: 'set_shot', shot: 'b', start: { s: 8.5 } });
     expect(scene(s, 9, 'b').scale).toBeCloseTo(r9, 4);
+  });
+
+  it('подрезка и возврат границ сохраняют кривую Безье, скрытые ключи и время сцены при реверсе', () => {
+    const s = store();
+    run(s, { type: 'set_keys', target: 'shots/a/params/speed', keys: [
+      { id: 'k1', time: { s: 2 }, v: 150, ease: 'bezier', out: [0.2, 0.1] },
+      { id: 'k2', time: { s: 5 }, v: -100, ease: 'linear', in: [0.8, 0.9] },
+      { id: 'k3', time: { s: 8 }, v: 200, ease: 'linear' },
+    ] });
+    const original = structuredClone(s.doc.shots[0]!.params.speed!.keys);
+    const moments = [4.25, 5.25, 6.25, 7.25];
+    const before = moments.map((t) => scene(s, t).time);
+    run(s, { type: 'set_shot', shot: 'a', start: { s: 4 }, end: { s: 8.5 } });
+    expect(s.doc.shots[0]!.params.speed!.keys).toEqual(original);
+    moments.forEach((t, i) => expect(scene(s, t).time).toBeCloseTo(before[i]!, 3));
+    run(s, { type: 'set_shot', shot: 'a', start: { s: 2 }, end: { s: 10 } });
+    expect(s.doc.shots[0]!.params.speed!.keys).toEqual(original);
+    moments.forEach((t, i) => expect(scene(s, t).time).toBeCloseTo(before[i]!, 3));
+    expect(s.undo().ok).toBe(true);
+    expect(s.doc.shots[0]!.start).toEqual({ s: 4 });
+    expect(s.undo().ok).toBe(true);
+    expect(s.doc.shots[0]!.start).toEqual({ s: 2 });
+    expect(s.doc.shots[0]!.params.speed!.keys).toEqual(original);
   });
 
   it('растяжение скоростью (Alt + край): первый и последний кадр те же, ключи скорости переезжают; одним undo назад', () => {

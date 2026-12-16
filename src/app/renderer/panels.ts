@@ -3,7 +3,7 @@
  * Окно собирает из этого дерево dockview (ui/Dock.tsx); раскладка хранится в настройках пользователя, не в документе.
  */
 
-export type PanelKind = 'viewport' | 'library' | 'layers' | 'inspector' | 'claude' | 'timeline' | 'sceneTimeline' | 'graph';
+export type PanelKind = 'viewport' | 'projectMedia' | 'library' | 'layers' | 'inspector' | 'effects' | 'claude' | 'timeline' | 'sceneTimeline' | 'graph';
 export type WorkMode = 'montage' | 'scene';
 /** Где пользователь работал последним — от этого зависят «выделить всё» и инверсия. */
 export type PanelArea = 'layers' | 'clips' | 'keys' | 'viewport';
@@ -20,9 +20,11 @@ export interface PanelDef {
 
 export const PANELS: readonly PanelDef[] = [
   { kind: 'viewport', title: 'Вьюпорт', multi: false, hint: 'Превью кадра и 3D-вид', area: 'viewport' },
+  { kind: 'projectMedia', title: 'Медиа проекта', multi: false, hint: 'Импортированные ресурсы проекта' },
   { kind: 'library', title: 'Библиотека', multi: true, hint: 'Эффекты и пресеты для шота' },
   { kind: 'layers', title: 'Слои', multi: true, hint: 'Слои шота под плейхедом', area: 'layers' },
   { kind: 'inspector', title: 'Инспектор', multi: true, hint: 'Параметры выбранного объекта' },
+  { kind: 'effects', title: 'Эффекты', multi: false, hint: 'Стек эффектов выбранного шота или слоя' },
   { kind: 'claude', title: 'Claude', multi: false, hint: 'Задачи и ответы Claude' },
   { kind: 'timeline', title: 'Монтаж', multi: true, hint: 'Шоты, звук, дорожки, метки', area: 'clips' },
   { kind: 'sceneTimeline', title: 'Ключи сцены', multi: true, hint: 'Слои шота, ключи, поведения', area: 'keys' },
@@ -57,15 +59,19 @@ export interface Step { id: string; kind: PanelKind; ref?: string; dir?: 'left' 
 export const DEFAULT_STEPS: Record<WorkMode, Step[]> = {
   montage: [
     { id: 'viewport', kind: 'viewport' },
-    { id: 'library', kind: 'library', ref: 'viewport', dir: 'left', size: 250 },
+    { id: 'projectMedia', kind: 'projectMedia', ref: 'viewport', dir: 'left', size: 250, active: true },
+    { id: 'library', kind: 'library', ref: 'projectMedia', dir: 'within' },
+    { id: 'layers', kind: 'layers', ref: 'library', dir: 'within' },
     { id: 'inspector', kind: 'inspector', ref: 'viewport', dir: 'right', size: 320, active: true },
+    { id: 'effects', kind: 'effects', ref: 'inspector', dir: 'within' },
     { id: 'claude', kind: 'claude', ref: 'inspector', dir: 'within' },
-    { id: 'timeline', kind: 'timeline', dir: 'below', size: 300 },
+    { id: 'timeline', kind: 'timeline', dir: 'below', size: 440 },
   ],
   scene: [
     { id: 'viewport', kind: 'viewport' },
     { id: 'layers', kind: 'layers', ref: 'viewport', dir: 'left', size: 250 },
     { id: 'inspector', kind: 'inspector', ref: 'viewport', dir: 'right', size: 320, active: true },
+    { id: 'effects', kind: 'effects', ref: 'inspector', dir: 'within' },
     { id: 'claude', kind: 'claude', ref: 'inspector', dir: 'within' },
     { id: 'sceneTimeline', kind: 'sceneTimeline', dir: 'below', size: 300 },
   ],

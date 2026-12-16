@@ -4,9 +4,10 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { AppModel, DockHandle } from '../model.js';
 import { activeWorkspace, DEFAULT_STEPS, freeId, kindOf, panelDef, panelTitle, type PanelKind } from '../panels.js';
 import { ClaudePanel } from './ClaudePanel.js';
-import { Inspector } from './Inspector.js';
+import { EffectsPanel, Inspector } from './Inspector.js';
 import { Layers } from './Layers.js';
 import { Library } from './Library.js';
+import { ProjectMedia } from './ProjectMedia.js';
 import { SceneTimeline } from './SceneTimeline.js';
 import { Timeline } from './Timeline.js';
 import { Viewport } from './Viewport.js';
@@ -15,9 +16,11 @@ import { useModel } from './App.js';
 /** Куда ставить новую панель: рядом с первой найденной из списка (в её группу), иначе к краю окна. */
 const NEAR: Record<PanelKind, { near: PanelKind[]; edge: 'left' | 'right' | 'below' }> = {
   viewport: { near: [], edge: 'left' },
+  projectMedia: { near: ['library', 'layers'], edge: 'left' },
   library: { near: ['layers', 'library', 'inspector'], edge: 'left' },
   layers: { near: ['library', 'layers', 'inspector'], edge: 'left' },
   inspector: { near: ['inspector', 'claude', 'library', 'layers'], edge: 'right' },
+  effects: { near: ['inspector', 'claude'], edge: 'right' },
   claude: { near: ['inspector', 'claude'], edge: 'right' },
   timeline: { near: ['timeline', 'sceneTimeline'], edge: 'below' },
   sceneTimeline: { near: ['sceneTimeline', 'timeline'], edge: 'below' },
@@ -40,10 +43,25 @@ function ClaudeTab({ model, api }: { model: AppModel; api: IDockviewPanelProps['
   return <Body kind="claude"><ClaudePanel model={model} /></Body>;
 }
 
+function CompositionTimeline({ model }: { model: AppModel }) {
+  const doc = model.doc!;
+  return <div className="composition-timeline">
+    <div className="composition-tabs" role="tablist" aria-label="Композиции">
+      <button role="tab" aria-selected={!model.activeComposition} onClick={() => model.switchComposition(null)}>Главная</button>
+      {model.openCompositions.map((id) => {
+        const comp = doc.compositions.find((c) => c.id === id);
+        return comp && <button key={id} role="tab" aria-selected={model.activeComposition === id} onClick={() => model.switchComposition(id)}>{comp.name}</button>;
+      })}
+    </div>
+    {model.activeComposition ? <SceneTimeline key={model.activeComposition} model={model} /> : <Timeline key="main" model={model} />}
+  </div>;
+}
+
 /** Окно рабочей области: панели dockview. Раскладка живёт в настройках пользователя, не в документе. */
 export function Dock({ model }: { model: AppModel }) {
   const apiRef = useRef<DockviewApi | null>(null);
   const loading = useRef(false);
+  const neighbors = useRef(new Map<string, string[]>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // панели рисуются порталами dockview, а не детьми App: каждая подписывается на модель сама
@@ -51,11 +69,13 @@ export function Dock({ model }: { model: AppModel }) {
     const live = (render: (p: IDockviewPanelProps) => React.ReactNode): React.FunctionComponent<IDockviewPanelProps> => function Panel(p) { useModel(model); return <>{render(p)}</>; };
     return {
       viewport: live(() => <Viewport model={model} />),
+      projectMedia: live(() => <Body kind="projectMedia"><ProjectMedia model={model} /></Body>),
       library: live(() => <Body kind="library"><Library model={model} /></Body>),
       layers: live(() => <Body kind="layers"><Layers model={model} /></Body>),
       inspector: live(() => <Body kind="inspector"><Inspector model={model} /></Body>),
+      effects: live(() => <Body kind="effects"><EffectsPanel model={model} /></Body>),
       claude: (p) => <ClaudeTab model={model} api={p.api} />,
-      timeline: live(() => <Timeline model={model} />),
+      timeline: live(() => <CompositionTimeline model={model} />),
       sceneTimeline: live(() => <SceneTimeline model={model} />),
       graph: live(() => <SceneTimeline model={model} graph />),
     };
@@ -97,7 +117,8 @@ export function Dock({ model }: { model: AppModel }) {
         if (mine.length && !(another && panelDef(kind).multi)) { api().getPanel(mine[0]!)?.api.setActive(); return mine[0]!; }
         const id = freeId(kind, taken);
         const { near, edge } = NEAR[kind];
-        const ref = near.map((k) => taken.find((t) => kindOf(t) === k)).find(Boolean);
+        const previous = neighbors.current.get(id)?.find((peer) => taken.includes(peer));
+        const ref = previous ?? near.map((k) => taken.find((t) => kindOf(t) === k)).find(Boolean);
         add(kind, id, ref ? { referencePanel: ref, direction: 'within' } : { direction: edge }, ref ? undefined : kind === 'timeline' || kind === 'sceneTimeline' || kind === 'graph' ? 260 : 300);
         return id;
       },
@@ -121,12 +142,19 @@ export function Dock({ model }: { model: AppModel }) {
     model.dock = handle;
     handle.load();
     // раскладку запоминаем, когда пользователь закончил её менять (тянуть границу — десятки событий)
+    const rememberNeighbors = () => {
+      for (const panel of e.api.panels) {
+        const peers = panel.group.panels.filter((peer) => peer.id !== panel.id).map((peer) => peer.id);
+        neighbors.current.set(panel.id, peers);
+      }
+    };
     e.api.onDidLayoutChange(() => {
       if (loading.current) return;
+      rememberNeighbors();
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => model.rememberLayout(e.api.toJSON()), 150);
     });
-    e.api.onDidAddPanel(() => model.changed());
+    e.api.onDidAddPanel(() => { rememberNeighbors(); model.changed(); });
     e.api.onDidRemovePanel(() => model.changed());
   };
 

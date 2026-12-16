@@ -1,3 +1,5 @@
+import { Icon } from './Icons.js';
+import { KeyOperationDialog } from './KeyOperations.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppModel } from '../model.js';
 import { barBeatLabel, formatTime } from '../timeline-math.js';
@@ -29,7 +31,7 @@ export function App({ model }: { model: AppModel }) {
     if (cmd === 'undo') typing ? document.execCommand('undo') : model.undo();
     if (cmd === 'redo') typing ? document.execCommand('redo') : model.redo();
     if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') {
-      const handled = !typing && (cmd === 'selectAll' ? model.selectAll() : model.mode === 'scene' && (cmd === 'copy' ? model.copyKeys() : cmd === 'paste' ? model.pasteKeys() : model.copyKeys() && (model.deleteSelected(), true)));
+      const handled = !typing && (cmd === 'selectAll' ? model.selectAll() : (model.mode === 'scene' || model.focusArea === 'keys') && (cmd === 'copy' ? model.copyKeys() : cmd === 'paste' ? model.pasteKeys() : model.copyKeys() && (model.deleteSelected(), true)));
       if (!handled) window.innerlight.editNative(cmd);
     }
   }), [model]);
@@ -39,6 +41,7 @@ export function App({ model }: { model: AppModel }) {
       {model.project ? <Shell model={model} /> : <Welcome model={model} />}
       {model.project && model.particles && <ParticleEditor model={model} />}
       {model.project && model.paletteOpen && <Palette model={model} />}
+      {model.keyOperation && <KeyOperationDialog model={model} operation={model.keyOperation} />}
       {model.project && model.menu && <ContextMenu model={model} {...model.menu} />}
       {model.project && model.lyricsOpen && <LyricsDialog model={model} />}
       {model.project && model.helpOpen && <HelpDialog model={model} />}
@@ -118,7 +121,7 @@ function Header({ model }: { model: AppModel }) {
       <div className="grow" />
       <PanelsMenu model={model} />
       <button className="ghost" aria-label="Справка" title="Справка: управление и клавиши (F1)" onClick={() => { model.helpOpen = true; model.changed(); }}>?</button>
-      <button className="ghost" aria-label="Настройки проекта" title="Настройки проекта: кадр, частота, длина, экспорт, файлы" onClick={() => { model.projectSetup = 'edit'; model.changed(); }}>⚙</button>
+      <button className="ghost" aria-label="Настройки проекта" title="Настройки проекта: кадр, частота, длина, экспорт, файлы" onClick={() => { model.projectSetup = 'edit'; model.changed(); }}><Icon name="settings" /></button>
       <button className="ghost" onClick={() => void window.innerlight.reveal(model.project!.dir)} title="Открыть папку проекта">Папка</button>
       <button className="primary" title="Mod+E" onClick={() => { model.exportOpen = true; model.changed(); }}>Экспорт…</button>
     </header>
