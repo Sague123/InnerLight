@@ -42,6 +42,13 @@ it('2D: локальные настройки и воспроизведение 
   await page.getByRole('button',{name:'Кадр вперёд'}).click();
   expect(await page.evaluate('window.__innerlight.time')).toBeCloseTo(1/12,5);
   await page.locator('.timeline.scene .n-layer',{hasText:'Локальное изображение'}).click();
+  expect(await page.getByLabel('Позиция X',{exact:true}).count()).toBe(1);
+  expect(await page.getByLabel('Позиция Y',{exact:true}).count()).toBe(1);
+  expect(await page.getByLabel('Позиция Z',{exact:true}).count()).toBe(0);
+  const x = page.getByLabel('Позиция X',{exact:true}); await x.fill('3'); await x.press('Enter');
+  expect(await page.evaluate("window.__innerlight.doc.compositions.find(c=>c.id==='c2').layers[0].params.position.value")).toEqual([3,0,0]);
+  await page.getByRole('button',{name:'Отменить',exact:true}).click();
+  expect(await page.evaluate("window.__innerlight.doc.compositions.find(c=>c.id==='c2').layers[0].params.position.value")).toEqual([0,0,0]);
   await mkdir(path.join(out,'composition-2d'),{recursive:true});
   await page.screenshot({path:path.join(out,'composition-2d','2d.png')});
   await page.getByRole('button',{name:'Воспроизвести',exact:true}).click();
