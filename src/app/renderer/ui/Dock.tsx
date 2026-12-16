@@ -43,6 +43,20 @@ function ClaudeTab({ model, api }: { model: AppModel; api: IDockviewPanelProps['
   return <Body kind="claude"><ClaudePanel model={model} /></Body>;
 }
 
+function CompositionTimeline({ model }: { model: AppModel }) {
+  const doc = model.doc!;
+  return <div className="composition-timeline">
+    <div className="composition-tabs" role="tablist" aria-label="Композиции">
+      <button role="tab" aria-selected={!model.activeComposition} onClick={() => model.switchComposition(null)}>Главная</button>
+      {model.openCompositions.map((id) => {
+        const comp = doc.compositions.find((c) => c.id === id);
+        return comp && <button key={id} role="tab" aria-selected={model.activeComposition === id} onClick={() => model.switchComposition(id)}>{comp.name}</button>;
+      })}
+    </div>
+    {model.activeComposition ? <SceneTimeline key={model.activeComposition} model={model} /> : <Timeline key="main" model={model} />}
+  </div>;
+}
+
 /** Окно рабочей области: панели dockview. Раскладка живёт в настройках пользователя, не в документе. */
 export function Dock({ model }: { model: AppModel }) {
   const apiRef = useRef<DockviewApi | null>(null);
@@ -61,7 +75,7 @@ export function Dock({ model }: { model: AppModel }) {
       inspector: live(() => <Body kind="inspector"><Inspector model={model} /></Body>),
       effects: live(() => <Body kind="effects"><EffectsPanel model={model} /></Body>),
       claude: (p) => <ClaudeTab model={model} api={p.api} />,
-      timeline: live(() => <Timeline model={model} />),
+      timeline: live(() => <CompositionTimeline model={model} />),
       sceneTimeline: live(() => <SceneTimeline model={model} />),
       graph: live(() => <SceneTimeline model={model} graph />),
     };

@@ -1,4 +1,5 @@
 import { copyParameters, pasteParameters, pasteStack, type AnimationClipboard } from './animation-clipboard.js';
+import { defaultParams } from '../../core/defaults.js';
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
 import type { Sensitivity } from '../../core/analysis/onsets.js';
 import type { ProjectDoc } from '../../core/schema.js';
@@ -80,7 +81,26 @@ export class AppModel {
   store: Store | null = null;
   project: Omit<OpenedProject, 'doc' | 'seq'> | null = null;
   /** Режим (Монтаж/Сцена) — свойство активного рабочего пространства; от него зависят горячие клавиши. */
-  get mode(): WorkMode { return activeWorkspace(this.workspaces).mode; }
+  get mode(): WorkMode { return this.activeComposition ? 'scene' : activeWorkspace(this.workspaces).mode; }
+  activeComposition: string | null = null;
+  openCompositions: string[] = [];
+  private compositionViews = new Map<string, { time: number; zoom: number }>();
+  timelineScroll = new Map<string, { left: number; top: number }>();
+  get compositionViewKey() { return this.activeComposition ?? 'main'; }
+  switchComposition(id: string | null) {
+    const doc = this.doc;
+    if (!doc || id === this.activeComposition || (id && !doc.compositions.some((c) => c.id === id && c.kind === '3d'))) return;
+    this.pause();
+    this.compositionViews.set(this.compositionViewKey, { time: this.#time, zoom: this.zoom });
+    this.activeComposition = id;
+    if (id && !this.openCompositions.includes(id)) this.openCompositions = [...this.openCompositions, id];
+    const saved = this.compositionViews.get(this.compositionViewKey);
+    this.#time = saved?.time ?? 0; this.zoom = saved?.zoom ?? 90;
+    const instance = id ? doc.shots.find((s) => s.comp === id) : undefined;
+    this.sel = sx.selectOne(sx.EMPTY, instance ? { kind: 'shot', id: instance.id } : null);
+    this.selectedKeys = []; this.graphPath = null; this.graphPaths.clear();
+    this.tick(this.#time); this.changed(); this.renderNow();
+  }
   /** Выделение: множество (слои, клипы, метки, дорожки, ключи вместе) с активным объектом. */
   sel: SelectionSet = sx.EMPTY;
   /** Активный объект — тот, что показывает инспектор. Остальные выделенные — в `sel.items`. */
@@ -225,6 +245,7 @@ export class AppModel {
   /** Раскладка изменилась (перетащили, закрыли, открыли панель) — запомнить в активном пространстве. */
   rememberLayout(layout: unknown) { this.workspaces = withLayout(this.workspaces, layout); this.#saveWorkspaces(); }
   setWorkspace(name: string) {
+    if (this.activeComposition) this.switchComposition(null);
     if (name === this.workspaces.active || !this.workspaces.items.some((w) => w.name === name)) return;
     this.workspaces = { ...this.workspaces, active: name };
     this.#saveWorkspaces();
@@ -300,7 +321,15 @@ export class AppModel {
 
   get doc(): ProjectDoc | null { return this.store?.doc ?? null; }
   /** Что рисовать: предпросмотр перетаскивания или документ. */
-  get renderDoc(): ProjectDoc | null { return this.dragDoc ?? this.doc; }
+  get renderDoc(): ProjectDoc | null {
+    const doc = this.dragDoc ?? this.doc;
+    const comp = doc?.compositions.find((c) => c.id === this.activeComposition);
+    const instance = comp && doc?.shots.find((s) => s.comp === comp.id);
+    if (!doc || !comp || !instance) return doc;
+    return { ...doc, comp: { ...doc.comp, w: comp.w, h: comp.h, fps: comp.fps, duration: comp.duration },
+      shots: [{ ...instance, start: { s: 0 }, end: { s: comp.duration }, comp: null, params: defaultParams('shot', 'shot'), layers: comp.layers, post: comp.post }],
+      audio: [], audioTracks: [] };
+  }
   renderNow() { for (const h of this.renderHooks) h(); }
   get playing() { return this.audio.playing; }
   get time() { return this.audio.playing ? this.audio.time() : this.#time; }
@@ -326,8 +355,15 @@ export class AppModel {
     this.keyOperation = null;
     this.analysis = {};
     this.#time = 0;
+    this.activeComposition = null; this.openCompositions = []; this.compositionViews.clear(); this.timelineScroll.clear();
     this.#unsub = this.store.subscribe((e) => {
       if (e.type === 'journal') { this.#pending.push(e.entry); this.#scheduleSave(); }
+      if (e.type === 'change' && this.activeComposition && !e.doc.compositions.some((c) => c.id === this.activeComposition)) {
+        this.activeComposition = null;
+        this.openCompositions = this.openCompositions.filter((id) => e.doc.compositions.some((c) => c.id === id));
+        const main = this.compositionViews.get('main');
+        if (main) { this.#time = main.time; this.zoom = main.zoom; }
+      }
       if (e.type === 'change') this.#pruneSelection();
       if (e.type === 'change' || e.type === 'task' || e.type === 'request' || e.type === 'suggestions') this.changed();
     });
@@ -596,7 +632,7 @@ export class AppModel {
     const next = sx.prune(this.sel, (r) => {
       switch (r.kind) {
         case 'shot': return doc.shots.some((x) => x.id === r.id);
-        case 'layer': return !!doc.shots.find((x) => x.id === r.shot)?.layers.some((l) => l.id === r.id);
+        case 'layer': return !!(this.activeComposition ? doc.compositions.find((c) => c.id === this.activeComposition)?.layers : doc.shots.find((x) => x.id === r.shot)?.layers)?.some((l) => l.id === r.id);
         case 'audio': return doc.audio.some((x) => x.id === r.id);
         case 'audioTrack': return doc.audioTracks.some((x) => x.id === r.id);
         case 'videoTrack': return doc.videoTracks.some((x) => x.id === r.id);
@@ -703,6 +739,7 @@ export class AppModel {
   play() {
     const doc = this.doc;
     if (!doc || this.audio.playing) return;
+    if (this.activeComposition) { this.toast('Воспроизведение локальной композиции пока недоступно', 'info'); return; }
     this.#time = playStart(doc, this.#time);
     this.audio.play(doc, this.#time, this.audioSolo);
     this.changed();
@@ -711,7 +748,7 @@ export class AppModel {
   toggle() { this.playing ? this.pause() : this.play(); }
   seek(t: number) {
     const doc = this.doc;
-    const clamped = Math.max(0, Math.min(doc?.comp.duration ?? 0, t));
+    const clamped = Math.max(0, Math.min(doc?.compositions.find((c) => c.id === this.activeComposition)?.duration ?? doc?.comp.duration ?? 0, t));
     const was = this.audio.playing;
     if (was) this.audio.stop();
     this.#time = clamped;

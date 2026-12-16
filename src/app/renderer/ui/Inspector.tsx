@@ -32,6 +32,14 @@ export function Inspector({ model }: { model: AppModel }) {
     setTimeout(() => el.classList.remove('flash'), 900);
     model.focusPath = null;
   });
+  if (model.activeComposition) {
+    const composition = doc.compositions.find((c) => c.id === model.activeComposition);
+    const layer = s?.kind === 'layer' ? composition?.layers.find((item) => item.id === s.id) : undefined;
+    if (composition && layer) return <Panel title={layer.name} sub={getSpec('layer', layer.type)?.label}>
+      <Params model={model} kind="layer" type={layer.type} base={`compositions/${composition.id}/layers/${layer.id}`} params={layer.params} />
+    </Panel>;
+    if (composition) return <Panel title={composition.name} sub="3D-композиция"><p className="quiet">Выберите объект на локальном таймлайне.</p></Panel>;
+  }
   if (s?.kind === 'shot') { const shot = doc.shots.find((x) => x.id === s.id); if (shot) return <ShotPanel model={model} id={shot.id} />; }
   if (s?.kind === 'layer') { const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id); if (layer) return <LayerPanel model={model} shot={s.shot} layer={layer} />; }
   if (s?.kind === 'audio') { const tr = doc.audio.find((a) => a.id === s.id); if (tr) return <AudioPanel model={model} id={tr.id} />; }
@@ -420,6 +428,11 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
 export function EffectsPanel({ model }: { model: AppModel }) {
   const selection = model.selection;
   const doc = model.doc!;
+  if (model.activeComposition) {
+    const comp = doc.compositions.find((c) => c.id === model.activeComposition);
+    const items = selection?.kind === 'layer' ? comp?.layers.find((l) => l.id === selection.id)?.stack ?? [] : comp?.post ?? [];
+    return <div><h3>Эффекты композиции</h3>{items.filter((item) => getSpec('effect', item.type)).map((item) => <div key={item.id}>{getSpec('effect', item.type)?.label}</div>)}<p className="quiet small">Управление стеком локальной композиции ещё не подключено.</p></div>;
+  }
   if (selection?.kind === 'shot') {
     const shot = doc.shots.find((item) => item.id === selection.id);
     if (shot) return <EffectsSection model={model} target={`shots/${shot.id}`} items={shot.post} title="Стек эффектов" where="пост шота" />;

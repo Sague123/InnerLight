@@ -84,6 +84,14 @@ export function Timeline({ model }: { model: AppModel }) {
   const doc = model.doc!;
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
   useWheelZoom(scroller, model);
+  useEffect(() => {
+    const sc = scroller.current; if (!sc) return;
+    const key = model.compositionViewKey, saved = model.timelineScroll.get(key);
+    if (saved) { sc.scrollLeft = saved.left; sc.scrollTop = saved.top; }
+    const remember = () => model.timelineScroll.set(key, { left: sc.scrollLeft, top: sc.scrollTop });
+    sc.addEventListener('scroll', remember);
+    return () => { sc.removeEventListener('scroll', remember); };
+  }, [model]);
   const [focused, setFocused] = useState(false);
   const [viewportHeight, setViewportHeight] = useState(200);
   useEffect(() => {
@@ -667,12 +675,13 @@ export function Timeline({ model }: { model: AppModel }) {
                   <Fragment key={shot.id}>
                   <div className={`clip ${model.isSelected({ kind: 'shot', id: shot.id }) ? 'sel' : ''} ${model.claude.isMarked(`shots/${shot.id}`) ? 'claude-marked' : ''} ${vt.hidden ? 'off' : ''} ${vt.locked ? 'locked' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: ty + 4, height: h }}
                     onMouseDown={(e) => moveShot(e, shot.id, start)} onContextMenu={(e) => model.openMenu(e, 'shot', { kind: 'shot', id: shot.id })}
-                    onDoubleClick={() => model.setMode('scene')}
+                    onDoubleClick={() => { if (shot.comp && doc.compositions.some((c) => c.id === shot.comp && c.kind === '3d')) model.switchComposition(shot.comp); else model.setMode('scene'); }}
                     title={`${shot.name}${shot.transition ? ` → переход ${shot.transition.type}` : ''} · тяни за середину — сдвинуть (через соседа — поменяться местами), за края — длина (Alt + край — растянуть скоростью); Shift — без снапа, Alt — ключи остаются`}>
                     <span className="edge l" aria-label={`Начало шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:start`); dragTime(e, start, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, start: t } : { type: 'set_shot', shot: shot.id, start: retime(doc, shot.start, t) }], rate ? 'растяжение скоростью' : 'начало шота'), 2, { shots: new Set([shot.id]) }); }} />
                     {!collapsed && <button className="clip-curve-toggle" aria-label={`${clipOpen ? 'Свернуть' : 'Развернуть'} кривые ${shot.name}`}
                       onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={() => toggleCurve(shot.id)}><Icon name={clipOpen ? 'down' : 'right'} /></button>}
                     {media && model.project && <ClipThumbnail dir={model.project.dir} media={media} />}
+                    {shot.comp && doc.compositions.some((c) => c.id === shot.comp && c.kind === '3d') && <button className="mini" aria-label={`Открыть композицию ${shot.name}`} onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); model.switchComposition(shot.comp); }}>Открыть</button>}
                     {shot.name}{shot.transition ? ' ⟩' : ''}{speedLabel(shot) && <span className="shot-speed" title="Время шота: скорость или ремап (в инспекторе шота)">{speedLabel(shot)}</span>}{op < 0.999 || bl !== 'normal' ? <span className="shot-mix">{op < 0.999 ? ` ${Math.round(op * 100)}%` : ''}{bl !== 'normal' ? ` · ${BLEND_LABELS[bl as BlendMode] ?? bl}` : ''}</span> : null}
                     <span className="edge r" aria-label={`Конец шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:end`); dragTime(e, end, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, end: t } : { type: 'set_shot', shot: shot.id, end: retime(doc, shot.end, t) }], rate ? 'растяжение скоростью' : 'конец шота'), 2, { shots: new Set([shot.id]) }); }} />
                   </div>

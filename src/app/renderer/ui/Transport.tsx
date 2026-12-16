@@ -19,7 +19,7 @@ export function Transport({ model }: { model: AppModel }) {
         <button className="ghost" aria-label="В начало" title="В начало (Home)" onClick={() => model.seek(0)}><Icon name="start" /></button>
         <button className="ghost" aria-label="Доля назад" title="Доля назад (Shift+←)" onClick={() => model.stepBeat(-1)}><Icon name="beatback" /></button>
         <button className="ghost" aria-label="Кадр назад" title="Кадр назад (←)" onClick={() => model.step(-1)}><Icon name="back" /></button>
-        <button className="primary" aria-label={model.playing ? 'Пауза' : 'Воспроизвести'} title="Пробел" onClick={() => model.toggle()} style={{ minWidth: 48 }}><Icon name={model.playing ? 'pause' : 'play'} /></button>
+        <button className="primary" aria-label={model.playing ? 'Пауза' : 'Воспроизвести'} title={model.activeComposition ? 'Воспроизведение локальной композиции пока недоступно' : 'Пробел'} disabled={!!model.activeComposition} onClick={() => model.toggle()} style={{ minWidth: 48 }}><Icon name={model.playing ? 'pause' : 'play'} /></button>
         <button className="ghost" aria-label="Кадр вперёд" title="Кадр вперёд (→)" onClick={() => model.step(1)}><Icon name="next" /></button>
         <button className="ghost" aria-label="Доля вперёд" title="Доля вперёд (Shift+→)" onClick={() => model.stepBeat(1)}><Icon name="beatnext" /></button>
       </span>

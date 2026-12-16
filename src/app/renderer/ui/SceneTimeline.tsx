@@ -22,9 +22,9 @@ const EASE_LABEL: Record<KeyT['ease'], string> = { bezier: 'По ручкам', 
 const COLORS = ['#67A9FF', '#FF9F67', '#7BDA9F', '#D1A3FF', '#FF819C', '#E4D475', '#61D6D6', '#B7C2D0'];
 
 /** Параметры слоя, которые показываются на таймлайне: анимированные и открытый в graph editor. */
-function paramRows(shot: ShotT, layer: LayerT, graphPath: string | null): Row[] {
+function paramRows(shot: ShotT, layer: LayerT, graphPath: string | null, composition: string | null): Row[] {
   const out: Row[] = [];
-  const base = `shots/${shot.id}/layers/${layer.id}`;
+  const base = composition ? `compositions/${composition}/layers/${layer.id}` : `shots/${shot.id}/layers/${layer.id}`;
   const show = (path: string, p: ParamT | undefined) => !!p && (p.keys.length > 0 || p.behaviors.length > 0 || !!p.expr) || path === graphPath;
   const lspec = getSpec('layer', layer.type);
   for (const [name, spec] of Object.entries(lspec?.params ?? {})) {
@@ -52,6 +52,14 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const shot = sceneShot(model);
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
   useWheelZoom(scroller, model);
+  useEffect(() => {
+    const sc = scroller.current; if (!sc || graph) return;
+    const key = model.compositionViewKey, saved = model.timelineScroll.get(key);
+    if (saved) { sc.scrollLeft = saved.left; sc.scrollTop = saved.top; }
+    const remember = () => model.timelineScroll.set(key, { left: sc.scrollLeft, top: sc.scrollTop });
+    sc.addEventListener('scroll', remember);
+    return () => { sc.removeEventListener('scroll', remember); };
+  }, [model, graph]);
   /** Команды перетаскивания, ещё не отправленные: по ним рисуется предпросмотр. */
   const [pending, setPending] = useState<Cmd[] | null>(null);
   /** Рамка выделения (в координатах контента). */
@@ -65,7 +73,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   if (shot) for (const l of shot.layers) {
     rows.push({ id: l.id, kind: 'layer', h: 26, label: l.name, layer: l });
     if (model.expanded.has(l.id)) {
-      const pr = paramRows(shot, l, model.graphPath);
+      const pr = paramRows(shot, l, model.graphPath, model.activeComposition);
       rows.push(...(pr.length ? pr : [{ id: `${l.id}:hint`, kind: 'hint' as const, h: 22, label: 'нет анимации' }]));
     }
   }
@@ -100,7 +108,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
       .flatMap((f) => comps(f.key.v).flatMap((_, ci) => handleGeoms(f, ci).map((g) => ({ g, ci }))));
     return { ref, path, param, bare, keys, geoms, vals, colors };
   });
-  const graphEnd = curves.reduce((end, c) => c.keys.reduce((last, k) => Math.max(last, k.t), end), doc.comp.duration);
+  const graphEnd = curves.reduce((end, c) => c.keys.reduce((last, k) => Math.max(last, k.t), end), model.activeComposition ? (doc.compositions.find((c) => c.id === model.activeComposition)?.duration ?? doc.comp.duration) : doc.comp.duration);
   const width = Math.max(1, graphEnd * model.zoom + (graph ? 40 : 0));
   const [loV, hiV] = dragRange ?? fit ?? valueRange(curves.flatMap((c) => c.vals));
   const vy = (v: number) => GTOP + (1 - (v - loV) / (hiV - loV)) * GH;
@@ -201,7 +209,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const shotId = shot?.id;
   useEffect(() => {
     const sc = scroller.current;
-    if (sc && span && (x(span[0]) < sc.scrollLeft || x(span[1]) > sc.scrollLeft + sc.clientWidth)) sc.scrollLeft = Math.max(0, x(span[0]) - 40);
+    if (!model.activeComposition && sc && span && (x(span[0]) < sc.scrollLeft || x(span[1]) > sc.scrollLeft + sc.clientWidth)) sc.scrollLeft = Math.max(0, x(span[0]) - 40);
   }, [shotId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Координаты мыши в контенте таймлайна. */
@@ -338,9 +346,9 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     model.changed();
     requestAnimationFrame(() => { sc.scrollLeft = left * model.zoom - 30; });
   };
-  const choices = graph ? doc.shots.flatMap((sh) => [
-    ...sh.layers.flatMap((l) => paramRows(sh, l, model.graphPath).map((r) => ({ path: r.path!, label: `${l.name} · ${r.label}` }))),
-    ...Object.entries(sh.params).filter(([, p]) => p.keys.length).map(([n]) => ({
+  const choices = graph ? (model.activeComposition && shot ? [shot] : doc.shots).flatMap((sh) => [
+    ...sh.layers.flatMap((l) => paramRows(sh, l, model.graphPath, model.activeComposition).map((r) => ({ path: r.path!, label: `${l.name} · ${r.label}` }))),
+    ...Object.entries(model.activeComposition ? {} : sh.params).filter(([, p]) => p.keys.length).map(([n]) => ({
       path: `shots/${sh.id}/params/${n}`, label: `${sh.name} · ${getSpec('shot', 'shot')?.params[n]?.label ?? n}`,
     })),
   ]).filter(({ path }) => !graphPaths.includes(path) && !!comps(paramRef(doc, path)?.spec?.default ?? false).length) : [];
