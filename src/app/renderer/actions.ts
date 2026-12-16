@@ -1,3 +1,5 @@
+import { TIME_PRESETS, timePresetCommands } from './time-presets.js';
+import { KEY_OPERATIONS } from './keys-edit.js';
 /**
  * Все действия окна — с id, названием и биндами из keybindings.json. Их используют клавиатура и палитра Mod+K
  * (а позже — Claude через MCP). Действие меняет проект только через команды модели.
@@ -36,6 +38,12 @@ export interface Action { id: string; label: string; group: string; keys: string
 
 const KEYS = binds as unknown as Record<string, string[]>;
 const scene = (m: AppModel) => m.mode === 'scene';
+function timePresetTarget(m: AppModel): string | null {
+  const s = m.selection;
+  if (s?.kind === 'shot') return `shots/${s.id}`;
+  if (s?.kind === 'layer' && m.doc?.shots.find((sh) => sh.id === s.shot)?.layers.find((l) => l.id === s.id)?.type === 'media') return `shots/${s.shot}/layers/${s.id}`;
+  return null;
+}
 const hasShot = (m: AppModel) => !!m.doc?.shots.length;
 
 /**
@@ -158,11 +166,24 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'layer.solo', label: 'Solo выделенных слоёв', group: 'Слои', when: (m) => m.selection?.kind === 'layer', run: (m) => { const on = !m.solo.has(m.selectedLayers[0]!.id); m.selectedLayers.forEach((l) => m.toggleSolo(l.id, on)); } },
     { id: 'graph.toggle', label: 'Graph editor: показать/скрыть панель', group: 'Сцена', run: (m) => { if (m.graphOpen) m.dock?.toggle('graph'); else m.openGraph(m.graphPath ?? m.selectedKey?.path); } },
     { id: 'keys.selectAll', label: 'Выделить все ключи слоя', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selection?.kind === 'layer', run: (m) => { m.selectAllKeys(); } },
-    { id: 'keys.copy', label: 'Копировать ключи', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.copyKeys(); } },
-    { id: 'keys.cut', label: 'Вырезать ключи', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { if (m.copyKeys()) m.deleteSelected(); } },
-    { id: 'keys.paste', label: 'Вставить ключи в плейхед', group: 'Сцена', when: (m) => m.mode === 'scene' && !!m.keyClip, run: (m) => { m.pasteKeys(); } },
-    { id: 'keys.nudgeLeft', label: 'Ключи на кадр назад', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.nudgeKeys(-1); } },
-    { id: 'keys.nudgeRight', label: 'Ключи на кадр вперёд', group: 'Сцена', when: (m) => m.mode === 'scene' && m.selectedKeys.length > 0, run: (m) => { m.nudgeKeys(1); } },
+    { id: 'keys.copy', label: 'Копировать ключи', group: 'Сцена', when: (m) => m.selectedKeys.length > 0, run: (m) => { m.copyKeys(); } },
+    { id: 'keys.cut', label: 'Вырезать ключи', group: 'Сцена', when: (m) => m.selectedKeys.length > 0, run: (m) => { if (m.copyKeys()) m.deleteSelected(); } },
+    { id: 'keys.paste', label: 'Вставить ключи в плейхед', group: 'Сцена', when: (m) => !!m.keyClip, run: (m) => { m.pasteKeys(); } },
+    { id: 'keys.nudgeLeft', label: 'Ключи на кадр назад', group: 'Сцена', when: (m) => m.selectedKeys.length > 0, run: (m) => { m.nudgeKeys(-1); } },
+    { id: 'keys.nudgeRight', label: 'Ключи на кадр вперёд', group: 'Сцена', when: (m) => m.selectedKeys.length > 0, run: (m) => { m.nudgeKeys(1); } },
+    ...KEY_OPERATIONS.map(({ id, label }) => ({
+      id: `keys.${id}`, label, group: 'Ключи', when: (m: AppModel) => m.selectedKeys.length > 0,
+      run: (m: AppModel) => { m.runKeyOperation(id); },
+    })),
+    ...TIME_PRESETS.map((preset) => ({
+      id: `time.${preset.id}`, label: `Пресет времени · ${preset.label}`, group: 'Анимация',
+      when: (m: AppModel) => timePresetTarget(m) !== null,
+      run: (m: AppModel) => {
+        const target = timePresetTarget(m);
+        const commands = target && m.doc && timePresetCommands(m.doc, target, preset.id, m.time);
+        if (commands) m.dispatch(commands, preset.label);
+      },
+    })),
     { id: 'key.add', label: 'Ключ на параметре graph editor в этом кадре', group: 'Сцена', when: (m) => !!m.graphPath, run: (m) => m.addKeyHere(m.graphPath!) },
   ];
 }

@@ -3,7 +3,7 @@ import { TIME_PRESETS, timePresetCommands, type TimePreset } from '../time-prese
 import { useEffect, useState, type ReactNode } from 'react';
 import { evaluateParam, evalContext, exprRuntimeError } from '../../../core/evaluate.js';
 import { checkExpr } from '../../../core/expr.js';
-import { getSpec, isAnimatable, listSpecs, type NodeKind, type ParamSpec } from '../../../core/registry.js';
+import { checkValue, getSpec, isAnimatable, listSpecs, type NodeKind, type ParamSpec } from '../../../core/registry.js';
 import type { BehaviorT, InstanceT, LayerT, ParamT, ProjectDoc, TimeRefT, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import { EXPORT_FORMATS } from '../../shared/project-setup.js';
@@ -32,6 +32,20 @@ export function Inspector({ model }: { model: AppModel }) {
     setTimeout(() => el.classList.remove('flash'), 900);
     model.focusPath = null;
   });
+  if (model.activeComposition) {
+    const composition = doc.compositions.find((c) => c.id === model.activeComposition);
+    const layer = s?.kind === 'layer' ? composition?.layers.find((item) => item.id === s.id) : undefined;
+    if (composition && layer) return <Panel title={layer.name} sub={getSpec('layer', layer.type)?.label}>
+      <Params model={model} kind="layer" type={layer.type} base={`compositions/${composition.id}/layers/${layer.id}`} params={layer.params} />
+    </Panel>;
+    if (composition) return <Panel title={composition.name} sub={`${composition.kind.toUpperCase()}-композиция`}>
+      <div className="section"><div className="label">Настройки композиции</div>
+        <Num label="Длительность композиции" value={composition.duration} min={0.01} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, duration: v }], 'длительность композиции')} />
+        <Num label="FPS композиции" value={composition.fps} min={1} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, fps: v }], 'fps композиции')} />
+        <Num label="Ширина композиции" value={composition.w} min={16} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, w: Math.round(v) }], 'ширина композиции')} />
+        <Num label="Высота композиции" value={composition.h} min={16} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, h: Math.round(v) }], 'высота композиции')} />
+      </div><p className="quiet">Выберите объект на локальном таймлайне.</p></Panel>;
+  }
   if (s?.kind === 'shot') { const shot = doc.shots.find((x) => x.id === s.id); if (shot) return <ShotPanel model={model} id={shot.id} />; }
   if (s?.kind === 'layer') { const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id); if (layer) return <LayerPanel model={model} shot={s.shot} layer={layer} />; }
   if (s?.kind === 'audio') { const tr = doc.audio.find((a) => a.id === s.id); if (tr) return <AudioPanel model={model} id={tr.id} />; }
@@ -61,7 +75,7 @@ const OPTION_SET_LABEL: Record<string, Record<string, string>> = {
 };
 const optionLabel = (options: readonly string[], o: string) => OPTION_SET_LABEL[options.join('|')]?.[o] ?? OPTION_LABEL[o] ?? o;
 
-function Num({ value, onCommit, step = 0.01, min, max, label }: { value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; label: string }) {
+export function Num({ value, onCommit, step = 0.01, min, max, label }: { value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; label: string }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
     if (draft === null) return;
@@ -70,10 +84,36 @@ function Num({ value, onCommit, step = 0.01, min, max, label }: { value: number;
     if (Number.isFinite(v) && v !== value) onCommit(v);
   };
   return (
-    <input type="number" aria-label={label} step={step} min={min} max={max}
-      value={draft ?? String(Math.round(value * 1000) / 1000)}
-      onChange={(e) => setDraft(e.target.value)} onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setDraft(null); }} />
+    <span className="number-control">
+      <span className="number-drag" role="button" tabIndex={0} aria-label={`Изменить ${label} перетаскиванием`}
+        title="Тянуть для изменения; число можно ввести с клавиатуры"
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          const node = e.currentTarget, initial = e.clientX;
+          let next = value;
+          node.setPointerCapture(e.pointerId);
+          const move = (event: PointerEvent) => {
+            const raw = value + (event.clientX - initial) * step;
+            next = Math.max(min ?? -Infinity, Math.min(max ?? Infinity, Math.round(raw * 10000) / 10000));
+            setDraft(String(next));
+          };
+          const done = (event: Event) => {
+            node.removeEventListener('pointermove', move);
+            node.removeEventListener('pointerup', done);
+            node.removeEventListener('lostpointercapture', done);
+            setDraft(null);
+            if (event.type === 'pointerup' && next !== value) onCommit(next);
+          };
+          node.addEventListener('pointermove', move);
+          node.addEventListener('pointerup', done);
+          node.addEventListener('lostpointercapture', done);
+        }}>↔</span>
+      <input type="number" aria-label={label} step={step} min={min} max={max}
+        value={draft ?? String(Math.round(value * 1000) / 1000)}
+        onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setDraft(null); }} />
+    </span>
   );
 }
 
@@ -83,7 +123,7 @@ function Text({ value, onCommit, label }: { value: string; onCommit: (v: string)
   return <input type="text" aria-label={label} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />;
 }
 
-function ValueEditor({ spec, value, onCommit, label }: { spec: ParamSpec; value: ValueT; onCommit: (v: ValueT) => void; label: string }) {
+export function ValueEditor({ spec, value, onCommit, label }: { spec: ParamSpec; value: ValueT; onCommit: (v: ValueT) => void; label: string }) {
   switch (spec.type) {
     case 'number': return <Num label={label} value={Number(value)} min={spec.min} max={spec.max} step={spec.step ?? 0.01} onCommit={onCommit} />;
     case 'vec2': case 'vec3': {
@@ -107,6 +147,7 @@ function ParamField({ model, path, name, spec, param }: { model: AppModel; path:
   const animated = !!param?.keys.length;
   const shown = param ? (animated ? evaluateParam(evalContext(doc), param, t, path) : param.value) : (spec.default as ValueT);
   const keyHere = model.keyHere(path);
+  const { prev, next } = neighborKeys(model, param);
   const anim = isAnimatable(spec);
   const toggleKey = () => model.dispatch([keyHere ? { type: 'delete_key', target: path, key: keyHere.id } : { type: 'set_key', target: path, key: { time: { s: round(t) }, v: shown } }], 'ключ');
   const marks = `${param?.behaviors.length ? ' ∿' : ''}${param?.expr ? ' ƒ' : ''}`;
@@ -121,8 +162,12 @@ function ParamField({ model, path, name, spec, param }: { model: AppModel; path:
           // смена режима «Времени» пересчитывает кривую (скорость ↔ ремап), картинка во времени та же
           ? model.dispatch([{ type: 'set_time_mode', target: path.replace(/\/params\/timeMode$/, ''), mode: v }], v === 'remap' ? 'время: ремап' : 'время: скорость')
           : model.commitParam(path, v, spec.label)} label={spec.label || name} />
-        {anim && <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} onClick={() => setMenu(!menu)}>⋯</button>}
+        <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} onClick={() => setMenu(!menu)}>⋯</button>
       </div>
+      {animated && <div className="key-navigation row">
+        <button className="ghost small" aria-label={`Предыдущий ключ · ${spec.label}`} disabled={prev === undefined} onClick={() => model.seek(prev!)}>‹</button>
+        <button className="ghost small" aria-label={`Следующий ключ · ${spec.label}`} disabled={next === undefined} onClick={() => model.seek(next!)}>›</button>
+      </div>}
       {name === 'timeMode' && <TimeHelp model={model} owner={path.replace(/\/params\/timeMode$/, '')} />}
       {menu && <ParamMenu model={model} path={path} spec={spec} param={param} shown={shown} onClose={() => setMenu(false)} onExpr={() => setExprOpen(true)} />}
       {(exprOpen || param?.expr) && <ExprEditor model={model} path={path} param={param} onClose={() => setExprOpen(false)} />}
@@ -131,13 +176,20 @@ function ParamField({ model, path, name, spec, param }: { model: AppModel; path:
   );
 }
 
+function neighborKeys(model: AppModel, param: ParamT | undefined) {
+  const tc = timeContext(model.doc!);
+  const t = model.time, eps = 0.5 / model.doc!.comp.fps;
+  const times = (param?.keys ?? []).map((k) => resolveTime(tc, k.time)).sort((a, b) => a - b);
+  return { prev: times.findLast((x) => x < t - eps), next: times.find((x) => x > t + eps) };
+}
+
 /** Меню любого параметра — одинаковое: ключи, привязка к долям, поведения, выражение, graph editor, сброс. */
 function ParamMenu({ model, path, spec, param, shown, onClose, onExpr }: { model: AppModel; path: string; spec: ParamSpec; param: ParamT | undefined; shown: ValueT; onClose: () => void; onExpr: () => void }) {
   const doc = model.doc!;
   const tc = timeContext(doc);
-  const times = (param?.keys ?? []).map((k) => resolveTime(tc, k.time)).sort((a, b) => a - b);
-  const t = model.time, eps = 0.5 / doc.comp.fps;
-  const prev = [...times].reverse().find((x) => x < t - eps), next = times.find((x) => x > t + eps);
+  const { prev, next } = neighborKeys(model, param);
+  const anim = isAnimatable(spec);
+  const clip = model.animationClip;
   const go = (fn: () => unknown) => () => { fn(); onClose(); };
   const behave = (type: string, params: Record<string, ValueT>, reason: string) => go(() => model.dispatch([{ type: 'add_behavior', target: path, behavior: { type, params } }], reason));
   const vec = spec.type !== 'number';
@@ -147,19 +199,37 @@ function ParamMenu({ model, path, spec, param, shown, onClose, onExpr }: { model
   };
   return (
     <div className="menu" role="menu" onMouseLeave={onClose}>
-      <button role="menuitem" onClick={go(() => model.dispatch([{ type: 'set_key', target: path, key: { time: { s: round(t) }, v: shown } }], 'ключ'))}>◆ Ключ в этом кадре</button>
-      <button role="menuitem" disabled={prev === undefined} onClick={go(() => model.seek(prev!))}>← К предыдущему ключу</button>
-      <button role="menuitem" disabled={next === undefined} onClick={go(() => model.seek(next!))}>К следующему ключу →</button>
-      <button role="menuitem" disabled={!param?.keys.length} onClick={go(toBeats)}>Привязать ключи к долям (¼)</button>
-      <button role="menuitem" disabled={!param?.keys.length} onClick={go(() => model.openGraph(path))}>Открыть в graph editor</button>
+      {anim && <>
+        <button role="menuitem" onClick={go(() => model.commitParams([{ path, value: shown }], 'ключ', true))}>◆ Ключ в этом кадре</button>
+        <button role="menuitem" disabled={prev === undefined} onClick={go(() => model.seek(prev!))}>← К предыдущему ключу</button>
+        <button role="menuitem" disabled={next === undefined} onClick={go(() => model.seek(next!))}>К следующему ключу →</button>
+        <button role="menuitem" disabled={!param?.keys.length} onClick={go(toBeats)}>Привязать ключи к долям (¼)</button>
+        <button role="menuitem" onClick={go(() => model.openGraph(path))}>Открыть в graph editor</button>
+        <button role="menuitem" disabled={!param?.keys.length && !param?.behaviors.length && !param?.expr} onClick={go(() => model.dispatch([
+          { type: 'set_param', target: path, value: checkValue(spec, shown) ? param!.value : shown },
+          { type: 'set_keys', target: path, keys: [] },
+          ...(param?.behaviors ?? []).map((b) => ({ type: 'remove_behavior', target: path, behavior: b.id })),
+          ...(param?.expr ? [{ type: 'set_expr', target: path, expr: null }] : []),
+        ], 'удалить анимацию'))}>Удалить анимацию</button>
+        <button role="menuitem" disabled={!param?.keys.length && !param?.behaviors.length && !param?.expr} onClick={go(() => model.copyAnimation([path]))}>Копировать анимацию</button>
+        <button role="menuitem" disabled={clip?.kind !== 'parameters' || clip.entries.length !== 1 || clip.entries[0]?.type !== spec.type} onClick={go(() => model.pasteAnimation(path))}>Вставить анимацию</button>
+        <button role="menuitem" disabled={!model.keyClip} onClick={go(() => model.pasteKeys(path))}>Вставить ключи</button>
+        <div className="menu-sep" />
+        <button role="menuitem" onClick={behave('trigger', { source: 'beat', amount: vec ? 0.15 : 0.12, mode: spec.type === 'number' && spec.min === 0 ? 'multiply' : 'add', release: 0.2 }, 'пульс на долю')}>∿ Пульс на долю</button>
+        <button role="menuitem" onClick={behave('trigger', { source: 'kick', amount: 0.2, mode: 'add', release: 0.25 }, 'реакция на бочку')}>∿ Реакция на бочку</button>
+        <button role="menuitem" onClick={behave('trigger', { source: 'snare', amount: 0.2, mode: 'add', release: 0.2 }, 'реакция на снейр')}>∿ Реакция на снейр</button>
+        <button role="menuitem" onClick={behave('trigger', { source: 'markers', amount: 0.3, mode: 'add', release: 0.3 }, 'реакция на метки')}>∿ Реакция на метки</button>
+        <button role="menuitem" onClick={behave('wiggle', { freq: 2, amount: 0.1 }, 'дрожание')}>∿ Дрожание (wiggle)</button>
+        <button role="menuitem" onClick={go(onExpr)}>ƒ Выражение…</button>
+      </>}
       <div className="menu-sep" />
-      <button role="menuitem" onClick={behave('trigger', { source: 'beat', amount: vec ? 0.15 : 0.12, mode: spec.type === 'number' && spec.min === 0 ? 'multiply' : 'add', release: 0.2 }, 'пульс на долю')}>∿ Пульс на долю</button>
-      <button role="menuitem" onClick={behave('trigger', { source: 'kick', amount: 0.2, mode: 'add', release: 0.25 }, 'реакция на бочку')}>∿ Реакция на бочку</button>
-      <button role="menuitem" onClick={behave('trigger', { source: 'snare', amount: 0.2, mode: 'add', release: 0.2 }, 'реакция на снейр')}>∿ Реакция на снейр</button>
-      <button role="menuitem" onClick={behave('trigger', { source: 'markers', amount: 0.3, mode: 'add', release: 0.3 }, 'реакция на метки')}>∿ Реакция на метки</button>
-      <button role="menuitem" onClick={behave('wiggle', { freq: 2, amount: 0.1 }, 'дрожание')}>∿ Дрожание (wiggle)</button>
-      <button role="menuitem" onClick={go(onExpr)}>ƒ Выражение…</button>
-      <div className="menu-sep" />
+      <button role="menuitem" onClick={go(() => { model.animationClip = { kind: 'value', type: spec.type, value: structuredClone(shown) }; model.toast('Значение скопировано'); })}>Копировать значение</button>
+      <button role="menuitem" disabled={clip?.kind !== 'value' || clip.type !== spec.type} onClick={go(() => {
+        if (clip?.kind !== 'value') return;
+        if (checkValue(spec, clip.value)) return;
+        if (path.endsWith('/params/timeMode')) model.dispatch([{ type: 'set_time_mode', target: path.replace(/\/params\/timeMode$/, ''), mode: clip.value }], 'режим времени');
+        else model.commitParam(path, clip.value, 'вставить значение');
+      })}>Вставить значение</button>
       <button role="menuitem" onClick={go(() => model.claude.toggleMark(path))}>{model.claude.marks.includes(path) ? 'Снять пометку для Claude' : 'Отдать Claude этот параметр'}</button>
       <button role="menuitem" disabled={!param} onClick={go(() => model.dispatch([{ type: 'reset_param', target: path }], `сброс «${spec.label}»`))}>Сбросить к умолчанию</button>
     </div>
@@ -227,19 +297,60 @@ function TimeHelp({ model, owner }: { model: AppModel; owner: string }) {
 
 export function Params({ model, kind, type, base, params, skip = [], before }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT>; skip?: string[]; before?: ReactNode }) {
   const [all, setAll] = useState(false);
+  const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState(new Set<string>());
+  const [picking, setPicking] = useState(false);
   const spec = getSpec(kind, type);
   if (!spec) return <p className="quiet">Неизвестный тип «{type}»</p>;
   // «Время»: видна кривая только своего режима (скорость или ремап)
   const mode = params.timeMode?.value === 'remap' ? 'remap' : 'speed';
   const entries = Object.entries(spec.params).filter(([n]) => !skip.includes(n) && !(spec.params.timeMode && n === (mode === 'remap' ? 'speed' : 'remap')));
-  const main = entries.filter(([, p]) => p.tier === 'main');
+  const cropEntries = kind === 'layer' && type === 'media' ? entries.filter(([name]) => name.startsWith('crop')) : [];
+  const regularEntries = entries.filter(([name]) => !cropEntries.some(([crop]) => crop === name));
+  const main = regularEntries.filter(([, p]) => p.tier === 'main');
   const focus = entries.some(([n]) => `${base}/params/${n}` === model.focusPath);
-  const shown = all || focus || !main.length ? entries : main;
+  const normalized = query.trim().toLowerCase();
+  const shown = normalized ? regularEntries.filter(([name, p]) => `${name} ${p.label}`.toLowerCase().includes(normalized))
+    : all || focus || picking || !main.length ? regularEntries : main;
+  const paths = (names: string[]) => names.map((n) => `${base}/params/${n}`);
+  const chosen = entries.filter(([n, p]) => picked.has(n) && isAnimatable(p));
+  const keyGroup = () => {
+    const entries = chosen.flatMap(([n]) => {
+      const path = `${base}/params/${n}`, value = model.paramValue(path);
+      return value === undefined ? [] : [{ path, value }];
+    });
+    model.commitParams(entries, 'ключи в инспекторе', true);
+  };
   return (
     <>
       {before}
-      {shown.map(([name, p]) => <ParamField key={name} model={model} path={`${base}/params/${name}`} name={name} spec={p} param={params[name]} />)}
-      {main.length > 0 && main.length < entries.length && <button className="ghost small" onClick={() => setAll(!all)}>{all ? 'Только основное ▴' : `Все параметры (${entries.length}) ▾`}</button>}
+      {entries.length > 1 && <div className="row wrap param-tools">
+        <input type="search" aria-label="Поиск параметров" placeholder="Поиск параметров" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {entries.some(([, p]) => isAnimatable(p)) && <button className={picking ? 'small on' : 'small'} onClick={() => setPicking(!picking)}>Выбрать параметры</button>}
+        {(kind === 'layer' || kind === 'shot') && <select value="" aria-label="Буфер параметров" onChange={(e) => {
+          const id = e.target.value;
+          if (id === 'copy') model.copyAnimation(paths(chosen.length ? chosen.map(([n]) => n) : Object.keys(params)));
+          if (id === 'settings') model.copyAnimation(paths(Object.keys(spec.params)), true);
+          if (id === 'paste') model.pasteAnimation();
+        }}>
+          <option value="">Буфер параметров…</option>
+          <option value="copy">Копировать анимацию</option>
+          <option value="settings">Копировать настройки объекта</option>
+          <option value="paste" disabled={model.animationClip?.kind !== 'parameters'}>Вставить в выделение</option>
+        </select>}
+      </div>}
+      {picking && <button className="small" disabled={!chosen.length} onClick={keyGroup}>◆ Ключ выбранным параметрам</button>}
+      {shown.map(([name, p]) => <div key={name} className={picking ? 'group-param' : undefined}>
+        {picking && isAnimatable(p) && <input type="checkbox" aria-label={`Выбрать параметр ${p.label}`} checked={picked.has(name)}
+          onChange={(e) => { const next = new Set(picked); if (e.target.checked) next.add(name); else next.delete(name); setPicked(next); }} />}
+        <ParamField model={model} path={`${base}/params/${name}`} name={name} spec={p} param={params[name]} />
+      </div>)}
+      {cropEntries.length > 0 && <details className="crop-group" open={normalized ? true : undefined}>
+        <summary>Кадрирование</summary>
+        {cropEntries.filter(([name, field]) => !normalized || `${name} ${field.label} кадрирование`.toLowerCase().includes(normalized)).map(([name, field]) =>
+          <ParamField key={name} model={model} path={`${base}/params/${name}`} name={name} spec={field} param={params[name]} />)}
+      </details>}
+      {!normalized && !picking && main.length > 0 && main.length < regularEntries.length && <button className="ghost small" onClick={() => setAll(!all)}>{all ? 'Только основное ▴' : `Все параметры (${entries.length}) ▾`}</button>}
     </>
   );
 }
@@ -317,6 +428,29 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
       <EffectsSection model={model} target={`shots/${id}`} items={shot.post} title="Пост шота" where="пост шота" />
     </Panel>
   );
+}
+
+/** Стек выбранного слоя или пост выбранного шота в отдельной панели. */
+export function EffectsPanel({ model }: { model: AppModel }) {
+  const selection = model.selection;
+  const doc = model.doc!;
+  if (model.activeComposition) {
+    const comp = doc.compositions.find((c) => c.id === model.activeComposition);
+    const items = selection?.kind === 'layer' ? comp?.layers.find((l) => l.id === selection.id)?.stack ?? [] : comp?.post ?? [];
+    return <div><h3>Эффекты композиции</h3>{items.filter((item) => getSpec('effect', item.type)).map((item) => <div key={item.id}>{getSpec('effect', item.type)?.label}</div>)}<p className="quiet small">Управление стеком локальной композиции ещё не подключено.</p></div>;
+  }
+  if (selection?.kind === 'shot') {
+    const shot = doc.shots.find((item) => item.id === selection.id);
+    if (shot) return <EffectsSection model={model} target={`shots/${shot.id}`} items={shot.post} title="Стек эффектов" where="пост шота" />;
+  }
+  if (selection?.kind === 'layer') {
+    const layer = doc.shots.find((shot) => shot.id === selection.shot)?.layers.find((item) => item.id === selection.id);
+    if (layer && getSpec('layer', layer.type)?.stack?.includes('effect')) {
+      const items = layer.stack.filter((item) => getSpec('effect', item.type) && !getSpec('animator', item.type) && !getSpec('module', item.type));
+      return <EffectsSection model={model} target={`shots/${selection.shot}/layers/${layer.id}`} items={items} all={layer.stack} title="Стек эффектов" where={layer.name} />;
+    }
+  }
+  return <p className="quiet">Выберите шот или слой с поддержкой эффектов.</p>;
 }
 
 /** Время в своей привязке: секунды, доли или метка со сдвигом. Переключатель единиц сохраняет момент. */
@@ -592,6 +726,14 @@ function EffectsSection({ model, target, items, all, title, where }: { model: Ap
         <div className="label" style={{ margin: 0 }}>{title}{items.length ? ` · ${items.length}` : ''}</div>
         <button className="primary small" aria-label={`Добавить эффект: ${where}`} onClick={() => { model.fxBrowser = { target, title: where }; model.changed(); }}>+ Эффект</button>
       </div>
+      {(items.length > 0 || model.animationClip?.kind === 'stack') && <select className="small" aria-label="Буфер эффектов" value="" onChange={(e) => {
+        if (e.target.value === 'copy') model.copyStack(target, sel.length ? sel : items);
+        if (e.target.value === 'paste') model.pasteStack(target);
+      }}>
+        <option value="">Буфер эффектов…</option>
+        <option value="copy" disabled={!items.length}>{sel.length ? 'Копировать отмеченные эффекты' : 'Копировать стек эффектов'}</option>
+        <option value="paste" disabled={model.animationClip?.kind !== 'stack'}>Вставить эффекты</option>
+      </select>}
       {!items.length && <p className="quiet small">Эффектов нет. Работают сверху вниз; пресеты — в окне «+ Эффект».</p>}
       {items.map((it, i) => {
         const at = stack.indexOf(it);

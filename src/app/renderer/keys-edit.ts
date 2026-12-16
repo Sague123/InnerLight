@@ -2,22 +2,20 @@
  * Правка ключей мышью и клавишами: сдвиг и растяжение группы, вставка, пресеты, ручки.
  * Чистые функции: документ + выделение → команды. Интерфейс только собирает жесты.
  */
+import { checkValue, isAnimatable } from '../../core/registry.js';
 import { PRESET_HANDLES, segmentHandles, type Handle } from '../../core/curves.js';
 import { evalContext, evaluateParam } from '../../core/evaluate.js';
 import type { KeyT, ParamT, ProjectDoc, ValueT } from '../../core/schema.js';
 import { resolveTime, timeContext } from '../../core/time.js';
 import { paramRef } from './params.js';
+import { comps, fitKeyTimes, fromComps, invertKeyValues, repeatOffsets, reverseKeyFields, scaleAround, shiftBy, type TimeMap } from '../../core/keyops.js';
 import { retime } from './timeline-math.js';
 
 export interface KeyRef { path: string; id: string }
 type Cmd = Record<string, unknown>;
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
 
-/** Компоненты значения (число, вектор, цвет в 0…1) и обратно. */
-export const comps = (v: ValueT): number[] =>
-  typeof v === 'number' ? [v] : Array.isArray(v) ? v : typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16) / 255) : [];
-export const fromComps = (orig: ValueT, c: number[]): ValueT =>
-  typeof orig === 'number' ? c[0]! : Array.isArray(orig) ? c : '#' + c.map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+export { comps, fromComps, scaleAround, shiftBy };
 
 export interface FoundKey { path: string; key: KeyT; t: number; param: ParamT; index: number; sorted: { key: KeyT; t: number }[] }
 
@@ -34,22 +32,24 @@ export function findKeys(doc: ProjectDoc, refs: KeyRef[], override?: { path: str
   return out;
 }
 
-/** Новое время ключей группы: сдвиг на dt либо растяжение от опорной точки. */
-export type TimeMap = (t: number) => number;
-export const shiftBy = (dt: number): TimeMap => (t) => t + dt;
-export const scaleAround = (pivot: number, factor: number): TimeMap => (t) => pivot + (t - pivot) * factor;
-
 /**
  * Команды для группы: новое время по map, значение компоненты ci меняется на dv (только у ключей параметра valuePath).
  * Время сохраняет привязку (секунды / доли / метка).
  */
 export function moveKeysCommands(doc: ProjectDoc, refs: KeyRef[], map: TimeMap, dv?: { path: string; ci: number; dv: number }): Cmd[] {
-  return findKeys(doc, refs).map(({ path, key, t }) => {
-    const nt = Math.max(0, map(t));
+  const keys = findKeys(doc, refs);
+  const time = fitKeyTimes(keys.map((f) => f.t), map);
+  return keys.map(({ path, key, t }) => {
+    const nt = time(t);
     let v = key.v;
     if (dv && dv.path === path && dv.dv) {
       const c = [...comps(key.v)];
-      if (dv.ci < c.length) { c[dv.ci] = r4(c[dv.ci]! + dv.dv); v = fromComps(key.v, c); }
+      if (dv.ci < c.length) {
+        const spec = paramRef(doc, path)?.spec;
+        const value = r4(c[dv.ci]! + dv.dv);
+        c[dv.ci] = spec?.type === 'number' ? Math.max(spec.min ?? -Infinity, Math.min(spec.max ?? Infinity, value)) : value;
+        v = fromComps(key.v, c);
+      }
     }
     return { type: 'set_key', target: path, key: { id: key.id, time: Math.abs(nt - t) > 1e-6 ? retime(doc, key.time, nt) : key.time, v } };
   });
@@ -61,19 +61,23 @@ export function addKeyCommand(doc: ProjectDoc, path: string, t: number): Cmd | n
   if (!ref?.spec) return null;
   const param: ParamT = ref.param ?? { value: ref.spec.default, keys: [], behaviors: [], expr: null };
   const v = evaluateParam(evalContext(doc), { ...param, behaviors: [], expr: null }, t, path);
-  return { type: 'set_key', target: path, key: { time: { s: r4(Math.max(0, t)) }, v } };
+  const existing = param.keys.find((key) => Math.abs(resolveTime(timeContext(doc), key.time) - t) < 0.00005);
+  return { type: 'set_key', target: path, key: { ...(existing ? { id: existing.id } : {}), time: existing?.time ?? { s: r4(Math.max(0, t)) }, v } };
 }
 
 /** Пресет кривой на выделенные ключи: ручки отрезка убираются (in у следующего ключа тоже). */
 export function easeCommands(doc: ProjectDoc, refs: KeyRef[], ease: KeyT['ease']): Cmd[] {
-  const cmds: Cmd[] = [];
+  const changes = new Map<string, { path: string; key: KeyT; patch: Record<string, unknown> }>();
+  const update = (path: string, key: KeyT, patch: Record<string, unknown>) => {
+    const id = `${path}|${key.id}`;
+    changes.set(id, { path, key, patch: { ...changes.get(id)?.patch, ...patch } });
+  };
   for (const f of findKeys(doc, refs)) {
-    cmds.push({ type: 'set_key', target: f.path, key: { id: f.key.id, time: f.key.time, v: f.key.v, ease, out: null } });
+    update(f.path, f.key, { ease, out: null });
     const next = f.sorted[f.index + 1];
-    if (next?.key.in && !refs.some((r) => r.path === f.path && r.id === next.key.id))
-      cmds.push({ type: 'set_key', target: f.path, key: { id: next.key.id, time: next.key.time, v: next.key.v, in: null } });
+    if (next?.key.in) update(f.path, next.key, { in: null });
   }
-  return cmds;
+  return [...changes.values()].map(({ path, key, patch }) => ({ type: 'set_key', target: path, key: { id: key.id, time: key.time, v: key.v, ...patch } }));
 }
 
 export function deleteKeysCommands(doc: ProjectDoc, refs: KeyRef[]): Cmd[] {
@@ -82,31 +86,41 @@ export function deleteKeysCommands(doc: ProjectDoc, refs: KeyRef[]): Cmd[] {
 
 /* ───────────── Буфер обмена ───────────── */
 
-export interface KeyClip { items: { path: string; dt: number; key: Omit<KeyT, 'id' | 'time'> }[] }
+export interface KeyClip { items: { path: string; type: string; dt: number; key: Omit<KeyT, 'id' | 'time'> }[] }
 
 export function copyKeys(doc: ProjectDoc, refs: KeyRef[]): KeyClip | null {
   const found = findKeys(doc, refs);
   if (!found.length) return null;
   const t0 = Math.min(...found.map((f) => f.t));
-  return { items: found.map(({ path, key, t }) => { const { id: _id, time: _time, ...rest } = key; return { path, dt: t - t0, key: rest }; }) };
+  return { items: found.flatMap(({ path, key, t }) => {
+    const type = paramRef(doc, path)?.spec?.type;
+    if (!type) return [];
+    const { id: _id, time: _time, ...rest } = key;
+    return [{ path, type, dt: t - t0, key: rest }];
+  }) };
 }
 
-/**
- * Вставка в плейхед. Если выделен другой слой, а всё скопировано с параметров одного слоя, — вставляется в этот слой
- * (как в AE); параметры эффектов стека — только туда, откуда скопированы.
- */
-export function pasteCommands(doc: ProjectDoc, clip: KeyClip, at: number, target?: { shot: string; layer: string }): Cmd[] {
-  const layerOf = (p: string) => p.split('/').slice(0, 4).join('/');
-  const sources = new Set(clip.items.map((i) => layerOf(i.path)));
-  const remap = target && sources.size === 1 && !clip.items.some((i) => i.path.includes('/stack/') || i.path.split('/')[2] === 'post')
-    ? `shots/${target.shot}/layers/${target.layer}` : null;
-  const cmds: Cmd[] = [];
-  for (const it of clip.items) {
-    const path = remap ? `${remap}/params/${it.path.split('/').at(-1)}` : it.path;
-    if (!paramRef(doc, path)?.spec) continue;
-    cmds.push({ type: 'set_key', target: path, key: { ...it.key, time: { s: r4(at + it.dt) } } });
-  }
-  return cmds;
+/** Paste at the playhead, matching relative paths on explicitly selected owners. */
+export function pasteCommands(doc: ProjectDoc, clip: KeyClip, at: number, targets: string[] | { shot: string; layer: string } = [], explicitPath?: string): Cmd[] {
+  const owners = Array.isArray(targets) ? targets : [`shots/${targets.shot}/layers/${targets.layer}`];
+  const sourceOwner = (path: string) => path.slice(0, path.lastIndexOf('/params/'));
+  const sources = new Set(clip.items.map((item) => sourceOwner(item.path)));
+  if (explicitPath && new Set(clip.items.map((item) => item.path)).size !== 1) return [];
+  const tc = timeContext(doc);
+  return clip.items.flatMap((item) => {
+    const paths = explicitPath ? [explicitPath] : owners.length && sources.size === 1
+      ? owners.map((target) => `${target}/params/${item.path.split('/').at(-1)}`) : [item.path];
+    return paths.flatMap((path) => {
+      const dest = paramRef(doc, path);
+      if (dest?.spec?.type !== item.type || !isAnimatable(dest.spec) || checkValue(dest.spec, item.key.v)) return [];
+      const t = r4(at + item.dt);
+      const existing = dest.param?.keys.find((k) => Math.abs(resolveTime(tc, k.time) - t) < 0.00005);
+      return [{
+        type: 'set_key', target: path,
+        key: { in: null, out: null, broken: null, sIn: null, sOut: null, ...item.key, id: existing?.id, time: existing?.time ?? { s: t } },
+      }];
+    });
+  });
 }
 
 /* ───────────── Ручки скорости ───────────── */
@@ -197,5 +211,54 @@ export function dragHandleCommands(doc: ProjectDoc, g: HandleGeom, ci: number, t
 }
 
 /** Пресеты, которыми можно поменять кривую выделения (для выпадающего списка). */
-export const PRESETS: KeyT['ease'][] = ['ease', 'ease-in', 'ease-out', 'linear', 'anticipate', 'overshoot', 'hold'];
+export const PRESETS: KeyT['ease'][] = ['bezier', 'ease', 'ease-in', 'ease-out', 'linear', 'anticipate', 'overshoot', 'hold'];
 export { PRESET_HANDLES };
+
+export const KEY_OPERATIONS = [
+  { id: 'shift', label: 'Сдвинуть ключи, с', step: 0.1, initial: 0.5 },
+  { id: 'scale', label: 'Растянуть ключи, ×', step: 0.1, initial: 2 },
+  { id: 'reverse', label: 'Реверс ключей' },
+  { id: 'invert', label: 'Инвертировать значения' },
+  { id: 'repeat', label: 'Цикл ключей, ×', step: 1, initial: 4 },
+  { id: 'duplicate', label: 'Дублировать ключи' },
+  { id: 'smooth', label: 'Сгладить ключи' },
+] as const;
+export type KeyOperation = (typeof KEY_OPERATIONS)[number]['id'];
+
+export function keyOperationCommands(doc: ProjectDoc, refs: KeyRef[], operation: KeyOperation, amount: number): Cmd[] {
+  const keys = findKeys(doc, refs);
+  if (!keys.length || !Number.isFinite(amount)) return [];
+  const times = keys.map((f) => f.t);
+  if (operation === 'shift') return amount === 0 ? [] : moveKeysCommands(doc, refs, shiftBy(amount));
+  if (operation === 'scale') return amount > 0 && amount !== 1 ? moveKeysCommands(doc, refs, scaleAround(Math.min(...times), amount)) : [];
+  if (operation === 'smooth') return easeCommands(doc, refs, 'ease');
+  if (operation === 'repeat' || operation === 'duplicate') {
+    const copies = operation === 'duplicate' ? 2 : amount;
+    if (!Number.isInteger(copies) || copies < 2 || copies > 100) return [];
+    const offsets = repeatOffsets(times, copies, 1 / doc.comp.fps);
+    return offsets.flatMap((dt) => keys.map(({ path, key: { id: _id, ...key }, t }) => ({
+      type: 'set_key', target: path, key: { ...key, time: retime(doc, key.time, t + dt) },
+    })));
+  }
+  const byPath = new Map<string, FoundKey[]>();
+  for (const f of keys) {
+    const group = byPath.get(f.path);
+    if (group) group.push(f);
+    else byPath.set(f.path, [f]);
+  }
+  if (operation === 'invert') return [...byPath.values()].flatMap((group) => {
+    const values = invertKeyValues(group.map((f) => f.key.v));
+    return group.map(({ path, key }, i) => ({
+      type: 'set_key', target: path,
+      key: { ...key, v: values[i], sIn: key.sIn?.map((v) => -v) ?? null, sOut: key.sOut?.map((v) => -v) ?? null },
+    }));
+  });
+  const sum = Math.min(...times) + Math.max(...times);
+  return [...byPath.values()].flatMap((group) => {
+    group.sort((a, b) => a.t - b.t);
+    return group.map(({ path, key, t }, i) => ({
+      type: 'set_key', target: path,
+      key: { ...key, ...reverseKeyFields(key, group[i - 1]?.key), time: retime(doc, key.time, sum - t) },
+    }));
+  });
+}

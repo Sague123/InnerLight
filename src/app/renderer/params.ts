@@ -1,16 +1,23 @@
 import { getSpec, type NodeKind, type ParamSpec } from '../../core/registry.js';
 import type { InstanceT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from '../../core/schema.js';
+import { makeShot } from '../../core/defaults.js';
 
 /** Путь параметра → описание: где он, его спец из реестра и текущее состояние (если задан). */
 export interface ParamRef { path: string; shot: ShotT; layer?: LayerT; inst?: InstanceT; kind: NodeKind; type: string; name: string; spec?: ParamSpec; param?: ParamT }
 
 export function paramRef(doc: ProjectDoc, path: string): ParamRef | null {
   const s = path.split('/');
-  const shot = doc.shots.find((x) => x.id === s[1]);
+  const composition = s[0] === 'compositions' ? doc.compositions.find((c) => c.id === s[1]) : undefined;
+  const instance = composition ? doc.shots.find((x) => x.comp === composition.id) : undefined;
+  const shot = composition
+    ? { ...(instance ?? makeShot(composition.id, composition.name, { s: 0 }, { s: composition.duration }, doc.videoTracks[0]?.id ?? 'vt1')), start: { s: 0 }, end: { s: composition.duration }, layers: composition.layers, post: composition.post }
+    : s[0] === 'shots' ? doc.shots.find((x) => x.id === s[1]) : undefined;
   if (!shot || s.at(-2) !== 'params') return null;
   const name = s.at(-1)!;
   let kind: NodeKind, type: string, layer: LayerT | undefined, inst: InstanceT | undefined, params: Record<string, ParamT>;
-  if (s[2] === 'post') {
+  if (s[2] === 'params' && s.length === 4) {
+    kind = 'shot'; type = 'shot'; params = shot.params;
+  } else if (s[2] === 'post') {
     inst = shot.post.find((i) => i.id === s[3]);
     if (!inst) return null;
     kind = 'effect'; type = inst.type; params = inst.params;
@@ -35,8 +42,8 @@ export function paramRef(doc: ProjectDoc, path: string): ParamRef | null {
  */
 export function previewDoc(doc: ProjectDoc, path: string, value: ValueT): ProjectDoc {
   const s = path.split('/');
-  const out = { ...doc, shots: doc.shots.map((sh) => (sh.id === s[1] ? structuredClone(sh) : sh)) };
-  const shot = out.shots.find((x) => x.id === s[1]);
+  const out = { ...doc, shots: doc.shots.map((sh) => (s[0] === 'shots' && sh.id === s[1] ? structuredClone(sh) : sh)), compositions: doc.compositions.map((c) => (s[0] === 'compositions' && c.id === s[1] ? structuredClone(c) : c)) };
+  const shot = s[0] === 'compositions' ? out.compositions.find((c) => c.id === s[1]) : out.shots.find((x) => x.id === s[1]);
   if (!shot) return doc;
   const name = s.at(-1)!;
   let params: Record<string, ParamT> | undefined;

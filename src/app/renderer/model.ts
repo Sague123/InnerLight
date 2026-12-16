@@ -1,3 +1,5 @@
+import { copyParameters, pasteParameters, pasteStack, type AnimationClipboard } from './animation-clipboard.js';
+import { defaultParams } from '../../core/defaults.js';
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
 import type { Sensitivity } from '../../core/analysis/onsets.js';
 import type { ProjectDoc } from '../../core/schema.js';
@@ -21,7 +23,7 @@ import * as sx from './selection.js';
 import { snapTo, type SnapExclude, type SnapTarget } from './snap.js';
 import type { MenuTarget } from './actions.js';
 import type { ObjectRef, PickMode, Ref, SelectionSet } from './selection.js';
-import { copyKeys, deleteKeysCommands, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
+import { copyKeys, deleteKeysCommands, KEY_OPERATIONS, keyOperationCommands, type KeyOperation, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
 import { activeWorkspace, addWorkspace, checkName, normalizeWorkspaces, removeWorkspace, resetActive, withLayout, workspaceForMode, type PanelKind, type WorkMode, type WorkspaceState } from './panels.js';
 
 /** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
@@ -79,7 +81,26 @@ export class AppModel {
   store: Store | null = null;
   project: Omit<OpenedProject, 'doc' | 'seq'> | null = null;
   /** Режим (Монтаж/Сцена) — свойство активного рабочего пространства; от него зависят горячие клавиши. */
-  get mode(): WorkMode { return activeWorkspace(this.workspaces).mode; }
+  get mode(): WorkMode { return this.activeComposition ? (this.doc?.compositions.find((c) => c.id === this.activeComposition)?.kind === '3d' ? 'scene' : 'montage') : activeWorkspace(this.workspaces).mode; }
+  activeComposition: string | null = null;
+  openCompositions: string[] = [];
+  private compositionViews = new Map<string, { time: number; zoom: number }>();
+  timelineScroll = new Map<string, { left: number; top: number }>();
+  get compositionViewKey() { return this.activeComposition ?? 'main'; }
+  switchComposition(id: string | null) {
+    const doc = this.doc;
+    if (!doc || id === this.activeComposition || (id && !doc.compositions.some((c) => c.id === id))) return;
+    this.pause();
+    this.compositionViews.set(this.compositionViewKey, { time: this.#time, zoom: this.zoom });
+    this.activeComposition = id;
+    if (id && !this.openCompositions.includes(id)) this.openCompositions = [...this.openCompositions, id];
+    const saved = this.compositionViews.get(this.compositionViewKey);
+    this.#time = saved?.time ?? 0; this.zoom = saved?.zoom ?? 90;
+    const instance = id ? doc.shots.find((s) => s.comp === id) : undefined;
+    this.sel = sx.selectOne(sx.EMPTY, instance ? { kind: 'shot', id: instance.id } : null);
+    this.selectedKeys = []; this.graphPath = null; this.graphPaths.clear();
+    this.tick(this.#time); this.changed(); this.renderNow();
+  }
   /** Выделение: множество (слои, клипы, метки, дорожки, ключи вместе) с активным объектом. */
   sel: SelectionSet = sx.EMPTY;
   /** Активный объект — тот, что показывает инспектор. Остальные выделенные — в `sel.items`. */
@@ -87,6 +108,7 @@ export class AppModel {
   set selection(s: Selection) { this.#setSel(sx.selectOne(this.sel, s)); }
   /** Область, где человек работал последним: от неё зависят «выделить всё» и инверсия. */
   focusArea: 'layers' | 'clips' | 'keys' | 'viewport' | null = null;
+  timelineTool: 'select' | 'blade' | 'marker' = 'select';
   zoom = 90; // px на секунду
   snap = true;
   saveState: 'saved' | 'saving' | 'error' = 'saved';
@@ -133,8 +155,22 @@ export class AppModel {
   set selectedKey(k: KeyRef | null) { this.selectedKeys = k ? [k] : []; }
   /** Скопированные ключи (Mod+C) — живут, пока открыто окно. */
   keyClip: KeyClip | null = null;
+  animationClip: AnimationClipboard | null = null;
   /** Параметр, открытый в graph editor. */
   graphPath: string | null = null;
+  graphPaths = new Set<string>();
+  keyOperation: KeyOperation | null = null;
+
+  toggleGraphPath(path: string) {
+    if (this.graphPaths.has(path)) {
+      this.graphPaths.delete(path);
+      if (this.graphPath === path) this.graphPath = [...this.graphPaths].at(-1) ?? null;
+    } else {
+      this.graphPaths.add(path);
+      this.graphPath = path;
+    }
+    this.changed();
+  }
   /** Развёрнутые слои на таймлайне сцены. */
   expanded = new Set<string>();
   /** Graph editor вместо строк ключей. */
@@ -209,6 +245,7 @@ export class AppModel {
   /** Раскладка изменилась (перетащили, закрыли, открыли панель) — запомнить в активном пространстве. */
   rememberLayout(layout: unknown) { this.workspaces = withLayout(this.workspaces, layout); this.#saveWorkspaces(); }
   setWorkspace(name: string) {
+    if (this.activeComposition) this.switchComposition(null);
     if (name === this.workspaces.active || !this.workspaces.items.some((w) => w.name === name)) return;
     this.workspaces = { ...this.workspaces, active: name };
     this.#saveWorkspaces();
@@ -233,7 +270,7 @@ export class AppModel {
   /** Открыть панель (или показать, если уже открыта); новую — рядом с подходящей. */
   openPanel(kind: PanelKind, another = false) { this.dock?.open(kind, another); }
   /** Graph editor открывается своей панелью — для этого параметра (если дан). */
-  openGraph(path?: string) { if (path) this.graphPath = path; this.dock?.open('graph'); this.changed(); }
+  openGraph(path?: string) { if (path) { this.graphPath = path; this.graphPaths.add(path); } this.dock?.open('graph'); this.changed(); }
   #focusSaved: unknown | null = null;
   /** «Только вьюпорт»: спрятать все остальные панели; ещё раз — вернуть как было. */
   toggleFocusLayout() {
@@ -284,7 +321,16 @@ export class AppModel {
 
   get doc(): ProjectDoc | null { return this.store?.doc ?? null; }
   /** Что рисовать: предпросмотр перетаскивания или документ. */
-  get renderDoc(): ProjectDoc | null { return this.dragDoc ?? this.doc; }
+  get renderDoc(): ProjectDoc | null {
+    const doc = this.dragDoc ?? this.doc;
+    const comp = doc?.compositions.find((c) => c.id === this.activeComposition);
+    const instance = comp && doc?.shots.find((s) => s.comp === comp.id);
+    if (!doc || !comp || !instance) return doc;
+    const { range: _range, ...baseComp } = doc.comp;
+    return { ...doc, comp: { ...baseComp, w: comp.w, h: comp.h, fps: comp.fps, duration: comp.duration },
+      shots: [{ ...instance, start: { s: 0 }, end: { s: comp.duration }, comp: null, params: defaultParams('shot', 'shot'), layers: comp.layers, post: comp.post }],
+      audio: [], audioTracks: [] };
+  }
   renderNow() { for (const h of this.renderHooks) h(); }
   get playing() { return this.audio.playing; }
   get time() { return this.audio.playing ? this.audio.time() : this.#time; }
@@ -305,10 +351,24 @@ export class AppModel {
     this.store = new Store(p.doc, { seq: p.seq });
     this.project = { dir: p.dir, name: p.name, warnings: p.warnings };
     this.sel = sx.EMPTY;
+    this.graphPath = null;
+    this.graphPaths.clear();
+    this.keyOperation = null;
     this.analysis = {};
     this.#time = 0;
+    this.activeComposition = null; this.openCompositions = []; this.compositionViews.clear(); this.timelineScroll.clear();
     this.#unsub = this.store.subscribe((e) => {
       if (e.type === 'journal') { this.#pending.push(e.entry); this.#scheduleSave(); }
+      if (e.type === 'change' && this.activeComposition && !e.doc.compositions.some((c) => c.id === this.activeComposition)) {
+        this.activeComposition = null;
+        this.openCompositions = this.openCompositions.filter((id) => e.doc.compositions.some((c) => c.id === id));
+        const main = this.compositionViews.get('main');
+        if (main) { this.#time = main.time; this.zoom = main.zoom; }
+      }
+      if (e.type === 'change' && this.activeComposition) {
+        const duration = e.doc.compositions.find((c) => c.id === this.activeComposition)?.duration;
+        if (duration !== undefined && this.time > duration) { this.pause(); this.#time = duration; this.tick(duration); }
+      }
       if (e.type === 'change') this.#pruneSelection();
       if (e.type === 'change' || e.type === 'task' || e.type === 'request' || e.type === 'suggestions') this.changed();
     });
@@ -580,7 +640,7 @@ export class AppModel {
     const next = sx.prune(this.sel, (r) => {
       switch (r.kind) {
         case 'shot': return doc.shots.some((x) => x.id === r.id);
-        case 'layer': return !!doc.shots.find((x) => x.id === r.shot)?.layers.some((l) => l.id === r.id);
+        case 'layer': return !!(this.activeComposition ? doc.compositions.find((c) => c.id === this.activeComposition)?.layers : doc.shots.find((x) => x.id === r.shot)?.layers)?.some((l) => l.id === r.id);
         case 'audio': return doc.audio.some((x) => x.id === r.id);
         case 'audioTrack': return doc.audioTracks.some((x) => x.id === r.id);
         case 'videoTrack': return doc.videoTracks.some((x) => x.id === r.id);
@@ -687,19 +747,21 @@ export class AppModel {
   play() {
     const doc = this.doc;
     if (!doc || this.audio.playing) return;
-    this.#time = playStart(doc, this.#time);
-    this.audio.play(doc, this.#time, this.audioSolo);
+    const playback = this.activeComposition ? this.renderDoc! : doc;
+    this.#time = playStart(playback, this.#time);
+    if (this.#time >= playback.comp.duration) this.#time = 0;
+    this.audio.play(playback, this.#time, this.activeComposition ? new Set() : this.audioSolo);
     this.changed();
   }
-  pause() { if (this.audio.playing) { this.#time = this.audio.stop(); this.changed(); } }
+  pause() { if (this.audio.playing) { const t = this.audio.stop(); this.#time = Math.min(t, this.renderDoc?.comp.duration ?? t); this.tick(this.#time); this.changed(); } }
   toggle() { this.playing ? this.pause() : this.play(); }
   seek(t: number) {
     const doc = this.doc;
-    const clamped = Math.max(0, Math.min(doc?.comp.duration ?? 0, t));
+    const clamped = Math.max(0, Math.min(doc?.compositions.find((c) => c.id === this.activeComposition)?.duration ?? doc?.comp.duration ?? 0, t));
     const was = this.audio.playing;
     if (was) this.audio.stop();
     this.#time = clamped;
-    if (was && doc) this.audio.play(doc, clamped, this.audioSolo);
+    if (was && doc) this.audio.play(this.activeComposition ? this.renderDoc! : doc, clamped, this.activeComposition ? new Set() : this.audioSolo);
     this.tick(clamped);
     this.changed();
   }
@@ -708,8 +770,9 @@ export class AppModel {
     const doc = this.doc;
     if (!doc) return;
     if (this.playing) this.toggle();
-    const f = Math.round(this.time * doc.comp.fps + 1e-6);
-    this.seek(Math.max(0, Math.min(doc.comp.duration, (f + frames) / doc.comp.fps)));
+    const comp = this.activeComposition ? doc.compositions.find((c) => c.id === this.activeComposition) ?? doc.comp : doc.comp;
+    const f = Math.round(this.time * comp.fps + 1e-6);
+    this.seek(Math.max(0, Math.min(comp.duration, (f + frames) / comp.fps)));
   }
   stepBeat(n: number) { const doc = this.doc; if (doc) this.seek(snapTime(doc.grid, this.time + (n * 60) / doc.grid.bpm)); }
 
@@ -766,6 +829,7 @@ export class AppModel {
   clearRange() { if (this.doc?.comp.range) this.dispatch([{ type: 'set_range', range: null }], 'убрать отрезок'); }
   /** Плеер дошёл до выхода отрезка — назад на вход (зовёт цикл кадра). */
   loopPlayback(t: number): boolean {
+    if (this.activeComposition) return false;
     const doc = this.doc;
     if (!doc || !this.audio.playing) return false;
     const to = loopTarget(doc, t);
@@ -776,7 +840,7 @@ export class AppModel {
 
   /** Delete: сначала выделенный ключ, потом выделенный объект. */
   deleteSelected() {
-    if (this.mode === 'scene' && this.selectedKeys.length) {
+    if ((this.focusArea === 'keys' || this.mode === 'scene') && this.selectedKeys.length) {
       const cmds = deleteKeysCommands(this.doc!, this.selectedKeys);
       this.selectedKeys = [];
       if (cmds.length) { this.dispatch(cmds, cmds.length > 1 ? `удалить ключи (${cmds.length})` : 'удалить ключ'); return; }
@@ -805,14 +869,55 @@ export class AppModel {
     this.toast(`Скопировано ключей: ${clip.items.length}`);
     return true;
   }
-  pasteKeys() {
+  animationTargets() {
+    const layers = this.selectedLayers.map((l) => `shots/${l.shot}/layers/${l.id}`);
+    const shots = this.selectedObjects.flatMap((s) => s.kind === 'shot' ? [`shots/${s.id}`] : []);
+    return [...layers, ...shots];
+  }
+  copyAnimation(paths: string[], includeValue = false) {
+    const clip = this.doc && copyParameters(this.doc, paths, includeValue);
+    if (!clip) return false;
+    this.animationClip = clip;
+    this.toast(includeValue ? 'Настройки скопированы' : 'Анимация скопирована');
+    return true;
+  }
+  pasteAnimation(path?: string) {
+    if (!this.doc || !this.animationClip) return false;
+    const cmds = pasteParameters(this.doc, this.animationClip, path ? [''] : this.animationTargets(), path);
+    if (!cmds.length) { this.toast('Нет совместимых параметров для вставки', 'error'); return false; }
+    return this.dispatch(cmds, 'вставка анимации');
+  }
+  copyStack(target: string, items: import('../../core/schema.js').InstanceT[]) {
+    const doc = this.doc, shot = doc?.shots.find((s) => s.id === target.split('/')[1]);
+    if (!doc || !shot || !items.length) return;
+    this.animationClip = { kind: 'stack', items: structuredClone(items), start: resolveTime(timeContext(doc), shot.start) };
+    this.toast('Стек скопирован');
+  }
+  pasteStack(target: string) {
+    if (!this.doc || !this.animationClip) return;
+    const cmds = pasteStack(this.doc, this.animationClip, target);
+    if (!cmds.length) { this.toast('Нет совместимых элементов стека', 'error'); return; }
+    this.dispatch(cmds, 'вставка стека');
+  }
+  pasteKeys(path?: string) {
     const doc = this.doc, clip = this.keyClip;
     if (!doc || !clip) return false;
-    const s = this.selection;
-    const cmds = pasteCommands(doc, clip, this.time, s?.kind === 'layer' ? { shot: s.shot, layer: s.id } : undefined);
+    const cmds = pasteCommands(doc, clip, this.time, this.animationTargets(), path);
     if (!cmds.length) { this.toast('Некуда вставить ключи: у выделенного слоя нет таких параметров', 'error'); return true; }
     this.dispatch(cmds, `вставка ключей (${cmds.length})`);
     return true;
+  }
+  runKeyOperation(operation: KeyOperation | 'copy' | 'paste', amount?: number) {
+    if (operation === 'copy') return this.copyKeys();
+    if (operation === 'paste') return this.pasteKeys();
+    const op = KEY_OPERATIONS.find((item) => item.id === operation);
+    if (!op || !this.doc || !this.selectedKeys.length) return false;
+    if ('initial' in op && amount === undefined) {
+      this.keyOperation = operation;
+      this.changed();
+      return true;
+    }
+    return this.dispatch(keyOperationCommands(this.doc, this.selectedKeys, operation, amount ?? 0), op.label);
   }
   /** Сдвиг выделенных ключей на n кадров. */
   nudgeKeys(frames: number) {
@@ -867,7 +972,7 @@ export class AppModel {
    * at — момент и дорожка (перетаскивание на таймлайн); без него — плейхед и активная дорожка.
    * into — слоем в шот под плейхедом (если он есть): 'scene' — плоскостью в 3D (перетаскивание во вьюпорт), 'frame' — на весь кадр («+ Слой»).
    */
-  async importMedia(paths?: string[], at?: { t: number; track?: string }, into: 'scene' | 'frame' | null = null) {
+  async importMedia(paths?: string[], at?: { t: number; track?: string }, into: 'scene' | 'frame' | null = null, libraryOnly = false) {
     const dir = this.project?.dir, doc0 = this.doc;
     if (!dir || !doc0) return;
     const got = await this.api.importMedia(dir, doc0.settings.media, paths);
@@ -891,6 +996,10 @@ export class AppModel {
       const mediaId = fresh('m'), layerId = fresh('l');
       const len = info.kind === 'image' ? 1 : Math.max(1 / doc.comp.fps, r4(info.dur ?? 1));
       const cmds: unknown[] = [{ type: 'add_media', media: { id: mediaId, name: f.name, file: f.file, kind: info.kind, w: info.w, h: info.h, dur: info.dur, fps: info.fps, alpha: info.alpha, audio: info.audio } }];
+      if (libraryOnly) {
+        if (!doc.media.some((item) => item.file === f.file)) this.dispatch(cmds, `импорт ${f.name}`);
+        continue;
+      }
       const layer = { id: layerId, type: 'media', name: f.name, source: `media:${mediaId}`, params: { ...(info.kind === 'gif' ? { end: 'loop' } : {}), ...(into === 'scene' ? { space: 'scene' } : {}) } };
       const here = into ? this.shotHere(t) : undefined;
       if (here) {
@@ -922,12 +1031,16 @@ export class AppModel {
     this.changed();
   }
 
-  async importAudio(paths?: string[], at?: { t: number; track?: string }) {
+  async importAudio(paths?: string[], at?: { t: number; track?: string }, libraryOnly = false) {
     const dir = this.project?.dir;
     if (!dir) return;
     const files = await this.api.importAudio(dir, paths, this.doc?.settings.media ?? 'link');
     if (paths?.length && !files.length) this.toast('Это не аудио: подходят WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, AIFF', 'error');
     if (!files.length) return;
+    if (libraryOnly) {
+      for (const f of files) if (!this.doc!.audioAssets.some((a) => a.file === f.file)) this.dispatch([{ type: 'add_audio_asset', asset: { name: f.name, file: f.file } }], `импорт ${f.name}`);
+      return;
+    }
     for (const f of files) {
       try { await this.audio.load(f.file, () => this.api.readMedia(dir, f.file)); }
       catch (e) { this.toast(`Не удалось прочитать «${f.name}»: ${(e as Error).message}`, 'error'); }
@@ -941,6 +1054,7 @@ export class AppModel {
       const start = r4(t ?? (role === 'music' ? 0 : this.time));
       const track = at?.track && len !== undefined && trackFree(doc, at.track, start, start + len, null, (x) => (x ? this.audio.duration(x) || undefined : undefined)) ? at.track : undefined;
       const cmds: unknown[] = [];
+      if (!doc.audioAssets.some((asset) => asset.file === f.file)) cmds.push({ type: 'add_audio_asset', asset: { name: f.name, file: f.file } });
       // звук длиннее клипа — клип удлиняется (короче не делается никогда)
       if (len !== undefined && start + len > doc.comp.duration + 1e-6) cmds.push({ type: 'set_comp', duration: Math.ceil((start + len) * 100) / 100 });
       cmds.push({ type: 'add_audio', clip: { name: f.name, file: f.file, role, offset: start, ...(track ? { track } : {}), ...(len !== undefined ? { dur: r4(len) } : {}) } });
@@ -954,6 +1068,39 @@ export class AppModel {
       });
     }
     this.changed();
+  }
+
+  async placeLibraryAudio(asset: { file: string; name: string }, at?: { t: number; track: string }) {
+    const doc = this.doc, dir = this.project?.dir;
+    if (!doc || !dir) return;
+    try { await this.audio.load(asset.file, () => this.api.readMedia(dir, asset.file)); }
+    catch (e) { this.toast(`Не удалось прочитать «${asset.name}»: ${(e as Error).message}`, 'error'); return; }
+    const len = this.audio.duration(asset.file) || undefined;
+    const start = Math.max(0, at?.t ?? this.time);
+    if (at && len && !trackFree(doc, at.track, start, start + len, null, (x) => (x ? this.audio.duration(x) || undefined : undefined))) { this.toast('На аудиодорожке занято', 'error'); return; }
+    const cmds: unknown[] = [];
+    if (len && start + len > doc.comp.duration) cmds.push({ type: 'set_comp', duration: Math.ceil((start + len) * 100) / 100 });
+    cmds.push({ type: 'add_audio', clip: { name: asset.name, file: asset.file, role: 'sfx', offset: start, ...(at ? { track: at.track } : {}), ...(len ? { dur: r4(len) } : {}) } });
+    this.dispatch(cmds, `аудио ${asset.name}`);
+  }
+
+  placeLibraryMedia(id: string, at?: { t: number; track: string }) {
+    const doc = this.doc, media = doc?.media.find((m) => m.id === id);
+    if (!doc || !media) return;
+    const len = media.kind === 'image' ? 1 : Math.max(1 / doc.comp.fps, media.dur ?? 1);
+    const place = mediaPlacement(doc, at?.t ?? this.time, len, at?.track ?? this.activeVideoTrack);
+    if (at && (place.track !== at.track || Math.abs(place.start - at.t) > 0.0001)) { this.toast('На видеодорожке занято', 'error'); return; }
+    const taken = collectIds(doc);
+    const fresh = (p: string) => { let n = 1; while (taken.has(`${p}${n}`)) n++; taken.add(`${p}${n}`); return `${p}${n}`; };
+    let track = place.track;
+    const cmds: unknown[] = [];
+    if (!track) { track = fresh('vt'); cmds.push({ type: 'add_video_track', track: { id: track } }); }
+    if (place.end > doc.comp.duration) cmds.push({ type: 'set_comp', duration: Math.ceil(place.end * 100) / 100 });
+    const shot = fresh('s');
+    cmds.push({ type: 'add_shot', id: shot, name: media.name, start: { s: r4(place.start) }, end: { s: r4(place.end) }, track, camera: false });
+    cmds.push({ type: 'add_layer', shot, layer: { type: 'media', name: media.name, source: `media:${media.id}`, params: media.kind === 'gif' ? { end: 'loop' } : {} } });
+    if (media.kind === 'video' && media.audio) cmds.push({ type: 'add_audio', clip: { name: media.name, file: media.file, role: 'sfx', offset: r4(place.start), dur: r4(len), link: shot } });
+    if (this.dispatch(cmds, `медиа ${media.name}`)) { void this.loadAudio(); this.media?.load(this.doc!); }
   }
 
   /* ─── длина клипа и аудиоклипы ─── */

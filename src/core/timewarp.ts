@@ -28,10 +28,19 @@ const MAX_TABLES = 256;
 
 /**
  * ∫₀ᵘ f(x) dx. f — скорость в долях в момент x от начала владельца; breaks — моменты ключей (от начала, по возрастанию).
- * До начала (u < 0) — по скорости на старте. Таблица растёт лениво и кэшируется по подписи `sig`.
+ * Для отрицательного u интеграл считается по той же кривой до начала. Таблица для u ≥ 0 растёт лениво.
  */
 export function integrate(sig: string, f: (x: number) => number, u: number, breaks: readonly number[] = []): number {
-  if (!(u > 0)) return u < 0 ? u * f(0) : 0;
+  if (u < 0) {
+    let sum = 0;
+    for (let right = 0; right > u;) {
+      const left = Math.max(u, right - WARP_STEP);
+      sum += piece(f, left, right, breaks);
+      right = left;
+    }
+    return -sum;
+  }
+  if (u === 0) return 0;
   let cum = tables.get(sig);
   if (cum) { tables.delete(sig); tables.set(sig, cum); }
   else {

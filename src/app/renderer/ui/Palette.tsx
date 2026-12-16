@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react';
-import { allActions, keyLabel, paramEntries } from '../actions.js';
+import { BASE_FX_PRESETS } from '../../../core/effect-presets.js';
+import { getSpec } from '../../../core/registry.js';
+import { useState } from 'react';
+import { allActions, keyLabel, paramEntries, targetShot } from '../actions.js';
 import type { AppModel } from '../model.js';
 
 interface Item { id: string; label: string; hint: string; run: () => void }
@@ -10,13 +12,22 @@ export function Palette({ model }: { model: AppModel }) {
   const [i, setI] = useState(0);
   const mac = window.innerlight.platform === 'darwin';
   const close = () => { model.paletteOpen = false; model.changed(); };
-  const items = useMemo<Item[]>(() => [
+  const shot = targetShot(model);
+  const selected = model.selection;
+  const layer = selected?.kind === 'layer' && model.doc?.shots.find((s) => s.id === selected.shot)?.layers.find((l) => l.id === selected.id);
+  const effectTarget = layer && selected?.kind === 'layer' && getSpec('layer', layer.type)?.stack?.includes('effect')
+    ? `shots/${selected.shot}/layers/${selected.id}` : shot ? `shots/${shot}` : null;
+  const items: Item[] = [
     ...allActions().filter((a) => a.id !== 'palette.open' && (!a.when || a.when(model))).map((a) => ({ id: a.id, label: a.label, hint: a.keys[0] ? keyLabel(a.keys[0], mac) : a.group, run: () => a.run(model) })),
     ...paramEntries(model).map((p) => ({
       id: p.path, label: `Параметр: ${p.label}`, hint: 'инспектор',
       run: () => { model.setMode('scene'); model.focusPath = p.path; model.select({ kind: 'layer', shot: p.shot, id: p.layer }); },
     })),
-  ], [model, mac]);
+    ...(effectTarget ? [...Object.values(BASE_FX_PRESETS).flat(), ...model.fxPresets].map((preset) => ({
+      id: `preset.${preset.id}`, label: `Пресет эффектов · ${preset.name}`, hint: 'эффекты',
+      run: () => { model.addEffects(effectTarget, preset.items, preset.name); },
+    })) : []),
+  ];
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const found = items.filter((it) => words.every((w) => it.label.toLowerCase().includes(w))).slice(0, 14);
   const run = (it: Item | undefined) => { if (!it) return; close(); it.run(); };

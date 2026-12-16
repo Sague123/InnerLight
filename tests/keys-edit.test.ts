@@ -1,9 +1,10 @@
+import { copyParameters, pasteParameters, pasteStack } from '../src/app/renderer/animation-clipboard.js';
 import { describe, expect, it } from 'vitest';
 import { createProject } from '../src/core/defaults.js';
 import { evalContext, evaluateParam } from '../src/core/evaluate.js';
 import { Store } from '../src/core/store.js';
 import { resolveTime, timeContext } from '../src/core/time.js';
-import { addKeyCommand, copyKeys, dragHandleCommands, easeCommands, findKeys, handleGeoms, moveKeysCommands, pasteCommands, scaleAround, shiftBy } from '../src/app/renderer/keys-edit.js';
+import { addKeyCommand, copyKeys, dragHandleCommands, easeCommands, findKeys, handleGeoms, keyOperationCommands, moveKeysCommands, pasteCommands, scaleAround, shiftBy } from '../src/app/renderer/keys-edit.js';
 import { paramRef } from '../src/app/renderer/params.js';
 
 const OP = 'shots/a/layers/t/params/opacity', POS = 'shots/a/layers/t/params/position';
@@ -91,5 +92,76 @@ describe('правка ключей группой', () => {
     const o2b = paramRef(s.doc, OP)!.param!.keys.find((k) => k.id === 'o2')!;
     expect(o2b.in).toEqual(before);
     expect(o2b.broken).toBe(true);
+  });
+});
+
+describe('групповые операции этапа 20', () => {
+  const refs = ['o1', 'o2', 'o3'].map((id) => ({ path: OP, id }));
+
+  it('отрицательный сдвиг сохраняет расстояния между ключами у начала проекта', () => {
+    const s = store();
+    const subset = refs.slice(1);
+    run(s, keyOperationCommands(s.doc, subset, 'shift', -1.5));
+    const keys = paramRef(s.doc, OP)!.param!.keys;
+    expect(keys.find((key) => key.id === 'o2')!.time).toEqual({ beat: 0 });
+    expect(keys.find((key) => key.id === 'o3')!.time).toEqual({ s: 1 });
+  });
+
+  it('реверс отражает ручки Безье, а повторы хранят оба конца цикла', () => {
+    const s = store();
+    run(s, [
+      { type: 'set_key', target: OP, key: { id: 'o1', time: { s: 0 }, v: 0, ease: 'bezier', out: [0.2, 0.25] } },
+      { type: 'set_key', target: OP, key: { id: 'o2', time: { beat: 2 }, v: 1, in: [0.7, 0.6] } },
+    ]);
+    const before = paramRef(s.doc, OP)!.param!;
+    const context = evalContext(s.doc);
+    run(s, keyOperationCommands(s.doc, refs, 'reverse', 0));
+    const reversed = paramRef(s.doc, OP)!.param!;
+    for (const t of [0.1, 0.3, 0.8, 1.1, 1.4]) {
+      expect(evaluateParam(context, reversed, 2 - t, OP)).toBeCloseTo(evaluateParam(context, before, t, OP) as number, 5);
+    }
+    run(s, keyOperationCommands(s.doc, refs, 'repeat', 4));
+    expect(times(s, OP)).toHaveLength(12);
+    expect(times(s, OP)[3]).toBeCloseTo(2 + 1 / s.doc.comp.fps, 4);
+    expect(s.undo().ok).toBe(true);
+    expect(paramRef(s.doc, OP)!.param).toEqual(reversed);
+  });
+
+  it('вставляет все ключи, выражение и выключенное поведение без изменения базового значения', () => {
+    const s = store();
+    const target = 'shots/a/layers/u/params/opacity';
+    run(s, [
+      { type: 'set_param', target, value: 0.4 },
+      { type: 'set_expr', target: OP, expr: 'value * 0.5' },
+      { type: 'add_behavior', target: OP, behavior: { id: 'wiggle', type: 'wiggle', params: { freq: 2, amount: 0.1 } } },
+      { type: 'set_behavior', target: OP, behavior: 'wiggle', enabled: false },
+    ]);
+    const clip = copyParameters(s.doc, [OP], false)!;
+    expect(pasteParameters(s.doc, clip, [''], POS)).toEqual([]);
+    run(s, pasteParameters(s.doc, clip, ['shots/a/layers/u']));
+    const param = paramRef(s.doc, target)!.param!;
+    expect(param.value).toBe(0.4);
+    expect(param.expr).toBe('value * 0.5');
+    expect(param.behaviors[0]?.enabled).toBe(false);
+    expect(param.keys.map((key) => key.v)).toEqual([0, 1, 0]);
+    expect(s.undo().ok).toBe(true);
+    expect(paramRef(s.doc, target)!.param!.keys).toEqual([]);
+  });
+
+  it('вставляет стек с анимированным эффектом одной транзакцией', () => {
+    const s = store();
+    run(s, [
+      { type: 'add_stack', target: 'shots/a', item: { type: 'bloom', id: 'bloom' } },
+      { type: 'set_key', target: 'shots/a/post/bloom/params/intensity', key: { time: { s: 1 }, v: 0.5 } },
+      { type: 'set_stack', target: 'shots/a', item: 'bloom', enabled: false },
+    ]);
+    run(s, pasteStack(s.doc, { kind: 'stack', start: 0, items: s.doc.shots[0]!.post }, 'shots/a'));
+    const post = s.doc.shots[0]!.post;
+    expect(post).toHaveLength(2);
+    expect(post[1]!.id).not.toBe(post[0]!.id);
+    expect(post[1]!.params.intensity?.keys[0]?.v).toBe(0.5);
+    expect(post[1]!.enabled).toBe(false);
+    expect(s.undo().ok).toBe(true);
+    expect(s.doc.shots[0]!.post).toHaveLength(1);
   });
 });

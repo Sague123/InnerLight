@@ -37,7 +37,7 @@ function gizmoParam(model: AppModel, doc: ProjectDoc, view: ViewKind): { path: s
   if (s?.kind !== 'layer') return null;
   const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id);
   if (!layer) return null;
-  const base = `shots/${s.shot}/layers/${s.id}/params`;
+  const base = model.activeComposition ? `compositions/${model.activeComposition}/layers/${s.id}/params` : `shots/${s.shot}/layers/${s.id}/params`;
   if (layer.type === 'environment' || layer.type === 'adjustment' || layer.type === 'code') return null;
   if (model.gizmo === 'rotate' && (layer.type === 'text3d' || layer.type === 'model' || layer.type === 'emitter')) return { path: `${base}/rotation`, kind: 'rotation' };
   // камеру в виде из самой камеры двигать бессмысленно — двигаем её цель
@@ -169,7 +169,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     });
     gizmo.addEventListener('objectChange', () => {
       if (!gizmoTarget || !gizmo.dragging) return;
-      const pick = model.pathPick, doc = model.doc;
+      const pick = model.pathPick, doc = model.renderDoc;
       if ((gizmoTarget.kind === 'pathKey' || gizmoTarget.kind === 'pathHandle') && pick && doc) {
         pathCmd = gizmoTarget.kind === 'pathKey' ? keyMoveCommand(doc, pick, proxy.position) : handleCommand(doc, pick, proxy.position, alt);
         if (pathCmd) model.previewCommands([pathCmd]);
@@ -184,7 +184,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
 
     /* ─── пилот камеры ─── */
     const camLayer = () => {
-      const doc = model.doc;
+      const doc = model.renderDoc;
       const s = doc ? model.shotHere() : undefined;
       const l = s?.shot.layers.find((x) => x.type === 'camera');
       return s && l ? `shots/${s.shot.id}/layers/${l.id}/params` : null;
@@ -241,7 +241,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const quality = (): PreviewQuality => (primary ? model.previewQuality : model.panes[index]?.quality ?? 'half');
     const fit = () => {
       syncControls();
-      const doc = model.doc, b = box.current, c = canvas.current;
+      const doc = model.renderDoc, b = box.current, c = canvas.current;
       if (!doc || !b || !c) return;
       const aspect = doc.comp.w / doc.comp.h;
       const w = Math.max(1, Math.min(b.clientWidth, b.clientHeight * aspect)), h = w / aspect;
@@ -377,9 +377,9 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const draw = () => {
       const doc = model.renderDoc;
       if (!doc) return;
-      const t = model.time;
+      const t = model.activeComposition ? Math.min(Math.max(0, Math.ceil(doc.comp.duration * doc.comp.fps) - 1), Math.floor(model.time * doc.comp.fps + 1e-6)) / doc.comp.fps : model.time;
       // готовый кадр из пререндера — только в «Монтаже» (в «Сцене» поверх рисуется гизмо)
-      if (primary && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
+      if (primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
       showCached(undefined);
       const frame = evaluate(doc, t);
       syncMedia(doc);
@@ -426,7 +426,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       return true;
     };
     const frameAll = () => {
-      const doc = model.doc;
+      const doc = model.renderDoc;
       const s = doc ? model.shotHere() : undefined;
       if (!s) return;
       const b = new THREE.Box3();
@@ -455,7 +455,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     model.paneApi.set(index, api);
 
     const loop = () => {
-      const doc = model.doc;
+      const doc = model.renderDoc;
       if (doc) {
         let t = model.time;
         if (primary && model.playing && model.loopPlayback(t)) t = model.time;
@@ -506,7 +506,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     };
     const pickAt = (e: MouseEvent) => {
-      const doc = model.doc;
+      const doc = model.renderDoc;
       if (!doc) return null;
       const n = ndc(e);
       if (Math.abs(n.x) > 1 || Math.abs(n.y) > 1) return null; // за краем кадра выбирать нечего
@@ -556,7 +556,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     /** Двойной клик: в свободных видах — подлететь к объекту (мимо — ко всей сцене), в виде из камеры — править текст. */
     const onDbl = (e: MouseEvent) => {
       const hit = pickAt(e);
-      const doc = model.doc;
+      const doc = model.renderDoc;
       if (!doc) return;
       if (model.mode === 'scene' && curView() !== 'camera') {
         if (hit) { model.select({ kind: 'layer', shot: hit.shot, id: hit.id }); focusLayer(hit.shot, hit.id); } else frameAll();
@@ -603,7 +603,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     };
   }, [model, index, primary, multi]);
 
-  const doc = model.doc!;
+  const doc = model.renderDoc!;
   const commitText = () => {
     if (edit && paramRef(doc, edit.path)) model.commitParam(edit.path, edit.text, 'текст');
     setEdit(null);
