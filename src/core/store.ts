@@ -103,6 +103,8 @@ const ROOT_MARKS = new Set(['shots', 'videoTracks', 'audio', 'audioTracks', 'mar
 const under = (path: string, root: string) => path === root || path.startsWith(root + '/');
 const isMeta = (path: string) => path.startsWith('meta/');
 const isNote = (path: string) => path === 'notes' || path.startsWith('notes/');
+/** Раскладка браузера (папки, вложение) — не сцена: её правят только команды человека, а уборку ссылок при удалении шота или медиа должен мочь сделать и Claude. */
+const isBrowser = (path: string) => path === 'browser' || path.startsWith('browser/');
 /** meta/owner/<путь> и meta/created/<путь> относятся к <путь>. */
 const target = (path: string) => path.replace(/^meta\/(owner|created)\//, '');
 
@@ -547,7 +549,7 @@ export class Store {
             throw new CommandError('locked', 'этот слой или шот сейчас редактирует человек');
           for (const p of c.patches) {
             const e = effectivePath(draft, p);
-            if (isMeta(e) || isNote(e)) continue;
+            if (isMeta(e) || isNote(e) || isBrowser(e)) continue;
             if (!live.some((g) => under(e, g)) && !viaTrack(draft, live, e, p))
               throw new CommandError('not_granted', `нет доступа к «${e}» — пометь его или ответь на запрос доступа`);
           }

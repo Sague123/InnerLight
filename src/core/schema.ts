@@ -242,6 +242,24 @@ export const Settings = z
   })
   .strict();
 
+/**
+ * Браузер проекта: папки и ссылки вложения. Это организация, а не сцена: кадр от неё не зависит (evaluate её не читает).
+ * Элементы папки — ссылки `media:<id>`, `audio:<файл>` (вкладка «Медиа») и `shot:<id>` (вкладка «Шоты»); исходные файлы не копируются.
+ * Добавлено позже и необязательно (как `audioAssets`): в старых проектах его нет, версия схемы не менялась.
+ */
+export const BrowserFolder = z
+  .object({
+    id: Id,
+    name: z.string().min(1).max(200),
+    tab: z.enum(['media', 'shots']),
+    parent: Id.nullable(),
+    items: z.array(z.string().min(1).max(4100)),
+  })
+  .strict();
+/** Вложение шота: parent «содержит» ссылку на child. Только ссылка — child не рисуется внутри parent. */
+export const BrowserNest = z.object({ parent: Id, child: Id }).strict();
+export const Browser = z.object({ folders: z.array(BrowserFolder), nests: z.array(BrowserNest) }).strict();
+
 type Issue = (msg: string) => void;
 
 function checkParams(spec: NodeSpec, params: Record<string, z.infer<typeof Param>>, where: string, issue: Issue) {
@@ -291,6 +309,7 @@ export const Project = z
     /** Файлы медиа (фото, GIF, видео), на которые ссылаются слои «Медиа» (source: 'media:<id>'). */
     media: z.array(Media),
     compositions: z.array(LocalComposition).default([]),
+    browser: Browser.default({ folders: [], nests: [] }),
     markers: z.array(Marker),
     words: z.array(Word),
     shots: z.array(Shot),
@@ -323,6 +342,7 @@ export const Project = z
     for (const m of doc.media) claim(m.id, 'media');
     const media = new Set(doc.media.map((m) => m.id));
     const compIds = new Set(doc.compositions.map((c) => c.id));
+    checkBrowser(doc, claim, issue);
     for (const c of doc.compositions) {
       claim(c.id, 'composition');
       const layerIds = new Set(c.layers.map((l) => l.id));
@@ -426,6 +446,57 @@ export const Project = z
     }
   });
 
+/** Папки и вложение: ссылки живые, папки без циклов, у элемента одна папка. Папка не знает, что внутри шоты и медиа — только их id. */
+function checkBrowser(doc: { browser: z.infer<typeof Browser>; media: { id: string }[]; shots: { id: string }[] }, claim: (id: string, where: string) => void, issue: Issue) {
+  const folders = new Map(doc.browser.folders.map((f) => [f.id, f]));
+  for (const f of doc.browser.folders) claim(f.id, 'папка браузера');
+  const media = new Set(doc.media.map((m) => m.id)), shots = new Set(doc.shots.map((s) => s.id));
+  const owner = new Map<string, string>();
+  for (const f of doc.browser.folders) {
+    if (f.parent !== null) {
+      const up = folders.get(f.parent);
+      if (!up) issue(`папка ${f.id}: нет родителя «${f.parent}»`);
+      else if (up.tab !== f.tab) issue(`папка ${f.id}: родитель «${up.id}» — на другой вкладке`);
+    }
+    const seen = new Set<string>();
+    for (let cur: string | null = f.id; cur;) {
+      if (seen.has(cur)) { issue(`цикл папок у ${f.id}`); break; }
+      seen.add(cur);
+      cur = folders.get(cur)?.parent ?? null;
+    }
+    for (const item of f.items) {
+      const [kind, ...rest] = item.split(':'), ref = rest.join(':');
+      if (f.tab === 'shots' ? kind !== 'shot' : kind !== 'media' && kind !== 'audio') issue(`папка ${f.id}: элемент «${item}» не подходит вкладке «${f.tab}»`);
+      else if (kind === 'media' && !media.has(ref)) issue(`папка ${f.id}: нет медиа «${ref}»`);
+      else if (kind === 'shot' && !shots.has(ref)) issue(`папка ${f.id}: нет шота «${ref}»`);
+      const prev = owner.get(item);
+      if (prev) issue(`элемент «${item}» лежит сразу в папках ${prev} и ${f.id}`);
+      else owner.set(item, f.id);
+    }
+  }
+  const pairs = new Set<string>();
+  for (const n of doc.browser.nests) {
+    if (n.parent === n.child) issue(`шот ${n.parent} вложен сам в себя`);
+    if (!shots.has(n.parent) || !shots.has(n.child)) issue(`вложение ${n.parent} → ${n.child}: шота нет`);
+    if (pairs.has(`${n.parent}>${n.child}`)) issue(`вложение ${n.parent} → ${n.child} повторяется`);
+    pairs.add(`${n.parent}>${n.child}`);
+  }
+  // цикл вложений: из шота по детям нельзя вернуться в него же
+  const kids = new Map<string, string[]>();
+  for (const n of doc.browser.nests) kids.set(n.parent, [...(kids.get(n.parent) ?? []), n.child]);
+  const done = new Set<string>();
+  const walk = (id: string, path: Set<string>): boolean => {
+    if (path.has(id)) return true;
+    if (done.has(id)) return false;
+    path.add(id);
+    const bad = (kids.get(id) ?? []).some((k) => walk(k, path));
+    path.delete(id);
+    done.add(id);
+    return bad;
+  };
+  for (const id of kids.keys()) if (walk(id, new Set())) { issue(`цикл вложений: шот ${id} содержит сам себя`); break; }
+}
+
 export type ProjectDoc = z.infer<typeof Project>;
 export type ShotT = z.infer<typeof Shot>;
 export type LayerT = z.infer<typeof Layer>;
@@ -441,6 +512,8 @@ export type MarkerT = z.infer<typeof Marker>;
 export type AudioTrackT = z.infer<typeof AudioTrack>;
 export type VideoTrackT = z.infer<typeof VideoTrack>;
 export type SettingsT = z.infer<typeof Settings>;
+export type BrowserT = z.infer<typeof Browser>;
+export type BrowserFolderT = z.infer<typeof BrowserFolder>;
 export type AudioClipT = z.infer<typeof AudioClip>;
 export type MediaT = z.infer<typeof Media>;
 export type AnalysisT = z.infer<typeof Analysis>;
