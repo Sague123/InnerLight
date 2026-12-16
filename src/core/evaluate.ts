@@ -261,7 +261,7 @@ export function timeWarp(ctx: EvalContext, params: Record<string, ParamT>, path:
   }
   const sig = warpSig(ctx, p, at, base);
   const f = (x: number) => num(evaluateParam(ctx, p, base + x, at), 100) / 100;
-  const breaks = p.keys.map((k) => resolveTime(ctx.time, k.time) - base).filter((x) => x > 0).sort((a, b) => a - b);
+  const breaks = p.keys.map((k) => resolveTime(ctx.time, k.time) - base).sort((a, b) => a - b);
   return (u) => integrate(sig, f, u, breaks);
 }
 
