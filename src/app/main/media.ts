@@ -59,6 +59,16 @@ export function registerMediaIpc(getWin: () => BrowserWindow | null) {
     const r = await net.fetch(pathToFileURL(abs).toString(), { headers: req.headers });
     const headers = new Headers(r.headers);
     headers.set('Access-Control-Allow-Origin', '*');
+    const range = req.headers.get('range')?.match(/^bytes=(\d+)-(\d*)$/);
+    if (range && r.status === 200) {
+      const size = (await fs.stat(abs)).size;
+      const start = Number(range[1]), end = Math.min(size - 1, range[2] ? Number(range[2]) : size - 1);
+      if (start >= size || end < start) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}`, 'Access-Control-Allow-Origin': '*' } });
+      headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
+      headers.set('Content-Length', String(end - start + 1));
+      headers.set('Accept-Ranges', 'bytes');
+      return new Response(r.body, { status: 206, headers });
+    }
     return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
   });
 
