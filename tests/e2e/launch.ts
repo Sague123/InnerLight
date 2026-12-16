@@ -32,3 +32,17 @@ export async function webglOk(page: Page): Promise<boolean> {
   if (failed) console.warn('[e2e] WebGL недоступен на этой машине — проверки рендера пропущены');
   return failed === 0;
 }
+
+/** Вкладка dockview по названию (после редизайна «Библиотека», «Медиа проекта» и «Слои» — вкладки одной левой панели «Монтажа»). */
+export const openTab = (page: Page, title: string) => page.locator('.dv-tab', { hasText: new RegExp(`^${title}$`) }).click();
+
+/**
+ * Действие по названию через палитру Mod+K — тот же путь, что у пользователя: кнопок «+ Шот», «Текст песни…» и т. п.
+ * на панели таймлайна больше нет (дубли убраны в редизайне), а сами действия остались в палитре.
+ */
+export async function runAction(page: Page, label: string) {
+  await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+K`);
+  await page.getByRole('textbox', { name: 'Что сделать?' }).fill(label);
+  // в имени пункта палитры ещё и подсказка (клавиша или группа), поэтому ищем по точному названию внутри
+  await page.getByRole('option').filter({ has: page.getByText(label, { exact: true }) }).click();
+}

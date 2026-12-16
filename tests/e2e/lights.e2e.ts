@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ElectronApplication, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { launch, out, webglOk } from './launch.js';
+import { launch, out, webglOk, openTab } from './launch.js';
 import { saveProject } from '../../src/node/project-file.js';
 import { demoStore } from './demo-project.js';
 
@@ -28,6 +28,7 @@ describe('свет', () => {
   it('пресет «Студия: 3 точки» из библиотеки добавляет три лампы', async () => {
     const n0 = await M<number>(`return m.doc.shots[0].layers.filter((l) => l.type === 'light').length;`);
     await M(`m.setMode('montage');`);
+    await openTab(page, 'Библиотека');
     await page.getByRole('searchbox', { name: 'Поиск в библиотеке' }).fill('студия');
     await page.locator('.tile', { hasText: 'Студия' }).click();
     expect(await M<number>(`return m.doc.shots[0].layers.filter((l) => l.type === 'light').length;`)).toBe(n0 + 3);

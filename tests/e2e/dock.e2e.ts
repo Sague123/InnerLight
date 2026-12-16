@@ -54,7 +54,9 @@ afterAll(async () => { await app?.close(); });
 
 describe('панели и рабочие пространства', () => {
   it('«Монтаж» и «Сцена» — две стандартные раскладки; панели не зависят от режима', async () => {
-    expect(await panels()).toEqual(['claude', 'effects', 'inspector', 'layers', 'library', 'timeline', 'viewport']);
+    // после редизайна левая группа «Монтажа» — вкладки «Медиа проекта», «Библиотека», «Слои»
+    expect(await panels()).toEqual(['claude', 'effects', 'inspector', 'layers', 'library', 'projectMedia', 'timeline', 'viewport']);
+    expect(await groupOf('Библиотека')).toEqual(['Медиа проекта', 'Библиотека', 'Слои']);
     expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена']);
     await page.screenshot({ path: path.join(out, 'dock-montage.png') });
     await withModel(`m.setMode('scene');`);

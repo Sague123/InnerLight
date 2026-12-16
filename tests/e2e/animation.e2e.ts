@@ -58,7 +58,14 @@ it('редактирует скорость и Time Remap под клипом, �
   const clip = page.locator('.timeline .clip', { hasText: 'Клип 1' }).first();
   const width = (await clip.boundingBox())!.width;
   const speed = page.locator('.inline-curve[aria-label="Клип 1 · Скорость"]');
-  await speed.dblclick({ position: { x: 60, y: 35 } });
+  // пустой линии скорости на таймлайне нет: строка появляется, когда у скорости есть ключ
+  expect(await speed.count()).toBe(0);
+  // первый ключ скорости ставится ромбом в инспекторе (клип выделен щелчком)
+  await clip.click({ position: { x: 35, y: 12 } });
+  await model('m.seek(1);');
+  await page.locator('[data-path="shots/s0/params/speed"]').getByRole('button', { name: 'Поставить ключ', exact: true }).click();
+  expect(await model<number>('return m.doc.shots[0].params.speed.keys.length;')).toBe(1);
+  await speed.waitFor(); // после ключа под клипом появилась строка «Скорость»
   const speedKey = speed.getByRole('button', { name: 'Ключ Клип 1 · Скорость', exact: true });
   expect(await speedKey.count()).toBe(1);
   const key = (await speedKey.boundingBox())!;
