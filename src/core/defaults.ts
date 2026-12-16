@@ -51,6 +51,7 @@ export function createProject(o: NewProjectOptions = {}): ProjectDoc {
     audio: [],
     audioAssets: [],
     media: [],
+    compositions: [],
     markers: [],
     words: [],
     shots: [],

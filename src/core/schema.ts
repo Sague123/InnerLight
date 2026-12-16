@@ -221,6 +221,14 @@ export const Comp = z
   })
   .strict();
 
+/** Самостоятельная сцена: время её ключей отсчитывается от начала композиции. */
+export const LocalComposition = z.object({
+  id: Id, name: z.string().max(200), kind: z.enum(['2d', '3d']),
+  w: z.number().int().min(16).max(8192), h: z.number().int().min(16).max(8192),
+  fps: z.number().positive().max(240), duration: z.number().positive().max(3600),
+  background: z.string().max(100), layers: z.array(Layer), post: z.array(Instance),
+}).strict();
+
 /** Настройки проекта (v4): как берутся новые файлы и формат экспорта по умолчанию. */
 export const Settings = z
   .object({
@@ -278,6 +286,7 @@ export const Project = z
     audioAssets: z.array(z.object({ name: z.string().max(200), file: z.string().min(1).max(4096) }).strict()).default([]),
     /** Файлы медиа (фото, GIF, видео), на которые ссылаются слои «Медиа» (source: 'media:<id>'). */
     media: z.array(Media),
+    compositions: z.array(LocalComposition).default([]),
     markers: z.array(Marker),
     words: z.array(Word),
     shots: z.array(Shot),
@@ -309,6 +318,26 @@ export const Project = z
     for (const a of doc.audio) claim(a.id, 'audio');
     for (const m of doc.media) claim(m.id, 'media');
     const media = new Set(doc.media.map((m) => m.id));
+    const compIds = new Set(doc.compositions.map((c) => c.id));
+    for (const c of doc.compositions) {
+      claim(c.id, 'composition');
+      const layerIds = new Set(c.layers.map((l) => l.id));
+      for (const l of c.layers) {
+        claim(l.id, `layer в ${c.id}`);
+        const spec = getSpec('layer', l.type);
+        if (!spec) { issue(`compositions/${c.id}: неизвестный тип слоя «${l.type}»`); continue; }
+        if (l.parent && (!layerIds.has(l.parent) || l.parent === l.id)) issue(`compositions/${c.id}: неверный родитель слоя ${l.id}`);
+        checkParams(spec, l.params, `compositions/${c.id}/layers/${l.id}`, issue);
+        if (l.type === 'media' && (!l.source?.startsWith('media:') || !media.has(l.source.slice(6)))) issue(`compositions/${c.id}: нет медиа слоя ${l.id}`);
+        for (const inst of l.stack) {
+          claim(inst.id, `stack в ${l.id}`);
+          const kind = (['effect', 'module', 'animator', 'material'] as const).find((k) => getSpec(k, inst.type) && spec.stack?.includes(k));
+          if (!kind) issue(`compositions/${c.id}: недопустимый элемент стека ${inst.type}`);
+          else checkInstance(kind, inst, `compositions/${c.id}/layers/${l.id}/stack`, issue);
+        }
+      }
+      for (const inst of c.post) { claim(inst.id, `post в ${c.id}`); checkInstance('effect', inst, `compositions/${c.id}/post`, issue); }
+    }
     const shotIds = new Set(doc.shots.map((s) => s.id));
     for (const a of doc.audio) if (a.link !== null && !shotIds.has(a.link)) issue(`аудиоклип ${a.id}: связан с несуществующим шотом «${a.link}»`);
     const tracks = new Set(doc.audioTracks.map((t) => t.id));
@@ -341,6 +370,8 @@ export const Project = z
     const shotSpec = getSpec('shot', 'shot')!;
     for (const s of doc.shots) {
       claim(s.id, 'shot');
+      if (s.comp && !compIds.has(s.comp)) issue(`шот ${s.id}: нет композиции «${s.comp}»`);
+      if (s.comp && (s.layers.length || s.post.length)) issue(`шот ${s.id}: экземпляр композиции не может содержать собственную сцену`);
       const a = sec(s.start), b = sec(s.end);
       if (!(b > a)) issue(`шот ${s.id}: конец должен быть позже начала`);
       if (a < -1e-9) issue(`шот ${s.id} начинается раньше нуля`);

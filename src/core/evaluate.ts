@@ -370,26 +370,28 @@ function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
   const base = `shots/${shot.id}`;
   // время сцены: ключи, камера, частицы, текст идут по нему; реакции на звук и слова песни — по реальному t
   const ts = shotSceneTime(ctx, shot, t);
+  const comp = shot.comp ? ctx.doc.compositions.find((c) => c.id === shot.comp) : undefined;
+  const sceneTime = comp ? ts - start : ts;
   const layer = (l: LayerT): LayerFrame => {
     const lb = `${base}/layers/${l.id}`;
-    const params = evalParams(ctx, 'layer', l.type, l.params, ts, lb, t);
+    const params = evalParams(ctx, 'layer', l.type, l.params, sceneTime, lb, t);
     // текст из слов песни (одно слово, строка или строка по мере пения)
     const lyric = l.type === 'text3d' ? lyricText(ctx.doc, ctx.time, l.source, t) : null;
     if (lyric !== null) params.text = lyric;
     const out: LayerFrame = {
       id: l.id, type: l.type, name: l.name, parent: l.parent, source: l.source,
       params,
-      stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, ts, `${lb}/stack`, t)),
+      stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, sceneTime, `${lb}/stack`, t)),
     };
-    if (l.type === 'media') out.time = mediaFileTime(ctx, shot, l, ts, start);
+    if (l.type === 'media') out.time = mediaFileTime(ctx, shot, l, sceneTime, comp ? 0 : start);
     return out;
   };
   const own = evalParams(ctx, 'shot', 'shot', shot.params, t, base);
   return {
     id: shot.id, name: shot.name, track: shot.track, start, end, time: ts, local: ts - start,
     opacity: Math.min(1, Math.max(0, Number(own.opacity ?? 1))), blend: String(own.blend ?? 'normal'),
-    layers: shot.layers.filter((l) => l.enabled).map(layer),
-    post: shot.post.filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, ts, `${base}/post`, t)),
+    layers: (comp?.layers ?? shot.layers).filter((l) => l.enabled).map(layer),
+    post: (comp?.post ?? shot.post).filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, sceneTime, `${base}/post`, t)),
   };
 }
 

@@ -61,6 +61,7 @@ export const Command = z.discriminatedUnion('type', [
   // шоты
   /** track — видеодорожка (по умолчанию V1, нижняя); без дорожек в проекте создаётся V1. */
   z.object({ type: z.literal('add_shot'), id: Id.optional(), name: z.string().max(200), start: TimeRef, end: TimeRef, track: Id.optional(), camera: z.boolean().optional() }).strict(),
+  z.object({ type: z.literal('extract_composition'), shot: Id, id: Id.optional(), kind: z.enum(['2d', '3d']) }).strict(),
   z.object({ type: z.literal('remove_shot'), shot: Id }).strict(),
   z.object({ type: z.literal('split_shot'), shot: Id, at: z.number().positive(), newId: Id.optional() }).strict(),
   /** Передвинуть шот целиком: новые начало и конец; withKeys (по умолчанию да) — ключи и заданные моменты внутри шота едут вместе с ним. */
@@ -460,6 +461,31 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     }
 
     /* ─── шоты ─── */
+    case 'extract_composition': {
+      const { shot } = shotOf(doc, cmd.shot);
+      unlockedTrack(doc, shot.track);
+      if (shot.comp) throw new CommandError('conflict', 'шот уже ссылается на композицию');
+      const prefix = `shots/${shot.id}/`;
+      if (doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix))))
+        throw new CommandError('conflict', 'сначала уберите привязки и разрешения, связанные с шотом');
+      const params = [...shot.layers.flatMap((l) => [...Object.values(l.params), ...l.stack.flatMap((i) => Object.values(i.params))]), ...shot.post.flatMap((i) => Object.values(i.params))];
+      if (params.some((p) => p.expr || p.behaviors.length)) throw new CommandError('conflict', 'перенос выражений и поведений пока не поддержан');
+      const start = resolveTime(timeContext(doc), shot.start), end = resolveTime(timeContext(doc), shot.end);
+      const layers = structuredClone(shot.layers), post = structuredClone(shot.post);
+      const copied = [...layers.flatMap((l) => [...Object.values(l.params), ...l.stack.flatMap((i) => Object.values(i.params))]), ...post.flatMap((i) => Object.values(i.params))];
+      for (const p of copied) for (const key of p.keys) key.time = { s: resolveTime(timeContext(doc), key.time) - start };
+      const id = cmd.id ?? ctx.newId('comp');
+      const comp = { id, name: shot.name, kind: cmd.kind, w: doc.comp.w, h: doc.comp.h, fps: doc.comp.fps, duration: end - start, background: '#14121c', layers, post };
+      const moveMeta = (record: typeof doc.meta.owner) => Object.fromEntries(Object.entries(record).map(([key, value]) => [key.startsWith(`${prefix}layers/`) || key.startsWith(`${prefix}post/`) ? `compositions/${id}/${key.slice(prefix.length)}` : key, value]));
+      return { patches: [
+        { op: 'set', path: P('shots', shot.id, 'layers'), value: [] },
+        { op: 'set', path: P('shots', shot.id, 'post'), value: [] },
+        { op: 'insert', path: P('compositions'), index: doc.compositions.length, value: comp },
+        { op: 'set', path: P('shots', shot.id, 'comp'), value: id },
+        { op: 'set', path: P('meta', 'owner'), value: moveMeta(doc.meta.owner) },
+        { op: 'set', path: P('meta', 'created'), value: moveMeta(doc.meta.created) },
+      ], touched: [`shots/${shot.id}`], created: [`compositions/${id}`], where: { global: true } };
+    }
     case 'add_shot': {
       const id = cmd.id ?? ctx.newId('s');
       const patches: Patch[] = [];

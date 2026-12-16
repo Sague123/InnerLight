@@ -204,7 +204,7 @@ export function migrateV3(v3: ProjectV3Doc): MigrationResult {
   const { version: _v, shots: _s, audio: _a, ...rest } = v3;
   const audio = v3.audio.map((c) => ({ ...c, link: null }));
   return {
-    doc: { ...rest, version: SCHEMA_VERSION, settings: { media: 'copy', exportFormat: 'mp4' }, videoTracks: [{ id: track, name: 'V1', hidden: false, locked: false }], shots, audio, media: [], audioAssets: [] },
+    doc: { ...rest, version: SCHEMA_VERSION, settings: { media: 'copy', exportFormat: 'mp4' }, videoTracks: [{ id: track, name: 'V1', hidden: false, locked: false }], shots, audio, media: [], audioAssets: [], compositions: [] },
     warnings: [],
   };
 }
