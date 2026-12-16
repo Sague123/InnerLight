@@ -273,7 +273,8 @@ describe('сцена', () => {
     const p0 = (await cam()).position;
     await page.mouse.down({ button: 'right' });
     await page.keyboard.down('w');
-    await page.waitForTimeout(400);
+    // держим W, пока камера не сдвинется (кадры на CI редкие: фиксированные 400 мс бывали пустыми), но не дольше 6 с
+    await expect.poll(async () => { const q = (await cam()).position; return Math.hypot(q[0]! - p0[0]!, q[1]! - p0[1]!, q[2]! - p0[2]!); }, { timeout: 6000 }).toBeGreaterThan(0.35);
     await page.keyboard.up('w');
     await page.mouse.up({ button: 'right' });
     const p1 = (await cam()).position;
