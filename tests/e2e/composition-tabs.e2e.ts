@@ -50,7 +50,7 @@ it('открывает 3D-сцену, локальные ключи и возв�
   expect(await page.locator('.panes-1').count()).toBe(1);
   await page.getByRole('button',{name:'Вьюпортов: 2'}).click();
   await page.screenshot({path:path.join(out,'composition-tabs','scene.png')});
-  await page.locator('.timeline.scene [aria-label="Линейка тактов"]').click({position:{x:180,y:10}});
+  await page.locator('.timeline.scene [aria-label="Линейка времени"]').click({position:{x:180,y:10}});
   expect(await page.evaluate('window.__innerlight.time')).toBe(2);
   await page.evaluate('window.__innerlight.zoom=120; window.__innerlight.changed()');
   await page.getByRole('tab',{name:'Главная'}).click();
