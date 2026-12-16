@@ -50,25 +50,11 @@ jobs:
         run: |
           npx electron-builder --mac --arm64 --publish never
           release/mac-arm64/InnerLight.app/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg -version | head -1
-      - name: macOS x64
-        if: runner.os == 'macOS'
-        env:
-          npm_config_arch: x64
-          CSC_FOR_PULL_REQUEST: 'true'
-        run: |
-          rm -f node_modules/ffmpeg-static/ffmpeg
-          node node_modules/ffmpeg-static/install.js
-          file node_modules/ffmpeg-static/ffmpeg
-          npx electron-builder --mac --x64 --publish never
-          F="$(find release -path '*x64*' -o -path 'release/mac/*' | grep 'ffmpeg-static/ffmpeg$' | head -1)"
-          echo "в приложении: $F"
-          file "$F"
-          file "$F" | grep -q x86_64
       # готовые DMG, а не папка сборки: подпись Apple, состав, архитектуры; arm64 на этой (Apple Silicon) машине ещё и запускается
       - name: macOS — проверка готовых DMG
         if: runner.os == 'macOS'
         run: |
-          for dmg in release/InnerLight-*-arm64.dmg release/InnerLight-*-x64.dmg; do
+          for dmg in release/InnerLight-*-arm64.dmg; do
             scripts/verify-mac-package.sh "$dmg"
           done
       - uses: actions/upload-artifact@v4
