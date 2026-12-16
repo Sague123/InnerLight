@@ -271,6 +271,7 @@ describe('сцена', () => {
     expect(Math.abs(d1[0]! - d0[0]!) + Math.abs(d1[2]! - d0[2]!)).toBeGreaterThan(0.1);
     // ПКМ + W — полёт вперёд; W не переключает гизмо
     const p0 = (await cam()).position;
+    await page.mouse.move(cx, cy); // после поворота мышь ушла вправо — на узком вьюпорте это уже за краем кадра, и полёт не начнётся
     await page.evaluate(`window.__ev = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'contextmenu', 'keydown', 'blur']) window.addEventListener(t, (e) => window.__ev.push(t + ':' + (e.button ?? e.code ?? '') + '@' + (e.target.tagName || '') + '.' + String(e.target.className || '').slice(0, 24)), true);`);
     await page.mouse.down({ button: 'right' });
     await page.keyboard.down('w');
