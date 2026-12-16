@@ -1072,6 +1072,7 @@ export class AppModel {
   }
 
   async placeLibraryAudio(asset: { file: string; name: string }, at?: { t: number; track: string }) {
+    if (this.activeComposition) { this.toast('Аудио в композициях пока не поддерживается', 'error'); return; }
     const doc = this.doc, dir = this.project?.dir;
     if (!doc || !dir) return;
     try { await this.audio.load(asset.file, () => this.api.readMedia(dir, asset.file)); }
@@ -1088,6 +1089,12 @@ export class AppModel {
   placeLibraryMedia(id: string, at?: { t: number; track: string }) {
     const doc = this.doc, media = doc?.media.find((m) => m.id === id);
     if (!doc || !media) return;
+    if (this.activeComposition) {
+      const comp = doc.compositions.find((c) => c.id === this.activeComposition);
+      if (comp?.kind !== '2d') { this.toast('Добавление медиа в 3D-композицию пока не поддержано', 'error'); return; }
+      this.dispatch([{ type: 'add_local_media', comp: comp.id, media: id, start: at?.t ?? this.time }], `медиа ${media.name}`);
+      return;
+    }
     const len = media.kind === 'image' ? 1 : Math.max(1 / doc.comp.fps, media.dur ?? 1);
     const place = mediaPlacement(doc, at?.t ?? this.time, len, at?.track ?? this.activeVideoTrack);
     if (at && (place.track !== at.track || Math.abs(place.start - at.t) > 0.0001)) { this.toast('На видеодорожке занято', 'error'); return; }

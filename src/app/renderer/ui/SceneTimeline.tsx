@@ -87,6 +87,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const dragLocalLayer = (e: React.MouseEvent, layer: LayerT, edge: 'move' | 'start' | 'end') => {
     if (!local2d || e.button !== 0) return;
     e.preventDefault(); e.stopPropagation();
+    if (shot) model.select({ kind: 'layer', shot: shot.id, id: layer.id });
     const original = layer.localRange ?? { start: 0, end: local2d.duration };
     const from = e.clientX;
     let next = { ...original };
@@ -441,7 +442,9 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
             </div>
           ))}
         </div>
-        <div className="scroller" ref={scroller} onContextMenu={(e) => model.openMenu(e, 'sceneTimeline')}>
+        <div className="scroller" ref={scroller} onContextMenu={(e) => model.openMenu(e, 'sceneTimeline')}
+          onDragOver={(e) => { if (local2d && e.dataTransfer.types.includes('application/x-innerlight-media')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }}
+          onDrop={(e) => { const id = e.dataTransfer.getData('application/x-innerlight-media'); if (!local2d || !id) return; e.preventDefault(); const t = Math.max(0, (e.clientX - e.currentTarget.getBoundingClientRect().left + e.currentTarget.scrollLeft) / model.zoom); model.placeLibraryMedia(id, { t, track: '' }); }}>
           <div className="content" style={{ width, height }}>
             <canvas className="bg" ref={canvas} />
             <div className="layer" style={{ width, height }}>

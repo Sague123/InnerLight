@@ -13,7 +13,7 @@ export function ProjectMedia({ model }: { model: AppModel }) {
           <span>{media.name} <small className="quiet">{media.kind === 'video' ? 'Видео' : media.kind === 'gif' ? 'GIF' : 'Изображение'}</small></span>
           <button aria-label={`Добавить ${media.name} на видеодорожку`} onClick={() => model.placeLibraryMedia(media.id)}>На видео</button>
         </div>)}
-        {[...new Map([...doc.audioAssets, ...doc.audio.filter((clip): clip is typeof clip & {file: string} => !!clip.file)].map((clip) => [clip.file, clip])).values()].map((clip) => <div key={clip.file} draggable onDragStart={(e) => { e.dataTransfer.setData('application/x-innerlight-audio', clip.file); e.dataTransfer.effectAllowed = 'copy'; }}>{clip.name} <small className="quiet">Аудио</small> <button aria-label={`Добавить ${clip.name} на аудиодорожку`} onClick={() => void model.placeLibraryAudio(clip)}>На аудио</button></div>)}
+        {[...new Map([...doc.audioAssets, ...doc.audio.filter((clip): clip is typeof clip & {file: string} => !!clip.file)].map((clip) => [clip.file, clip])).values()].map((clip) => <div key={clip.file} draggable={!model.activeComposition} onDragStart={(e) => { e.dataTransfer.setData('application/x-innerlight-audio', clip.file); e.dataTransfer.effectAllowed = 'copy'; }}>{clip.name} <small className="quiet">Аудио</small> <button disabled={!!model.activeComposition} title={model.activeComposition ? 'Аудио в композиции пока не поддерживается' : undefined} aria-label={`Добавить ${clip.name} на аудиодорожку`} onClick={() => void model.placeLibraryAudio(clip)}>На аудио</button></div>)}
       </section>
   );
 }

@@ -58,6 +58,7 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_local_layer_range'), comp: Id, layer: Id, start: z.number().min(0), end: z.number().positive() }).strict(),
   z.object({ type: z.literal('move_local_layer'), comp: Id, layer: Id, delta: z.number() }).strict(),
   z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(['text3d', 'light', 'camera']), name: z.string().max(200), params: Values.optional() }).strict() }).strict(),
+  z.object({ type: z.literal('add_local_media'), comp: Id, media: Id, start: z.number().min(0) }).strict(),
   z.object({ type: z.literal('remove_local_layer'), comp: Id, layer: Id }).strict(),
   z.object({ type: z.literal('move_local_layer_order'), comp: Id, layer: Id, index: z.number().int().min(0) }).strict(),
   z.object({ type: z.literal('set_local_layer'), comp: Id, layer: Id, name: z.string().max(200).optional(), enabled: z.boolean().optional() }).strict(),
@@ -447,6 +448,19 @@ function removeClip(doc: ProjectDoc, id: string): Patch[] {
 
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   switch (cmd.type) {
+    case 'add_local_media': {
+      const comp = doc.compositions.find((c) => c.id === cmd.comp);
+      const media = doc.media.find((m) => m.id === cmd.media);
+      if (!comp || comp.kind !== '2d' || !media) throw new CommandError('not_found', '2D-композиция или медиа не найдены');
+      const start = Math.round(cmd.start * comp.fps) / comp.fps;
+      if (start >= comp.duration) throw new CommandError('invalid', 'Медиа за пределами композиции');
+      const length = media.kind === 'image' ? 1 : Math.max(1 / comp.fps, media.dur ?? 1);
+      const layer = makeLayer(ctx.newId('l'), 'media', media.name, { fit: 'fit', ...(media.kind === 'gif' ? { end: 'loop' } : {}) });
+      layer.source = `media:${media.id}`;
+      layer.localRange = { start, end: Math.min(comp.duration, start + length) };
+      layer.localOrigin = start;
+      return { patches: [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: comp.layers.length, value: layer }], touched: [], created: [`compositions/${comp.id}/layers/${layer.id}`], where: { global: true } };
+    }
     /* ─── клип ─── */
     case 'add_local_layer': {
       const comp = doc.compositions.find((c) => c.id === cmd.comp);

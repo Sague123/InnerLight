@@ -79,3 +79,22 @@ it('не дублирует объект с ключом, привязанным
  expect(s.dispatch({author:'user',commands:[{type:'duplicate_local_layer',comp:'c',layer:'a'}]}).ok).toBe(false);
  expect(s.doc).toEqual(before);
 });
+
+it('добавляет медиа только в локальную композицию и сохраняет исходное время при переносе и подрезке', async () => {
+ const s=new Store(createProject({duration:20,fps:30}));
+ const run=(...commands:unknown[])=>{const r=s.dispatch({author:'user',commands});expect(r.ok,r.ok?'':r.error.message).toBe(true);};
+ run({type:'add_media',media:{id:'v',name:'Видео',file:'video.mp4',kind:'video',w:640,h:360,dur:2,fps:30,alpha:false,audio:false}},
+ {type:'add_shot',id:'s',name:'2D',start:{s:2},end:{s:10},camera:false},
+ {type:'extract_composition',shot:'s',id:'c',kind:'2d'},
+ {type:'add_local_media',comp:'c',media:'v',start:1});
+ const layer=s.doc.compositions[0]!.layers[0]!;
+ expect(layer.localRange).toEqual({start:1,end:3}); expect(layer.localOrigin).toBe(1);
+ expect(s.doc.shots).toHaveLength(1); expect(s.doc.shots[0]!.layers).toHaveLength(0);
+ const frame=(t:number)=>frameShot(evaluate(s.doc,2+t),'s')!.layers.find(l=>l.id===layer.id);
+ expect(frame(0.5)).toBeUndefined(); expect(frame(1.5)?.time).toBeCloseTo(0.5);
+ run({type:'move_local_layer',comp:'c',layer:layer.id,delta:1}); expect(frame(2.5)?.time).toBeCloseTo(0.5);
+ run({type:'set_local_layer_range',comp:'c',layer:layer.id,start:2.25,end:4}); expect(frame(2.5)?.time).toBeCloseTo(0.5);
+ expect(s.undo().ok).toBe(true); expect(s.doc.compositions[0]!.layers[0]!.localRange).toEqual({start:2,end:4});
+ const dir=await mkdtemp(path.join(os.tmpdir(),'inner-media-comp-'));
+ try { await saveProject(dir,s.doc,0); const loaded=await loadProject(dir); expect(loaded.doc.compositions).toEqual(s.doc.compositions); } finally { await rm(dir,{recursive:true,force:true}); }
+});
