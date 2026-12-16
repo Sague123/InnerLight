@@ -24,16 +24,19 @@ it('переносит медиа в локальную 2D-композицию,
  try {
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0]!.setContentSize(1920,1080));
   await page.getByRole('button',{name:'Открыть композицию 2D Композиция'}).click();
-  const section=page.getByRole('region',{name:'Медиа проекта'});
+  const parentBefore=await page.evaluate('JSON.stringify(window.__innerlight.doc.shots)');
+  const section=page.locator('section[aria-label="Медиа проекта"]');
   if (!await section.isVisible()) { await page.getByRole('button',{name:'Панели',exact:true}).click(); await page.getByRole('menuitemcheckbox',{name:'Медиа проекта'}).click(); }
   const source=section.locator('[draggable=true]',{hasText:'video.mp4'}); const a=(await source.boundingBox())!;
   const target=(await page.locator('.timeline.scene .scroller').boundingBox())!;
+  const beforeFrame=await page.evaluate('window.__frame(3.5,160)');
   await page.mouse.move(a.x+15,a.y+15); await page.mouse.down(); await page.mouse.move(target.x+100,target.y+40,{steps:20}); await page.mouse.up();
   await expect.poll(()=>page.evaluate("window.__innerlight.doc.compositions[0].layers.length")).toBe(2);
   const layer=page.getByRole('button',{name:'Интервал слоя video.mp4'}); expect(await layer.isVisible()).toBe(true);
   const added=await page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.name==='video.mp4')") as {localRange: {start: number; end: number}};
   expect(added.localRange.end-added.localRange.start).toBeCloseTo(2,4);
-  await mkdir(path.join(out,'composition-media'),{recursive:true}); await page.screenshot({path:path.join(out,'composition-media','2d-media.png')});
+  expect(await page.evaluate('window.__frame(3.5,160)')).not.toBe(beforeFrame);
+  await mkdir(path.join(out,'composition-media'),{recursive:true}); await page.screenshot({path:path.join(out,'composition-media','2d-media-test.png')});
   const b=(await layer.boundingBox())!; await page.mouse.move(b.x+b.width/2,b.y+b.height/2); await page.mouse.down(); await page.mouse.move(b.x+b.width/2+40,b.y+b.height/2,{steps:10}); await page.mouse.up();
   await expect.poll(()=>page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.name==='video.mp4').localRange.start")).toBeGreaterThan(added.localRange.start);
   await page.getByRole('button',{name:'Отменить',exact:true}).click();
@@ -45,6 +48,7 @@ it('переносит медиа в локальную 2D-композицию,
   expect(await page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.name==='video.mp4').localRange.end")).toBe(added.localRange.end);
   await page.evaluate('window.__innerlight.flush()'); await app.close(); ({app,page}=await launch(dir));
   expect(await page.evaluate('window.__innerlight.doc.shots.length')).toBe(1);
+  expect(await page.evaluate('JSON.stringify(window.__innerlight.doc.shots)')).toBe(parentBefore);
   expect(await page.evaluate('window.__innerlight.doc.compositions[0].layers.length')).toBe(2);
   await page.getByRole('button',{name:'Открыть композицию 2D Композиция'}).click(); expect(await page.getByRole('button',{name:'Интервал слоя video.mp4'}).isVisible()).toBe(true);
  } finally { await app.close(); await rm(dir,{recursive:true,force:true}); }
