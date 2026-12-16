@@ -8,6 +8,7 @@ import type { ObjectRef } from '../selection.js';
 import type { SnapExclude } from '../snap.js';
 import { arrangeShot, clampZoom, gridTicks, isAudioPath, minDuration, retime, shotSpans, snapTime, speedLabel, type SpanPos } from '../timeline-math.js';
 import { BLEND_LABELS, getSpec, isAnimatable, type BlendMode, type NodeKind } from '../../../core/registry.js';
+import { ClipThumbnail } from './ClipThumbnail.js';
 import { InlineCurve } from './InlineCurve.js';
 import { KeyOperations } from './KeyOperations.js';
 import { useModel } from './App.js';
@@ -102,14 +103,24 @@ export function Timeline({ model }: { model: AppModel }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [curveHeights, setCurveHeights] = useState<Record<string, number>>({});
   const [clipParams, setClipParams] = useState<Record<string, string>>({});
+  const [videoHeights, setVideoHeights] = useState<Record<string, number>>({});
   const [trackParams, setTrackParams] = useState<Record<string, string>>({});
+  const videoHeight = (id: string, collapsed: boolean) => collapsed ? 20 : videoHeights[id] ?? 38;
   const curves = new Map(doc.shots.map((shot) => [shot.id, clipCurves(shot)]));
-  const curveHeight = (id: string) => focused ? Math.max((curveHeights[id] ?? CURVE_HEIGHT) + 32, viewportHeight - 80) : curveHeights[id] ?? CURVE_HEIGHT;
+  const curveHeight = (id: string) => {
+    if (!focused) return curveHeights[id] ?? CURVE_HEIGHT;
+    const shot = doc.shots.find((item) => item.id === id);
+    const baseRows = rowsOf(doc, model.videoCollapsed);
+    const rowIndex = baseRows.findIndex((row) => row.vtrack?.id === shot?.track);
+    const preceding = baseRows.slice(0, Math.max(0, rowIndex)).reduce((height, row) =>
+      height + (row.vtrack ? videoHeight(row.vtrack.id, model.videoCollapsed.has(row.vtrack.id)) : row.h), 0);
+    return Math.max(48, viewportHeight - preceding - videoHeight(shot?.track ?? '', false) - 32);
+  };
   const rows = rowsOf(doc, model.videoCollapsed).map((row) => {
     if (!row.vtrack || model.videoCollapsed.has(row.vtrack.id)) return row;
     const heights = doc.shots.filter((shot) => shot.track === row.vtrack!.id && expanded.has(shot.id)).map((shot) => curveHeight(shot.id) + 32);
     const trackHeight = trackParams[row.vtrack.id] ? TRACK_CURVE_HEIGHT : 0;
-    return { ...row, h: row.h + Math.max(0, ...heights) + trackHeight };
+    return { ...row, h: videoHeight(row.vtrack.id, false) + Math.max(0, ...heights) + trackHeight };
   });
   const toggleCurve = (id: string) => {
     if (expanded.has(id)) {
@@ -118,6 +129,19 @@ export function Timeline({ model }: { model: AppModel }) {
       model.select({ kind: 'shot', id });
       setExpanded(new Set([id]));
     }
+  };
+  const resizeVideo = (e: React.PointerEvent<HTMLButtonElement>, id: string) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const node = e.currentTarget, startY = e.clientY, initial = videoHeight(id, false);
+    node.setPointerCapture(e.pointerId);
+    const move = (event: PointerEvent) => setVideoHeights((current) => ({
+      ...current, [id]: Math.max(28, Math.min(180, Math.round(initial + event.clientY - startY))),
+    }));
+    const end = () => node.removeEventListener('pointermove', move);
+    node.addEventListener('pointermove', move);
+    node.addEventListener('lostpointercapture', end, { once: true });
   };
   const resizeCurve = (e: React.PointerEvent<HTMLButtonElement>, id: string) => {
     if (e.button !== 0) return;
@@ -211,7 +235,7 @@ export function Timeline({ model }: { model: AppModel }) {
         if (!r.band) {
           const mid = ry + r.h / 2;
           const pk = c.file ? model.audio.peaks(c.file) : null;
-          g.fillStyle = c.muted || trackMuted ? '#3A3E46' : c.role === 'music' ? '#5B6270' : '#6B5B48';
+          g.fillStyle = c.muted || trackMuted ? '#3A3E46' : c.role === 'music' ? '#39ad7b' : '#6bc9a0';
           if (!pk) { g.fillStyle = '#9AA0AA'; g.fillText(c.file ? 'загрузка…' : 'нет файла', Math.max(8, xa + 8), mid + 4); continue; }
           const len = sp.b - sp.a;
           for (let px = Math.max(0, Math.floor(xa)); px < Math.min(w, Math.ceil(xb)); px++) {
@@ -518,7 +542,7 @@ export function Timeline({ model }: { model: AppModel }) {
               .flatMap((shot) => curves.get(shot.id) ?? []).map(({ key, type, label }) => [`${key}:${type}`, label]));
             return (
               <section key={r.id} className="track-curve-header" style={{ height: r.h }}>
-              <div style={{ height: vtH(col) }} className={`a-head v-head ${model.isSelected({ kind: 'videoTrack', id: vt.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'videoTrack', id: vt.id }, doc.videoTracks.map((x) => ({ kind: 'videoTrack' as const, id: x.id })))} onContextMenu={(e) => model.openMenu(e, 'videoTrack', { kind: 'videoTrack', id: vt.id })}>
+              <div style={{ height: videoHeight(vt.id, col) }} className={`a-head v-head ${model.isSelected({ kind: 'videoTrack', id: vt.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'videoTrack', id: vt.id }, doc.videoTracks.map((x) => ({ kind: 'videoTrack' as const, id: x.id })))} onContextMenu={(e) => model.openMenu(e, 'videoTrack', { kind: 'videoTrack', id: vt.id })}>
                 <button className="mini fold" aria-label={`${col ? 'Развернуть' : 'Свернуть'} ${vt.name}`} title={col ? 'Развернуть' : 'Свернуть'} onMouseDown={stop} onClick={() => model.toggleVideoCollapsed(vt.id)}>{col ? '▸' : '▾'}</button>
                 <span className="grow">{vt.name}</span>
                 {doc.shots.some((shot) => shot.track === vt.id && expanded.has(shot.id)) && <button className={`mini ${focused ? 'on' : ''}`}
@@ -539,6 +563,7 @@ export function Timeline({ model }: { model: AppModel }) {
                   {[...options].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </select>}
               </div>
+              {!col && <button className="video-track-resize" aria-label={`Высота дорожки ${vt.name}`} title="Изменить высоту дорожки" style={{ top: videoHeight(vt.id, col) - 4 }} onPointerDown={(e) => resizeVideo(e, vt.id)} />}
               {!col && trackParams[vt.id] && <div className="track-curve-label">{options.get(trackParams[vt.id]!)}</div>}
               </section>
             );
@@ -577,8 +602,10 @@ export function Timeline({ model }: { model: AppModel }) {
                 const trackId = shotTrack?.id === shot.id ? shotTrack.track : shot.track;
                 const vt = doc.videoTracks.find((t) => t.id === trackId), ty = top[`vtrack:${trackId}`];
                 if (!vt || ty === undefined) return null;
-                const h = vtH(model.videoCollapsed.has(vt.id)) - 8;
+                const h = videoHeight(vt.id, model.videoCollapsed.has(vt.id)) - 8;
                 const op = Number(shot.params.opacity?.value ?? 1), bl = String(shot.params.blend?.value ?? 'normal');
+                const mediaLayer = shot.layers.find((layer) => layer.type === 'media' && layer.source?.startsWith('media:'));
+                const media = mediaLayer && doc.media.find((item) => `media:${item.id}` === mediaLayer.source);
                 const collapsed = model.videoCollapsed.has(vt.id);
                 const options = curves.get(shot.id) ?? [];
                 const mode = shot.params.timeMode?.value === 'remap' ? 'remap' : 'speed';
@@ -597,14 +624,18 @@ export function Timeline({ model }: { model: AppModel }) {
                     <span className="edge l" aria-label={`Начало шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:start`); dragTime(e, start, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, start: t } : { type: 'set_shot', shot: shot.id, start: retime(doc, shot.start, t) }], rate ? 'растяжение скоростью' : 'начало шота'), 2, { shots: new Set([shot.id]) }); }} />
                     {!collapsed && <button className="clip-curve-toggle" aria-label={`${clipOpen ? 'Свернуть' : 'Развернуть'} кривые ${shot.name}`}
                       onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={() => toggleCurve(shot.id)}>{clipOpen ? '▾' : '▸'}</button>}
+                    {media && model.project && <ClipThumbnail dir={model.project.dir} media={media} />}
                     {shot.name}{shot.transition ? ' ⟩' : ''}{speedLabel(shot) && <span className="shot-speed" title="Время шота: скорость или ремап (в инспекторе шота)">{speedLabel(shot)}</span>}{op < 0.999 || bl !== 'normal' ? <span className="shot-mix">{op < 0.999 ? ` ${Math.round(op * 100)}%` : ''}{bl !== 'normal' ? ` · ${BLEND_LABELS[bl as BlendMode] ?? bl}` : ''}</span> : null}
                     <span className="edge r" aria-label={`Конец шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:end`); dragTime(e, end, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, end: t } : { type: 'set_shot', shot: shot.id, end: retime(doc, shot.end, t) }], rate ? 'растяжение скоростью' : 'конец шота'), 2, { shots: new Set([shot.id]) }); }} />
                   </div>
-                  {clipOpen && <div className="clip-curve" style={{ left: x(a), width: x(b) - x(a), top: ty + vtH(false) }}>
+                  {clipOpen && <div className="clip-curve" style={{ left: x(a), width: x(b) - x(a), top: ty + videoHeight(vt.id, false) }}>
                     <div className="clip-curve-tools">
                       <select aria-label={`Параметр клипа ${shot.name}`} value={option.path}
                         onChange={(e) => setClipParams({ ...clipParams, [shot.id]: e.target.value })}>
-                        {options.map((p) => <option key={p.path} value={p.path}>{p.name ? `${p.name} · ` : ''}{p.label}</option>)}
+                        <optgroup label="Основные">{options.filter((p) => !p.path.includes('/stack/') && !p.path.includes('/post/')).map((p) =>
+                          <option key={p.path} value={p.path}>{p.name ? `${p.name} · ` : ''}{p.label}</option>)}</optgroup>
+                        <optgroup label="Эффекты">{options.filter((p) => p.path.includes('/stack/') || p.path.includes('/post/')).map((p) =>
+                          <option key={p.path} value={p.path}>{p.name ? `${p.name} · ` : ''}{p.label}</option>)}</optgroup>
                       </select>
                       {option.timeOwner && <select aria-label={`Режим времени ${shot.name}`} value={option.key} disabled={vt.locked}
                         onChange={(e) => {

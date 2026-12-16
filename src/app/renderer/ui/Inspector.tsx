@@ -291,11 +291,13 @@ export function Params({ model, kind, type, base, params, skip = [], before }: {
   // «Время»: видна кривая только своего режима (скорость или ремап)
   const mode = params.timeMode?.value === 'remap' ? 'remap' : 'speed';
   const entries = Object.entries(spec.params).filter(([n]) => !skip.includes(n) && !(spec.params.timeMode && n === (mode === 'remap' ? 'speed' : 'remap')));
-  const main = entries.filter(([, p]) => p.tier === 'main');
+  const cropEntries = kind === 'layer' && type === 'media' ? entries.filter(([name]) => name.startsWith('crop')) : [];
+  const regularEntries = entries.filter(([name]) => !cropEntries.some(([crop]) => crop === name));
+  const main = regularEntries.filter(([, p]) => p.tier === 'main');
   const focus = entries.some(([n]) => `${base}/params/${n}` === model.focusPath);
   const normalized = query.trim().toLowerCase();
-  const shown = normalized ? entries.filter(([name, p]) => `${name} ${p.label}`.toLowerCase().includes(normalized))
-    : all || focus || picking || !main.length ? entries : main;
+  const shown = normalized ? regularEntries.filter(([name, p]) => `${name} ${p.label}`.toLowerCase().includes(normalized))
+    : all || focus || picking || !main.length ? regularEntries : main;
   const paths = (names: string[]) => names.map((n) => `${base}/params/${n}`);
   const chosen = entries.filter(([n, p]) => picked.has(n) && isAnimatable(p));
   const keyGroup = () => {
@@ -329,7 +331,12 @@ export function Params({ model, kind, type, base, params, skip = [], before }: {
           onChange={(e) => { const next = new Set(picked); if (e.target.checked) next.add(name); else next.delete(name); setPicked(next); }} />}
         <ParamField model={model} path={`${base}/params/${name}`} name={name} spec={p} param={params[name]} />
       </div>)}
-      {!normalized && !picking && main.length > 0 && main.length < entries.length && <button className="ghost small" onClick={() => setAll(!all)}>{all ? 'Только основное ▴' : `Все параметры (${entries.length}) ▾`}</button>}
+      {cropEntries.length > 0 && <details className="crop-group" open={normalized ? true : undefined}>
+        <summary>Кадрирование</summary>
+        {cropEntries.filter(([name, field]) => !normalized || `${name} ${field.label} кадрирование`.toLowerCase().includes(normalized)).map(([name, field]) =>
+          <ParamField key={name} model={model} path={`${base}/params/${name}`} name={name} spec={field} param={params[name]} />)}
+      </details>}
+      {!normalized && !picking && main.length > 0 && main.length < regularEntries.length && <button className="ghost small" onClick={() => setAll(!all)}>{all ? 'Только основное ▴' : `Все параметры (${entries.length}) ▾`}</button>}
     </>
   );
 }
