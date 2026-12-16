@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Icon } from './Icons.js';
 import { clipSpan } from '../../../core/audio.js';
 import type { AudioClipT, AudioTrackT, ProjectDoc, ShotT, VideoTrackT } from '../../../core/schema.js';
 import { rangeOf } from '../../../core/range.js';
@@ -580,13 +581,13 @@ export function Timeline({ model }: { model: AppModel }) {
             return (
               <section key={r.id} className="track-curve-header" style={{ height: r.h }}>
               <div style={{ height: videoHeight(vt.id, col) }} className={`a-head v-head ${model.isSelected({ kind: 'videoTrack', id: vt.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'videoTrack', id: vt.id }, doc.videoTracks.map((x) => ({ kind: 'videoTrack' as const, id: x.id })))} onContextMenu={(e) => model.openMenu(e, 'videoTrack', { kind: 'videoTrack', id: vt.id })}>
-                <button className="mini fold" aria-label={`${col ? 'Развернуть' : 'Свернуть'} ${vt.name}`} title={col ? 'Развернуть' : 'Свернуть'} onMouseDown={stop} onClick={() => model.toggleVideoCollapsed(vt.id)}>{col ? '▸' : '▾'}</button>
+                <button className="mini fold" aria-label={`${col ? 'Развернуть' : 'Свернуть'} ${vt.name}`} title={col ? 'Развернуть' : 'Свернуть'} onMouseDown={stop} onClick={() => model.toggleVideoCollapsed(vt.id)}><Icon name={col ? 'right' : 'down'} /></button>
                 <span className="grow">{vt.name}</span>
                 {doc.shots.some((shot) => shot.track === vt.id && expanded.has(shot.id)) && <button className={`mini ${focused ? 'on' : ''}`}
                   aria-label="Фокус Velocity" aria-pressed={focused} title="Фокус Velocity · повторный клик или Esc — обычная высота"
                   onMouseDown={stop} onClick={() => {
                     setFocused((current) => !current);
-                  }}>∿</button>}
+                  }}><Icon name="curve" /></button>}
                 <button className={`mini ${vt.hidden ? 'on' : ''}`} aria-label={`Скрыть ${vt.name}`} title="Скрыть дорожку — не рисуется ни в превью, ни в экспорте" onMouseDown={stop}
                   onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, hidden: !vt.hidden }], vt.hidden ? 'показать дорожку' : 'скрыть дорожку')}>H</button>
                 <button className={`mini ${solo ? 'on' : ''}`} aria-label={`Solo ${vt.name}`} title="Solo — смотреть только эту дорожку; в экспорт не влияет" onMouseDown={stop} onClick={() => model.toggleVideoSolo(vt.id)}>S</button>
@@ -606,8 +607,8 @@ export function Timeline({ model }: { model: AppModel }) {
                 const layout = groupLayout(shot);
                 return <div className="clip-row-names" style={{ top: videoHeight(vt.id, col), height: layout.height }}>
                   {layout.entries.map((entry, index) => entry.kind === 'main' || entry.kind === 'effects'
-                    ? <button key={index} className="clip-row-heading" style={{ display: 'block', width: '100%', textAlign: 'left' }} aria-expanded={groups[entry.kind]} onClick={() => setGroups({ ...groups, [entry.kind]: !groups[entry.kind as 'main' | 'effects'] })}>{groups[entry.kind] ? '▾' : '▸'} {entry.label}</button>
-                    : <div key={index} className={entry.kind === 'effect' ? 'clip-row-heading' : 'clip-row-name'} style={{ height: entry.height }} title={entry.label}>{entry.kind === 'curve' && entry.item && <button className="mini" aria-label={`${foldedCurves.has(entry.item.path) ? 'Развернуть' : 'Свернуть'} график ${entry.label}`} onClick={() => setFoldedCurves((old) => { const next = new Set(old); if (next.has(entry.item!.path)) next.delete(entry.item!.path); else next.add(entry.item!.path); return next; })}>{foldedCurves.has(entry.item.path) ? '▸' : '▾'}</button>}{entry.label}</div>)}
+                    ? <button key={index} className="clip-row-heading" style={{ display: 'block', width: '100%', textAlign: 'left' }} aria-expanded={groups[entry.kind]} onClick={() => setGroups({ ...groups, [entry.kind]: !groups[entry.kind as 'main' | 'effects'] })}><Icon name={groups[entry.kind] ? 'down' : 'right'} /> {entry.label}</button>
+                    : <div key={index} className={entry.kind === 'effect' ? 'clip-row-heading' : 'clip-row-name'} style={{ height: entry.height }} title={entry.label}>{entry.kind === 'curve' && entry.item && <button className="mini" aria-label={`${foldedCurves.has(entry.item.path) ? 'Развернуть' : 'Свернуть'} график ${entry.label}`} onClick={() => setFoldedCurves((old) => { const next = new Set(old); if (next.has(entry.item!.path)) next.delete(entry.item!.path); else next.add(entry.item!.path); return next; })}><Icon name={foldedCurves.has(entry.item.path) ? 'right' : 'down'} /></button>}{entry.label}</div>)}
                 </div>;
               })()}
               {!col && <button className="video-track-resize" aria-label={`Высота дорожки ${vt.name}`} title="Изменить высоту дорожки" style={{ top: videoHeight(vt.id, col) - 4 }} onPointerDown={(e) => resizeVideo(e, vt.id)} />}
@@ -670,7 +671,7 @@ export function Timeline({ model }: { model: AppModel }) {
                     title={`${shot.name}${shot.transition ? ` → переход ${shot.transition.type}` : ''} · тяни за середину — сдвинуть (через соседа — поменяться местами), за края — длина (Alt + край — растянуть скоростью); Shift — без снапа, Alt — ключи остаются`}>
                     <span className="edge l" aria-label={`Начало шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:start`); dragTime(e, start, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, start: t } : { type: 'set_shot', shot: shot.id, start: retime(doc, shot.start, t) }], rate ? 'растяжение скоростью' : 'начало шота'), 2, { shots: new Set([shot.id]) }); }} />
                     {!collapsed && <button className="clip-curve-toggle" aria-label={`${clipOpen ? 'Свернуть' : 'Развернуть'} кривые ${shot.name}`}
-                      onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={() => toggleCurve(shot.id)}>{clipOpen ? '▾' : '▸'}</button>}
+                      onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={() => toggleCurve(shot.id)}><Icon name={clipOpen ? 'down' : 'right'} /></button>}
                     {media && model.project && <ClipThumbnail dir={model.project.dir} media={media} />}
                     {shot.name}{shot.transition ? ' ⟩' : ''}{speedLabel(shot) && <span className="shot-speed" title="Время шота: скорость или ремап (в инспекторе шота)">{speedLabel(shot)}</span>}{op < 0.999 || bl !== 'normal' ? <span className="shot-mix">{op < 0.999 ? ` ${Math.round(op * 100)}%` : ''}{bl !== 'normal' ? ` · ${BLEND_LABELS[bl as BlendMode] ?? bl}` : ''}</span> : null}
                     <span className="edge r" aria-label={`Конец шота ${shot.name}`} onMouseDown={(e) => { const rate = e.altKey; setDragWhat(`${shot.id}:end`); dragTime(e, end, (t) => model.dispatch([rate ? { type: 'stretch_shot', shot: shot.id, end: t } : { type: 'set_shot', shot: shot.id, end: retime(doc, shot.end, t) }], rate ? 'растяжение скоростью' : 'конец шота'), 2, { shots: new Set([shot.id]) }); }} />
@@ -691,7 +692,7 @@ export function Timeline({ model }: { model: AppModel }) {
                         }}>
                         <option value="speed">Скорость</option><option value="remap">Time Remap</option>
                       </select>}
-                      <button title="Graph editor" onClick={() => model.openGraph(option.path)}>↗</button>
+                      <button title="Graph editor" aria-label="Graph editor" onClick={() => model.openGraph(option.path)}><Icon name="graph" /></button>
                     </div>
                     <InlineCurve model={model} path={option.path} label={`${shot.name} · ${option.label}`} start={a} end={b} height={!focused && foldedCurves.has(option.path) ? 24 : curveHeight(shot.id)} compact={!focused && foldedCurves.has(option.path)} locked={vt.locked} />
                     {(focused || !foldedCurves.has(option.path)) && <button className="curve-resize" aria-label={`Высота графика ${shot.name}`} onPointerDown={(e) => resizeCurve(e, shot.id)}

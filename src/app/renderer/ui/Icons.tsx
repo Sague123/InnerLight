@@ -11,6 +11,9 @@ const shapes: Record<string, ReactNode> = {
   beatnext: <><path d="M4 4l6 6-6 6M10 4l6 6-6 6"/></>,
   play: <path d="M6 3l10 7-10 7z"/>, pause: <><path d="M6 4v12M14 4v12"/></>,
   settings: <><circle cx="10" cy="10" r="3"/><path d="M10 2v2m0 12v2M2 10h2m12 0h2M4.4 4.4l1.5 1.5m8.2 8.2 1.5 1.5m0-11.2-1.5 1.5m-8.2 8.2-1.5 1.5"/></>,
+  down: <path d="M4 7l6 6 6-6"/>, right: <path d="M7 4l6 6-6 6"/>,
+  curve: <path d="M2 14C6 14 5 5 10 5s4 10 8 4"/>,
+  graph: <><path d="M4 16h12M4 16V4M6 13l3-4 3 2 4-6"/></>,
 };
 export function Icon({name}: {name: keyof typeof shapes}) {
  return <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{shapes[name]}</svg>;
