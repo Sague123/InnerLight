@@ -274,7 +274,13 @@ describe('сцена', () => {
     await page.mouse.down({ button: 'right' });
     await page.keyboard.down('w');
     // держим W, пока камера не сдвинется (кадры на CI редкие: фиксированные 400 мс бывали пустыми), но не дольше 6 с
-    await expect.poll(async () => { const q = (await cam()).position; return Math.hypot(q[0]! - p0[0]!, q[1]! - p0[1]!, q[2]! - p0[2]!); }, { timeout: 6000 }).toBeGreaterThan(0.35);
+    try {
+      await expect.poll(async () => { const q = (await cam()).position; return Math.hypot(q[0]! - p0[0]!, q[1]! - p0[1]!, q[2]! - p0[2]!); }, { timeout: 6000 }).toBeGreaterThan(0.35);
+    } catch (e) {
+      // подробности для CI: кадры идут? окно в фокусе? режим навигации?
+      const info = await page.evaluate(`new Promise((r) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 500) requestAnimationFrame(f); else r(JSON.stringify({ rafPer500ms: n, focus: document.hasFocus(), vis: document.visibilityState, view: window.__innerlight.view, mode: window.__innerlight.mode, playing: window.__innerlight.playing, prerender: !!window.__innerlight.prerender, panes: window.__innerlight.paneLayout, active: document.activeElement && document.activeElement.tagName })); }; requestAnimationFrame(f); })`);
+      throw new Error(`камера не двинулась при ПКМ + W: ${info}; ${(e as Error).message}`);
+    }
     await page.keyboard.up('w');
     await page.mouse.up({ button: 'right' });
     const p1 = (await cam()).position;
