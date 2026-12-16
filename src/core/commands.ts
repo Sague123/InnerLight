@@ -136,6 +136,7 @@ export const Command = z.discriminatedUnion('type', [
     fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional(), link: Id.nullable().optional(),
   }).strict(),
   /** Файл медиа (фото, GIF, видео) — добавляет только человек (импорт); Claude берёт уже добавленные. */
+  z.object({ type: z.literal('add_audio_asset'), asset: z.object({ name: z.string().max(200), file: z.string().min(1).max(4096) }).strict() }).strict(),
   z.object({
     type: z.literal('add_media'),
     media: z.object({
@@ -936,6 +937,11 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       return { patches, touched: [`audio/${clip.id}`], created: [`audio/${id}`], where: { global: true } };
     }
     /* ─── медиа ─── */
+    case 'add_audio_asset': {
+      if (ctx.author === 'claude') throw new CommandError('not_granted', 'файлы добавляет человек');
+      if (doc.audioAssets.some((asset) => asset.file === cmd.asset.file)) throw new CommandError('conflict', 'файл уже импортирован');
+      return { patches: [{ op: 'insert', path: P('audioAssets'), index: doc.audioAssets.length, value: cmd.asset }], touched: [], where: { global: true } };
+    }
     case 'add_media': {
       if (ctx.author === 'claude') throw new CommandError('not_granted', 'файлы медиа добавляет человек (импорт); бери уже добавленные из get_project');
       const id = cmd.media.id ?? ctx.newId('m');

@@ -983,12 +983,16 @@ export class AppModel {
     this.changed();
   }
 
-  async importAudio(paths?: string[], at?: { t: number; track?: string }) {
+  async importAudio(paths?: string[], at?: { t: number; track?: string }, libraryOnly = false) {
     const dir = this.project?.dir;
     if (!dir) return;
     const files = await this.api.importAudio(dir, paths, this.doc?.settings.media ?? 'link');
     if (paths?.length && !files.length) this.toast('Это не аудио: подходят WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, AIFF', 'error');
     if (!files.length) return;
+    if (libraryOnly) {
+      for (const f of files) if (!this.doc!.audioAssets.some((a) => a.file === f.file)) this.dispatch([{ type: 'add_audio_asset', asset: { name: f.name, file: f.file } }], `импорт ${f.name}`);
+      return;
+    }
     for (const f of files) {
       try { await this.audio.load(f.file, () => this.api.readMedia(dir, f.file)); }
       catch (e) { this.toast(`Не удалось прочитать «${f.name}»: ${(e as Error).message}`, 'error'); }
@@ -1002,6 +1006,7 @@ export class AppModel {
       const start = r4(t ?? (role === 'music' ? 0 : this.time));
       const track = at?.track && len !== undefined && trackFree(doc, at.track, start, start + len, null, (x) => (x ? this.audio.duration(x) || undefined : undefined)) ? at.track : undefined;
       const cmds: unknown[] = [];
+      if (!doc.audioAssets.some((asset) => asset.file === f.file)) cmds.push({ type: 'add_audio_asset', asset: { name: f.name, file: f.file } });
       // звук длиннее клипа — клип удлиняется (короче не делается никогда)
       if (len !== undefined && start + len > doc.comp.duration + 1e-6) cmds.push({ type: 'set_comp', duration: Math.ceil((start + len) * 100) / 100 });
       cmds.push({ type: 'add_audio', clip: { name: f.name, file: f.file, role, offset: start, ...(track ? { track } : {}), ...(len !== undefined ? { dur: r4(len) } : {}) } });
@@ -1015,6 +1020,37 @@ export class AppModel {
       });
     }
     this.changed();
+  }
+
+  async placeLibraryAudio(asset: { file: string; name: string }) {
+    const doc = this.doc, dir = this.project?.dir;
+    if (!doc || !dir) return;
+    try { await this.audio.load(asset.file, () => this.api.readMedia(dir, asset.file)); }
+    catch (e) { this.toast(`Не удалось прочитать «${asset.name}»: ${(e as Error).message}`, 'error'); return; }
+    const len = this.audio.duration(asset.file) || undefined;
+    const start = Math.max(0, this.time);
+    const cmds: unknown[] = [];
+    if (len && start + len > doc.comp.duration) cmds.push({ type: 'set_comp', duration: Math.ceil((start + len) * 100) / 100 });
+    cmds.push({ type: 'add_audio', clip: { name: asset.name, file: asset.file, role: 'sfx', offset: start, ...(len ? { dur: r4(len) } : {}) } });
+    this.dispatch(cmds, `аудио ${asset.name}`);
+  }
+
+  placeLibraryMedia(id: string) {
+    const doc = this.doc, media = doc?.media.find((m) => m.id === id);
+    if (!doc || !media) return;
+    const len = media.kind === 'image' ? 1 : Math.max(1 / doc.comp.fps, media.dur ?? 1);
+    const place = mediaPlacement(doc, this.time, len, this.activeVideoTrack);
+    const taken = collectIds(doc);
+    const fresh = (p: string) => { let n = 1; while (taken.has(`${p}${n}`)) n++; taken.add(`${p}${n}`); return `${p}${n}`; };
+    let track = place.track;
+    const cmds: unknown[] = [];
+    if (!track) { track = fresh('vt'); cmds.push({ type: 'add_video_track', track: { id: track } }); }
+    if (place.end > doc.comp.duration) cmds.push({ type: 'set_comp', duration: Math.ceil(place.end * 100) / 100 });
+    const shot = fresh('s');
+    cmds.push({ type: 'add_shot', id: shot, name: media.name, start: { s: r4(place.start) }, end: { s: r4(place.end) }, track, camera: false });
+    cmds.push({ type: 'add_layer', shot, layer: { type: 'media', name: media.name, source: `media:${media.id}`, params: media.kind === 'gif' ? { end: 'loop' } : {} } });
+    if (media.kind === 'video' && media.audio) cmds.push({ type: 'add_audio', clip: { name: media.name, file: media.file, role: 'sfx', offset: r4(place.start), dur: r4(len), link: shot } });
+    if (this.dispatch(cmds, `медиа ${media.name}`)) { void this.loadAudio(); this.media?.load(this.doc!); }
   }
 
   /* ─── длина клипа и аудиоклипы ─── */

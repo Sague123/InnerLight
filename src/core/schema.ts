@@ -275,6 +275,7 @@ export const Project = z
     audioTracks: z.array(AudioTrack),
     /** Аудиоклипы (на дорожках audioTracks). */
     audio: z.array(AudioClip),
+    audioAssets: z.array(z.object({ name: z.string().max(200), file: z.string().min(1).max(4096) }).strict()).default([]),
     /** Файлы медиа (фото, GIF, видео), на которые ссылаются слои «Медиа» (source: 'media:<id>'). */
     media: z.array(Media),
     markers: z.array(Marker),

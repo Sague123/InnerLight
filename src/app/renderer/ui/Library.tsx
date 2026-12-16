@@ -115,11 +115,13 @@ export function Library({ model }: { model: AppModel }) {
       <section aria-label="Медиа проекта">
         <h3>Медиа проекта</h3>
         <button onClick={() => void model.importMedia(undefined, undefined, null, true)}>Импорт фото и видео…</button>
+        <button onClick={() => void model.importAudio(undefined, undefined, true)}>Импорт аудио…</button>
         {doc.media.map((media) => <div key={media.id} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
           <div style={{ width: 48, height: 30, overflow: 'hidden', position: 'relative' }}>{model.project && <ClipThumbnail dir={model.project.dir} media={media} />}</div>
           <span>{media.name} <small className="quiet">{media.kind === 'video' ? 'Видео' : media.kind === 'gif' ? 'GIF' : 'Изображение'}</small></span>
+          <button aria-label={`Добавить ${media.name} на видеодорожку`} onClick={() => model.placeLibraryMedia(media.id)}>На видео</button>
         </div>)}
-        {[...new Map(doc.audio.filter((clip) => clip.file).map((clip) => [clip.file, clip])).values()].map((clip) => <div key={clip.file}>{clip.name} <small className="quiet">Аудио</small></div>)}
+        {[...new Map([...doc.audioAssets, ...doc.audio.filter((clip): clip is typeof clip & {file: string} => !!clip.file)].map((clip) => [clip.file, clip])).values()].map((clip) => <div key={clip.file}>{clip.name} <small className="quiet">Аудио</small> <button aria-label={`Добавить ${clip.name} на аудиодорожку`} onClick={() => void model.placeLibraryAudio(clip)}>На аудио</button></div>)}
       </section>
       <h3>Библиотека</h3>
       <input type="search" className="search" aria-label="Поиск в библиотеке" placeholder="Поиск: текст, бочка, переход…" value={q} onChange={(e) => setQ(e.target.value)}
