@@ -26,7 +26,7 @@ export class CommandError extends Error {
 
 /** Путь к параметру слоя, элемента стека слоя или поста шота. */
 const ParamTarget = z.string().regex(
-  /^shots\/[^/]+\/((layers\/[^/]+(\/stack\/[^/]+)?|post\/[^/]+)\/)?params\/[^/]+$/,
+  /^(?:shots\/[^/]+\/((layers\/[^/]+(\/stack\/[^/]+)?|post\/[^/]+)\/)?params\/[^/]+|compositions\/[^/]+\/(layers\/[^/]+(\/stack\/[^/]+)?|post\/[^/]+)\/params\/[^/]+)$/,
   'target: путь к параметру (shots/<шот>/layers/<слой>[/stack/<элемент>]/params/<имя>, shots/<шот>/post/<элемент>/params/<имя> или shots/<шот>/params/<имя>)',
 );
 /** Владелец стека: слой (shots/<шот>/layers/<слой>) или пост шота (shots/<шот>). */
@@ -258,16 +258,20 @@ function stackOf(doc: ProjectDoc, target: string): StackInfo {
 interface ParamInfo { segs: Path; shot: string; layer?: string; spec?: ParamSpec; param?: ParamT }
 function paramOf(doc: ProjectDoc, target: string): ParamInfo {
   const segs = target.split('/');
-  const { shot } = shotOf(doc, segs[1]!);
+  const composition = segs[0] === 'compositions' ? doc.compositions.find((c) => c.id === segs[1]) : undefined;
+  if (segs[0] === 'compositions' && !composition) throw new CommandError('not_found', `композиция «${segs[1]}» не найдена`);
+  const shot = composition ? null : shotOf(doc, segs[1]!).shot;
+  const scene = composition ?? shot!;
   const name = segs[segs.length - 1]!;
   let kind: NodeKind, type: string, layerId: string | undefined;
   if (segs[2] === 'params') { kind = 'shot'; type = 'shot'; }
   else if (segs[2] === 'post') {
-    const inst = shot.post.find((i) => i.id === segs[3]);
+    const inst = scene.post.find((i) => i.id === segs[3]);
     if (!inst) throw new CommandError('not_found', `эффект «${segs[3]}» в посте шота не найден`);
     kind = 'effect'; type = inst.type;
   } else {
-    const { layer } = layerOf(shot, segs[3]!);
+    const layer = scene.layers.find((item) => item.id === segs[3]);
+    if (!layer) throw new CommandError('not_found', `слой «${segs[3]}» не найден`);
     layerId = layer.id;
     if (segs[4] === 'stack') {
       const inst = layer.stack.find((i) => i.id === segs[5]);
@@ -279,7 +283,7 @@ function paramOf(doc: ProjectDoc, target: string): ParamInfo {
   const spec = nodeSpec?.params[name];
   if (!spec && !nodeSpec?.dynamic) throw new CommandError('not_found', `у «${type}» нет параметра «${name}»`);
   const param = getAt(doc, segs) as ParamT | undefined;
-  return { segs, shot: shot.id, ...(layerId ? { layer: layerId } : {}), ...(spec ? { spec } : {}), ...(param ? { param } : {}) };
+  return { segs, shot: scene.id, ...(layerId ? { layer: layerId } : {}), ...(spec ? { spec } : {}), ...(param ? { param } : {}) };
 }
 
 function needParam(doc: ProjectDoc, target: string): ParamInfo & { param: ParamT } {

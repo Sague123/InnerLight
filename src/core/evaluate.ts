@@ -372,8 +372,9 @@ function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
   const ts = shotSceneTime(ctx, shot, t);
   const comp = shot.comp ? ctx.doc.compositions.find((c) => c.id === shot.comp) : undefined;
   const sceneTime = comp ? ts - start : ts;
+  const sceneBase = comp ? `compositions/${comp.id}` : base;
   const layer = (l: LayerT): LayerFrame => {
-    const lb = `${base}/layers/${l.id}`;
+    const lb = `${sceneBase}/layers/${l.id}`;
     const params = evalParams(ctx, 'layer', l.type, l.params, sceneTime, lb, t);
     // текст из слов песни (одно слово, строка или строка по мере пения)
     const lyric = l.type === 'text3d' ? lyricText(ctx.doc, ctx.time, l.source, t) : null;
@@ -391,7 +392,7 @@ function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
     id: shot.id, name: shot.name, track: shot.track, start, end, time: ts, local: ts - start,
     opacity: Math.min(1, Math.max(0, Number(own.opacity ?? 1))), blend: String(own.blend ?? 'normal'),
     layers: (comp?.layers ?? shot.layers).filter((l) => l.enabled).map(layer),
-    post: (comp?.post ?? shot.post).filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, sceneTime, `${base}/post`, t)),
+    post: (comp?.post ?? shot.post).filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, sceneTime, `${sceneBase}/post`, t)),
   };
 }
 
