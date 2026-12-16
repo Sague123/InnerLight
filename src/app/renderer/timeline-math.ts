@@ -16,6 +16,24 @@ export function gridTicks(grid: GridT, from: number, to: number): Tick[] {
   return out;
 }
 
+const RULER_STEPS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800];
+
+/** Метки линейки в секундах: шаг подбирается по масштабу так, чтобы подписи стояли не теснее ~64 px. */
+export function rulerMarks(zoom: number, from: number, to: number): { t: number; label: string }[] {
+  const step = RULER_STEPS.find((s) => s * zoom >= 64) ?? RULER_STEPS[RULER_STEPS.length - 1]!;
+  const out: { t: number; label: string }[] = [];
+  const k0 = Math.max(0, Math.ceil(from / step - 1e-9)), k1 = Math.floor(to / step + 1e-9);
+  for (let k = k0; k <= k1; k++) out.push({ t: Math.round(k * step * 1000) / 1000, label: rulerLabel(k * step, step) });
+  return out;
+}
+
+/** «0:07» для целых секунд, «0:07.5» / «0:07.25» для дробных шагов. */
+export function rulerLabel(t: number, step: number): string {
+  const total = Math.round(t * 1000) / 1000, m = Math.floor(total / 60), r = total - m * 60;
+  const digits = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+  return `${m}:${r.toFixed(digits).padStart(digits ? 3 + digits : 2, '0')}`;
+}
+
 /** Ближайшая доля (или её доля, division = 2 — восьмые). */
 export function snapTime(grid: GridT, t: number, division = 1): number {
   const step = beatLength(grid.bpm) / division;

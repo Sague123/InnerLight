@@ -6,7 +6,7 @@ import type { LayerFrame } from '../src/core/evaluate.js';
 import { Store } from '../src/core/store.js';
 import { PARTICLE_PRESETS, presetCommands } from '../src/app/renderer/particle-presets.js';
 import { autoScale, PreviewCache } from '../src/app/renderer/render/preview-cache.js';
-import { arrangeShot, barBeatLabel, formatTime, gridTicks, newShotRange, retime, shotAt, snapTime, zoomAt, ZOOM_MAX } from '../src/app/renderer/timeline-math.js';
+import { arrangeShot, barBeatLabel, formatTime, gridTicks, rulerLabel, rulerMarks, newShotRange, retime, shotAt, snapTime, zoomAt, ZOOM_MAX } from '../src/app/renderer/timeline-math.js';
 
 const grid = { bpm: 120, downbeat: 0.25, beatsPerBar: 4, source: 'manual' as const };
 
@@ -130,5 +130,22 @@ describe('камера', () => {
     expect(cameraPose(l, 1.234, 7)).toEqual(cameraPose(l, 1.234, 7));
     expect(cameraPose(l, 1.234, 7).position).not.toEqual(cameraPose(l, 1.234, 8).position);
     expect(cameraPose(l, 1.234, 7).position).not.toEqual([0, 0, 5]);
+  });
+});
+
+describe('линейка таймлайна в секундах', () => {
+  it('подписи: целые секунды «м:сс», дробные шаги с десятыми и сотыми', () => {
+    expect(rulerLabel(7, 1)).toBe('0:07');
+    expect(rulerLabel(75, 15)).toBe('1:15');
+    expect(rulerLabel(7.5, 0.5)).toBe('0:07.5');
+    expect(rulerLabel(7.25, 0.05)).toBe('0:07.25');
+  });
+  it('шаг по масштабу: подписи не теснее 64 px, метки идут от начала окна', () => {
+    const marks = rulerMarks(90, 0, 4);
+    expect(marks.map((m) => m.label)).toEqual(['0:00', '0:01', '0:02', '0:03', '0:04']); // 90 px на секунду
+    expect(rulerMarks(20, 0, 20).map((m) => m.t)).toEqual([0, 5, 10, 15, 20]); // 20 px/с → шаг 5 с
+    const dense = rulerMarks(900, 1, 1.5);
+    expect(dense.map((m) => m.t)).toEqual([1, 1.1, 1.2, 1.3, 1.4, 1.5]);
+    expect(rulerMarks(90, -3, -1)).toEqual([]);
   });
 });

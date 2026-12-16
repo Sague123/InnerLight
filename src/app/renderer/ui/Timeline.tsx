@@ -7,7 +7,7 @@ import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import type { ObjectRef } from '../selection.js';
 import type { SnapExclude } from '../snap.js';
-import { arrangeShot, clampZoom, gridTicks, isAudioPath, minDuration, retime, shotSpans, snapTime, speedLabel, type SpanPos } from '../timeline-math.js';
+import { arrangeShot, clampZoom, gridTicks, isAudioPath, minDuration, retime, rulerMarks, shotSpans, snapTime, speedLabel, type SpanPos } from '../timeline-math.js';
 import { BLEND_LABELS, getSpec, isAnimatable, type BlendMode, type NodeKind } from '../../../core/registry.js';
 import { ClipThumbnail } from './ClipThumbnail.js';
 import { InlineCurve } from './InlineCurve.js';
@@ -30,7 +30,7 @@ type ClipPreview = Pick<AudioClipT, 'id' | 'track' | 'offset' | 'in' | 'dur' | '
 const vtH = (collapsed: boolean) => (collapsed ? 20 : 38);
 
 function rowsOf(doc: ProjectDoc, collapsed: ReadonlySet<string>): Row[] {
-  const rows: Row[] = [{ id: 'ruler', name: 'Такты', h: 24 }, { id: 'markers', name: 'Метки', h: 22 }];
+  const rows: Row[] = [{ id: 'ruler', name: 'Время', h: 24 }, { id: 'markers', name: 'Метки', h: 22 }];
   const gridTrack = doc.audio.find((a) => a.id === doc.grid.source);
   if (gridTrack?.analysis?.sections.length) rows.push({ id: 'sections', name: 'Части', h: 22 });
   // видеодорожки как в Premiere: верхняя (V2, V3…) — выше, V1 — внизу
@@ -240,8 +240,9 @@ export function Timeline({ model }: { model: AppModel }) {
       if (!k.major && beatPx < 8) continue;
       g.fillStyle = k.major ? '#3A3E46' : '#26292F';
       g.fillRect(Math.round(X(k.t)), 0, 1, height);
-      if (k.major && (beatPx * doc.grid.beatsPerBar > 26 || k.bar % 4 === 1)) { g.fillStyle = '#9AA0AA'; g.fillText(String(k.bar), Math.round(X(k.t)) + 4, 15); }
     }
+    // линейка в секундах: короткая засечка и подпись
+    for (const m of rulerMarks(model.zoom, Math.max(0, t0), Math.min(shownDur, t1))) { g.fillStyle = '#5A606B'; g.fillRect(Math.round(X(m.t)), 14, 1, 10); g.fillStyle = '#9AA0AA'; g.fillText(m.label, Math.round(X(m.t)) + 4, 15); }
     // готовые кадры пререндера — зелёная полоска под линейкой
     if (model.cache.size) {
       const fps = doc.comp.fps;
@@ -645,7 +646,7 @@ export function Timeline({ model }: { model: AppModel }) {
           <div className="content" style={{ width, height }}>
             <canvas className="bg" ref={canvas} />
             <div className="layer" style={{ width, height }}>
-              <div style={{ position: 'absolute', left: 0, top: 0, width, height: 24, cursor: 'ew-resize' }} onMouseDown={scrub} aria-label="Линейка тактов" />
+              <div style={{ position: 'absolute', left: 0, top: 0, width, height: 24, cursor: 'ew-resize' }} onMouseDown={scrub} aria-label="Линейка времени" />
               {doc.markers.map((m) => {
                 const t = resolveTime(tc, m.time);
                 const shown = drag && dragWhat === `m:${m.id}` ? drag.t : t;

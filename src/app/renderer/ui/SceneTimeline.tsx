@@ -6,7 +6,7 @@ import type { KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from '../../../c
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
-import { clampZoom, gridTicks, snapTime, valueRange } from '../timeline-math.js';
+import { clampZoom, gridTicks, rulerMarks, snapTime, valueRange } from '../timeline-math.js';
 import { addKeyCommand, comps, dragHandleCommands, easeCommands, findKeys, handleGeoms, moveKeysCommands, PRESETS, scaleAround, shiftBy, type HandleGeom, type KeyRef } from '../keys-edit.js';
 import type { SnapExclude } from '../snap.js';
 import { useModel } from './App.js';
@@ -70,7 +70,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const [dragRange, setDragRange] = useState<[number, number] | null>(null);
   const tc = timeContext(doc);
 
-  const rows: Row[] = [{ id: 'ruler', kind: 'ruler', h: 24, label: 'Такты' }];
+  const rows: Row[] = [{ id: 'ruler', kind: 'ruler', h: 24, label: 'Время' }];
   if (shot) for (const l of shot.layers) {
     rows.push({ id: l.id, kind: 'layer', h: doc.compositions.some((c) => c.id === model.activeComposition && c.kind === '2d') ? 38 : 26, label: l.name, layer: l });
     if (model.expanded.has(l.id)) {
@@ -162,8 +162,8 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
       if (!k.major && beatPx < 8) continue;
       g.fillStyle = k.major ? '#3A3E46' : '#26292F';
       g.fillRect(Math.round(X(k.t)), 0, 1, height);
-      if (k.major) { g.fillStyle = '#9AA0AA'; g.fillText(String(k.bar), Math.round(X(k.t)) + 4, 15); }
     }
+    for (const m of rulerMarks(model.zoom, Math.max(0, t0), Math.min(graphEnd, t1))) { g.fillStyle = '#5A606B'; g.fillRect(Math.round(X(m.t)), 14, 1, 10); g.fillStyle = '#9AA0AA'; g.fillText(m.label, Math.round(X(m.t)) + 4, 15); }
     // поведения и выражения — полосы на строке параметра
     if (!graph) for (const r of rows) {
       if (r.kind !== 'param' || !r.param || !span) continue;
@@ -451,7 +451,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
           <div className="content" style={{ width, height }}>
             <canvas className="bg" ref={canvas} />
             <div className="layer" style={{ width, height }}>
-              <div style={{ position: 'absolute', left: 0, top: 0, width, height: 24, cursor: 'ew-resize' }} onMouseDown={scrub} aria-label="Линейка тактов" />
+              <div style={{ position: 'absolute', left: 0, top: 0, width, height: 24, cursor: 'ew-resize' }} onMouseDown={scrub} aria-label="Линейка времени" />
               {/* пустое место: рамка выделения, двойной клик — ключ */}
               <div className="keys-bg" style={{ position: 'absolute', left: 0, top: 24, width, height: height - 24 }} onMouseDown={startBox} onDoubleClick={addKeyAt}
                 aria-label="Ключи" title="Рамка — выделить ключи (Shift — добавить), двойной клик — новый ключ" />

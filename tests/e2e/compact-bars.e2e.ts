@@ -109,6 +109,10 @@ it('шапка таймлайна: вкладки слева прокручив�
   await page.evaluate("window.__innerlight.switchComposition(null)");
   await page.evaluate("window.__innerlight.selectedKeys = [{ path: 'shots/a/layers/title/params/scale', id: 'k1' }]");
   await page.waitForTimeout(200);
+  // линейка — в секундах: строка «Время» и линейка времени вместо тактов
+  expect(await page.locator('.timeline .names').first().innerText()).toContain('Время');
+  expect(await page.locator('.timeline .names').first().innerText()).not.toContain('Такты');
+  expect(await page.getByLabel('Линейка времени').count()).toBe(1);
   // главная: в одной строке вкладки слева, справа — операции с ключами, «Масштаб», ползунок, «Весь клип»
   const tools = page.locator('.timeline-head-tools');
   expect(await tools.locator('> *').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? e.textContent))).toEqual(['Операции с ключами', 'Масштаб ⌄', 'Весь клип']);
