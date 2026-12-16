@@ -10,7 +10,7 @@ import type { ElectronApplication, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encodeWav } from '../../src/core/analysis/wav.js';
 import { createProject } from '../../src/core/defaults.js';
-import { launch, out, webglOk } from './launch.js';
+import { launch, openTab, out, webglOk } from './launch.js';
 import { loadProject, saveProject } from '../../src/node/project-file.js';
 import { synthTrack } from '../synth.js';
 
@@ -71,6 +71,7 @@ describe('клип руками', () => {
 
   it('три шота по 2 такта плитками, переходы плитками', async () => {
     await page.locator('.viewport').click({ position: { x: 5, y: 5 } });
+    await openTab(page, 'Библиотека'); // в «Монтаже» библиотека — вкладка левой панели, по умолчанию открыта «Медиа проекта»
     for (const b of [0, 8, 16]) {
       await seekBeat(b);
       await page.locator('.tile', { hasText: 'Шот · 2 такта' }).click();
@@ -84,6 +85,7 @@ describe('клип руками', () => {
 
   it('в каждом шоте: текст (правка двойным кликом), появление, свет, пульс', async () => {
     const words = ['ПЕРВЫЙ', 'ВТОРОЙ', 'ТРЕТИЙ'];
+    await openTab(page, 'Библиотека');
     for (let i = 0; i < 3; i++) {
       await seekBeat(i * 8 + 4);
       await page.locator('.tile', { hasText: '3D-текст' }).click();

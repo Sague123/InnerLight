@@ -9,7 +9,7 @@ import type { ElectronApplication, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encodeWav } from '../../src/core/analysis/wav.js';
 import { createProject } from '../../src/core/defaults.js';
-import { launch, out, webglOk } from './launch.js';
+import { launch, openTab, out, runAction, webglOk } from './launch.js';
 import { loadProject, saveProject } from '../../src/node/project-file.js';
 import { synthTrack } from '../synth.js';
 
@@ -116,9 +116,10 @@ describe('приложение', () => {
 
   it('шот, текст, свет, пульс — и кадр рисуется', async () => {
     await withModel(`m.seek(0.3); m.select(null);`);
-    await page.getByRole('button', { name: '+ Шот' }).click();
+    await runAction(page, 'Добавить шот (1 такт)');
     await until(`m.doc.shots.length === 1`);
     await withModel(`m.seek(0.6);`);
+    await openTab(page, 'Библиотека');
     await page.locator('.tile', { hasText: '3D-текст' }).click();
     await page.locator('.tile', { hasText: 'Пульс на долю' }).click();
     await page.locator('.tile', { hasText: 'Неон-контровой' }).click();
@@ -143,7 +144,7 @@ describe('приложение', () => {
 
   it('таймлайн: шот тянется целиком и меняется местами с соседом, щипок масштабирует, кадр вперёд — ровно кадр', async () => {
     await withModel(`m.seek(6); m.select(null);`);
-    await page.getByRole('button', { name: '+ Шот' }).click();
+    await runAction(page, 'Добавить шот (1 такт)');
     await until(`m.doc.shots.length === 2`);
     const spans = await withModel<{ id: string; a: number; b: number }[]>(`const T = (r) => ('s' in r ? r.s : 'beat' in r ? m.doc.grid.downbeat + r.beat * 60 / m.doc.grid.bpm : NaN); return [...m.doc.shots].map((s) => ({ id: s.id, a: T(s.start), b: T(s.end) })).sort((x, y) => x.a - y.a);`);
     const [first, second] = spans as [{ id: string; a: number; b: number }, { id: string; a: number; b: number }];
@@ -189,6 +190,7 @@ describe('приложение', () => {
 
   it('библиотека: категории и поиск', async () => {
     const names = () => page.locator('.tiles .tile .small').allTextContents();
+    await openTab(page, 'Библиотека');
     await page.getByRole('button', { name: 'Переходы', exact: true }).click();
     expect((await names()).every((n) => n.startsWith('Переход'))).toBe(true);
     await page.getByRole('searchbox', { name: 'Поиск в библиотеке' }).fill('бочк');
@@ -200,7 +202,8 @@ describe('приложение', () => {
   });
 
   it('раскладка: границы панелей тянутся, раскладка пишется в настройки пользователя и сбрасывается', async () => {
-    const width = () => withModel<number>(`return Math.round(document.querySelector('[data-panel=library]').getBoundingClientRect().width);`);
+    // левая группа вкладок («Медиа проекта», «Библиотека», «Слои»): её ширина, какая бы вкладка ни была открыта
+    const width = () => withModel<number>(`const tab = [...document.querySelectorAll('.dv-tab')].find((el) => el.textContent.trim() === 'Библиотека'); return Math.round(tab.closest('.dv-groupview').getBoundingClientRect().width);`);
     const w0 = await width();
     expect(w0).toBeCloseTo(250, -1);
     // граница между библиотекой и вьюпортом: вертикальная полоса dockview (первая — горизонтальная, над таймлайном)
@@ -238,7 +241,7 @@ describe('приложение', () => {
   it('текст песни: вставить, разложить по долям, слой берёт строку, слово правится на таймлайне, тап', async () => {
     if (await withModel<string>(`return m.mode;`) !== 'montage') await withModel(`m.setMode('montage');`);
     await withModel(`m.seek(0.25); m.select(null);`);
-    await page.getByRole('button', { name: 'Текст песни…' }).click();
+    await runAction(page, 'Текст песни…');
     // заглушки, а не настоящий текст
     await page.getByRole('textbox', { name: 'Текст песни' }).fill('раз два *три*\nчетыре пять');
     await page.getByRole('combobox', { name: 'Шаг слова' }).selectOption('1');
@@ -249,6 +252,7 @@ describe('приложение', () => {
     expect(ws[3]!.t.beat - ws[2]!.t.beat).toBeCloseTo(2, 6); // доля + пауза между строками
     // слой «строка песни» в шоте под плейхедом
     await withModel(`m.seek(1.3);`);
+    await openTab(page, 'Библиотека');
     await page.locator('.tile', { hasText: 'Строка песни' }).click();
     const src = await withModel<string>(`const s = m.selection; return m.doc.shots.find((x) => x.id === s.shot).layers.find((l) => l.id === s.id).source;`);
     expect(src).toBe('lyric:build');
@@ -267,7 +271,7 @@ describe('приложение', () => {
     await withModel(`m.undo();`);
     // тап: трек играет, клавиши ставят начала слов
     await withModel(`m.seek(2);`);
-    await page.getByRole('button', { name: 'Текст песни…' }).click();
+    await runAction(page, 'Текст песни…');
     await page.getByRole('button', { name: 'Начать тап с плейхеда' }).click();
     for (let i = 0; i < 5; i++) { await page.waitForTimeout(250); await page.keyboard.press('KeyJ'); }
     await until(`!m.lyricsOpen`);
