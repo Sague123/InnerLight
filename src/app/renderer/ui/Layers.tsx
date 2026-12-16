@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { getSpec } from '../../../core/registry.js';
 import type { LayerT } from '../../../core/schema.js';
 import type { AppModel } from '../model.js';
-import { addLayerCommands } from '../params.js';
+import { addLayerCommands, starterParams } from '../params.js';
 import { itemsOf, Picker } from './Picker.js';
 import { Icon, iconKey, TYPE_COLOR, TYPE_NAME } from './type-icons.js';
 import { tileMatches } from './Library.js';
@@ -31,8 +31,16 @@ export function Layers({ model }: { model: AppModel }) {
   if (!shot) return <div><h3>Слои</h3><p className="quiet small">Поставь плейхед в шот или выдели шот на таймлайне.</p></div>;
   if (model.activeComposition) return <div className="layers" data-area="layers">
     <h3>Объекты композиции</h3>
-    <p className="quiet small">Параметры и ключи доступны в инспекторе и на локальном таймлайне. Добавление и удаление объектов пока не подключено.</p>
-    {shot.layers.map((layer) => <button key={layer.id} className="ghost" style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => model.select({ kind: 'layer', shot: shot.id, id: layer.id })}>{layer.name}</button>)}
+    {model.doc!.compositions.find((c) => c.id === model.activeComposition)?.kind === '3d' && <Picker label="Добавить объект" text="+ Объект" items={itemsOf(['layer'], (type) => ['text3d', 'light', 'camera'].includes(type))} onPick={(type) => {
+      const comp = model.activeComposition!;
+      if (model.dispatch([{ type: 'add_local_layer', comp, layer: { type, name: getSpec('layer', type)!.label, params: starterParams(type) } }], 'добавить объект')) {
+        const added = model.doc!.compositions.find((c) => c.id === comp)?.layers.at(-1);
+        if (added) model.select({ kind: 'layer', shot: shot.id, id: added.id });
+      }
+    }} />}
+    {shot.layers.map((layer) => <div key={layer.id} className="row"><button className="ghost grow" style={{ textAlign: 'left' }} onClick={() => model.select({ kind: 'layer', shot: shot.id, id: layer.id })}>{layer.name}</button>
+      {model.doc!.compositions.find((c) => c.id === model.activeComposition)?.kind === '3d' && <button className="ghost" aria-label={`Удалить объект ${layer.name}`} onClick={() => { if (model.dispatch([{ type: 'remove_local_layer', comp: model.activeComposition, layer: layer.id }], 'удалить объект')) model.select({ kind: 'shot', id: shot.id }); }}><Icon name="close" /></button>}
+    </div>)}
   </div>;
   const s = model.selection;
   const touched = model.store!.touchedBy('claude');

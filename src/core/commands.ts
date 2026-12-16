@@ -57,6 +57,8 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_local_comp'), comp: Id, duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
   z.object({ type: z.literal('set_local_layer_range'), comp: Id, layer: Id, start: z.number().min(0), end: z.number().positive() }).strict(),
   z.object({ type: z.literal('move_local_layer'), comp: Id, layer: Id, delta: z.number() }).strict(),
+  z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(['text3d', 'light', 'camera']), name: z.string().max(200), params: Values.optional() }).strict() }).strict(),
+  z.object({ type: z.literal('remove_local_layer'), comp: Id, layer: Id }).strict(),
   /** Отрезок вход/выход (плеер крутит его, экспорт может взять только его); null — убрать. */
   z.object({ type: z.literal('set_range'), range: z.object({ in: TimeRef, out: TimeRef }).strict().nullable() }).strict(),
   /** Настройки проекта: новые файлы ссылкой или копией в media/, формат экспорта по умолчанию. */
@@ -443,6 +445,26 @@ function removeClip(doc: ProjectDoc, id: string): Patch[] {
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   switch (cmd.type) {
     /* ─── клип ─── */
+    case 'add_local_layer': {
+      const comp = doc.compositions.find((c) => c.id === cmd.comp);
+      if (!comp || comp.kind !== '3d') throw new CommandError('not_found', '3D-композиция не найдена');
+      const spec = getSpec('layer', cmd.layer.type);
+      if (!spec || spec.hidden) throw new CommandError('invalid', 'тип объекта недоступен');
+      const id = cmd.layer.id ?? ctx.newId('l');
+      const layer = makeLayer(id, cmd.layer.type, cmd.layer.name, cmd.layer.params ?? {});
+      return { patches: [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: comp.layers.length, value: layer }], touched: [], created: [`compositions/${comp.id}/layers/${id}`], where: { global: true } };
+    }
+    case 'remove_local_layer': {
+      const comp = doc.compositions.find((c) => c.id === cmd.comp);
+      const index = comp?.layers.findIndex((l) => l.id === cmd.layer) ?? -1;
+      if (!comp || index < 0) throw new CommandError('not_found', 'объект композиции не найден');
+      const layer = comp.layers[index]!;
+      if (layer.type === 'camera' && comp.layers.filter((l) => l.type === 'camera').length === 1) throw new CommandError('conflict', 'последнюю камеру удалить нельзя');
+      const prefix = `compositions/${comp.id}/layers/${layer.id}`;
+      if (doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'сначала удалите привязки к объекту');
+      const unparent: Patch[] = comp.layers.filter((l) => l.parent === layer.id).map((l) => ({ op: 'set', path: P('compositions', comp.id, 'layers', l.id, 'parent'), value: null }));
+      return { patches: [...unparent, { op: 'remove', path: P('compositions', comp.id, 'layers'), index }, ...ownerCleanup(doc, prefix)], touched: [], where: { global: true } };
+    }
     case 'move_local_layer': {
       const comp = doc.compositions.find((c) => c.id === cmd.comp);
       const layer = comp?.layers.find((l) => l.id === cmd.layer);
