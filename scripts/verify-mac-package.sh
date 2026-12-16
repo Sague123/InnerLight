@@ -37,7 +37,7 @@ echo "$info" | grep -q 'Sealed Resources' || { echo "У приложения н�
 machine="$(uname -m)"; [ "$machine" = "x86_64" ] && machine=x64
 if [ "$arch" = "$machine" ]; then
   echo "-- запуск на этой машине ($machine)"
-  INNERLIGHT_EXPECT_ARCH="$arch" INNERLIGHT_EXE="$app/Contents/MacOS/InnerLight" npx vitest run --config "$here/vitest.e2e.config.ts" tests/e2e/packaged.e2e.ts
+  INNERLIGHT_EXPECT_ARCH="$arch" INNERLIGHT_EXE="$app/Contents/MacOS/InnerLight" npx vitest run --config "$here/vitest.e2e.config.ts" tests/e2e/packaged.e2e.ts tests/e2e/preview-frames.e2e.ts
 else
   echo "-- запуск пропущен: DMG для $arch, машина — $machine"
 fi
