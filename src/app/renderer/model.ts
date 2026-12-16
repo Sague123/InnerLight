@@ -924,7 +924,7 @@ export class AppModel {
    * at — момент и дорожка (перетаскивание на таймлайн); без него — плейхед и активная дорожка.
    * into — слоем в шот под плейхедом (если он есть): 'scene' — плоскостью в 3D (перетаскивание во вьюпорт), 'frame' — на весь кадр («+ Слой»).
    */
-  async importMedia(paths?: string[], at?: { t: number; track?: string }, into: 'scene' | 'frame' | null = null) {
+  async importMedia(paths?: string[], at?: { t: number; track?: string }, into: 'scene' | 'frame' | null = null, libraryOnly = false) {
     const dir = this.project?.dir, doc0 = this.doc;
     if (!dir || !doc0) return;
     const got = await this.api.importMedia(dir, doc0.settings.media, paths);
@@ -948,6 +948,10 @@ export class AppModel {
       const mediaId = fresh('m'), layerId = fresh('l');
       const len = info.kind === 'image' ? 1 : Math.max(1 / doc.comp.fps, r4(info.dur ?? 1));
       const cmds: unknown[] = [{ type: 'add_media', media: { id: mediaId, name: f.name, file: f.file, kind: info.kind, w: info.w, h: info.h, dur: info.dur, fps: info.fps, alpha: info.alpha, audio: info.audio } }];
+      if (libraryOnly) {
+        if (!doc.media.some((item) => item.file === f.file)) this.dispatch(cmds, `импорт ${f.name}`);
+        continue;
+      }
       const layer = { id: layerId, type: 'media', name: f.name, source: `media:${mediaId}`, params: { ...(info.kind === 'gif' ? { end: 'loop' } : {}), ...(into === 'scene' ? { space: 'scene' } : {}) } };
       const here = into ? this.shotHere(t) : undefined;
       if (here) {

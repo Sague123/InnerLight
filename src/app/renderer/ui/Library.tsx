@@ -5,6 +5,7 @@ import { starterParams, uniqueLayerId } from '../params.js';
 import { newShotRange } from '../timeline-math.js';
 import { PARTICLE_PRESETS } from '../particle-presets.js';
 import { LIGHT_PRESETS } from '../light-presets.js';
+import { ClipThumbnail } from './ClipThumbnail.js';
 
 type Cat = 'Шоты' | 'Текст' | 'Свет и фон' | 'Реакции' | 'Частицы' | 'Переходы';
 const CATS: Cat[] = ['Шоты', 'Текст', 'Свет и фон', 'Реакции', 'Частицы', 'Переходы'];
@@ -111,6 +112,15 @@ export function Library({ model }: { model: AppModel }) {
   const shown = TILES.filter((t) => (q ? tileMatches(t, q) : !cat || t.cat === cat));
   return (
     <div>
+      <section aria-label="Медиа проекта">
+        <h3>Медиа проекта</h3>
+        <button onClick={() => void model.importMedia(undefined, undefined, null, true)}>Импорт фото и видео…</button>
+        {doc.media.map((media) => <div key={media.id} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+          <div style={{ width: 48, height: 30, overflow: 'hidden', position: 'relative' }}>{model.project && <ClipThumbnail dir={model.project.dir} media={media} />}</div>
+          <span>{media.name} <small className="quiet">{media.kind === 'video' ? 'Видео' : media.kind === 'gif' ? 'GIF' : 'Изображение'}</small></span>
+        </div>)}
+        {[...new Map(doc.audio.filter((clip) => clip.file).map((clip) => [clip.file, clip])).values()].map((clip) => <div key={clip.file}>{clip.name} <small className="quiet">Аудио</small></div>)}
+      </section>
       <h3>Библиотека</h3>
       <input type="search" className="search" aria-label="Поиск в библиотеке" placeholder="Поиск: текст, бочка, переход…" value={q} onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Escape') setQ(''); if (e.key === 'Enter' && shown[0] && !(shown[0].cat === 'Шоты' && !room)) shown[0].run(model); e.stopPropagation(); }} />
