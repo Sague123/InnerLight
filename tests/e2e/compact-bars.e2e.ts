@@ -122,6 +122,8 @@ it('вьюпорт: плеер — оверлей по низу кадра пр�
     const b = await box(l); expect(inside(b, vb)).toBe(true); expect(b.height).toBeLessThanOrEqual(26);
   }
   expect(await page.locator('.prerender-bar').count()).toBe(0);
+  await away();
+  expect(await page.getByRole('button', { name: 'Пререндер', exact: true }).evaluate((el) => Number((el.ownerDocument.defaultView as unknown as { getComputedStyle(e: unknown): { opacity: string } }).getComputedStyle(el).opacity))).toBe(0); // без наведения кадр чистый
   // инструменты монтажа — в панели инструментов таймлайна
   expect(await page.locator('.timeline .toolbar .transport-tools button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['Выбор', 'Лезвие', 'Метка', 'Магнит']);
   // время у плейхеда на линейке; номер кадра — только при крупном масштабе

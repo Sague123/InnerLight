@@ -641,10 +641,10 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       {(hud || (scene && view !== 'camera') || multi) && <span className="hud">{[primary ? hud : '', scene && (view !== 'camera' || multi) ? viewName : '', model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}
       <div className="view-actions">
         {primary && <>
-          <select aria-label="Качество превью" title="Качество превью" value={model.previewQuality} onChange={(e) => model.setPreviewQuality(e.target.value as PreviewQuality)}><option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option></select>
+          <select className="on-hover" aria-label="Качество превью" title="Качество превью" value={model.previewQuality} onChange={(e) => model.setPreviewQuality(e.target.value as PreviewQuality)}><option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option></select>
           {model.prerender
             ? <button className="on prerender" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер <span className="prerender-bar" role="progressbar" aria-valuenow={prerenderPercent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${prerenderPercent}%` }} /></span> {prerenderPercent} % ✕</button>
-            : <button className="prerender" onClick={() => model.startPrerender()} title="Отрендерить выделенный шот или клип в память">Пререндер</button>}
+            : <button className="prerender on-hover" onClick={() => model.startPrerender()} title="Отрендерить выделенный шот или клип в память">Пререндер</button>}
         </>}
               <span className="hud fps mono small" title="Кадров в секунду в превью">{fps} fps{q === 'auto' && primary && model.previewScale < 1 ? ` · ${model.previewScale === 0.5 ? '½' : '¼'}` : ''}</span>
       </div>

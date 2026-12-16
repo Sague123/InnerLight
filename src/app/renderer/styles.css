@@ -306,6 +306,9 @@ input.search { width: 100%; margin-bottom: 8px; }
 .view-actions { position: absolute; right: 12px; top: 8px; display: flex; align-items: center; gap: 6px; z-index: 6; }
 .view-actions select, .view-actions button { height: 24px; padding: 2px 8px; font-size: 11px; background: rgba(11,11,14,0.72); }
 .view-actions .hud.fps { position: static; }
+/* пока курсор не на вьюпорте, кадр чистый: действия видны при наведении, а прогресс пререндера — всегда, пока он идёт */
+.view-actions .on-hover { opacity: 0; transition: opacity 0.15s; }
+.viewport:hover .view-actions .on-hover, .view-actions:has(:focus-visible) .on-hover { opacity: 1; }
 .view-actions .prerender { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .prerender-bar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--bg); overflow: hidden; }
 .prerender-bar i { display: block; height: 100%; background: var(--accent); }
