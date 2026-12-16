@@ -39,9 +39,14 @@ jobs:
       - name: FFmpeg внутри приложения (Windows)
         if: runner.os == 'Windows'
         run: release/win-unpacked/resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe -version
-      # macOS: у каждой архитектуры — свой FFmpeg (ffmpeg-static качает бинарник под npm_config_arch)
+      # macOS: у каждой архитектуры — свой FFmpeg (ffmpeg-static качает бинарник под npm_config_arch).
+      # CSC_FOR_PULL_REQUEST: в PR electron-builder иначе пропускает подпись совсем, и приложение остаётся без печати
+      # (нет _CodeSignature) — на Apple Silicon это «code has no resources but signature indicates they must be present».
+      # Подпись ad-hoc (identity «-» в package.json), сертификатов и секретов здесь нет, поэтому для PR это безопасно.
       - name: macOS arm64
         if: runner.os == 'macOS'
+        env:
+          CSC_FOR_PULL_REQUEST: 'true'
         run: |
           npx electron-builder --mac --arm64 --publish never
           release/mac-arm64/InnerLight.app/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg -version | head -1
@@ -49,6 +54,7 @@ jobs:
         if: runner.os == 'macOS'
         env:
           npm_config_arch: x64
+          CSC_FOR_PULL_REQUEST: 'true'
         run: |
           rm -f node_modules/ffmpeg-static/ffmpeg
           node node_modules/ffmpeg-static/install.js
@@ -58,6 +64,13 @@ jobs:
           echo "в приложении: $F"
           file "$F"
           file "$F" | grep -q x86_64
+      # готовые DMG, а не папка сборки: подпись Apple, состав, архитектуры; arm64 на этой (Apple Silicon) машине ещё и запускается
+      - name: macOS — проверка готовых DMG
+        if: runner.os == 'macOS'
+        run: |
+          for dmg in release/InnerLight-*-arm64.dmg release/InnerLight-*-x64.dmg; do
+            scripts/verify-mac-package.sh "$dmg"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.os }}
