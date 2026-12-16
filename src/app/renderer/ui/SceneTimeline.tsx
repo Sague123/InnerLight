@@ -14,6 +14,7 @@ import { SnapGuide } from './SnapGuide.js';
 import { sceneShot } from './Layers.js';
 import { KeyOperations } from './KeyOperations.js';
 import { Num, ValueEditor } from './Inspector.js';
+import { Playhead, syncPlayhead } from './PlayheadTime.js';
 import { HeadTools } from './TimelineHead.js';
 import { useWheelZoom, ZoomMenu } from './Zoom.js';
 
@@ -225,8 +226,8 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     return () => { sc.removeEventListener('scroll', onScroll); ro.disconnect(); };
   }, [draw]);
   useEffect(() => model.onTick((t) => {
-    if (head.current) head.current.style.left = `${t * model.zoom}px`;
     const sc = scroller.current;
+    syncPlayhead(head.current, sc, model, t);
     if (sc && model.playing) { const px = t * model.zoom; if (px > sc.scrollLeft + sc.clientWidth - 40 || px < sc.scrollLeft) sc.scrollLeft = px - 80; }
   }), [model, model.zoom]);
   // при смене шота — прокрутить к нему
@@ -501,7 +502,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
               }))}
               {box && <div className="select-box" style={{ left: Math.min(box.x0, box.x1), top: Math.min(box.y0, box.y1), width: Math.abs(box.x1 - box.x0), height: Math.abs(box.y1 - box.y0) }} />}
               {model.snapHit && <SnapGuide hit={model.snapHit} left={x(model.snapHit.t)} height={height} />}
-              <div className="playhead" ref={head} style={{ left: x(model.time) }} />
+              <Playhead model={model} headRef={head} />
             </div>
           </div>
         </div>

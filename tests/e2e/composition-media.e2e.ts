@@ -25,10 +25,11 @@ it('переносит медиа в локальную 2D-композицию,
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0]!.setContentSize(1920,1080));
   await page.getByRole('button',{name:'Открыть композицию 2D Композиция'}).click();
   for (const text of ['Длительность, с','Частота кадров, FPS','Ширина, px','Высота, px']) expect(await page.getByText(text,{exact:true}).isVisible()).toBe(true);
-  expect(await page.getByLabel('Кадр композиции').textContent()).toBe('кадр 0');
+  expect(await page.evaluate('window.__innerlight.time')).toBe(0);
   await page.getByRole('button',{name:'Кадр вперёд'}).click();
-  expect(await page.getByLabel('Кадр композиции').textContent()).toBe('кадр 1');
-  await page.getByRole('button',{name:'В начало'}).click();
+  const fps = await page.evaluate("window.__innerlight.doc.compositions.find((c)=>c.id==='c').fps") as number;
+  expect(await page.evaluate('window.__innerlight.time') as number).toBeCloseTo(1 / fps, 4);
+  await page.keyboard.press('Home');
   expect(await page.getByText('Импорт файлов…',{exact:true}).isVisible()).toBe(true);
   expect(await page.getByRole('button',{name:'Добавить video.mp4 в прекомп'}).isVisible()).toBe(true);
   await mkdir(path.join(out,'composition-media'),{recursive:true}); await page.screenshot({path:path.join(out,'composition-media','2d-settings.png')});

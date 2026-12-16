@@ -14,7 +14,9 @@ import { InlineCurve } from './InlineCurve.js';
 import { KeyOperations } from './KeyOperations.js';
 import { useModel } from './App.js';
 import { SnapGuide } from './SnapGuide.js';
+import { Playhead, syncPlayhead } from './PlayheadTime.js';
 import { HeadTools } from './TimelineHead.js';
+import { TimelineTools } from './TimelineTools.js';
 import { useWheelZoom, ZoomMenu } from './Zoom.js';
 
 type Band = 'kick' | 'bass' | 'snare' | 'hat';
@@ -329,8 +331,8 @@ export function Timeline({ model }: { model: AppModel }) {
   }, [draw]);
   // плейхед двигается без перерисовки React
   useEffect(() => model.onTick((t) => {
-    if (head.current) head.current.style.left = `${t * model.zoom}px`;
     const sc = scroller.current;
+    syncPlayhead(head.current, sc, model, t);
     if (sc && model.playing) {
       const px = t * model.zoom;
       if (px > sc.scrollLeft + sc.clientWidth - 40 || px < sc.scrollLeft) sc.scrollLeft = px - 80;
@@ -564,6 +566,7 @@ export function Timeline({ model }: { model: AppModel }) {
         })();
       }}>
       <div className="toolbar">
+        <TimelineTools model={model} />
         <button onClick={() => model.addMarker()} title="M">Метка · M</button>
         <button onClick={() => model.setRangeEdge('in')} title="Вход отрезка в плейхед: плеер крутит отрезок, экспорт может взять только его">Вход · I</button>
         <button onClick={() => model.setRangeEdge('out')} title="Выход отрезка в плейхед">Выход · O</button>
@@ -793,7 +796,7 @@ export function Timeline({ model }: { model: AppModel }) {
                 </>;
               })()}
               {model.snapHit && <SnapGuide hit={model.snapHit} left={x(model.snapHit.t)} height={height} />}
-              <div className="playhead" ref={head} style={{ left: x(model.time) }} />
+              <Playhead model={model} headRef={head} />
             </div>
           </div>
         </div>
