@@ -3,7 +3,6 @@ import { getSpec } from '../../../core/registry.js';
 import type { LayerT } from '../../../core/schema.js';
 import type { AppModel } from '../model.js';
 import { addLayerCommands } from '../params.js';
-import { shotAt } from '../timeline-math.js';
 import { itemsOf, Picker } from './Picker.js';
 import { Icon, iconKey, TYPE_COLOR, TYPE_NAME } from './type-icons.js';
 import { tileMatches } from './Library.js';
@@ -14,7 +13,7 @@ export function sceneShot(model: AppModel) {
   const doc = model.doc!;
   const s = model.selection;
   // в «Сцене» шот — тот, что под плейхедом; если плейхед вне шотов — выделенный
-  const id = shotAt(doc, model.time)?.shot.id ?? (s?.kind === 'shot' ? s.id : s?.kind === 'layer' ? s.shot : undefined);
+  const id = model.shotHere()?.shot.id ?? (s?.kind === 'shot' ? s.id : s?.kind === 'layer' ? s.shot : undefined);
   return doc.shots.find((x) => x.id === id);
 }
 
@@ -27,27 +26,22 @@ export function Layers({ model }: { model: AppModel }) {
   if (!shot) return <div><h3>Слои</h3><p className="quiet small">Поставь плейхед в шот или выдели шот на таймлайне.</p></div>;
   const s = model.selection;
   const touched = model.store!.touchedBy('claude');
-  /** Дубль слоя со всей анимацией — одной записью истории. */
-  const duplicate = (l: LayerT) => {
-    const doc = model.doc!;
-    const taken = new Set(doc.shots.flatMap((x) => x.layers.map((y) => y.id)));
-    let id = `${l.id}c`, n = 2;
-    while (taken.has(id)) id = `${l.id}c${n++}`;
-    const base = `shots/${shot.id}/layers/${id}`;
-    const cmds: unknown[] = [{ type: 'add_layer', shot: shot.id, index: shot.layers.indexOf(l) + 1, layer: { id, type: l.type, name: `${l.name} копия`, parent: l.parent, source: l.source, params: Object.fromEntries(Object.entries(l.params).map(([k, p]) => [k, p.value])) } }];
-    for (const [k, p] of Object.entries(l.params)) {
-      if (p.keys.length) cmds.push({ type: 'set_keys', target: `${base}/params/${k}`, keys: p.keys.map((x) => ({ time: x.time, v: x.v, ease: x.ease })) });
-      for (const b of p.behaviors) cmds.push({ type: 'add_behavior', target: `${base}/params/${k}`, behavior: { type: b.type, params: b.params } });
-      if (p.expr) cmds.push({ type: 'set_expr', target: `${base}/params/${k}`, expr: p.expr });
-    }
-    for (const it of l.stack) cmds.push({ type: 'add_stack', target: base, item: { type: it.type, params: Object.fromEntries(Object.entries(it.params).map(([k, p]) => [k, p.value])) } });
-    if (model.dispatch(cmds, 'дубль слоя')) model.select({ kind: 'layer', shot: shot.id, id });
+  /** Последнюю камеру шота удалять нельзя. */
+  const canDelete = (rs: { id: string }[]) => {
+    const cams = shot.layers.filter((x) => x.type === 'camera');
+    return !(cams.length && cams.every((c) => rs.some((r) => r.id === c.id)));
   };
+  const visible = shot.layers.filter((l) => (!types.size || types.has(l.type)) && (!q || tileMatches({ name: l.name, mark: TYPE_NAME[l.type] ?? l.type, words: l.type }, q)));
+  const order = visible.map((l) => ({ kind: 'layer' as const, shot: shot.id, id: l.id }));
+  /** Действие над слоем l касается всех выделенных слоёв, если l среди них; одной записью истории. */
+  const targets = (l: LayerT) => model.layerTargets(shot.id, l.id).filter((r) => r.shot === shot.id);
+  const nSel = model.selectedLayers.length;
   return (
-    <div className="layers">
+    <div className="layers" data-area="layers" onContextMenu={(e) => model.openMenu(e, 'layers')}>
       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
         <button className="ghost" style={{ padding: '2px 4px', fontWeight: 600 }} onClick={() => model.select({ kind: 'shot', id: shot.id })} title="Свойства и пост шота">{shot.name}</button>
         <Picker label="Добавить слой" text="+ Слой" items={itemsOf(['layer'])} onPick={(type) => {
+          if (type === 'media') return void model.importMedia(undefined, { t: model.time }, 'frame');
           const { id, commands } = addLayerCommands(model.doc!, shot.id, type, getSpec('layer', type)!.label);
           if (model.dispatch(commands, 'слой')) model.select({ kind: 'layer', shot: shot.id, id });
         }} />
@@ -64,11 +58,11 @@ export function Layers({ model }: { model: AppModel }) {
       {shot.layers.map((l, i) => {
         if (types.size && !types.has(l.type)) return null;
         if (q && !tileMatches({ name: l.name, mark: TYPE_NAME[l.type] ?? l.type, words: l.type }, q)) return null;
-        const sel = s?.kind === 'layer' && s.id === l.id;
+        const sel = model.isSelected({ kind: 'layer', shot: shot.id, id: l.id });
         const color = TYPE_COLOR[l.type] ?? '#8A8F98';
         const hidden = model.hiddenLayers.has(l.id);
         return (
-          <div key={l.id} className={`item ${sel ? 'sel' : ''}`} onClick={() => model.select({ kind: 'layer', shot: shot.id, id: l.id })} data-layer={l.id} style={{ borderLeftColor: color }}>
+          <div key={l.id} className={`item ${sel ? 'sel' : ''}`} onClick={(e) => { model.pick({ kind: 'layer', shot: shot.id, id: l.id }, model.pickMode(e), order); }} onContextMenu={(e) => model.openMenu(e, 'layer', { kind: 'layer', shot: shot.id, id: l.id })} data-layer={l.id} style={{ borderLeftColor: color }}>
             <span className="tag" title={TYPE_NAME[l.type] ?? l.type}><Icon name={iconKey(l.type, l.params.kind?.value)} color={color} size={16} /></span>
             {rename === l.id
               ? <input type="text" autoFocus aria-label="Имя слоя" defaultValue={l.name} onClick={(e) => e.stopPropagation()}
@@ -76,16 +70,16 @@ export function Layers({ model }: { model: AppModel }) {
                   onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setRename(null); }} />
               : <span className="lname" style={{ opacity: l.enabled ? 1 : 0.45 }} onDoubleClick={() => (l.type === 'emitter' ? model.openParticles(shot.id, l.id) : setRename(l.id))} title={l.type === 'emitter' ? 'Двойной клик — редактор частиц' : 'Двойной клик — переименовать'}>{l.name}</span>}
             <span className="tools" onClick={(e) => e.stopPropagation()}>
-              <button className={`ico ${hidden ? 'off' : ''}`} aria-label="Скрыть во вьюпорте" aria-pressed={hidden} title="Скрыть во вьюпорте (в кадр и экспорт попадает)" onClick={() => model.toggleHidden(l.id)}><Icon name={hidden ? 'eyeOff' : 'eye'} size={13} /></button>
-              <button className={`ico ${l.enabled ? '' : 'off'}`} aria-label="Видимость" aria-pressed={!l.enabled} title={l.enabled ? 'Выключить слой (из кадра и экспорта)' : 'Включить слой'} onClick={() => model.dispatch([{ type: 'set_layer', shot: shot.id, layer: l.id, enabled: !l.enabled }])}><Icon name="power" size={13} /></button>
-              <button className={`ico ${model.solo.has(l.id) ? 'on' : ''}`} aria-label="Solo" title="Solo — во вьюпорте только этот слой (можно несколько)" onClick={() => model.toggleSolo(l.id)}>S</button>
+              <button className={`ico ${hidden ? 'off' : ''}`} aria-label="Скрыть во вьюпорте" aria-pressed={hidden} title="Скрыть во вьюпорте (в кадр и экспорт попадает)" onClick={() => targets(l).forEach((r) => model.toggleHidden(r.id, !hidden))}><Icon name={hidden ? 'eyeOff' : 'eye'} size={13} /></button>
+              <button className={`ico ${l.enabled ? '' : 'off'}`} aria-label="Видимость" aria-pressed={!l.enabled} title={l.enabled ? 'Выключить слой (из кадра и экспорта)' : 'Включить слой'} onClick={() => { const ts = targets(l); model.dispatch(ts.map((r) => ({ type: 'set_layer', shot: shot.id, layer: r.id, enabled: !l.enabled })), ts.length > 1 ? `слои: ${l.enabled ? 'выключить' : 'включить'} (${ts.length})` : undefined); }}><Icon name="power" size={13} /></button>
+              <button className={`ico ${model.solo.has(l.id) ? 'on' : ''}`} aria-label="Solo" title="Solo — во вьюпорте только этот слой (можно несколько)" onClick={() => targets(l).forEach((r) => model.toggleSolo(r.id, !model.solo.has(l.id)))}>S</button>
               <button className={`ico ${model.claude.isMarked(`shots/${shot.id}/layers/${l.id}`) ? 'claude-mark' : ''}`} aria-label="Пометить для Claude" title="Claude можно менять этот слой" onClick={() => model.claude.toggleMark(`shots/${shot.id}/layers/${l.id}`)}>C</button>
               {touched.has(`shots/${shot.id}/layers/${l.id}`) && <button className="ico claude-mark" aria-label="Откатить правки Claude в слое" title="Откатить правки Claude в этом слое (твои правки останутся)" onClick={() => { const r = model.store!.revertAuthorOn('claude', `shots/${shot.id}/layers/${l.id}`); if (!r.ok) model.toast(r.error.message, 'error'); else if (r.kept.length) model.toast(`Оставил то, что ты менял после Claude: ${r.kept.length}`); }}>↺</button>}
               {sel && <>
-                <button className="ico" aria-label="Выше" disabled={i === 0} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i - 1 }])}>↑</button>
-                <button className="ico" aria-label="Ниже" disabled={i === shot.layers.length - 1} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i + 1 }])}>↓</button>
-                <button className="ico" aria-label="Дублировать" onClick={() => duplicate(l)}>⧉</button>
-                <button className="ico" aria-label="Удалить слой" disabled={l.type === 'camera' && shot.layers.filter((x) => x.type === 'camera').length === 1} onClick={() => { model.dispatch([{ type: 'remove_layer', shot: shot.id, layer: l.id }]); model.select({ kind: 'shot', id: shot.id }); }}>✕</button>
+                {nSel < 2 && <button className="ico" aria-label="Выше" disabled={i === 0} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i - 1 }])}>↑</button>}
+                {nSel < 2 && <button className="ico" aria-label="Ниже" disabled={i === shot.layers.length - 1} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i + 1 }])}>↓</button>}
+                <button className="ico" aria-label="Дублировать" title={nSel > 1 ? `Дублировать выделенные (${nSel})` : 'Дублировать'} onClick={() => model.duplicateLayers(shot.id, targets(l).map((r) => r.id))}>⧉</button>
+                <button className="ico" aria-label="Удалить слой" title={nSel > 1 ? `Удалить выделенные (${nSel})` : 'Удалить слой'} disabled={!canDelete(targets(l))} onClick={() => { model.deleteSelection(); if (nSel < 2) model.select({ kind: 'shot', id: shot.id }); }}>✕</button>
               </>}
             </span>
           </div>

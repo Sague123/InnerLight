@@ -4,10 +4,10 @@
  */
 export const TYPE_COLOR: Record<string, string> = {
   camera: '#E6E7EA', light: '#FFD166', text3d: '#4C8DFF', emitter: '#FF9F43', environment: '#3DDC84',
-  model: '#B388FF', adjustment: '#FF6B9A', code: '#8A8F98',
+  model: '#B388FF', adjustment: '#FF6B9A', code: '#8A8F98', media: '#4FD1C5',
 };
 export const TYPE_NAME: Record<string, string> = {
-  camera: 'Камера', light: 'Свет', text3d: 'Текст', emitter: 'Частицы', environment: 'Фон', model: 'Модель', adjustment: 'Корректирующий', code: 'Код',
+  camera: 'Камера', light: 'Свет', text3d: 'Текст', emitter: 'Частицы', environment: 'Фон', model: 'Модель', adjustment: 'Корректирующий', code: 'Код', media: 'Медиа',
 };
 
 /** Линии значков (d атрибута path); для света — по типу источника. */
@@ -19,6 +19,7 @@ export const ICON_PATHS: Record<string, string> = {
   model: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5',
   adjustment: 'M12 4a8 8 0 1 0 .01 0 M12 4v16',
   code: 'M9 7l-5 5 5 5 M15 7l5 5-5 5',
+  media: 'M4 5h16v14H4z M4 15l5-5 4 4 2-2 5 5 M15.5 8.5a1 1 0 1 0 .01 0',
   // свет
   point: 'M12 8a4 4 0 1 0 .01 0 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9l2.1 2.1 M17 17l2.1 2.1 M4.9 19.1L7 17 M17 7l2.1-2.1',
   spot: 'M9 3h6l3 8H6z M8 14l-3 7 M12 14v7 M16 14l3 7',

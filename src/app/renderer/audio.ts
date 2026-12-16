@@ -1,5 +1,6 @@
 import { clipGain } from '../../core/audio.js';
-import type { ProjectDoc } from '../../core/schema.js';
+import type { AudioClipT, ProjectDoc } from '../../core/schema.js';
+import { clipWarp, linkedMediaLayer, renderVarispeed } from '../../core/varispeed.js';
 
 /**
  * Звук: декодирование (декодер Chromium понимает WAV, MP3, AAC/M4A, FLAC, OGG/Opus),
@@ -15,6 +16,8 @@ export class AudioEngine {
   #startCtx = 0;
   #startT = 0;
   #playing = false;
+  /** Звук видео «как пластинка»: посчитанный буфер связанного клипа по подписи (клип, время шота и слоя, сетка). */
+  #warped = new Map<string, AudioBuffer>();
 
   get playing() { return this.#playing; }
   has(file: string) { return this.#buffers.has(file); }
@@ -67,10 +70,14 @@ export class AudioEngine {
     this.#startCtx = this.ctx.currentTime + 0.03;
     this.#startT = t;
     this.#playing = true;
-    for (const c of doc.audio) {
-      const buf = c.file ? this.#buffers.get(c.file) : undefined;
-      const g = clipGain(doc, c);
-      if (!buf || g <= 0 || (solo.size && !solo.has(c.track))) continue;
+    for (const c0 of doc.audio) {
+      const raw = c0.file ? this.#buffers.get(c0.file) : undefined;
+      const g = clipGain(doc, c0);
+      if (!raw || g <= 0 || (solo.size && !solo.has(c0.track))) continue;
+      // картинка идёт не 1:1 — звучит посчитанный буфер на отрезке клипа (окно файла = весь буфер)
+      const w = this.#warpedBuffer(doc, c0, raw);
+      const buf = w ? w.buf : raw;
+      const c = w ? { ...c0, offset: w.start, in: 0, dur: w.buf.duration } : c0;
       const end = Math.min(buf.duration, c.dur === null ? Infinity : c.in + c.dur); // конец окна во времени файла
       const from = Math.max(c.in, t - c.offset); // откуда в файле начинать
       if (from >= end) continue;
@@ -97,6 +104,24 @@ export class AudioEngine {
       src.start(when, from, end - from);
       this.#sources.push(src);
     }
+  }
+
+  #warpedBuffer(doc: ProjectDoc, c: AudioClipT, raw: AudioBuffer): { buf: AudioBuffer; start: number } | null {
+    const warp = clipWarp(doc, c);
+    if (!warp || warp.end <= warp.start) return null;
+    const ml = linkedMediaLayer(doc, c)!;
+    const sig = JSON.stringify([c.id, c.file, c.offset, c.in, c.dur, ml.shot.start, ml.shot.end, ml.shot.params, ml.layer.params, doc.grid, doc.markers, raw.sampleRate]);
+    let buf = this.#warped.get(sig);
+    if (!buf) {
+      const chans = Array.from({ length: raw.numberOfChannels }, (_, i) => raw.getChannelData(i));
+      const out = renderVarispeed(chans, raw.sampleRate, warp, raw.sampleRate);
+      buf = this.ctx.createBuffer(out.length, Math.max(1, out[0]!.length), raw.sampleRate);
+      out.forEach((ch, i) => buf!.copyToChannel(ch as Float32Array<ArrayBuffer>, i));
+      // старые версии этого клипа больше не нужны
+      for (const k of this.#warped.keys()) if (k.startsWith(`["${c.id}",`)) this.#warped.delete(k);
+      this.#warped.set(sig, buf);
+    }
+    return { buf, start: warp.start };
   }
 
   stop(): number {

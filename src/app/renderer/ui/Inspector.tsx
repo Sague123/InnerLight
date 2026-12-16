@@ -1,10 +1,12 @@
 import { clipSpan } from '../../../core/audio.js';
+import { TIME_PRESETS, timePresetCommands, type TimePreset } from '../time-presets.js';
 import { useEffect, useState, type ReactNode } from 'react';
 import { evaluateParam, evalContext, exprRuntimeError } from '../../../core/evaluate.js';
 import { checkExpr } from '../../../core/expr.js';
 import { getSpec, isAnimatable, listSpecs, type NodeKind, type ParamSpec } from '../../../core/registry.js';
 import type { BehaviorT, InstanceT, LayerT, ParamT, ProjectDoc, TimeRefT, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
+import { EXPORT_FORMATS } from '../../shared/project-setup.js';
 import type { AppModel } from '../model.js';
 import { formatTime, shotAt } from '../timeline-math.js';
 import { AUTO_MARKER_STYLE, autoMarkers, existingAuto, type AutoMarkerSource } from '../../../core/auto-markers.js';
@@ -13,6 +15,7 @@ import { itemsOf, Picker } from './Picker.js';
 import { LIGHT_PRESETS } from '../light-presets.js';
 import { MATERIAL_PRESETS } from '../../../core/material-presets.js';
 import { BUILTIN_HDRI } from '../render/assets.js';
+import { isLinkedFile, mediaOf } from '../../../core/media.js';
 
 /** Инспектор строится из реестра: любой новый тип слоя или эффекта сразу получает поля. */
 export function Inspector({ model }: { model: AppModel }) {
@@ -32,6 +35,7 @@ export function Inspector({ model }: { model: AppModel }) {
   if (s?.kind === 'shot') { const shot = doc.shots.find((x) => x.id === s.id); if (shot) return <ShotPanel model={model} id={shot.id} />; }
   if (s?.kind === 'layer') { const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id); if (layer) return <LayerPanel model={model} shot={s.shot} layer={layer} />; }
   if (s?.kind === 'audio') { const tr = doc.audio.find((a) => a.id === s.id); if (tr) return <AudioPanel model={model} id={tr.id} />; }
+  if (s?.kind === 'videoTrack') { const vt = doc.videoTracks.find((a) => a.id === s.id); if (vt) return <VideoTrackPanel model={model} id={vt.id} />; }
   if (s?.kind === 'audioTrack') { const at = doc.audioTracks.find((a) => a.id === s.id); if (at) return <AudioTrackPanel model={model} id={at.id} />; }
   if (s?.kind === 'marker') { const m = doc.markers.find((x) => x.id === s.id); if (m) return <MarkerPanel model={model} id={m.id} />; }
   return <ProjectPanel model={model} />;
@@ -39,6 +43,7 @@ export function Inspector({ model }: { model: AppModel }) {
 
 /** Подписи значений списков (в документе остаются английские ключи). */
 const OPTION_LABEL: Record<string, string> = {
+  normal: 'Обычный', overlay: 'Перекрытие',
   directional: 'Направленный', point: 'Точечный', spot: 'Прожектор', area: 'Площадной', ambient: 'Общий (ambient)',
   add: 'Сложение', screen: 'Экран', lighten: 'Светлее', over: 'Поверх', max: 'Максимум', alpha: 'Обычное', multiply: 'Умножение',
   radial: 'Радиальная', horizontal: 'По горизонтали', vertical: 'По вертикали', both: 'Обе оси',
@@ -48,6 +53,13 @@ const OPTION_LABEL: Record<string, string> = {
   linear: 'Линейно', ease: 'Плавно', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом',
   left: 'Влево', right: 'Вправо', up: 'Вверх', down: 'Вниз', center: 'По центру',
 };
+/** Подписи, которые зависят от набора вариантов (одно и то же слово в разных параметрах значит разное). */
+const OPTION_SET_LABEL: Record<string, Record<string, string>> = {
+  'frame|scene': { frame: 'Весь кадр', scene: 'Плоскость в 3D' },
+  'none|fit|fill|stretch': { none: 'Исходный размер', fit: 'Вписать', fill: 'Заполнить', stretch: 'Растянуть' },
+  'hold|loop|stop': { hold: 'Стоп-кадр', loop: 'По кругу', stop: 'Исчезнуть' },
+};
+const optionLabel = (options: readonly string[], o: string) => OPTION_SET_LABEL[options.join('|')]?.[o] ?? OPTION_LABEL[o] ?? o;
 
 function Num({ value, onCommit, step = 0.01, min, max, label }: { value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; label: string }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -80,7 +92,7 @@ function ValueEditor({ spec, value, onCommit, label }: { spec: ParamSpec; value:
     }
     case 'color': return <input type="color" aria-label={label} defaultValue={String(value)} key={String(value)} onBlur={(e) => e.target.value.toUpperCase() !== String(value).toUpperCase() && onCommit(e.target.value.toUpperCase())} />;
     case 'bool': return <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onCommit(e.target.checked)} />;
-    case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{OPTION_LABEL[o] ?? o}</option>)}</select>;
+    case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{optionLabel(spec.options ?? [], o)}</option>)}</select>;
     case 'text': return <Text label={label} value={String(value)} onCommit={onCommit} />;
     default: return <span className="mono small quiet">{Array.isArray(value) ? value.join(', ') || '—' : String(value)}</span>;
   }
@@ -105,9 +117,13 @@ function ParamField({ model, path, name, spec, param }: { model: AppModel; path:
           ? <button className={`key ${animated ? 'on' : ''}`} aria-label={keyHere ? 'Убрать ключ' : 'Поставить ключ'} title={keyHere ? 'Убрать ключ в этом моменте' : 'Поставить ключ в этом моменте'} onClick={toggleKey}>{keyHere ? '◆' : '◇'}</button>
           : <span />}
         <span className={`name ${model.graphPath === path ? 'graph' : ''}`} title={`${spec.label}${spec.unit ? `, ${spec.unit}` : ''} — правый клик: меню`}>{spec.label}{marks}</span>
-        <ValueEditor spec={spec} value={shown} onCommit={(v) => model.commitParam(path, v, spec.label)} label={spec.label || name} />
+        <ValueEditor spec={spec} value={shown} onCommit={(v) => name === 'timeMode'
+          // смена режима «Времени» пересчитывает кривую (скорость ↔ ремап), картинка во времени та же
+          ? model.dispatch([{ type: 'set_time_mode', target: path.replace(/\/params\/timeMode$/, ''), mode: v }], v === 'remap' ? 'время: ремап' : 'время: скорость')
+          : model.commitParam(path, v, spec.label)} label={spec.label || name} />
         {anim && <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} onClick={() => setMenu(!menu)}>⋯</button>}
       </div>
+      {name === 'timeMode' && <TimeHelp model={model} owner={path.replace(/\/params\/timeMode$/, '')} />}
       {menu && <ParamMenu model={model} path={path} spec={spec} param={param} shown={shown} onClose={() => setMenu(false)} onExpr={() => setExprOpen(true)} />}
       {(exprOpen || param?.expr) && <ExprEditor model={model} path={path} param={param} onClose={() => setExprOpen(false)} />}
       {param?.behaviors.map((b) => <BehaviorRow key={b.id} model={model} path={path} b={b} />)}
@@ -135,7 +151,7 @@ function ParamMenu({ model, path, spec, param, shown, onClose, onExpr }: { model
       <button role="menuitem" disabled={prev === undefined} onClick={go(() => model.seek(prev!))}>← К предыдущему ключу</button>
       <button role="menuitem" disabled={next === undefined} onClick={go(() => model.seek(next!))}>К следующему ключу →</button>
       <button role="menuitem" disabled={!param?.keys.length} onClick={go(toBeats)}>Привязать ключи к долям (¼)</button>
-      <button role="menuitem" disabled={!param?.keys.length} onClick={go(() => { model.graphPath = path; model.setMode('scene'); })}>Открыть в graph editor</button>
+      <button role="menuitem" disabled={!param?.keys.length} onClick={go(() => model.openGraph(path))}>Открыть в graph editor</button>
       <div className="menu-sep" />
       <button role="menuitem" onClick={behave('trigger', { source: 'beat', amount: vec ? 0.15 : 0.12, mode: spec.type === 'number' && spec.min === 0 ? 'multiply' : 'add', release: 0.2 }, 'пульс на долю')}>∿ Пульс на долю</button>
       <button role="menuitem" onClick={behave('trigger', { source: 'kick', amount: 0.2, mode: 'add', release: 0.25 }, 'реакция на бочку')}>∿ Реакция на бочку</button>
@@ -194,11 +210,28 @@ function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: Beh
   );
 }
 
+/** Под режимом «Времени»: как работает и пресеты в один клик. */
+function TimeHelp({ model, owner }: { model: AppModel; owner: string }) {
+  const run = (p: TimePreset) => {
+    const cmds = timePresetCommands(model.doc!, owner, p, model.time);
+    if (!cmds) { model.toast(p === 'freeze' ? 'Поставь плейхед внутрь шота' : 'Здесь этот пресет не к месту', 'error'); return; }
+    model.dispatch(cmds, `время: ${TIME_PRESETS.find((x) => x.id === p)!.label.toLowerCase()}`);
+  };
+  return (
+    <div className="time-help">
+      <p className="quiet small">Скорость: 100 % — как есть, 0 — стоп-кадр, минус — назад. Ремап — какой момент показывать. Смена режима пересчитывает кривую: прямые отрезки точно, плавные — приближённо.</p>
+      <div className="row wrap small">{TIME_PRESETS.map((p) => <button key={p.id} className="small" title={p.title} onClick={() => run(p.id)}>{p.label}</button>)}</div>
+    </div>
+  );
+}
+
 export function Params({ model, kind, type, base, params, skip = [], before }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT>; skip?: string[]; before?: ReactNode }) {
   const [all, setAll] = useState(false);
   const spec = getSpec(kind, type);
   if (!spec) return <p className="quiet">Неизвестный тип «{type}»</p>;
-  const entries = Object.entries(spec.params).filter(([n]) => !skip.includes(n));
+  // «Время»: видна кривая только своего режима (скорость или ремап)
+  const mode = params.timeMode?.value === 'remap' ? 'remap' : 'speed';
+  const entries = Object.entries(spec.params).filter(([n]) => !skip.includes(n) && !(spec.params.timeMode && n === (mode === 'remap' ? 'speed' : 'remap')));
   const main = entries.filter(([, p]) => p.tier === 'main');
   const focus = entries.some(([n]) => `${base}/params/${n}` === model.focusPath);
   const shown = all || focus || !main.length ? entries : main;
@@ -225,7 +258,10 @@ function ProjectPanel({ model }: { model: AppModel }) {
         <span className="quiet">Кадров в секунду</span><Num label="FPS" value={doc.comp.fps} step={1} min={1} onCommit={(v) => model.dispatch([{ type: 'set_comp', fps: v }], 'fps')} />
         <span className="quiet">Размер кадра</span>
         <div className="vec two"><Num label="Ширина" value={doc.comp.w} step={1} onCommit={(v) => model.dispatch([{ type: 'set_comp', w: Math.round(v) }])} /><Num label="Высота" value={doc.comp.h} step={1} onCommit={(v) => model.dispatch([{ type: 'set_comp', h: Math.round(v) }])} /></div>
+        <span className="quiet">Экспорт</span><span>{EXPORT_FORMATS.find((f) => f.id === doc.settings.exportFormat)?.label}</span>
+        <span className="quiet">Файлы</span><span>{doc.settings.media === 'link' ? 'ссылкой' : 'копией в папку проекта'}</span>
       </div>
+      <button style={{ marginTop: 8 }} onClick={() => { model.projectSetup = 'edit'; model.changed(); }}>Настройки проекта… (кадр, частота, экспорт)</button>
       <div className="section">
         <h3>Сетка</h3>
         <p className="quiet small" style={{ marginTop: -4 }}>Сейчас: {src}</p>
@@ -261,6 +297,15 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
           {listSpecs('transition').filter((s) => s.type !== 'cut').map((s) => <option key={s.type} value={s.type}>{s.label}</option>)}
         </select>
         {tr && <><span className="quiet">Длина перехода, с</span><Num label="Длина перехода" value={tr.dur} step={0.05} min={0.05} onCommit={(v) => set({ type: tr.type, dur: v })} /></>}
+        <span className="quiet">Дорожка</span>
+        <select aria-label="Дорожка шота" value={shot.track} onChange={(e) => model.dispatch([{ type: 'set_shot', shot: id, track: e.target.value }], 'шот на другую дорожку')}>
+          {[...doc.videoTracks].reverse().map((t) => <option key={t.id} value={t.id}>{t.name}{t.locked ? ' (замок)' : ''}</option>)}
+        </select>
+      </div>
+      <div className="section">
+        <div className="label">Наложение и время</div>
+        <Params model={model} kind="shot" type="shot" base={`shots/${id}`} params={shot.params} />
+        {doc.videoTracks[0]?.id === shot.track && <p className="quiet small">На нижней дорожке шот ложится на чёрный фон.</p>}
       </div>
       <div className="section">
         <div className="label">Слои · {shot.layers.length}</div>
@@ -400,6 +445,32 @@ function MaterialSection({ model, base, layer }: { model: AppModel; base: string
   );
 }
 
+const KIND_NAME = { image: 'Фото', gif: 'GIF', video: 'Видео' } as const;
+
+/** Файл слоя «Медиа»: что за файл, где лежит, найден ли; замена на другой файл проекта или «Найти файл…». */
+function MediaFilePanel({ model, shot, layer }: { model: AppModel; shot: string; layer: LayerT }) {
+  const doc = model.doc!;
+  const m = mediaOf(doc, layer);
+  if (!m) return <p className="quiet small">Файл слоя удалён из проекта.</p>;
+  const missing = model.missing.includes(m.file);
+  const err = model.media?.error(m) ?? null;
+  const facts = [KIND_NAME[m.kind], `${m.w}×${m.h}`, m.dur ? `${m.dur.toFixed(2)} с` : null, m.fps ? `${Math.round(m.fps * 100) / 100} к/с` : null, m.alpha ? 'с прозрачностью' : null, m.audio ? 'со звуком' : null].filter(Boolean).join(' · ');
+  return (
+    <div className="kv" style={{ marginBottom: 10 }}>
+      <span className="quiet">Файл</span>
+      <select aria-label="Файл медиа" value={m.id} onChange={(e) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, source: `media:${e.target.value}` }], 'файл слоя')}>
+        {doc.media.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+      </select>
+      <span className="quiet">Что это</span><span className="small">{facts}</span>
+      <span className="quiet">Где</span>
+      <span className="small mono" title={m.file} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{isLinkedFile(m.file) ? 'ссылка: ' : 'в проекте: '}{m.file}</span>
+      {(missing || err) && <><span className="quiet">⚠</span><span className="small" style={{ color: 'var(--danger, #ff6b6b)' }}>{missing ? 'Файл не найден' : `Не открылся: ${err}`}</span></>}
+      <span />
+      <button className="small" onClick={() => void model.locateFile(m.file)}>{missing ? 'Найти файл…' : 'Заменить файл…'}</button>
+    </div>
+  );
+}
+
 function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; layer: LayerT }) {
   const base = `shots/${shot}/layers/${layer.id}`;
   const spec = getSpec('layer', layer.type);
@@ -422,6 +493,7 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
       </div>
       {layer.type === 'text3d' && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
       {layer.type === 'emitter' && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
+      {layer.type === 'media' && <MediaFilePanel model={model} shot={shot} layer={layer} />}
       {layer.type === 'light' && (
         <div className="kv" style={{ marginBottom: 10 }}>
           <span className="quiet">Пресет</span>
@@ -596,6 +668,31 @@ function AudioPanel({ model, id }: { model: AppModel; id: string }) {
 }
 
 /** Аудиодорожка: имя, громкость и mute — для всех клипов на ней (и в экспорте); порядок; удалить. */
+function VideoTrackPanel({ model, id }: { model: AppModel; id: string }) {
+  const doc = model.doc!, vt = doc.videoTracks.find((t) => t.id === id)!;
+  const index = doc.videoTracks.indexOf(vt);
+  const shots = doc.shots.filter((c) => c.track === id).length;
+  return (
+    <Panel title={vt.name} sub="видеодорожка">
+      <div className="kv">
+        <span className="quiet">Имя</span>
+        <input key={vt.name} aria-label="Имя видеодорожки" defaultValue={vt.name} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+          onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== vt.name) model.dispatch([{ type: 'set_video_track', track: id, name: v }], 'имя дорожки'); }} />
+        <span className="quiet">Скрыть</span><input type="checkbox" aria-label="Скрыть видеодорожку" checked={vt.hidden} onChange={(e) => model.dispatch([{ type: 'set_video_track', track: id, hidden: e.target.checked }], 'скрыть дорожку')} />
+        <span className="quiet">Solo</span><input type="checkbox" aria-label="Solo видеодорожки" checked={model.videoSolo.has(id)} onChange={() => model.toggleVideoSolo(id)} />
+        <span className="quiet">Замок</span><input type="checkbox" aria-label="Замок видеодорожки" checked={vt.locked} onChange={(e) => model.dispatch([{ type: 'set_video_track', track: id, locked: e.target.checked }], 'замок дорожки')} />
+      </div>
+      <p className="quiet small">Шотов на дорожке: {shots}. Верхние дорожки ложатся поверх нижних с прозрачным фоном; прозрачность и режим наложения — у каждого шота. Solo — только для просмотра; «скрыть» — и в экспорте. Замок не даёт менять шоты дорожки ни тебе, ни Claude.</p>
+      <div className="row">
+        <button className="ghost" disabled={index === doc.videoTracks.length - 1} onClick={() => model.dispatch([{ type: 'move_video_track', track: id, index: index + 1 }], 'дорожка выше')}>↑ Выше</button>
+        <button className="ghost" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_video_track', track: id, index: index - 1 }], 'дорожка ниже')}>↓ Ниже</button>
+        <button className="ghost" disabled={doc.videoTracks.length < 2} title={doc.videoTracks.length < 2 ? 'Последнюю видеодорожку удалить нельзя' : undefined}
+          onClick={() => { if (model.dispatch([{ type: 'remove_video_track', track: id, withShots: true }], 'удалить видеодорожку')) model.select(null); }}>Удалить{shots ? ` с шотами (${shots})` : ''}</button>
+      </div>
+    </Panel>
+  );
+}
+
 function AudioTrackPanel({ model, id }: { model: AppModel; id: string }) {
   const doc = model.doc!, at = doc.audioTracks.find((t) => t.id === id)!;
   const index = doc.audioTracks.indexOf(at);

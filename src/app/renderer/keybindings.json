@@ -39,11 +39,12 @@
   "preview.prerender": ["Mod+Enter"],
   "layout.focus": ["Mod+\\"],
   "key.add": ["Alt+K"],
-  "keys.selectAll": ["Mod+A"],
+  "select.all": ["Mod+A"],
+  "select.invert": ["Mod+Shift+I"],
+  "select.none": ["Escape"],
   "keys.copy": ["Mod+C"],
   "keys.cut": ["Mod+X"],
   "keys.paste": ["Mod+V"],
   "keys.nudgeLeft": ["Alt+ArrowLeft"],
-  "keys.nudgeRight": ["Alt+ArrowRight"],
-  "keys.deselect": ["Escape"]
+  "keys.nudgeRight": ["Alt+ArrowRight"]
 }

@@ -37,20 +37,33 @@ export function barBeatLabel(grid: GridT, t: number): string {
 
 export interface ShotSpan { shot: ShotT; start: number; end: number }
 
-export function shotSpans(doc: ProjectDoc): ShotSpan[] {
+/** Шоты по времени; track — только шоты этой видеодорожки. */
+export function shotSpans(doc: ProjectDoc, track?: string): ShotSpan[] {
   const tc = timeContext(doc);
-  return doc.shots.map((shot) => ({ shot, start: resolveTime(tc, shot.start), end: resolveTime(tc, shot.end) })).sort((a, b) => a.start - b.start);
+  return doc.shots
+    .filter((shot) => track === undefined || shot.track === track)
+    .map((shot) => ({ shot, start: resolveTime(tc, shot.start), end: resolveTime(tc, shot.end) }))
+    .sort((a, b) => a.start - b.start);
 }
 
-export const shotAt = (doc: ProjectDoc, t: number) => shotSpans(doc).find((s) => t >= s.start && t < s.end);
+/** Шот под моментом t: на дорожке track, а без неё — самый верхний из видимых дорожек. */
+export const shotAt = (doc: ProjectDoc, t: number, track?: string) => {
+  if (track !== undefined) return shotSpans(doc, track).find((s) => t >= s.start && t < s.end);
+  for (const vt of [...doc.videoTracks].reverse()) {
+    if (vt.hidden) continue;
+    const hit = shotSpans(doc, vt.id).find((s) => t >= s.start && t < s.end);
+    if (hit) return hit;
+  }
+  return undefined;
+};
 
 /**
  * Где поставить новый шот от момента t: от t (со снапом) до следующего шота,
  * но не длиннее bars тактов и не за концом клипа. null — места нет.
  */
-export function newShotRange(doc: ProjectDoc, t: number, bars = 1, snap = true): { start: number; end: number } | null {
+export function newShotRange(doc: ProjectDoc, t: number, bars = 1, snap = true, track = doc.videoTracks[0]?.id): { start: number; end: number } | null {
   const start = snap ? snapTime(doc.grid, t) : t;
-  const spans = shotSpans(doc);
+  const spans = shotSpans(doc, track);
   // допуск 1 мс: границы шотов хранятся с округлением до 0.1 мс
   if (spans.some((s) => start >= s.start - 1e-3 && start < s.end - 1e-3)) return null;
   const next = spans.find((s) => s.start > start + 1e-3)?.start ?? doc.comp.duration;
@@ -88,8 +101,12 @@ export interface SpanPos { id: string; start: number; end: number }
  * заходит за середину соседа — меняется с ним местами (сосед занимает его место).
  * Возвращает только изменившиеся шоты.
  */
-export function arrangeShot(doc: ProjectDoc, id: string, desired: number): SpanPos[] {
-  const spans = shotSpans(doc).map((s) => ({ id: s.shot.id, start: s.start, end: s.end }));
+export function arrangeShot(doc: ProjectDoc, id: string, desired: number, track?: string): SpanPos[] {
+  const own = doc.shots.find((x) => x.id === id);
+  if (!own) return [];
+  // соседи — шоты той дорожки, куда тащат (по умолчанию своей); сам шот — всегда
+  const on = track ?? own.track;
+  const spans = shotSpans(doc).filter((s) => s.shot.track === on || s.shot.id === id).map((s) => ({ id: s.shot.id, start: s.start, end: s.end }));
   const orig = new Map(spans.map((s) => [s.id, { start: s.start, end: s.end }]));
   let i = spans.findIndex((s) => s.id === id);
   if (i < 0) return [];
@@ -233,4 +250,38 @@ export function fadeClip(doc: ProjectDoc, id: string, edge: 'in' | 'out', d: num
 /** Самое позднее, где кончается что-то, привязанное к клипу: шоты (их нельзя оставить за концом). */
 export function minDuration(doc: ProjectDoc): number {
   return Math.max(0.1, ...shotSpans(doc).map((s) => s.end));
+}
+
+/**
+ * Куда положить шот длиной len с момента start: на выбранную дорожку, если там свободно, иначе — на первую свободную выше;
+ * все заняты — track: null (нужна новая дорожка сверху).
+ */
+export function mediaPlacement(doc: ProjectDoc, start: number, len: number, prefer = doc.videoTracks[0]?.id): { track: string | null; start: number; end: number } {
+  const end = start + len;
+  const order = doc.videoTracks.map((t) => t.id);
+  const from = Math.max(0, prefer ? order.indexOf(prefer) : 0);
+  for (const id of order.slice(from)) {
+    if (doc.videoTracks.find((t) => t.id === id)?.locked) continue;
+    if (shotSpans(doc, id).every((s) => end <= s.start + 1e-3 || start >= s.end - 1e-3)) return { track: id, start, end };
+  }
+  return { track: null, start, end };
+}
+
+/** Свободная аудиодорожка под звук видео (иначе null — новая). */
+export function freeAudioTrack(doc: ProjectDoc, a: number, b: number, fileDur: (file: string | null) => number | undefined): string | null {
+  return doc.audioTracks.find((t) => trackFree(doc, t.id, a, b, null, fileDur))?.id ?? null;
+}
+
+/** Звук по расширению: такие файлы — на аудиодорожки, остальные — как медиа. */
+export const isAudioPath = (p: string) => /\.(wav|mp3|m4a|aac|flac|ogg|oga|opus|aif|aiff)$/i.test(p);
+
+/** Подпись времени шота на клипе: «50%», «~%» (кривая скорости), «ремап»; пусто — 100 %. */
+export function speedLabel(shot: ShotT): string {
+  const p = shot.params;
+  if (p.timeMode?.value === 'remap') return ' ⟲ ремап';
+  const sp = p.speed;
+  if (!sp) return '';
+  if (sp.keys.length || sp.behaviors.length || sp.expr) return ' ~%';
+  const v = typeof sp.value === 'number' ? sp.value : 100;
+  return v === 100 ? '' : ` ${Math.round(v * 10) / 10}%`;
 }

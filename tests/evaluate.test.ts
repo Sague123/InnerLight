@@ -5,7 +5,7 @@ import type { Store } from '../src/core/store.js';
 import { CAM3, fixtureStore, L, POS, SCALE, TXT3 } from './helpers.js';
 
 const ok = (r: { ok: boolean; error?: { message: string } }) => { if (!r.ok) throw new Error(r.error?.message); };
-const layerAt = (s: Store, t: number, id: string) => evaluate(s.doc, t).shots.flatMap((x) => x.layers).find((l) => l.id === id)!;
+const layerAt = (s: Store, t: number, id: string) => evaluate(s.doc, t).tracks[0]!.shots.flatMap((x) => x.layers).find((l) => l.id === id)!;
 
 describe('evaluate: кадр как чистая функция документа и времени', () => {
   it('один и тот же t → один и тот же кадр (детерминизм)', () => {
@@ -19,21 +19,21 @@ describe('evaluate: кадр как чистая функция документ
 
   it('выбирает активный шот; вне шотов — пустой кадр', () => {
     const s = fixtureStore();
-    expect(evaluate(s.doc, 4).shots.map((x) => x.id)).toEqual(['s3']);
-    expect(evaluate(s.doc, 4).shots[0]!.local).toBeCloseTo(4 - 3.72);
+    expect(evaluate(s.doc, 4).tracks[0]!.shots.map((x) => x.id)).toEqual(['s3']);
+    expect(evaluate(s.doc, 4).tracks[0]!.shots[0]!.local).toBeCloseTo(4 - 3.72);
     ok(s.dispatch({ author: 'user', commands: [{ type: 'remove_shot', shot: 's1' }] }));
-    expect(evaluate(s.doc, 1).shots).toEqual([]);
+    expect(evaluate(s.doc, 1).tracks).toEqual([]);
   });
 
   it('переход центрирован на склейке и отдаёт оба шота', () => {
     const s = fixtureStore();
     ok(s.dispatch({ author: 'user', commands: [{ type: 'set_transition', shot: 's3', transition: { type: 'whip', dur: 0.4 } }] }));
     const f = evaluate(s.doc, 5.71);
-    expect(f.shots.map((x) => x.id)).toEqual(['s3', 's4']);
-    expect(f.transition).toMatchObject({ type: 'whip', from: 's3', to: 's4' });
-    expect(f.transition!.progress).toBeCloseTo(0.25);
-    expect(f.transition!.params.direction).toBe('left'); // по умолчанию из реестра
-    expect(evaluate(s.doc, 5.5).transition).toBeNull();
+    expect(f.tracks[0]!.shots.map((x) => x.id)).toEqual(['s3', 's4']);
+    expect(f.tracks[0]!.transition).toMatchObject({ type: 'whip', from: 's3', to: 's4' });
+    expect(f.tracks[0]!.transition!.progress).toBeCloseTo(0.25);
+    expect(f.tracks[0]!.transition!.params.direction).toBe('left'); // по умолчанию из реестра
+    expect(evaluate(s.doc, 5.5).tracks[0]!.transition).toBeNull();
   });
 
   it('ключи: до первого — его значение, между — по кривой, после последнего — последнее', () => {
@@ -112,7 +112,7 @@ describe('evaluate: кадр как чистая функция документ
     expect(vals.some((v) => v[0] !== v[1])).toBe(true);
     const other = structuredClone(s.doc);
     other.comp.seed = 7;
-    expect(evaluate(other, 4).shots[0]!.layers[1]!.params.position).not.toEqual(layerAt(s, 4, 'txt3').params.position);
+    expect(evaluate(other, 4).tracks[0]!.shots[0]!.layers[1]!.params.position).not.toEqual(layerAt(s, 4, 'txt3').params.position);
   });
 
   it('макрос задаёт базовое значение параметра', () => {
@@ -131,7 +131,7 @@ describe('evaluate: кадр как чистая функция документ
     ] }));
     expect(layerAt(s, 4, 'txt3').stack.map((i) => i.id)).toEqual(['glow1']);
     expect(layerAt(s, 4, 'txt3').stack[0]!.params.color).toBe('#FFFFFF');
-    expect(evaluate(s.doc, 6).shots[0]!.layers.map((l) => l.id)).toEqual(['cam4']);
+    expect(evaluate(s.doc, 6).tracks[0]!.shots[0]!.layers.map((l) => l.id)).toEqual(['cam4']);
   });
 
   it('выражение применяется последним — после значения, ключей и поведений', () => {

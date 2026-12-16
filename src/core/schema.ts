@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { checkValue, getSpec, isAnimatable, type NodeKind, type NodeSpec } from './registry.js';
 
 /** Версия схемы документа. При изменении — миграция в migrate.ts. */
-export const SCHEMA_VERSION = 3 as const;
+export const SCHEMA_VERSION = 4 as const;
 
 export const Id = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/, 'id: латиница, цифры, _ и -, начинается с буквы');
 export const Author = z.enum(['user', 'claude']);
@@ -57,6 +57,27 @@ export const Instance = z
   .object({ id: Id, type: z.string().min(1), enabled: z.boolean(), params: z.record(z.string(), Param) })
   .strict();
 
+/**
+ * Файл медиа: фото, GIF или видео. file — 'media/…' внутри папки проекта или путь ОС (ссылка на файл на месте).
+ * Размер, длительность, частота, альфа и звук — из файла при импорте. Добавлено в v4.
+ */
+export const Media = z
+  .object({
+    id: Id,
+    name: z.string().max(200),
+    file: z.string().min(1).max(4096),
+    kind: z.enum(['image', 'gif', 'video']),
+    w: z.number().int().positive(),
+    h: z.number().int().positive(),
+    /** Длительность (с); у фото — null. */
+    dur: z.number().positive().nullable(),
+    /** Кадров в секунду у видео; у фото и GIF — null (у GIF кадры со своими длительностями). */
+    fps: z.number().positive().max(1000).nullable(),
+    alpha: z.boolean(),
+    audio: z.boolean(),
+  })
+  .strict();
+
 export const Layer = z
   .object({
     id: Id,
@@ -75,16 +96,28 @@ export const Transition = z
   .object({ type: z.string().min(1), dur: z.number().positive(), params: z.record(z.string(), Value) })
   .strict();
 
+/**
+ * Видеодорожка (V1, V2… как в Premiere): на ней лежат шоты. Порядок в массиве — снизу вверх: верхняя дорожка рисуется поверх.
+ * hidden — дорожка не рисуется ни в превью, ни в экспорте; locked — её шоты нельзя менять (ни человеку, ни Claude). Добавлено в v4.
+ */
+export const VideoTrack = z
+  .object({ id: Id, name: z.string().max(200), hidden: z.boolean(), locked: z.boolean() })
+  .strict();
+
 export const Shot = z
   .object({
     id: Id,
     name: z.string().max(200),
+    /** Видеодорожка шота (v4). На одной дорожке шоты не пересекаются, на разных — накладываются. */
+    track: Id,
     start: TimeRef,
     end: TimeRef,
     /** Переход в КОНЦЕ шота, к следующему; центр перехода — на склейке. null — прямая склейка. */
     transition: Transition.nullable(),
     /** Под будущие вложенные композиции (precomp). Пока всегда null. */
     comp: Id.nullable(),
+    /** Параметры самого шота по реестру (тип 'shot'): непрозрачность, режим наложения (v4). */
+    params: z.record(z.string(), Param),
     layers: z.array(Layer),
     post: z.array(Instance),
   })
@@ -145,6 +178,8 @@ export const AudioClip = z
     fadeOut: z.number().min(0),
     /** Результат анализа файла (время — от начала файла) — только если человек запустил анализ этого клипа. */
     analysis: Analysis.nullable(),
+    /** Звук видео: id шота, с которым клип связан (двигаются вместе). null — обычный звук. Добавлено в v4. */
+    link: Id.nullable(),
   })
   .strict();
 
@@ -183,6 +218,15 @@ export const Comp = z
      * Добавлено позже и необязательно: в старых проектах его нет. За длиной клипа обрезается при использовании (core/range.ts).
      */
     range: z.object({ in: TimeRef, out: TimeRef }).strict().optional(),
+  })
+  .strict();
+
+/** Настройки проекта (v4): как берутся новые файлы и формат экспорта по умолчанию. */
+export const Settings = z
+  .object({
+    /** link — ссылка на исходный файл (по умолчанию), copy — копия в media/ проекта. */
+    media: z.enum(['link', 'copy']),
+    exportFormat: z.enum(['mp4', 'prores', 'png']),
   })
   .strict();
 
@@ -225,10 +269,14 @@ export const Project = z
   .object({
     version: z.literal(SCHEMA_VERSION),
     comp: Comp,
+    settings: Settings,
     grid: Grid,
+    videoTracks: z.array(VideoTrack),
     audioTracks: z.array(AudioTrack),
     /** Аудиоклипы (на дорожках audioTracks). */
     audio: z.array(AudioClip),
+    /** Файлы медиа (фото, GIF, видео), на которые ссылаются слои «Медиа» (source: 'media:<id>'). */
+    media: z.array(Media),
     markers: z.array(Marker),
     words: z.array(Word),
     shots: z.array(Shot),
@@ -255,7 +303,13 @@ export const Project = z
     };
     for (const m of doc.markers) claim(m.id, 'marker');
     for (const t of doc.audioTracks) claim(t.id, 'audio track');
+    for (const t of doc.videoTracks) claim(t.id, 'video track');
+    const vtracks = new Set(doc.videoTracks.map((t) => t.id));
     for (const a of doc.audio) claim(a.id, 'audio');
+    for (const m of doc.media) claim(m.id, 'media');
+    const media = new Set(doc.media.map((m) => m.id));
+    const shotIds = new Set(doc.shots.map((s) => s.id));
+    for (const a of doc.audio) if (a.link !== null && !shotIds.has(a.link)) issue(`аудиоклип ${a.id}: связан с несуществующим шотом «${a.link}»`);
     const tracks = new Set(doc.audioTracks.map((t) => t.id));
     const byTrack = new Map<string, { id: string; a: number; b: number }[]>();
     for (const a of doc.audio) {
@@ -282,14 +336,20 @@ export const Project = z
       if (!(b > a)) issue('выход отрезка должен быть позже входа');
     }
 
-    const spans: { id: string; a: number; b: number }[] = [];
+    const spans = new Map<string, { id: string; a: number; b: number }[]>();
+    const shotSpec = getSpec('shot', 'shot')!;
     for (const s of doc.shots) {
       claim(s.id, 'shot');
       const a = sec(s.start), b = sec(s.end);
       if (!(b > a)) issue(`шот ${s.id}: конец должен быть позже начала`);
       if (a < -1e-9) issue(`шот ${s.id} начинается раньше нуля`);
       if (b > doc.comp.duration + 1e-9) issue(`шот ${s.id} выходит за длину клипа`);
-      spans.push({ id: s.id, a, b });
+      if (!vtracks.has(s.track)) issue(`шот ${s.id}: нет видеодорожки «${s.track}»`);
+      const list = spans.get(s.track) ?? [];
+      list.push({ id: s.id, a, b });
+      spans.set(s.track, list);
+      checkParams(shotSpec, s.params, `shots/${s.id}`, issue);
+      for (const p of Object.values(s.params)) for (const k of p.keys) sec(k.time);
       if (s.transition && !getSpec('transition', s.transition.type)) issue(`шот ${s.id}: неизвестный переход «${s.transition.type}»`);
       const layerIds = new Set(s.layers.map((l) => l.id));
       for (const l of s.layers) {
@@ -299,6 +359,10 @@ export const Project = z
         if (!spec) { issue(`${where}: неизвестный тип слоя «${l.type}»`); continue; }
         if (l.parent && (!layerIds.has(l.parent) || l.parent === l.id)) issue(`${where}: родитель «${l.parent}» не найден в шоте`);
         checkParams(spec, l.params, where, issue);
+        if (l.type === 'media') {
+          const id = l.source?.startsWith('media:') ? l.source.slice(6) : null;
+          if (!id || !media.has(id)) issue(`${where}: слою «Медиа» нужен source 'media:<id>' существующего файла`);
+        }
         for (const inst of l.stack) {
           claim(inst.id, `stack в ${l.id}`);
           const kind = (['effect', 'module', 'animator', 'material'] as const).find((k) => getSpec(k, inst.type) && spec.stack?.includes(k));
@@ -319,9 +383,11 @@ export const Project = z
       for (const inst of s.post) { claim(inst.id, `post в ${s.id}`); checkInstance('effect', inst, `shots/${s.id}/post`, issue); }
       for (const l of s.layers) for (const p of Object.values(l.params)) for (const k of p.keys) sec(k.time);
     }
-    spans.sort((x, y) => x.a - y.a);
-    for (let i = 1; i < spans.length; i++)
-      if (spans[i]!.a < spans[i - 1]!.b - 1e-9) issue(`шоты ${spans[i - 1]!.id} и ${spans[i]!.id} пересекаются`);
+    for (const list of spans.values()) {
+      list.sort((x, y) => x.a - y.a);
+      for (let i = 1; i < list.length; i++)
+        if (list[i]!.a < list[i - 1]!.b - 1e-9) issue(`шоты ${list[i - 1]!.id} и ${list[i]!.id} пересекаются на одной дорожке`);
+    }
   });
 
 export type ProjectDoc = z.infer<typeof Project>;
@@ -337,7 +403,10 @@ export type ValueT = z.infer<typeof Value>;
 export type AuthorT = z.infer<typeof Author>;
 export type MarkerT = z.infer<typeof Marker>;
 export type AudioTrackT = z.infer<typeof AudioTrack>;
+export type VideoTrackT = z.infer<typeof VideoTrack>;
+export type SettingsT = z.infer<typeof Settings>;
 export type AudioClipT = z.infer<typeof AudioClip>;
+export type MediaT = z.infer<typeof Media>;
 export type AnalysisT = z.infer<typeof Analysis>;
 export type GridT = z.infer<typeof Grid>;
 export type TransitionT = z.infer<typeof Transition>;

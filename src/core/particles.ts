@@ -8,9 +8,9 @@
  * Модули стека применяются в порядке стека (как в Niagara): спавн, форма и начальные параметры — при рождении,
  * силы — каждый шаг, «За время жизни» и «Отрисовка» — при выдаче кадра.
  */
-import { eventTimes, evalContext, evaluateParam, strHash, type EvalContext } from './evaluate.js';
+import { eventTimes, evalContext, evaluateParam, shotSceneTime, strHash, type EvalContext } from './evaluate.js';
 import { getSpec } from './registry.js';
-import type { InstanceT, LayerT, ParamT, ProjectDoc, ValueT } from './schema.js';
+import type { InstanceT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
 import { resolveTime, timeContext } from './time.js';
 
 export const DT = 1 / 60;
@@ -76,14 +76,23 @@ function rotate(v: [number, number, number], r: [number, number, number]): [numb
 }
 
 /** Параметры модуля (или слоя) в момент t: значения с ключами, поведениями и выражениями; по умолчанию — из реестра. */
-function paramsAt(ctx: EvalContext, kind: 'layer' | 'module', type: string, params: Record<string, ParamT>, t: number, base: string): Record<string, ValueT> {
+function paramsAt(ctx: EvalContext, kind: 'layer' | 'module', type: string, params: Record<string, ParamT>, t: number, base: string, real = t): Record<string, ValueT> {
   const spec = getSpec(kind, type);
   const out: Record<string, ValueT> = {};
   for (const [k, ps] of Object.entries(spec?.params ?? {})) {
     const p = params[k];
-    out[k] = p ? evaluateParam(ctx, p, t, `${base}/params/${k}`) : (ps.default as ValueT);
+    out[k] = p ? evaluateParam(ctx, p, t, `${base}/params/${k}`, real) : (ps.default as ValueT);
   }
   return out;
+}
+
+/**
+ * Время сцены шота для частиц: в шоте — по его «Времени» (слоумо, стоп-кадр); до начала (разгон) — обычным ходом.
+ * Симуляция идёт шагами реального времени, а шаг сцены = разница времени сцены (назад частицы не летят — стоят).
+ */
+function sceneClock(ctx: EvalContext, shot: ShotT, start: number): (t: number) => number {
+  const s0 = shotSceneTime(ctx, shot, start);
+  return (t) => (t < start ? s0 + (t - start) : shotSceneTime(ctx, shot, t));
 }
 
 export class ParticleSim {
@@ -103,7 +112,7 @@ export class ParticleSim {
     const t0 = start - prewarm;
     const src = this.#source(shot.layers, layer);
     const key = `${shotId}/${layerId}`;
-    const sig = JSON.stringify([layer, src, start, end, doc.grid, doc.comp.seed, doc.markers, doc.audio.map((a) => [a.id, a.offset, a.in, a.dur, a.analysis?.onsets.kick.length, a.analysis?.onsets.snare.length, a.analysis?.onsets.hat.length, a.analysis?.onsets.bass?.length])]);
+    const sig = JSON.stringify([layer, src, start, end, shot.params, doc.grid, doc.comp.seed, doc.markers, doc.audio.map((a) => [a.id, a.offset, a.in, a.dur, a.analysis?.onsets.kick.length, a.analysis?.onsets.snare.length, a.analysis?.onsets.hat.length, a.analysis?.onsets.bass?.length])]);
     let e = this.#entries.get(key);
     if (!e || e.sig !== sig) {
       e = { sig, t0, snaps: [], work: null, out: null, bytes: 0 };
@@ -113,6 +122,7 @@ export class ParticleSim {
     if (t < t0) return null;
     const k = Math.floor((t - t0) / DT + 1e-7);
     const ctx = evalContext(doc);
+    const clock = sceneClock(ctx, shot, start);
     const base = `shots/${shotId}/layers/${layerId}`;
     const maxN = Math.max(1, Math.min(500000, Math.floor(num(layer.params.maxParticles?.value, 20000))));
     // откуда продолжать: рабочее состояние (проигрывание) или ближайший снимок не позже k (скраб)
@@ -121,7 +131,7 @@ export class ParticleSim {
     if (!st || (snap && snap.step > st.step)) st = snap ? clone(snap) : this.#initial(doc, layer, maxN);
     if (st.data.length < maxN * S) { const d = new Float32Array(maxN * S); d.set(st.data.subarray(0, st.n * S)); st.data = d; }
     while (st.step < k) {
-      this.#step(ctx, doc, shot.layers, layer, base, st, t0, maxN, textPoints, src);
+      this.#step(ctx, doc, shot.layers, layer, base, st, t0, maxN, textPoints, src, clock);
       if (st.step % SNAP === 0 && !e.snaps.some((s) => s.step === st!.step)) {
         const c = clone(st);
         e.snaps.push(c);
@@ -131,7 +141,7 @@ export class ParticleSim {
       }
     }
     e.work = st;
-    return this.#output(ctx, layer, base, st, t, t0, e);
+    return this.#output(ctx, layer, base, st, t, t0, e, clock);
   }
 
   /** Слой-источник формы «Текст» (по id или имени). */
@@ -160,18 +170,20 @@ export class ParticleSim {
   }
 
   /** Один шаг: рождение новых частиц на отрезке (t, t + DT], силы, движение, смерть. */
-  #step(ctx: EvalContext, doc: ProjectDoc, layers: LayerT[], layer: LayerT, base: string, st: ParticleState, t0: number, maxN: number, textPoints: TextPoints | undefined, src: LayerT | undefined) {
+  #step(ctx: EvalContext, doc: ProjectDoc, layers: LayerT[], layer: LayerT, base: string, st: ParticleState, t0: number, maxN: number, textPoints: TextPoints | undefined, src: LayerT | undefined, clock: (t: number) => number) {
+    // ta, tb — реальное время трека (залпы на удары); za — время сцены, dt — шаг сцены (0 в стоп-кадре)
     const ta = t0 + st.step * DT, tb = ta + DT;
+    const za = clock(ta), dt = Math.max(0, clock(tb) - za);
     const mods = layer.stack.filter((i) => i.enabled && getSpec('module', i.type));
-    const P = (i: InstanceT) => paramsAt(ctx, 'module', i.type, i.params, ta, `${base}/stack/${i.id}`);
-    const L = paramsAt(ctx, 'layer', 'emitter', layer.params, ta, base);
+    const P = (i: InstanceT) => paramsAt(ctx, 'module', i.type, i.params, za, `${base}/stack/${i.id}`, ta);
+    const L = paramsAt(ctx, 'layer', 'emitter', layer.params, za, base, ta);
     const d = st.data;
 
     // сколько родится
     let born = 0;
     for (const m of mods) {
       if (m.type === 'spawnRate') {
-        st.acc += Math.max(0, num(P(m).rate, 0)) * DT;
+        st.acc += Math.max(0, num(P(m).rate, 0)) * dt;
         const whole = Math.floor(st.acc);
         born += whole; st.acc -= whole;
       } else if (m.type === 'spawnBurst') {
@@ -187,7 +199,7 @@ export class ParticleSim {
       const shape = mods.find((m) => m.type === 'shape');
       const sp = shape ? P(shape) : { kind: 'point', size: [1, 1, 1] };
       const init = mods.find((m) => m.type === 'init');
-      const ip = init ? P(init) : (paramsAt(ctx, 'module', 'init', {}, ta, '') as Record<string, ValueT>);
+      const ip = init ? P(init) : (paramsAt(ctx, 'module', 'init', {}, za, '', ta) as Record<string, ValueT>);
       const life = num(ip.life, 1.5), lifeVar = num(ip.lifeVar, 0.3), size = num(ip.size, 0.03), sizeVar = num(ip.sizeVar, 0.5);
       const speed = num(ip.speed, 1), speedVar = num(ip.speedVar, 0.5), spread = (num(ip.spread, 30) * Math.PI) / 180;
       const dir0 = vec(ip.direction, [0, 1, 0]);
@@ -199,7 +211,7 @@ export class ParticleSim {
       if (kind === 'text' && src && textPoints) {
         pts = textPoints(src);
         const sb = `${base.split('/layers/')[0]}/layers/${src.id}`;
-        const q = paramsAt(ctx, 'layer', src.type, src.params, ta, sb);
+        const q = paramsAt(ctx, 'layer', src.type, src.params, za, sb, ta);
         srcPos = vec(q.position, [0, 0, 0]); srcRot = vec(q.rotation, [0, 0, 0]); srcScale = num(q.scale, 1);
       }
       // направление: базис вокруг dir для конуса
@@ -253,13 +265,13 @@ export class ParticleSim {
       if (!p) continue;
       const n = st.n;
       if (m.type === 'gravity') {
-        const g = num(p.strength, -1) * DT;
+        const g = num(p.strength, -1) * dt;
         for (let i = 0; i < n; i++) d[i * S + 4]! += g;
       } else if (m.type === 'drag') {
-        const f = Math.max(0, 1 - num(p.amount, 0.5) * DT);
+        const f = Math.max(0, 1 - num(p.amount, 0.5) * dt);
         for (let i = 0; i < n; i++) { const o = i * S; d[o + 3]! *= f; d[o + 4]! *= f; d[o + 5]! *= f; }
       } else if (m.type === 'attract') {
-        const [tx, ty, tz] = vec(p.target, [0, 0, 0]), f = num(p.strength, 1) * DT;
+        const [tx, ty, tz] = vec(p.target, [0, 0, 0]), f = num(p.strength, 1) * dt;
         for (let i = 0; i < n; i++) {
           const o = i * S, dx = tx - d[o]!, dy = ty - d[o + 1]!, dz = tz - d[o + 2]!;
           const l = Math.hypot(dx, dy, dz) + 1e-4;
@@ -267,7 +279,7 @@ export class ParticleSim {
         }
       } else {
         // curl синусного векторного потенциала: поле без дивергенции, дёшево для 50 000 частиц
-        const s = num(p.scale, 1), f = num(p.strength, 0.5) * DT, ph = ta * num(p.speed, 0.5);
+        const s = num(p.scale, 1), f = num(p.strength, 0.5) * dt, ph = za * num(p.speed, 0.5);
         const p1 = ph + 1.3, q1 = ph * 0.7 + 4.1, p2 = ph * 1.1 + 2.7, q2 = ph * 0.9 + 0.4, p3 = ph * 0.8 + 5.2, q3 = ph * 1.2 + 3.3;
         for (let i = 0; i < n; i++) {
           const o = i * S, x = d[o]! * s, y = d[o + 1]! * s, z = d[o + 2]! * s;
@@ -285,8 +297,8 @@ export class ParticleSim {
     let i = 0;
     while (i < st.n) {
       const o = i * S;
-      d[o]! += d[o + 3]! * DT; d[o + 1]! += d[o + 4]! * DT; d[o + 2]! += d[o + 5]! * DT;
-      d[o + 6]! += DT;
+      d[o]! += d[o + 3]! * dt; d[o + 1]! += d[o + 4]! * dt; d[o + 2]! += d[o + 5]! * dt;
+      d[o + 6]! += dt;
       if (d[o + 6]! >= d[o + 7]!) {
         st.n--;
         if (i !== st.n) d.copyWithin(o, st.n * S, st.n * S + S);
@@ -297,14 +309,16 @@ export class ParticleSim {
   }
 
   /** Кадр из состояния: досчёт до t без изменения состояния, «За время жизни», параметры отрисовки. */
-  #output(ctx: EvalContext, layer: LayerT, base: string, st: ParticleState, t: number, t0: number, e: Entry): ParticleFrame {
-    const rem = Math.max(0, t - (t0 + st.step * DT));
+  #output(ctx: EvalContext, layer: LayerT, base: string, st: ParticleState, t: number, t0: number, e: Entry, clock: (t: number) => number): ParticleFrame {
+    const real = t;
+    t = clock(real);
+    const rem = Math.max(0, t - clock(t0 + st.step * DT));
     const mods = layer.stack.filter((i) => i.enabled && getSpec('module', i.type));
     const ol = mods.find((m) => m.type === 'overLife');
-    const op = ol ? paramsAt(ctx, 'module', 'overLife', ol.params, t, `${base}/stack/${ol.id}`) : null;
+    const op = ol ? paramsAt(ctx, 'module', 'overLife', ol.params, t, `${base}/stack/${ol.id}`, real) : null;
     const rm = mods.find((m) => m.type === 'render');
-    const rp = paramsAt(ctx, 'module', 'render', rm?.params ?? {}, t, rm ? `${base}/stack/${rm.id}` : '');
-    const opacity = Math.max(0, Math.min(1, num(paramsAt(ctx, 'layer', 'emitter', layer.params, t, base).opacity, 1)));
+    const rp = paramsAt(ctx, 'module', 'render', rm?.params ?? {}, t, rm ? `${base}/stack/${rm.id}` : '', real);
+    const opacity = Math.max(0, Math.min(1, num(paramsAt(ctx, 'layer', 'emitter', layer.params, t, base, real).opacity, 1)));
     const n = st.n;
     let out = e.out;
     if (!out || out.sizes.length < n) {

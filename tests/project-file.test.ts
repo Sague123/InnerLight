@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import { SCHEMA_VERSION } from '../src/core/schema.js';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -85,6 +86,6 @@ describe('файл проекта и автосохранение', () => {
   it('миграция: неизвестная будущая версия и мусор отклоняются понятной ошибкой', () => {
     expect(() => migrate({ version: 99 })).toThrow(MigrationError);
     expect(() => migrate('строка')).toThrow(MigrationError);
-    expect(migrate(fixtureStore().doc).version).toBe(3);
+    expect(migrate(fixtureStore().doc).version).toBe(SCHEMA_VERSION);
   });
 });

@@ -3,6 +3,7 @@ import { checkValue, getSpec, isAnimatable } from './registry.js';
 import { Project, SCHEMA_VERSION, type BehaviorT, type InstanceT, type LayerT, type ParamT, type ProjectDoc, type ShotT, type ValueT } from './schema.js';
 import { ProjectV1, type ProjectV1Doc } from './schema-v1.js';
 import { ProjectV2, type ProjectV2Doc } from './schema-v2.js';
+import { ProjectV3, type ProjectV3Doc, type ShotV3T } from './schema-v3.js';
 
 export class MigrationError extends Error {
   override name = 'MigrationError';
@@ -66,7 +67,7 @@ function migrateV1(v1: ProjectV1Doc): MigrationResult<ProjectV2Doc> {
   const grid = { bpm: v1.audio.bpm, downbeat: v1.audio.downbeat, beatsPerBar: 4, source: audio[0]?.analysis ? 'a1' : 'manual' };
   if (!v1.audio.file && v1.audio.onsets.length) warn('онсеты без аудиофайла не перенесены');
 
-  const shots: ShotT[] = v1.shots.map((s) => {
+  const shots: ShotV3T[] = v1.shots.map((s) => {
     const base = `shots/${s.id}`;
     // Камера v1 → слой-камера.
     const camId = `cam_${s.id}`;
@@ -179,14 +180,33 @@ function allIds(x: unknown, out = new Set<string>()): Set<string> {
  * v2 → v3: каждая прежняя «аудиодорожка» (файл со сдвигом) становится клипом на своей дорожке A1, A2…
  * id клипа — прежний id (на него ссылаются сетка, поведения, пометки и авторство), звучит весь файл, без fade.
  */
-export function migrateV2(v2: ProjectV2Doc): MigrationResult {
+export function migrateV2(v2: ProjectV2Doc): MigrationResult<ProjectV3Doc> {
   const ids = allIds(v2);
   let n = 0;
   const trackId = () => { let id: string; do id = `at${++n}`; while (ids.has(id)); return id; };
   const audioTracks = v2.audio.map((_, i) => ({ id: trackId(), name: `A${i + 1}`, gain: 1, muted: false }));
   const audio = v2.audio.map((a, i) => ({ ...a, track: audioTracks[i]!.id, in: 0, dur: null, fadeIn: 0, fadeOut: 0 }));
   const { version: _v, audio: _a, ...rest } = v2;
-  return { doc: { ...rest, version: SCHEMA_VERSION, audioTracks, audio }, warnings: [] };
+  return { doc: { ...rest, version: 3, audioTracks, audio }, warnings: [] };
+}
+
+/**
+ * v3 → v4: все шоты встают на одну видеодорожку V1 с непрозрачностью 100 % и обычным наложением — кадр тот же;
+ * файлов медиа нет, аудиоклипы ни с чем не связаны.
+ * Настройки проекта: файлы в старых проектах уже лежат в media/, поэтому новые тоже копируются (поменять — в настройках проекта).
+ */
+export function migrateV3(v3: ProjectV3Doc): MigrationResult {
+  const ids = allIds(v3);
+  let n = 0;
+  let track: string;
+  do track = `vt${++n}`; while (ids.has(track));
+  const shots = v3.shots.map((sh) => ({ ...sh, track, params: defaultParams('shot', 'shot') }));
+  const { version: _v, shots: _s, audio: _a, ...rest } = v3;
+  const audio = v3.audio.map((c) => ({ ...c, link: null }));
+  return {
+    doc: { ...rest, version: SCHEMA_VERSION, settings: { media: 'copy', exportFormat: 'mp4' }, videoTracks: [{ id: track, name: 'V1', hidden: false, locked: false }], shots, audio, media: [] },
+    warnings: [],
+  };
 }
 
 /** Привести проект любой поддерживаемой версии к текущей. */
@@ -196,20 +216,31 @@ export function migrateWithReport(raw: unknown): MigrationResult {
   if (typeof version !== 'number') throw new MigrationError('в проекте нет version');
   if (version > SCHEMA_VERSION) throw new MigrationError(`проект создан более новой версией (${version}), обнови приложение`);
   let result: MigrationResult;
-  if (version === 1 || version === 2) {
-    // цепочка: v1 → v2 → v3; предупреждения копятся
-    let v2: ProjectV2Doc, warnings: string[] = [];
-    if (version === 1) {
-      const v1 = ProjectV1.safeParse(raw);
-      if (!v1.success) throw new MigrationError(`проект v1 повреждён: ${v1.error.issues[0]?.message ?? ''}`);
-      ({ doc: v2, warnings } = migrateV1(v1.data as ProjectV1Doc));
+  if (version >= 1 && version <= 3) {
+    // цепочка: v1 → v2 → v3 → v4; предупреждения копятся
+    let warnings: string[] = [];
+    let v3: ProjectV3Doc;
+    if (version === 3) {
+      const p = ProjectV3.safeParse(raw);
+      if (!p.success) throw new MigrationError(`проект v3 повреждён: ${p.error.issues[0]?.message ?? ''}`);
+      v3 = structuredClone(raw) as ProjectV3Doc;
     } else {
-      const p = ProjectV2.safeParse(raw);
-      if (!p.success) throw new MigrationError(`проект v2 повреждён: ${p.error.issues[0]?.message ?? ''}`);
-      v2 = structuredClone(raw) as ProjectV2Doc;
+      let v2: ProjectV2Doc;
+      if (version === 1) {
+        const v1 = ProjectV1.safeParse(raw);
+        if (!v1.success) throw new MigrationError(`проект v1 повреждён: ${v1.error.issues[0]?.message ?? ''}`);
+        ({ doc: v2, warnings } = migrateV1(v1.data as ProjectV1Doc));
+      } else {
+        const p = ProjectV2.safeParse(raw);
+        if (!p.success) throw new MigrationError(`проект v2 повреждён: ${p.error.issues[0]?.message ?? ''}`);
+        v2 = structuredClone(raw) as ProjectV2Doc;
+      }
+      const r3 = migrateV2(v2);
+      v3 = r3.doc;
+      warnings = [...warnings, ...r3.warnings];
     }
-    const r3 = migrateV2(v2);
-    result = { doc: r3.doc, warnings: [...warnings, ...r3.warnings] };
+    const r4 = migrateV3(v3);
+    result = { doc: r4.doc, warnings: [...warnings, ...r4.warnings] };
   } else if (version === SCHEMA_VERSION) {
     result = { doc: raw as ProjectDoc, warnings: [] };
   } else throw new MigrationError(`нет миграции из версии ${version}`);

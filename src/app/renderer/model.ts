@@ -1,7 +1,8 @@
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
 import type { Sensitivity } from '../../core/analysis/onsets.js';
 import type { ProjectDoc } from '../../core/schema.js';
-import { Store, type JournalEntry } from '../../core/store.js';
+import { collectIds, Store, type JournalEntry } from '../../core/store.js';
+import { isLinkedFile } from '../../core/media.js';
 import type { InnerlightApi, OpenedProject } from '../preload/preload.js';
 import { AudioEngine } from './audio.js';
 import { evalContext, evaluateParam } from '../../core/evaluate.js';
@@ -9,37 +10,63 @@ import { resolveTime, timeContext } from '../../core/time.js';
 import type { ValueT } from '../../core/schema.js';
 import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
-import { fadeClip, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
+import { fadeClip, freeAudioTrack, mediaPlacement, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
 import { clipSpan } from '../../core/audio.js';
 import { loopTarget, playStart } from '../../core/range.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
+import { decodeGif, loadImage, MediaTextures } from './render/media.js';
 import { Command, compile } from '../../core/commands.js';
 import { applyPatches } from '../../core/patch.js';
+import * as sx from './selection.js';
+import { snapTo, type SnapExclude, type SnapTarget } from './snap.js';
+import type { MenuTarget } from './actions.js';
+import type { ObjectRef, PickMode, Ref, SelectionSet } from './selection.js';
 import { copyKeys, deleteKeysCommands, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
-import { DEFAULT_LAYOUT, type LayoutState } from './ui/Layout.js';
+import { activeWorkspace, addWorkspace, checkName, normalizeWorkspaces, removeWorkspace, resetActive, withLayout, workspaceForMode, type PanelKind, type WorkMode, type WorkspaceState } from './panels.js';
 
 /** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
 export type ViewKind = 'camera' | 'free' | 'top' | 'side' | 'front';
 export interface Pane { view: ViewKind; quality: PreviewQuality }
 
+/** Настройки пользователя: файл в папке данных приложения (через preload); без него — localStorage окна. */
+const prefCache: Record<string, unknown> = {};
 export function loadPref<T>(key: string, fallback: T): T {
-  try { const v = localStorage.getItem(`innerlight.${key}`); return v === null ? fallback : (JSON.parse(v) as T); } catch { return fallback; }
+  try {
+    const stored = key in prefCache ? prefCache[key] : window.innerlight?.prefs?.[key];
+    if (stored !== undefined) return stored as T;
+    const v = localStorage.getItem(`innerlight.${key}`);
+    return v === null ? fallback : (JSON.parse(v) as T);
+  } catch { return fallback; }
 }
 export function savePref(key: string, v: unknown) {
-  try { localStorage.setItem(`innerlight.${key}`, JSON.stringify(v)); } catch { /* нет хранилища — не страшно */ }
+  try {
+    if (window.innerlight?.setPref) { prefCache[key] = v; void window.innerlight.setPref(key, v); }
+    else localStorage.setItem(`innerlight.${key}`, JSON.stringify(v));
+  } catch { /* нет хранилища — не страшно */ }
 }
 
+/** Что окно умеет делать с панелями (реализует ui/Dock.tsx поверх dockview). */
+export interface DockHandle {
+  /** Собрать раскладку активного пространства заново (сохранённую или стандартную). */
+  load(): void;
+  /** another — открыть ещё одну такую же (если вид это допускает), а не показать уже открытую. */
+  open(kind: PanelKind, another?: boolean): string;
+  close(id: string): void;
+  /** Закрыть, если открыта хоть одна панель вида kind; иначе открыть. */
+  toggle(kind: PanelKind): void;
+  has(kind: PanelKind): boolean;
+  ids(): string[];
+  /** Текущая раскладка (для сохранения как нового пространства). */
+  snapshot(): unknown;
+  /** Вернуть раскладку, снятую snapshot (не меняя сохранённую в пространстве). */
+  restore(layout: unknown): void;
+}
 declare global { interface Window { innerlight: InnerlightApi } }
 
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
 
-export type Selection =
-  | { kind: 'shot'; id: string }
-  | { kind: 'layer'; shot: string; id: string }
-  | { kind: 'audio'; id: string }
-  | { kind: 'audioTrack'; id: string }
-  | { kind: 'marker'; id: string }
-  | null;
+/** Основной выделенный объект (или ничего). Всё множество выделения — `AppModel.sel`. */
+export type Selection = ObjectRef | null;
 
 export interface AnalysisState { status: 'running' | 'done' | 'error'; result?: AnalyzeResult; error?: string }
 export interface Toast { id: number; text: string; kind: 'info' | 'error'; action?: { label: string; run: () => void } }
@@ -51,8 +78,15 @@ export interface Toast { id: number; text: string; kind: 'info' | 'error'; actio
 export class AppModel {
   store: Store | null = null;
   project: Omit<OpenedProject, 'doc' | 'seq'> | null = null;
-  mode: 'montage' | 'scene' = 'montage';
-  selection: Selection = null;
+  /** Режим (Монтаж/Сцена) — свойство активного рабочего пространства; от него зависят горячие клавиши. */
+  get mode(): WorkMode { return activeWorkspace(this.workspaces).mode; }
+  /** Выделение: множество (слои, клипы, метки, дорожки, ключи вместе) с активным объектом. */
+  sel: SelectionSet = sx.EMPTY;
+  /** Активный объект — тот, что показывает инспектор. Остальные выделенные — в `sel.items`. */
+  get selection(): Selection { return this.sel.active; }
+  set selection(s: Selection) { this.#setSel(sx.selectOne(this.sel, s)); }
+  /** Область, где человек работал последним: от неё зависят «выделить всё» и инверсия. */
+  focusArea: 'layers' | 'clips' | 'keys' | 'viewport' | null = null;
   zoom = 90; // px на секунду
   snap = true;
   saveState: 'saved' | 'saving' | 'error' = 'saved';
@@ -93,7 +127,8 @@ export class AppModel {
   safeZones = false;
   /** Выделенный ключ (путь параметра + id) — для таймлайна слоёв и graph editor. */
   /** Выделенные ключи (в «Сцене»). Последний — основной: его кривая в списке, к нему «К ключу». */
-  selectedKeys: KeyRef[] = [];
+  get selectedKeys(): KeyRef[] { return sx.keysOf(this.sel); }
+  set selectedKeys(keys: KeyRef[]) { this.#setSel(sx.setKeys(this.sel, keys)); }
   get selectedKey(): KeyRef | null { return this.selectedKeys.at(-1) ?? null; }
   set selectedKey(k: KeyRef | null) { this.selectedKeys = k ? [k] : []; }
   /** Скопированные ключи (Mod+C) — живут, пока открыто окно. */
@@ -103,11 +138,12 @@ export class AppModel {
   /** Развёрнутые слои на таймлайне сцены. */
   expanded = new Set<string>();
   /** Graph editor вместо строк ключей. */
-  graphOpen = false;
   /** Палитра Mod+K. */
   paletteOpen = false;
   /** Окно экспорта. */
   exportOpen = false;
+  /** Окно настроек проекта: перед созданием нового или у открытого. */
+  projectSetup: 'new' | 'edit' | null = null;
   /** Окно выбора эффекта: куда кладём (стек слоя или пост шота). */
   fxBrowser: { target: string; title: string } | null = null;
   /** Пресеты эффектов пользователя (общие для всех проектов). */
@@ -131,8 +167,6 @@ export class AppModel {
   lyricsOpen = false;
   /** Claude в приложении (ставится в main.tsx). */
   claude!: ClaudeSession;
-  /** Правая панель: инспектор или Claude. */
-  rightTab: 'inspector' | 'claude' = 'inspector';
   /** Параметр, к которому перейти в инспекторе (из палитры). */
   focusPath: string | null = null;
   /** Документ предпросмотра во время перетаскивания (гизмо, ключи) — до отпускания мыши. */
@@ -145,6 +179,19 @@ export class AppModel {
   previewScale = 1;
   /** Пререндер: готовые кадры в памяти. */
   readonly cache = new PreviewCache<ImageBitmap>();
+  #media: MediaTextures | null = null;
+  /** Текстуры фото, GIF и видео превью — общие для всех панелей; новые на каждый открытый проект. */
+  get media(): MediaTextures | null {
+    const dir = this.project?.dir;
+    if (!dir) return null;
+    if (this.#media?.dir !== dir) {
+      this.#media?.dispose();
+      this.#media = new MediaTextures(this.api, dir);
+      this.#media.onReady = () => { this.cache.clear(); this.renderNow(); this.changed(); };
+      this.#media.onFrame = () => { if (!this.prerender) this.renderNow(); };
+    }
+    return this.#media;
+  }
   /** Идёт пререндер: кадры [from, to] и следующий. */
   prerender: { from: number; to: number; next: number } | null = null;
 
@@ -154,9 +201,49 @@ export class AppModel {
   closeParticles() { this.particles = null; this.changed(); }
 
   /** Раскладка окна: размеры и видимость панелей. */
-  layout: LayoutState = { ...DEFAULT_LAYOUT, ...loadPref<Partial<LayoutState>>('layout', {}) };
-  setLayout(p: Partial<LayoutState>) { this.layout = { ...this.layout, ...p }; savePref('layout', this.layout); this.changed(); }
-  resetLayout() { this.setLayout({ ...DEFAULT_LAYOUT }); }
+  /** Рабочие пространства и раскладка панелей — настройки пользователя, не документ. */
+  workspaces: WorkspaceState = normalizeWorkspaces(loadPref<unknown>('workspaces', null));
+  /** Управление панелями окна; ставит ui/Dock.tsx, пока он на экране. */
+  dock: DockHandle | null = null;
+  #saveWorkspaces() { savePref('workspaces', this.workspaces); this.changed(); }
+  /** Раскладка изменилась (перетащили, закрыли, открыли панель) — запомнить в активном пространстве. */
+  rememberLayout(layout: unknown) { this.workspaces = withLayout(this.workspaces, layout); this.#saveWorkspaces(); }
+  setWorkspace(name: string) {
+    if (name === this.workspaces.active || !this.workspaces.items.some((w) => w.name === name)) return;
+    this.workspaces = { ...this.workspaces, active: name };
+    this.#saveWorkspaces();
+    this.dock?.load();
+  }
+  /** Стандартная раскладка активного пространства. */
+  resetLayout() { this.workspaces = resetActive(this.workspaces); this.#saveWorkspaces(); this.dock?.load(); }
+  /** Сохранить текущую раскладку как новое пространство и перейти в него. */
+  saveWorkspaceAs(raw: string): string | null {
+    const c = checkName(this.workspaces, raw);
+    if (!c.ok) return c.why;
+    this.workspaces = addWorkspace(this.workspaces, c.name, this.dock?.snapshot() ?? activeWorkspace(this.workspaces).layout);
+    this.#saveWorkspaces();
+    return null;
+  }
+  deleteWorkspace(name: string) {
+    const was = this.workspaces.active;
+    this.workspaces = removeWorkspace(this.workspaces, name);
+    this.#saveWorkspaces();
+    if (was !== this.workspaces.active) this.dock?.load();
+  }
+  /** Открыть панель (или показать, если уже открыта); новую — рядом с подходящей. */
+  openPanel(kind: PanelKind, another = false) { this.dock?.open(kind, another); }
+  /** Graph editor открывается своей панелью — для этого параметра (если дан). */
+  openGraph(path?: string) { if (path) this.graphPath = path; this.dock?.open('graph'); this.changed(); }
+  #focusSaved: unknown | null = null;
+  /** «Только вьюпорт»: спрятать все остальные панели; ещё раз — вернуть как было. */
+  toggleFocusLayout() {
+    const d = this.dock;
+    if (!d) return;
+    if (this.#focusSaved) { const l = this.#focusSaved; this.#focusSaved = null; d.restore(l); return; }
+    this.#focusSaved = d.snapshot();
+    for (const id of d.ids()) if (!id.startsWith('viewport')) d.close(id);
+  }
+  get graphOpen() { return !!this.dock?.has('graph'); }
 
   setPreviewQuality(q: PreviewQuality) { this.previewQuality = q; savePref('previewQuality', q); this.changed(); }
   /** Пререндер выделенного шота (или всего клипа) в память — потом играет без рывков. */
@@ -217,16 +304,67 @@ export class AppModel {
     await this.close();
     this.store = new Store(p.doc, { seq: p.seq });
     this.project = { dir: p.dir, name: p.name, warnings: p.warnings };
-    this.selection = null;
+    this.sel = sx.EMPTY;
     this.analysis = {};
     this.#time = 0;
     this.#unsub = this.store.subscribe((e) => {
       if (e.type === 'journal') { this.#pending.push(e.entry); this.#scheduleSave(); }
+      if (e.type === 'change') this.#pruneSelection();
       if (e.type === 'change' || e.type === 'task' || e.type === 'request' || e.type === 'suggestions') this.changed();
     });
     this.changed();
     for (const w of p.warnings) this.toast(`Проект обновлён до новой версии: ${w}`);
+    await this.checkMissing();
     await this.loadAudio();
+  }
+
+  /** Файлы проекта (медиа и звук), которых нет на диске: показываются полосой «Не найдены файлы». */
+  missing: string[] = [];
+  missingHidden = false;
+  /** Все файлы документа (медиа и звук) без повторов. */
+  #files(doc: ProjectDoc) { return [...new Set([...doc.media.map((m) => m.file), ...doc.audio.flatMap((a) => (a.file ? [a.file] : []))])]; }
+  async checkMissing() {
+    const doc = this.doc, dir = this.project?.dir;
+    if (!doc || !dir) return;
+    try { this.missing = await this.api.mediaMissing(dir, this.#files(doc)); } catch { this.missing = []; }
+    this.changed();
+  }
+  /** Команды: везде, где стоит путь from, — путь to (медиа и аудиоклипы). */
+  #repath(doc: ProjectDoc, map: Record<string, string>): unknown[] {
+    const cmds: unknown[] = [];
+    for (const m of doc.media) if (map[m.file] && map[m.file] !== m.file) cmds.push({ type: 'set_media', media: m.id, file: map[m.file] });
+    for (const a of doc.audio) if (a.file && map[a.file] && map[a.file] !== a.file) cmds.push({ type: 'set_audio', clip: a.id, file: map[a.file] });
+    return cmds;
+  }
+  /** «Найти файл…»: человек показывает, где теперь файл; путь меняется во всех местах, где он стоит. */
+  async locateFile(file: string) {
+    const doc = this.doc, dir = this.project?.dir;
+    if (!doc || !dir) return;
+    const to = await this.api.mediaLocate(dir, file, doc.settings.media);
+    if (!to) return;
+    const cmds = this.#repath(doc, { [file]: to });
+    if (cmds.length && this.dispatch(cmds, 'найти файл')) {
+      this.media?.load(this.doc!);
+      await this.checkMissing();
+      await this.loadAudio();
+    }
+  }
+  /** «Собрать файлы» (как в After Effects): копии всех внешних файлов — в media/ проекта, пути в документе — на копии. */
+  async collectFiles() {
+    const doc = this.doc, dir = this.project?.dir;
+    if (!doc || !dir) return;
+    const external = this.#files(doc).filter((f) => isLinkedFile(f) && !this.missing.includes(f));
+    if (!external.length) return this.toast(this.missing.length ? 'Внешних файлов нет; не найденные файлы сначала найди' : 'Все файлы уже в папке проекта');
+    let map: Record<string, string>;
+    try { map = await this.api.mediaCollect(dir, external); }
+    catch (e) { return this.toast(`Не удалось собрать файлы: ${(e as Error).message}`, 'error'); }
+    const cmds = this.#repath(this.doc!, map);
+    if (cmds.length && this.dispatch(cmds, 'собрать файлы')) {
+      this.media?.load(this.doc!);
+      await this.loadAudio();
+      this.toast(`Собрано в media/: ${Object.keys(map).length} ${Object.keys(map).length === 1 ? 'файл' : 'файлов'}. Проект можно переносить целиком.`);
+    }
+    await this.checkMissing();
   }
 
   async close() {
@@ -243,7 +381,7 @@ export class AppModel {
     if (!doc || !dir) return;
     for (const tr of doc.audio) {
       if (!tr.file || this.audio.has(tr.file)) continue;
-      try { await this.audio.load(tr.file, () => this.api.readMedia(dir, tr.file!)); }
+      try { await this.audio.load(tr.file, () => this.#readAudio(dir, tr.file!)); }
       catch (e) { this.toast(`Не удалось прочитать «${tr.name}»: ${(e as Error).message}`, 'error'); }
     }
     this.changed();
@@ -288,10 +426,175 @@ export class AppModel {
   undo() { if (this.store?.canUndo) this.store.undo(); }
   redo() { if (this.store?.canRedo) this.store.redo(); }
 
-  select(s: Selection) {
-    this.selection = s;
-    // пока человек держит слой выделенным, Claude его не трогает; выделенный шот (например, чтобы пометить) не блокируется
-    this.store?.setEditing(s?.kind === 'layer' ? [s.id] : []);
+  /** Шот под плейхедом для правки: выделенный (или шот выделенного слоя), если он стоит на этом моменте, иначе — верхний видимый. */
+  shotHere(t = this.time) {
+    const doc = this.doc;
+    if (!doc) return undefined;
+    const sel = this.focusShotId;
+    if (sel) { const mine = shotSpans(doc).find((x) => x.shot.id === sel); if (mine && t >= mine.start && t < mine.end) return mine; }
+    return shotAt(doc, t);
+  }
+  /** Видеодорожка, куда идут новые шоты: выделенная дорожка, дорожка выделенного шота или V1. */
+  get activeVideoTrack(): string | undefined {
+    const doc = this.doc, s = this.selection;
+    if (!doc) return undefined;
+    if (s?.kind === 'videoTrack') return s.id;
+    const sid = this.focusShotId;
+    return (sid ? doc.shots.find((x) => x.id === sid)?.track : undefined) ?? doc.videoTracks[0]?.id;
+  }
+  /** Шот, который правят: выделенный шот или шот выделенного слоя (в кадре виден он, если стоит на этом моменте). */
+  get focusShotId(): string | null {
+    const s = this.selection;
+    return s?.kind === 'shot' ? s.id : s?.kind === 'layer' ? s.shot : null;
+  }
+
+  /** Выделить один объект (или снять выделение объектов). */
+  select(s: Selection) { this.#setSel(sx.selectOne(this.sel, s)); }
+  /** Клик по объекту с модификаторами: Ctrl/Cmd — добавить или убрать, Shift — диапазон по порядку order. */
+  pick(r: ObjectRef, mode: PickMode, order: readonly ObjectRef[] = []) { this.#setSel(sx.pick(this.sel, r, mode, order)); }
+  /** Режим клика по событию мыши: Ctrl (Cmd на macOS) — добавить, Shift — диапазон. */
+  pickMode(e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): PickMode {
+    return e.ctrlKey || e.metaKey ? 'toggle' : e.shiftKey ? 'range' : 'replace';
+  }
+  isSelected(r: Ref): boolean { return sx.has(this.sel, r); }
+  get selectedObjects(): ObjectRef[] { return sx.objectsOf(this.sel); }
+  /** Выделенные слои. */
+  get selectedLayers(): Extract<ObjectRef, { kind: 'layer' }>[] { return this.selectedObjects.filter((r): r is Extract<ObjectRef, { kind: 'layer' }> => r.kind === 'layer'); }
+  /** Слои, которых коснётся действие над слоем l: все выделенные, если l среди них, иначе только он. */
+  layerTargets(shot: string, id: string): Extract<ObjectRef, { kind: 'layer' }>[] {
+    const me = { kind: 'layer' as const, shot, id };
+    return this.isSelected(me) ? this.selectedLayers : [me];
+  }
+  /** Все объекты области в порядке показа: слои шота, клипы монтажа. */
+  areaObjects(area: 'layers' | 'clips', shot?: string): ObjectRef[] {
+    const doc = this.doc;
+    if (!doc) return [];
+    if (area === 'layers') return (doc.shots.find((x) => x.id === shot)?.layers ?? []).map((l) => ({ kind: 'layer' as const, shot: shot!, id: l.id }));
+    return this.clipOrder();
+  }
+  /** К чему прилипло перетаскиваемое сейчас (для подсказки на таймлайне); null — ни к чему. */
+  snapHit: SnapTarget | null = null;
+  /**
+   * Куда прилипнет время t при перетаскивании: метки, края клипов, ключи, плейхед, отрезок, начало и конец — в радиусе 8 px,
+   * иначе сетка долей (division: 1 доли, 2 восьмые, 4 шестнадцатые). Привязка выключена (кнопка «Снап») или free (Shift) — свободно.
+   * offsets — другие края тянутого объекта (конец клипа, схваченного за начало).
+   */
+  snapAt(t: number, o: { free?: boolean; division?: number; offsets?: number[]; exclude?: SnapExclude; keys?: string | null } = {}): number {
+    const doc = this.doc;
+    if (!doc || !this.snap || o.free) { this.#setSnapHit(null); return Math.round(t * 1000) / 1000; }
+    const r = snapTo({ doc, playhead: this.time, fileDur: (f) => this.fileDur(f) }, { t, zoom: this.zoom, division: o.division ?? 2, ...(o.offsets ? { offsets: o.offsets } : {}), ...(o.exclude ? { exclude: o.exclude } : {}), keysOfShot: o.keys ?? null });
+    this.#setSnapHit(r.hit);
+    return r.t;
+  }
+  /** Жест закончился — убрать подсказку привязки. */
+  endSnap() { this.#setSnapHit(null); }
+  #setSnapHit(h: SnapTarget | null) {
+    if (h?.t === this.snapHit?.t && h?.label === this.snapHit?.label) return;
+    this.snapHit = h;
+    this.changed();
+  }
+  /** Дубль слоёв шота со всей анимацией — одной записью истории; копия встаёт над исходным слоем и выделяется. */
+  duplicateLayers(shotId: string, ids: string[]): boolean {
+    const doc = this.doc;
+    const shot = doc?.shots.find((x) => x.id === shotId);
+    if (!doc || !shot) return false;
+    const ls = shot.layers.filter((l) => ids.includes(l.id));
+    if (!ls.length) return false;
+    const taken = new Set(doc.shots.flatMap((x) => x.layers.map((y) => y.id)));
+    const cmds: unknown[] = [], made: string[] = [];
+    // с конца, чтобы индексы вставки не съезжали
+    for (const l of [...ls].sort((a, b) => shot.layers.indexOf(b) - shot.layers.indexOf(a))) {
+      let id = `${l.id}c`, n = 2;
+      while (taken.has(id)) id = `${l.id}c${n++}`;
+      taken.add(id); made.push(id);
+      const base = `shots/${shot.id}/layers/${id}`;
+      cmds.push({ type: 'add_layer', shot: shot.id, index: shot.layers.indexOf(l) + 1, layer: { id, type: l.type, name: `${l.name} копия`, parent: l.parent, source: l.source, params: Object.fromEntries(Object.entries(l.params).map(([k, p]) => [k, p.value])) } });
+      for (const [k, p] of Object.entries(l.params)) {
+        if (p.keys.length) cmds.push({ type: 'set_keys', target: `${base}/params/${k}`, keys: p.keys.map((x) => ({ time: x.time, v: x.v, ease: x.ease })) });
+        for (const b of p.behaviors) cmds.push({ type: 'add_behavior', target: `${base}/params/${k}`, behavior: { type: b.type, params: b.params } });
+        if (p.expr) cmds.push({ type: 'set_expr', target: `${base}/params/${k}`, expr: p.expr });
+      }
+      for (const it of l.stack) cmds.push({ type: 'add_stack', target: base, item: { type: it.type, params: Object.fromEntries(Object.entries(it.params).map(([k, p]) => [k, p.value])) } });
+    }
+    if (!this.dispatch(cmds, ls.length > 1 ? `дубль слоёв (${ls.length})` : 'дубль слоя')) return false;
+    this.select({ kind: 'layer', shot: shot.id, id: made[0]! });
+    made.slice(1).forEach((id) => this.pick({ kind: 'layer', shot: shot.id, id }, 'toggle'));
+    return true;
+  }
+
+  /** Открытое контекстное меню: где и для чего. */
+  menu: { x: number; y: number; target: MenuTarget } | null = null;
+  /** Время события, открывшего меню: «contextmenu» того же отпускания кнопки (Windows) не должно сразу закрыть меню. */
+  menuStamp = 0;
+  /**
+   * Правый клик: если объект не выделен — выделить его (выделенное множество сохраняется, если клик по его части),
+   * потом показать меню места. Действия меню работают с выделением.
+   */
+  openMenu(e: { clientX: number; clientY: number; timeStamp?: number; preventDefault(): void; stopPropagation(): void }, target: MenuTarget, ref?: ObjectRef) {
+    e.preventDefault(); e.stopPropagation();
+    if (ref && !this.isSelected(ref)) this.select(ref);
+    this.menu = { x: e.clientX, y: e.clientY, target };
+    this.menuStamp = e.timeStamp ?? 0;
+    this.changed();
+  }
+  closeMenu() { if (this.menu) { this.menu = null; this.changed(); } }
+
+  /** Клипы монтажа (шоты и аудио) по времени начала — порядок для Shift-диапазона на таймлайне. */
+  clipOrder(): ObjectRef[] {
+    const doc = this.doc;
+    if (!doc) return [];
+    const items: { r: ObjectRef; t: number }[] = [
+      ...shotSpans(doc).map((x) => ({ r: { kind: 'shot' as const, id: x.shot.id }, t: x.start })),
+      ...doc.audio.map((c) => ({ r: { kind: 'audio' as const, id: c.id }, t: clipSpan(c, this.fileDur(c.file)).a })),
+    ];
+    return items.sort((a, b) => a.t - b.t).map((x) => x.r);
+  }
+  /** Mod+A: выделить всё там, где человек работал; в «Сцене» без выбора области — все слои шота. */
+  selectAll(): boolean {
+    const doc = this.doc;
+    if (!doc) return false;
+    if (this.focusArea === 'keys' || (!this.focusArea && this.mode === 'scene' && this.selection?.kind === 'layer' && this.selectedKeys.length)) return this.selectAllKeys();
+    const area = this.focusArea === 'clips' || (this.mode === 'montage' && this.focusArea !== 'layers') ? 'clips' : 'layers';
+    const shot = this.focusShotId ?? this.shotHere()?.shot.id;
+    const order = this.areaObjects(area, shot ?? undefined);
+    if (!order.length) return false;
+    this.#setSel(sx.selectAll(this.sel, order));
+    return true;
+  }
+  /** Инвертировать выделение в области (Mod+Shift+I). */
+  invertSelection(): boolean {
+    const doc = this.doc;
+    if (!doc) return false;
+    const area = this.focusArea === 'clips' || (this.mode === 'montage' && this.focusArea !== 'layers') ? 'clips' : 'layers';
+    const shot = this.focusShotId ?? this.shotHere()?.shot.id;
+    const order = this.areaObjects(area, shot ?? undefined);
+    if (!order.length) return false;
+    this.#setSel(sx.invert(this.sel, order));
+    return true;
+  }
+  clearSelection() { this.#setSel(sx.clear()); }
+  /** Удалили, отменили или откатили — выделение не должно ссылаться на то, чего нет. */
+  #pruneSelection() {
+    const doc = this.doc;
+    if (!doc || !this.sel.items.length) return;
+    const next = sx.prune(this.sel, (r) => {
+      switch (r.kind) {
+        case 'shot': return doc.shots.some((x) => x.id === r.id);
+        case 'layer': return !!doc.shots.find((x) => x.id === r.shot)?.layers.some((l) => l.id === r.id);
+        case 'audio': return doc.audio.some((x) => x.id === r.id);
+        case 'audioTrack': return doc.audioTracks.some((x) => x.id === r.id);
+        case 'videoTrack': return doc.videoTracks.some((x) => x.id === r.id);
+        case 'marker': return doc.markers.some((x) => x.id === r.id);
+        case 'key': return !!paramRef(doc, r.path)?.param?.keys.some((k) => k.id === r.id);
+      }
+    });
+    if (next !== this.sel) { this.sel = next; this.store?.setEditing(this.selectedLayers.map((l) => l.id)); }
+  }
+  #setSel(next: SelectionSet) {
+    if (next === this.sel) return;
+    this.sel = next;
+    // пока человек держит слои выделенными, Claude их не трогает; выделенный шот (например, чтобы пометить) не блокируется
+    this.store?.setEditing(this.selectedLayers.map((l) => l.id));
     this.changed();
   }
 
@@ -375,9 +678,10 @@ export class AppModel {
   setView(v: ViewKind) { this.view = v; savePref('panes', this.panes); this.changed(); }
   /** Скрытые во вьюпорте слои (только вид: в кадр и экспорт попадают). */
   hiddenLayers = new Set<string>();
-  toggleHidden(id: string) { const s = new Set(this.hiddenLayers); s.has(id) ? s.delete(id) : s.add(id); this.hiddenLayers = s; this.changed(); }
-  toggleSolo(id: string) { this.solo.has(id) ? this.solo.delete(id) : this.solo.add(id); this.solo = new Set(this.solo); this.changed(); }
-  setMode(m: AppModel['mode']) { this.mode = m; this.changed(); }
+  /** Скрыть слой во вьюпорте (вид, не документ). on — задать явно (для действий над несколькими слоями), иначе переключить. */
+  toggleHidden(id: string, on?: boolean) { const s = new Set(this.hiddenLayers); (on ?? !s.has(id)) ? s.add(id) : s.delete(id); this.hiddenLayers = s; this.changed(); }
+  toggleSolo(id: string, on?: boolean) { (on ?? !this.solo.has(id)) ? this.solo.add(id) : this.solo.delete(id); this.solo = new Set(this.solo); this.changed(); }
+  setMode(m: WorkMode) { this.setWorkspace(workspaceForMode(this.workspaces, m)); }
 
   /* ─── плеер ─── */
   play() {
@@ -413,17 +717,18 @@ export class AppModel {
   addShot(bars = 1) {
     const doc = this.doc;
     if (!doc) return;
-    let r = newShotRange(doc, this.time, bars, this.snap);
+    const track = this.activeVideoTrack;
+    let r = newShotRange(doc, this.time, bars, this.snap, track);
     const cmds: unknown[] = [];
     if (!r || r.end - r.start < bars * doc.grid.beatsPerBar * (60 / doc.grid.bpm) - 1e-3) {
       // упёрлись в конец клипа — клип удлиняется под шот (той же записью истории)
       const room = { ...doc, comp: { ...doc.comp, duration: doc.comp.duration + bars * doc.grid.beatsPerBar * (60 / doc.grid.bpm) + 1 } };
-      const r2 = newShotRange(room, this.time, bars, this.snap);
+      const r2 = newShotRange(room, this.time, bars, this.snap, track);
       if (r2 && r2.end > doc.comp.duration + 1e-6) { r = r2; cmds.push({ type: 'set_comp', duration: Math.ceil(r2.end * 100) / 100 }); }
     }
-    if (!r) return this.toast('Здесь уже есть шот', 'error');
+    if (!r) return this.toast('Здесь на этой дорожке уже есть шот — выбери другую дорожку или место', 'error');
     const n = doc.shots.length + 1;
-    if (this.dispatch([...cmds, { type: 'add_shot', name: `Шот ${n}`, start: { s: r.start }, end: { s: r.end } }], 'новый шот')) {
+    if (this.dispatch([...cmds, { type: 'add_shot', name: `Шот ${n}`, start: { s: r.start }, end: { s: r.end }, ...(track ? { track } : {}) }], 'новый шот')) {
       if (cmds.length) this.toast(`Клип удлинён до ${this.doc!.comp.duration.toFixed(2)} с под шот`);
       const created = this.doc!.shots.find((s) => s.name === `Шот ${n}`);
       if (created) this.select({ kind: 'shot', id: created.id });
@@ -434,7 +739,7 @@ export class AppModel {
     if (!doc) return;
     if (this.splitAudio()) return; // выделен аудиоклип — режется он
     const t = this.snap ? snapTime(doc.grid, this.time) : this.time;
-    const span = shotAt(doc, t);
+    const span = this.shotHere(t);
     if (!span || t - span.start < 0.05 || span.end - t < 0.05) return this.toast('Поставь плейхед внутрь шота, чтобы разрезать', 'error');
     this.dispatch([{ type: 'split_shot', shot: span.shot.id, at: Math.round(t * 10000) / 10000 }], 'разрез шота');
   }
@@ -523,26 +828,104 @@ export class AppModel {
     if (v === undefined) return;
     this.dispatch([{ type: 'set_key', target: path, key: { time: { s: Math.round(this.time * 10000) / 10000 }, v } }], 'ключ');
   }
+  /** Удалить всё выделенное объектами одной записью истории (шот уносит свои слои). */
   deleteSelection() {
-    const s = this.selection, doc = this.doc;
-    if (!s || !doc) return;
-    const ok =
-      s.kind === 'shot' ? this.dispatch([{ type: 'remove_shot', shot: s.id }]) :
-      s.kind === 'layer' ? this.dispatch([{ type: 'remove_layer', shot: s.shot, layer: s.id }]) :
-      s.kind === 'audio' ? this.dispatch([{ type: 'remove_audio', clip: s.id }], 'удалить аудиоклип') :
-      s.kind === 'audioTrack' ? this.dispatch([{ type: 'remove_audio_track', track: s.id, withClips: true }], 'удалить аудиодорожку') :
-      s.kind === 'marker' ? this.dispatch([{ type: 'remove_marker', marker: s.id, detach: true }]) : false;
-    if (ok) this.select(null);
+    const doc = this.doc;
+    const objs = this.selectedObjects;
+    if (!objs.length || !doc) return;
+    const shots = new Set(objs.filter((r) => r.kind === 'shot').map((r) => r.id));
+    const cmds: Record<string, unknown>[] = [];
+    for (const r of objs) {
+      if (r.kind === 'shot') cmds.push({ type: 'remove_shot', shot: r.id });
+      else if (r.kind === 'layer') { if (!shots.has(r.shot)) cmds.push({ type: 'remove_layer', shot: r.shot, layer: r.id }); }
+      else if (r.kind === 'audio') cmds.push({ type: 'remove_audio', clip: r.id });
+      else if (r.kind === 'audioTrack') cmds.push({ type: 'remove_audio_track', track: r.id, withClips: true });
+      else if (r.kind === 'marker') cmds.push({ type: 'remove_marker', marker: r.id, detach: true });
+    }
+    if (!cmds.length) return;
+    // клип, чья дорожка тоже удаляется, уйдёт вместе с ней
+    const tracks = new Set(objs.filter((r) => r.kind === 'audioTrack').map((r) => r.id));
+    const clean = cmds.filter((c) => !(c.type === 'remove_audio' && tracks.has(doc.audio.find((a) => a.id === c.clip)?.track ?? '')));
+    const one = objs.length === 1;
+    const label = !one ? `удалить выделенное (${objs.length})` : objs[0]!.kind === 'audio' ? 'удалить аудиоклип' : objs[0]!.kind === 'audioTrack' ? 'удалить аудиодорожку' : undefined;
+    if (this.dispatch(clean, label)) this.clearSelection();
   }
 
   /**
    * Добавить аудио. at — куда бросили файл: момент и дорожка (если на ней свободно). Без at: первая музыка — с нуля,
    * остальное — в плейхед; дорожка — новая. Файлы сначала загружаются, чтобы у клипа сразу была длина.
    */
+  /** Байты звука для плеера: у видео — звуковая дорожка, извлечённая в cache/. */
+  async #readAudio(dir: string, file: string): Promise<Uint8Array> {
+    const video = this.doc?.media.some((m) => m.file === file && m.kind === 'video');
+    return this.api.readMedia(dir, video ? await this.api.mediaAudio(dir, file) : file);
+  }
+
+  /**
+   * Импорт фото, GIF и видео (ссылкой или копией — по настройке проекта). Каждый файл — свой шот с одним слоем «Медиа»
+   * в исходном размере: фото — 1 с, GIF и видео — на свою длину; у видео со звуком — связанный аудиоклип.
+   * at — момент и дорожка (перетаскивание на таймлайн); без него — плейхед и активная дорожка.
+   * into — слоем в шот под плейхедом (если он есть): 'scene' — плоскостью в 3D (перетаскивание во вьюпорт), 'frame' — на весь кадр («+ Слой»).
+   */
+  async importMedia(paths?: string[], at?: { t: number; track?: string }, into: 'scene' | 'frame' | null = null) {
+    const dir = this.project?.dir, doc0 = this.doc;
+    if (!dir || !doc0) return;
+    const got = await this.api.importMedia(dir, doc0.settings.media, paths);
+    for (const g of got) if ('error' in g) this.toast(`«${g.name}»: ${g.error}`, 'error');
+    const files = got.filter((g): g is Extract<typeof g, { info: unknown }> => 'info' in g);
+    if (paths?.length && !got.length) this.toast('Это не фото и не видео: подходят PNG, JPG, WEBP, HEIC, AVIF, GIF, MP4, MOV, WEBM, MKV', 'error');
+    if (!files.length) return;
+    const before = doc0.comp.duration;
+    let t = r4(Math.max(0, at?.t ?? this.time));
+    let selected: { kind: 'layer'; shot: string; id: string } | null = null;
+    for (const f of files) {
+      const info = { ...f.info };
+      // фото: размер после поворота по EXIF (как его покажет браузер); GIF: длина по кадрам декодера
+      try {
+        if (info.kind === 'image' && !/\.(heic|heif)$/i.test(f.file)) { const img = await loadImage(await this.api.readMedia(dir, f.file), f.file); info.w = img.naturalWidth; info.h = img.naturalHeight; }
+        if (info.kind === 'gif') { const g = await decodeGif(await this.api.readMedia(dir, f.file)); info.dur = g.ends[g.ends.length - 1]! || info.dur; for (const b of g.frames) b.close(); }
+      } catch { /* остаётся то, что сказал FFmpeg */ }
+      const doc = this.doc!;
+      const taken = collectIds(doc);
+      const fresh = (p: string) => { let n = 1; while (taken.has(`${p}${n}`)) n++; taken.add(`${p}${n}`); return `${p}${n}`; };
+      const mediaId = fresh('m'), layerId = fresh('l');
+      const len = info.kind === 'image' ? 1 : Math.max(1 / doc.comp.fps, r4(info.dur ?? 1));
+      const cmds: unknown[] = [{ type: 'add_media', media: { id: mediaId, name: f.name, file: f.file, kind: info.kind, w: info.w, h: info.h, dur: info.dur, fps: info.fps, alpha: info.alpha, audio: info.audio } }];
+      const layer = { id: layerId, type: 'media', name: f.name, source: `media:${mediaId}`, params: { ...(info.kind === 'gif' ? { end: 'loop' } : {}), ...(into === 'scene' ? { space: 'scene' } : {}) } };
+      const here = into ? this.shotHere(t) : undefined;
+      if (here) {
+        cmds.push({ type: 'add_layer', shot: here.shot.id, layer });
+        this.dispatch(cmds, `медиа ${f.name}`);
+        selected = { kind: 'layer', shot: here.shot.id, id: layerId };
+        continue;
+      }
+      const shotId = fresh('s');
+      const place = mediaPlacement(doc, t, len, at?.track ?? this.activeVideoTrack);
+      let track = place.track;
+      if (!track) { track = fresh('vt'); cmds.push({ type: 'add_video_track', track: { id: track } }); }
+      if (place.end > doc.comp.duration + 1e-6) cmds.push({ type: 'set_comp', duration: Math.ceil(place.end * 100) / 100 });
+      cmds.push({ type: 'add_shot', id: shotId, name: f.name, start: { s: r4(place.start) }, end: { s: r4(place.end) }, track, camera: false });
+      cmds.push({ type: 'add_layer', shot: shotId, layer });
+      if (info.kind === 'video' && info.audio) {
+        const at2 = freeAudioTrack(doc, place.start, place.end, (x) => (x ? this.audio.duration(x) || undefined : undefined));
+        cmds.push({ type: 'add_audio', clip: { name: f.name, file: f.file, role: 'sfx', offset: r4(place.start), dur: r4(len), link: shotId, ...(at2 ? { track: at2 } : {}) } });
+      }
+      if (!this.dispatch(cmds, `медиа ${f.name}`)) return;
+      selected = { kind: 'layer', shot: shotId, id: layerId };
+      t = r4(place.end); // несколько файлов — друг за другом
+    }
+    void this.loadAudio();
+    this.media?.load(this.doc!);
+    if (selected) this.select(selected);
+    const after = this.doc!.comp.duration;
+    if (after > before + 1e-6) this.toast(`Клип удлинён до ${after.toFixed(2)} с под медиа`, 'info');
+    this.changed();
+  }
+
   async importAudio(paths?: string[], at?: { t: number; track?: string }) {
     const dir = this.project?.dir;
     if (!dir) return;
-    const files = await this.api.importAudio(dir, paths);
+    const files = await this.api.importAudio(dir, paths, this.doc?.settings.media ?? 'link');
     if (paths?.length && !files.length) this.toast('Это не аудио: подходят WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, AIFF', 'error');
     if (!files.length) return;
     for (const f of files) {
@@ -631,6 +1014,28 @@ export class AppModel {
     this.audioSolo = s;
     if (this.playing) this.seek(this.time); // перезапуск звука с новым solo
     this.changed();
+  }
+
+  /** Solo и свёрнутость видеодорожек — только вид: в документ и экспорт не идут. */
+  videoSolo = new Set<string>();
+  videoCollapsed = new Set<string>();
+  toggleVideoSolo(id: string) {
+    const s = new Set(this.videoSolo);
+    s.has(id) ? s.delete(id) : s.add(id);
+    this.videoSolo = s;
+    this.changed();
+  }
+  toggleVideoCollapsed(id: string) {
+    const s = new Set(this.videoCollapsed);
+    s.has(id) ? s.delete(id) : s.add(id);
+    this.videoCollapsed = s;
+    this.changed();
+  }
+  addVideoTrack() {
+    if (this.dispatch([{ type: 'add_video_track' }], 'видеодорожка')) {
+      const t = this.doc!.videoTracks[this.doc!.videoTracks.length - 1];
+      if (t) this.select({ kind: 'videoTrack', id: t.id });
+    }
   }
 
   /* ─── анализ (только по кнопке) ─── */

@@ -23,7 +23,7 @@ export interface ParamSpec {
   tier?: 'main' | 'all';
 }
 
-export type NodeKind = 'layer' | 'effect' | 'module' | 'animator' | 'material' | 'behavior' | 'transition';
+export type NodeKind = 'layer' | 'effect' | 'module' | 'animator' | 'material' | 'behavior' | 'transition' | 'shot';
 
 export interface NodeSpec {
   kind: NodeKind;
@@ -31,7 +31,7 @@ export interface NodeSpec {
   label: string;
   params: Record<string, ParamSpec>;
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
-  stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition'>[];
+  stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
   dynamic?: boolean;
   /**
@@ -106,6 +106,35 @@ const transform = {
   scale: n('Масштаб', 1, { ...main, min: 0 }),
   opacity: n('Прозрачность', 1, { ...main, min: 0, max: 1 }),
 };
+
+/* ───────────── Шот ───────────── */
+
+/** Режимы наложения шота на нижние видеодорожки. */
+export const BLEND_MODES = ['normal', 'add', 'screen', 'multiply', 'overlay'] as const;
+export type BlendMode = (typeof BLEND_MODES)[number];
+export const BLEND_LABELS: Record<BlendMode, string> = { normal: 'Обычный', add: 'Сложение', screen: 'Экран', multiply: 'Умножение', overlay: 'Перекрытие' };
+
+/** Режим времени: скорость (% , интеграл — время источника) или ремап (какой момент источника показывать). */
+export const TIME_MODES = ['speed', 'remap'] as const;
+export type TimeMode = (typeof TIME_MODES)[number];
+/** Параметры «Времени» — одни и те же у шота и у медиа. Скорость: 100 — как есть, 0 — стоп-кадр, минус — назад. */
+const timeParams = (remapLabel: string) => ({
+  timeMode: e('Время', TIME_MODES, 'speed', { ...main, animatable: false }),
+  speed: n('Скорость', 100, { ...main, min: -1600, max: 1600, unit: '%' }),
+  remap: n(remapLabel, 0, { ...main, unit: 'с' }),
+});
+
+/** Параметры самого шота (а не его слоёв): как он ложится на нижние видеодорожки и как идёт его время. Один тип — 'shot'. */
+register({
+  kind: 'shot', type: 'shot', label: 'Шот',
+  params: {
+    opacity: n('Непрозрачность', 1, { ...main, min: 0, max: 1 }),
+    blend: e('Наложение', BLEND_MODES, 'normal', main),
+    ...timeParams('Момент шота'),
+    // ставят обрезка и разрез замедленного шота, чтобы сцена не прыгала: время сцены = начало + сдвиг + интеграл скорости
+    timeOffset: n('Сдвиг времени сцены', 0, { unit: 'с', animatable: false }),
+  },
+});
 
 /* ───────────── Слои ───────────── */
 
@@ -196,6 +225,37 @@ register({
 register({
   kind: 'layer', type: 'model', label: '3D-модель', stack: ['material', 'effect'], hidden: true, // загрузки моделей пока нет
   params: { asset: txt('Модель', '', { ...main, animatable: false }), animation: txt('Анимация', '', { animatable: false }), ...transform },
+});
+
+/** Где лежит медиа: на весь кадр (как клип в монтажке) или плоскостью в 3D-сцене шота. */
+export const MEDIA_SPACES = ['frame', 'scene'] as const;
+/** Размер в кадре: исходный (пиксель в пиксель), вписать целиком, заполнить кадр, растянуть. */
+export const MEDIA_FITS = ['none', 'fit', 'fill', 'stretch'] as const;
+/** Что после конца видео или GIF: стоп-кадр, по кругу, исчезнуть. */
+export const MEDIA_ENDS = ['hold', 'loop', 'stop'] as const;
+/** Кадр между кадрами при замедлении: ближайший или смешивание двух соседних. */
+export const MEDIA_FRAME_BLENDS = ['nearest', 'blend'] as const;
+
+register({
+  kind: 'layer', type: 'media', label: 'Медиа', stack: ['effect'],
+  params: {
+    space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false }),
+    fit: e('Размер в кадре', MEDIA_FITS, 'none', { ...main, animatable: false }),
+    // в кадре — пиксели от центра (x вправо, y вверх); в сцене — метры
+    position: v3('Позиция', [0, 0, 0], main),
+    rotation: v3('Поворот', [0, 0, 0], { ...main, unit: '°' }),
+    scale: n('Масштаб', 1, { ...main, min: 0 }),
+    opacity: n('Прозрачность', 1, { ...main, min: 0, max: 1 }),
+    cropLeft: n('Обрезка слева', 0, { min: 0, max: 1 }),
+    cropRight: n('Обрезка справа', 0, { min: 0, max: 1 }),
+    cropTop: n('Обрезка сверху', 0, { min: 0, max: 1 }),
+    cropBottom: n('Обрезка снизу', 0, { min: 0, max: 1 }),
+    start: n('Начало в файле', 0, { min: 0, unit: 'с', animatable: false }),
+    ...timeParams('Момент файла'),
+    frameBlend: e('Слоумо', MEDIA_FRAME_BLENDS, 'nearest', { animatable: false }),
+    end: e('После конца', MEDIA_ENDS, 'hold', { animatable: false }),
+    lit: b('Освещение (в сцене)', false, { animatable: false }),
+  },
 });
 
 register({

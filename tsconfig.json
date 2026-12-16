@@ -24,6 +24,7 @@
     "tests"
   ],
   "exclude": [
-    "src/app"
+    "src/app",
+    "tests/menus.test.ts"
   ]
 }

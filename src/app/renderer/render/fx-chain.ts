@@ -26,6 +26,25 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 const SHADERS = {
   copy: `void main() { gl_FragColor = texture2D(tex, vUv); }`,
+  /**
+   * Сведение видеодорожек: на основу tex (непрозрачная) ложится кадр дорожки top (premultiplied) с непрозрачностью w.
+   * mode: 0 обычный, 1 сложение, 2 экран, 3 умножение, 4 перекрытие. Свечение без альфы (a≈0, rgb>0) в обычном,
+   * сложении и экране добавляет свет — как в After Effects.
+   */
+  blendTrack: `uniform sampler2D top; uniform float w, mode;
+vec3 ov(vec3 b, vec3 s) { return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b)); }
+void main() {
+  vec4 b = texture2D(tex, vUv), l = texture2D(top, vUv) * w;
+  float a = clamp(l.a, 0.0, 1.0);
+  vec3 lu = a > 1e-4 ? clamp(l.rgb / a, 0.0, 1.0) : vec3(0.0);
+  vec3 r;
+  if (mode < 0.5) r = l.rgb + b.rgb * (1.0 - a);
+  else if (mode < 1.5) r = b.rgb + l.rgb;
+  else if (mode < 2.5) r = b.rgb + l.rgb - b.rgb * clamp(l.rgb, 0.0, 1.0);
+  else if (mode < 3.5) r = mix(b.rgb, b.rgb * lu, a);
+  else r = mix(b.rgb, ov(clamp(b.rgb, 0.0, 1.0), lu), a);
+  gl_FragColor = vec4(r, 1.0);
+}`,
   /** Смешать результат эффекта с входом (сила корректирующего слоя). */
   mix: `uniform sampler2D base; uniform float w; void main() { gl_FragColor = mix(texture2D(base, vUv), texture2D(tex, vUv), w); }`,
   /** Гаусс по направлению; радиус может спадать к центру (tilt-shift). */

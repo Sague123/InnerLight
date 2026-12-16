@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { clipFrames, exportFrames, rangeOf } from '../../../core/range.js';
+import { EXPORT_FORMATS } from '../../shared/project-setup.js';
 import type { AppModel } from '../model.js';
 import { formatTime } from '../timeline-math.js';
 
-type Format = 'mp4' | 'png';
+type Format = 'mp4' | 'prores' | 'png';
 interface Opts { format: Format; scale: number; mb: number; shutter: number }
 const KEY = 'innerlight.export';
 const load = (): Opts => {
@@ -12,7 +13,8 @@ const load = (): Opts => {
 
 /** Экспорт: формат, размер, motion blur; прогресс с оценкой времени и отменой. */
 export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () => void }) {
-  const [o, setO] = useState<Opts>(load);
+  // формат — по умолчанию из настроек проекта; размер и motion blur — как в прошлый раз
+  const [o, setO] = useState<Opts>(() => ({ ...load(), format: model.doc!.settings.exportFormat }));
   const [run, setRun] = useState<{ frame: number; frames: number; started: number } | null>(null);
   const [result, setResult] = useState<{ ok: boolean; out?: string; error?: string } | null>(null);
   const started = useRef(0);
@@ -52,8 +54,7 @@ export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () 
           </select>
           <span className="quiet">Формат</span>
           <select aria-label="Формат" value={o.format} disabled={!!run} onChange={(e) => set({ format: e.target.value as Format })}>
-            <option value="mp4">MP4 (H.264 + AAC)</option>
-            <option value="png">PNG-секвенция + audio.wav</option>
+            {EXPORT_FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
           </select>
           <span className="quiet">Размер</span>
           <select aria-label="Размер" value={o.scale} disabled={!!run} onChange={(e) => set({ scale: Number(e.target.value) })}>

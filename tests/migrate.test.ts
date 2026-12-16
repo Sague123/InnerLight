@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SCHEMA_VERSION } from '../src/core/schema.js';
 import { migrate, migrateWithReport, MigrationError } from '../src/core/migrate.js';
 import { ProjectV1 } from '../src/core/schema-v1.js';
 import { fixtureStore, rng } from './helpers.js';
@@ -57,7 +58,7 @@ describe('миграция v1 → v2 (критерий этапа 3)', () => {
       const check = ProjectV1.safeParse(v1);
       if (!check.success) throw new Error(`генератор дал неверный v1: ${check.error.issues[0]?.message}`);
       const { doc, warnings } = migrateWithReport(v1);
-      expect(doc.version).toBe(3);
+      expect(doc.version).toBe(SCHEMA_VERSION);
       expect(doc.shots.length).toBe(v1.shots.length);
       if (warnings.length) warned++;
     }

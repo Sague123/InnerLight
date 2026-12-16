@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { Analysis, Id, type ProjectDoc } from './schema.js';
+import { Analysis, Id } from './schema.js';
+import type { ProjectV3Doc } from './schema-v3.js';
 
 /**
  * Схема v2 (этапы 3–14) — только то, что меняет миграция v2 → v3: аудио.
@@ -23,4 +24,4 @@ export const ProjectV2 = z.object({ version: z.literal(2), audio: z.array(AudioT
 
 export type AudioTrackV2T = z.infer<typeof AudioTrackV2>;
 /** Документ v2: как v3, но аудио — список файлов со сдвигом и без дорожек. */
-export type ProjectV2Doc = Omit<ProjectDoc, 'version' | 'audio' | 'audioTracks'> & { version: 2; audio: AudioTrackV2T[] };
+export type ProjectV2Doc = Omit<ProjectV3Doc, 'version' | 'audio' | 'audioTracks'> & { version: 2; audio: AudioTrackV2T[] };

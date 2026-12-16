@@ -3,10 +3,15 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createProject } from '../../core/defaults.js';
 import type { ProjectDoc } from '../../core/schema.js';
+import { sanitizeSetup, type ProjectSetup } from '../shared/project-setup.js';
 import type { JournalEntry } from '../../core/store.js';
+import { PrefsStore } from '../../node/prefs.js';
 import { appendJournal, openProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
 import { registerClaudeIpc } from './claude.js';
 import { cancelExport, parseExportArgs, registerExportIpc, runExport, type ExportRequest } from './export.js';
+import { allowDoc, registerMediaIpc, registerMediaScheme } from './media.js';
+
+registerMediaScheme();
 
 const PRELOAD = () => path.join(__dirname, 'preload.cjs');
 const EXPORT_PAGE = () => path.join(__dirname, 'renderer', 'export.html');
@@ -17,10 +22,12 @@ const EXPORT_PAGE = () => path.join(__dirname, 'renderer', 'export.html');
  */
 
 const isMac = process.platform === 'darwin';
-const AUDIO_EXT = ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'aif', 'aiff'];
 let win: BrowserWindow | null = null;
 // своя папка настроек (раскладка, недавние проекты) — для тестов, чтобы прогоны не зависели друг от друга
 if (process.env.INNERLIGHT_USER_DATA) app.setPath('userData', process.env.INNERLIGHT_USER_DATA);
+
+let prefs: PrefsStore | null = null;
+const userPrefs = () => (prefs ??= new PrefsStore(path.join(app.getPath('userData'), 'ui.json')));
 
 const recentFile = () => path.join(app.getPath('userData'), 'recent.json');
 async function readRecent(): Promise<string[]> {
@@ -32,29 +39,30 @@ async function pushRecent(dir: string) {
   await fs.writeFile(recentFile(), JSON.stringify(list));
 }
 
-/** Путь внутри папки проекта — без выхода наружу. */
-function inside(dir: string, rel: string): string {
-  const full = path.resolve(dir, rel);
-  const root = path.resolve(dir) + path.sep;
-  if (!full.startsWith(root)) throw new Error('путь вне папки проекта');
-  return full;
-}
 
 async function openDir(dir: string) {
   // старый формат сразу переписывается в текущий (с резервной копией), чтобы журнал и project.json были в одной версии
   const { doc, seq, warnings } = await openProject(dir);
+  allowDoc(doc); // внешние файлы проекта окно может читать
   await pushRecent(dir);
   return { dir, name: path.basename(dir), doc, seq, warnings };
 }
 
 function registerIpc() {
+  // настройки пользователя: окно читает их разом при старте (синхронно), пишет по ключу
+  ipcMain.on('prefs:read', (e) => { e.returnValue = userPrefs().all; });
+  ipcMain.handle('prefs:set', (_e, key: string, value: unknown) => userPrefs().set(String(key), value));
   ipcMain.on('edit:native', (e, cmd: string) => {
     if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') e.sender[cmd]();
   });
-  ipcMain.handle('project:new', async () => {
-    const r = await dialog.showSaveDialog(win!, { title: 'Новый проект', buttonLabel: 'Создать', defaultPath: path.join(app.getPath('documents'), 'Новый клип') });
-    if (r.canceled || !r.filePath) return null;
-    const dir = r.filePath;
+  // настройки выбраны в окне «Новый проект»; dir — только для автотестов (без диалога сохранения)
+  ipcMain.handle('project:new', async (_e, setup?: Partial<ProjectSetup>, given?: string) => {
+    let dir = given;
+    if (!dir) {
+      const r = await dialog.showSaveDialog(win!, { title: 'Новый проект', buttonLabel: 'Создать', defaultPath: path.join(app.getPath('documents'), 'Новый клип') });
+      if (r.canceled || !r.filePath) return null;
+      dir = r.filePath;
+    }
     try {
       const existing = await fs.readdir(dir);
       if (existing.length) throw new Error('папка уже существует и не пустая — выбери другое имя');
@@ -62,7 +70,7 @@ function registerIpc() {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
     await fs.mkdir(path.join(dir, 'media'), { recursive: true });
-    const doc = createProject();
+    const doc = createProject(sanitizeSetup(setup ?? {}));
     await saveProject(dir, doc, 0);
     return openDir(dir);
   });
@@ -88,49 +96,7 @@ function registerIpc() {
   ipcMain.handle('project:append', (_e, dir: string, entries: JournalEntry[]) => appendJournal(dir, entries));
   ipcMain.handle('project:save', (_e, dir: string, doc: ProjectDoc, seq: number) => saveProject(dir, doc, seq));
 
-  ipcMain.handle('media:import', async (_e, dir: string, given?: string[]) => {
-    let picked = given?.filter((p) => AUDIO_EXT.includes(path.extname(p).slice(1).toLowerCase()));
-    if (!given) {
-      const r = await dialog.showOpenDialog(win!, { title: 'Добавить аудио', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Аудио', extensions: AUDIO_EXT }] });
-      if (r.canceled) return [];
-      picked = r.filePaths;
-    }
-    const media = path.join(dir, 'media');
-    await fs.mkdir(media, { recursive: true });
-    const out: { file: string; name: string }[] = [];
-    for (const src of picked ?? []) {
-      const ext = path.extname(src), base = path.basename(src, ext);
-      let name = `${base}${ext}`, i = 1;
-      while (await fs.access(path.join(media, name)).then(() => true, () => false)) name = `${base} (${++i})${ext}`;
-      await fs.copyFile(src, path.join(media, name));
-      out.push({ file: `media/${name}`, name: `${base}${ext}` });
-    }
-    return out;
-  });
-
-  // HDRI и картинки для материалов: копия в media/ проекта, в документе — путь внутри проекта
-  ipcMain.handle('media:importAsset', async (_e, dir: string, kind: 'hdri' | 'image', given?: string[]) => {
-    const exts = kind === 'hdri' ? ['hdr', 'exr', 'jpg', 'jpeg', 'png'] : ['png', 'jpg', 'jpeg', 'webp'];
-    let src = given?.find((p) => exts.includes(path.extname(p).slice(1).toLowerCase()));
-    if (!given) {
-      const r = await dialog.showOpenDialog(win!, { title: kind === 'hdri' ? 'HDRI для окружения' : 'Текстура', properties: ['openFile'], filters: [{ name: kind === 'hdri' ? 'HDRI' : 'Картинки', extensions: exts }] });
-      if (r.canceled) return null;
-      src = r.filePaths[0];
-    }
-    if (!src) return null;
-    const media = path.join(dir, 'media');
-    await fs.mkdir(media, { recursive: true });
-    const ext = path.extname(src), base = path.basename(src, ext);
-    let name = `${base}${ext}`, i = 1;
-    while (await fs.access(path.join(media, name)).then(() => true, () => false)) name = `${base} (${++i})${ext}`;
-    await fs.copyFile(src, path.join(media, name));
-    return `media/${name}`;
-  });
-
-  ipcMain.handle('media:read', async (_e, dir: string, rel: string) => {
-    const buf = await fs.readFile(inside(dir, rel));
-    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-  });
+  registerMediaIpc(() => win);
 
   // папка проекта из командной строки (`InnerLight путь/к/проекту`) или INNERLIGHT_OPEN — для автотестов
   ipcMain.handle('app:autoOpen', async () => {
@@ -150,7 +116,9 @@ function registerIpc() {
       const name = path.basename(req.dir);
       const r = await dialog.showSaveDialog(win!, req.format === 'png'
         ? { title: 'Папка для PNG-секвенции', defaultPath: path.join(path.dirname(req.dir), `${name} кадры`), buttonLabel: 'Экспортировать' }
-        : { title: 'Экспорт видео', defaultPath: path.join(path.dirname(req.dir), `${name}.mp4`), filters: [{ name: 'Видео MP4', extensions: ['mp4'] }], buttonLabel: 'Экспортировать' });
+        : req.format === 'prores'
+          ? { title: 'Экспорт ProRes 422 HQ', defaultPath: path.join(path.dirname(req.dir), `${name}.mov`), filters: [{ name: 'QuickTime MOV', extensions: ['mov'] }], buttonLabel: 'Экспортировать' }
+          : { title: 'Экспорт видео', defaultPath: path.join(path.dirname(req.dir), `${name}.mp4`), filters: [{ name: 'Видео MP4', extensions: ['mp4'] }], buttonLabel: 'Экспортировать' });
       if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
       out = r.filePath;
     }
@@ -199,6 +167,10 @@ function buildMenu() {
         { label: 'Новый проект…', accelerator: 'CmdOrCtrl+N', click: send('new') },
         { label: 'Открыть проект…', accelerator: 'CmdOrCtrl+O', click: send('open') },
         { label: 'Добавить аудио…', accelerator: 'CmdOrCtrl+I', click: send('import') },
+        { label: 'Добавить медиа…', accelerator: 'CmdOrCtrl+Shift+M', click: send('importMedia') },
+        { label: 'Собрать файлы в проект…', click: send('collect') },
+        { type: 'separator' },
+        { label: 'Настройки проекта…', click: send('settings') },
         { type: 'separator' },
         isMac ? { role: 'close', label: 'Закрыть окно' } : { role: 'quit', label: 'Выход' },
       ],

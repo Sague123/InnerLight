@@ -7,13 +7,15 @@ import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 import path from 'node:path';
 import type { ProjectDoc } from '../../core/schema.js';
 import { exportFrames } from '../../core/range.js';
-import { audioInputs, FrameSink, resolveFfmpeg } from '../../node/export.js';
+import { exportExt, FrameSink, resolveFfmpeg, type ExportFormat } from '../../node/export.js';
+import { exportAudio } from '../../node/media.js';
 import { loadProject } from '../../node/project-file.js';
+import { allowDoc, closeFrameReaders } from './media.js';
 
 export interface ExportRequest {
   dir: string;
   out: string;
-  format: 'mp4' | 'png';
+  format: ExportFormat;
   /** Доля размера клипа: 1, 0.5, 0.25. */
   scale: number;
   /** Подкадров на кадр для motion blur (1 — без блюра). */
@@ -58,6 +60,7 @@ export function registerExportIpc() {
     if (!r) return;
     current = null;
     r.win.destroy();
+    closeFrameReaders();
     if (error) { await r.sink.abort(); r.reject(new Error(error)); return; }
     try { await r.sink.finish(); r.resolve(); } catch (err) { await r.sink.abort(); r.reject(err as Error); }
   });
@@ -66,13 +69,15 @@ export function registerExportIpc() {
 export async function runExport(req: ExportRequest, preload: string, page: string, onProgress: (p: ExportProgress) => void): Promise<void> {
   if (current) throw new Error('экспорт уже идёт');
   const { doc } = await loadProject(req.dir);
+  allowDoc(doc); // экспорт без окна (из командной строки) читает внешние файлы проекта
   const scale = Math.max(0.1, Math.min(1, req.scale));
   const { first, count } = exportFrames(doc, !!req.range);
   const job: ExportJob = {
     doc, dir: req.dir, w: even(doc.comp.w * scale), h: even(doc.comp.h * scale), fps: doc.comp.fps, first, frames: count,
     mb: Math.max(1, Math.min(64, Math.round(req.mb))), shutter: Math.max(0, Math.min(360, req.shutter)),
   };
-  const audio = audioInputs(doc, req.dir, first / doc.comp.fps);
+  // связанный звук видео с изменённым временем картинки — «как пластинка», посчитанным WAV
+  const audio = await exportAudio(doc, req.dir, first / doc.comp.fps);
   const sink = await FrameSink.open({ format: req.format, out: path.resolve(req.out), width: job.w, height: job.h, fps: job.fps, frames: job.frames, audio }, resolveFfmpeg());
   const win = new BrowserWindow({
     show: false, width: 400, height: 300, paintWhenInitiallyHidden: true,
@@ -91,6 +96,7 @@ export async function cancelExport() {
   r.cancelled = true;
   current = null;
   r.win.destroy();
+  closeFrameReaders();
   await r.sink.abort();
   r.reject(new Error('экспорт отменён'));
 }
@@ -101,10 +107,11 @@ export function parseExportArgs(argv: string[]): ExportRequest | null {
   if (i < 0 || !argv[i + 1]) return null;
   const get = (k: string) => { const j = argv.indexOf(k); return j >= 0 ? argv[j + 1] : undefined; };
   const dir = path.resolve(argv[i + 1]!);
-  const format = get('--format') === 'png' ? 'png' : 'mp4';
+  const f = get('--format');
+  const format: ExportFormat = f === 'png' || f === 'prores' ? f : 'mp4';
   return {
     dir, format,
-    out: path.resolve(get('--out') ?? path.join(dir, format === 'png' ? 'export-frames' : 'export.mp4')),
+    out: path.resolve(get('--out') ?? path.join(dir, format === 'png' ? 'export-frames' : `export${exportExt(format)}`)),
     scale: Number(get('--scale') ?? 1), mb: Number(get('--mb') ?? 1), shutter: Number(get('--shutter') ?? 180),
     range: argv.includes('--range'),
   };

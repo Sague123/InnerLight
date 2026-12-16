@@ -72,7 +72,7 @@ describe('сцена', () => {
 
   it('graph editor: двойной клик по параметру, перетаскивание ключа по значению', async () => {
     await page.locator('.timeline.scene .n-param', { hasText: 'Позиция' }).dblclick();
-    expect(await M<boolean>(`return m.graphOpen;`)).toBe(true);
+    expect(await M<boolean>(`return m.graphOpen;`)).toBe(true); // Graph editor — отдельная панель
     const handles = page.locator('.gk');
     expect(await handles.count()).toBe(6); // 2 ключа × XYZ
     const z = handles.nth(5); // Z второго ключа
@@ -244,7 +244,9 @@ describe('сцена', () => {
     await page.mouse.up();
     const moved = (await win.boundingBox())!;
     expect(Math.abs(moved.y - head.y - 50)).toBeLessThan(3);
-    expect(await M<string>(`return localStorage.getItem('innerlight.particleWin');`)).toMatch(/"y":\d+/);
+    // положение окна — в настройках пользователя (файл), не в документе
+    const ud = await app.evaluate(({ app }) => app.getPath('userData'));
+    await expect.poll(async () => { try { return await fs.readFile(path.join(ud, 'ui.json'), 'utf8'); } catch { return ''; } }, { timeout: 5000 }).toMatch(/"particleWin":\{[^}]*"y":\d+/);
     if (gl) await shot('particle-editor');
     await win.getByRole('button', { name: 'Закрыть редактор частиц' }).click();
     expect(await win.count()).toBe(0);
@@ -269,9 +271,18 @@ describe('сцена', () => {
     expect(Math.abs(d1[0]! - d0[0]!) + Math.abs(d1[2]! - d0[2]!)).toBeGreaterThan(0.1);
     // ПКМ + W — полёт вперёд; W не переключает гизмо
     const p0 = (await cam()).position;
+    await page.mouse.move(cx, cy); // после поворота мышь ушла вправо — на узком вьюпорте это уже за краем кадра, и полёт не начнётся
+    await page.evaluate(`window.__ev = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'contextmenu', 'keydown', 'blur']) window.addEventListener(t, (e) => window.__ev.push(t + ':' + (e.button ?? e.code ?? '') + '@' + (e.target.tagName || '') + '.' + String(e.target.className || '').slice(0, 24)), true);`);
     await page.mouse.down({ button: 'right' });
     await page.keyboard.down('w');
-    await page.waitForTimeout(400);
+    // держим W, пока камера не сдвинется (кадры на CI редкие: фиксированные 400 мс бывали пустыми), но не дольше 6 с
+    try {
+      await expect.poll(async () => { const q = (await cam()).position; return Math.hypot(q[0]! - p0[0]!, q[1]! - p0[1]!, q[2]! - p0[2]!); }, { timeout: 6000 }).toBeGreaterThan(0.35);
+    } catch (e) {
+      // подробности для CI: кадры идут? окно в фокусе? режим навигации?
+      const info = await page.evaluate(`new Promise((r) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 500) requestAnimationFrame(f); else r(JSON.stringify({ rafPer500ms: n, focus: document.hasFocus(), vis: document.visibilityState, view: window.__innerlight.view, mode: window.__innerlight.mode, playing: window.__innerlight.playing, prerender: !!window.__innerlight.prerender, panes: window.__innerlight.paneLayout, active: document.activeElement && (document.activeElement.tagName + '.' + String(document.activeElement.className).slice(0, 30)), menu: !!window.__innerlight.menu, ev: window.__ev })); }; requestAnimationFrame(f); })`);
+      throw new Error(`камера не двинулась при ПКМ + W: ${info}; ${(e as Error).message}`);
+    }
     await page.keyboard.up('w');
     await page.mouse.up({ button: 'right' });
     const p1 = (await cam()).position;

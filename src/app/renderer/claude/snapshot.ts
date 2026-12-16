@@ -1,11 +1,25 @@
 /** Кадры и замеры для Claude: отдельный рендер вне вьюпорта (как экспорт, но маленький). */
 import * as THREE from 'three';
-import { evaluate } from '../../../core/evaluate.js';
+import { evaluate, visibleShots } from '../../../core/evaluate.js';
 import type { ProjectDoc } from '../../../core/schema.js';
 import { FrameRenderer } from '../render/frame-renderer.js';
+import { MediaTextures } from '../render/media.js';
 
 let r: FrameRenderer | null = null;
 let canvas: HTMLCanvasElement | null = null;
+let media: MediaTextures | null = null;
+
+/** Кадр для Claude: медиа — как в экспорте (точный кадр видео из оригинала), загружено до рендера. */
+async function frameFor(doc: ProjectDoc, dir: string | null, t: number) {
+  const frame = evaluate(doc, Math.max(0, Math.min(doc.comp.duration, t)));
+  if (!r) return frame;
+  if (!dir) { r.media = null; return frame; }
+  if (media?.dir !== dir) { media?.dispose(); media = new MediaTextures(window.innerlight, dir, true); }
+  r.media = media;
+  await media.prepare(doc);
+  await media.prepareFrame(doc, frame.tracks.flatMap((x) => x.shots));
+  return frame;
+}
 
 function renderer(w: number, h: number): FrameRenderer {
   if (!r) { canvas = document.createElement('canvas'); r = new FrameRenderer(canvas); }
@@ -19,15 +33,15 @@ const size = (doc: ProjectDoc, width: number) => {
 };
 
 /** PNG кадра в момент t (base64 без префикса). */
-export function frameBase64(doc: ProjectDoc, t: number, width = 768): string {
+export async function frameBase64(doc: ProjectDoc, dir: string | null, t: number, width = 768): Promise<string> {
   const [w, h] = size(doc, width);
   const fr = renderer(w, h);
-  fr.render(evaluate(doc, Math.max(0, Math.min(doc.comp.duration, t))), doc);
+  fr.render(await frameFor(doc, dir, t), doc);
   return canvas!.toDataURL('image/png').split(',')[1]!;
 }
 
 /** Раскадровка: сетка кадров с подписями времени. */
-export function stripBase64(doc: ProjectDoc, from: number, to: number, count: number): { png: string; times: number[] } {
+export async function stripBase64(doc: ProjectDoc, dir: string | null, from: number, to: number, count: number): Promise<{ png: string; times: number[] }> {
   const n = Math.max(2, Math.min(16, Math.round(count)));
   const cols = n <= 4 ? n : n <= 9 ? 3 : 4, rows = Math.ceil(n / cols);
   const [w, h] = size(doc, 320);
@@ -40,7 +54,7 @@ export function stripBase64(doc: ProjectDoc, from: number, to: number, count: nu
   for (let i = 0; i < n; i++) {
     const t = Math.round((from + ((to - from) * i) / (n - 1)) * 1000) / 1000;
     times.push(t);
-    fr.render(evaluate(doc, Math.max(0, Math.min(doc.comp.duration, t))), doc);
+    fr.render(await frameFor(doc, dir, t), doc);
     const x = (i % cols) * w, y = Math.floor(i / cols) * h;
     g.drawImage(canvas!, x, y, w, h);
     g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(x, y, 64, 18);
@@ -50,13 +64,12 @@ export function stripBase64(doc: ProjectDoc, from: number, to: number, count: nu
 }
 
 /** Рамка слоя на экране (0…1, y сверху вниз) в кадре t. */
-export function measureLayer(doc: ProjectDoc, t: number, shot: string, layer: string) {
+export async function measureLayer(doc: ProjectDoc, dir: string | null, t: number, shot: string, layer: string) {
   const [w, h] = size(doc, 640);
   const fr = renderer(w, h);
-  const frame = evaluate(doc, t);
-  fr.render(frame, doc);
-  const visible = FrameRenderer.visibleShot(frame);
-  if (visible?.id !== shot) return { error: `в момент ${t} с виден шот ${visible?.id ?? '—'}, а не ${shot}` };
+  const frame = await frameFor(doc, dir, t);
+  fr.render(frame, doc, { focus: shot });
+  if (!visibleShots(frame).some((s) => s.id === shot)) return { error: `в момент ${t} с шот ${shot} не виден (видны: ${visibleShots(frame).map((s) => s.id).join(', ') || '—'})` };
   const obj = fr.objectOf(shot, layer);
   if (!obj || !obj.visible) return { error: 'слой не нарисован в этом кадре (выключен, скрыт или ещё не поддерживается рендером)' };
   const box = new THREE.Box3().setFromObject(obj);

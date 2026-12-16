@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { cameraPose } from '../../../core/camera.js';
-import { evalContext, evaluate, type Frame } from '../../../core/evaluate.js';
+import { evalContext, evaluate, frameShot, type Frame } from '../../../core/evaluate.js';
 import type { ProjectDoc, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel, ViewKind } from '../model.js';
@@ -12,7 +12,7 @@ import { Grid, type GridPlane } from '../render/grid.js';
 import { NavControls, OrthoNav } from '../render/nav-controls.js';
 import { handleCommand, handlePoint, keyMoveCommand, PathOverlay, sortedKeys } from '../render/path-edit.js';
 import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview-cache.js';
-import { shotAt } from '../timeline-math.js';
+import { isAudioPath, shotAt } from '../timeline-math.js';
 import { useModel } from './App.js';
 import { Transport } from './Transport.js';
 import { iconPosition, iconSprite, lightGizmo } from '../render/scene-icons.js';
@@ -53,7 +53,7 @@ export function Viewport({ model }: { model: AppModel }) {
   const n = scene ? model.paneLayout : 1;
   const active = model.panes[model.activePane];
   return (
-    <div className="viewport-wrap">
+    <div className="viewport-wrap" data-area="viewport">
       {scene && (
         <div className="viewbar" role="toolbar" aria-label="Вид">
           <span className="layouts" role="group" aria-label="Раскладка вьюпортов">
@@ -107,6 +107,15 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     }
     renderer.assets.read = (rel) => window.innerlight.readMedia(model.project!.dir, rel);
     renderer.assets.onReady = () => { model.cache.clear(); model.renderNow(); };
+    /** Медиа превью: загрузка всего из документа, видео играет вместе с плеером. */
+    const syncMedia = (doc: ProjectDoc) => {
+      const media = model.media;
+      renderer.media = media;
+      if (!media) return;
+      media.playing = model.playing;
+      media.stale = false;
+      media.load(doc);
+    };
     const el = canvas.current!;
     const curView = (): ViewKind => (model.mode === 'scene' ? model.panes[index]?.view ?? 'camera' : 'camera');
     // свободная перспектива и ортографические виды
@@ -176,7 +185,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     /* ─── пилот камеры ─── */
     const camLayer = () => {
       const doc = model.doc;
-      const s = doc ? shotAt(doc, model.time) : undefined;
+      const s = doc ? model.shotHere() : undefined;
       const l = s?.shot.layers.find((x) => x.type === 'camera');
       return s && l ? `shots/${s.shot.id}/layers/${l.id}/params` : null;
     };
@@ -213,15 +222,20 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       return true;
     };
     /** Один кадр пререндера в память. */
-    const prerenderStep = (doc: ProjectDoc, i: number) => {
+    const prerenderStep = (doc: ProjectDoc, i: number): boolean => {
       const frame = evaluate(doc, i / doc.comp.fps);
+      syncMedia(doc);
+      if (renderer.media) renderer.media.playing = false;
       renderer.poseCamera(frame, doc);
       renderer.render(frame, doc, {});
+      // видео ещё перематывается — кадр не готов, повторим после перемотки
+      if (renderer.media?.stale) return false;
       const key = cache.key;
       void createImageBitmap(canvas.current!).then((bmp) => {
         if (cache.key !== key) { bmp.close(); return; }
         if (!cache.put(i, bmp) && model.prerender) { model.prerender = null; model.toast('Пререндер остановлен: кончилась память под кадры (1,5 ГБ). Возьми отрезок короче или качество ½.', 'error'); }
       });
+      return true;
     };
     const viewCam = () => { const v = curView(); return v === 'camera' ? undefined : v === 'free' ? persp : ortho; };
     const quality = (): PreviewQuality => (primary ? model.previewQuality : model.panes[index]?.quality ?? 'half');
@@ -246,7 +260,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     };
 
     const syncOverlay = (frame: Frame, doc: ProjectDoc) => {
-      const shot = FrameRenderer.visibleShot(frame);
+      const shot = FrameRenderer.focusShot(frame, model.focusShotId);
       const free = viewCam();
       // путь и тело камеры — только в свободных видах (в пилоте — тело не мешает)
       camHelper.visible = pathLine.visible = !!free && !!shot && !piloting();
@@ -262,8 +276,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           const pts: THREE.Vector3[] = [];
           for (let i = 0; i <= 60; i++) {
             const t = a + ((b - a) * i) / 60;
-            const f = evaluate(doc, t, ctx).shots.find((x) => x.id === shot.id);
-            if (f) pts.push(new THREE.Vector3(...cameraPose(f.layers.find((l) => l.type === 'camera'), t, doc.comp.seed).position));
+            const f = frameShot(evaluate(doc, t, ctx), shot.id);
+            if (f) pts.push(new THREE.Vector3(...cameraPose(f.layers.find((l) => l.type === 'camera'), f.time, doc.comp.seed).position));
           }
           pathLine.geometry.dispose();
           pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
@@ -368,14 +382,15 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       if (primary && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
       showCached(undefined);
       const frame = evaluate(doc, t);
+      syncMedia(doc);
       const v = curView();
       const hidden = new Set<string>();
-      const shot = FrameRenderer.visibleShot(frame);
+      const shot = FrameRenderer.focusShot(frame, model.focusShotId);
       if (model.solo.size && shot) for (const l of shot.layers) if (!model.solo.has(l.id) && l.type !== 'camera' && l.type !== 'light' && l.type !== 'environment') hidden.add(l.id);
       // скрытые глазом — только во вьюпортах «Сцены», в кадре из камеры в нескольких вьюпортах (превью) — видны
       if (model.mode === 'scene' && !(multi && v === 'camera')) for (const id of model.hiddenLayers) hidden.add(id);
       if (v === 'top' || v === 'side' || v === 'front') orthoPose();
-      const pose = renderer.poseCamera(frame, doc);
+      const pose = renderer.poseCamera(frame, doc, model.focusShotId);
       // пилот: пока не летим, свободная камера стоит там же, где камера шота
       if (piloting() && pose && !nav.mode && !nav.animating) nav.set(new THREE.Vector3(...pose.position), new THREE.Vector3(...pose.target));
       if (pose && piloting()) { persp.fov = pose.fov; persp.updateProjectionMatrix(); }
@@ -392,7 +407,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         helpers.push(grid.mesh);
       }
       syncCube(model.mode === 'scene' ? free : undefined);
-      renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers });
+      renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers, focus: model.focusShotId, soloTracks: model.videoSolo });
     };
     model.renderHooks.add(draw);
 
@@ -412,7 +427,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     };
     const frameAll = () => {
       const doc = model.doc;
-      const s = doc ? shotAt(doc, model.time) : undefined;
+      const s = doc ? model.shotHere() : undefined;
       if (!s) return;
       const b = new THREE.Box3();
       for (const l of s.shot.layers) {
@@ -450,7 +465,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         if (pr && !model.playing) {
           // пререндер: сколько успеем за ~30 мс, потом отдаём окну
           const t0 = performance.now();
-          while (pr.next <= pr.to && performance.now() - t0 < 30) { if (!cache.has(pr.next)) prerenderStep(doc, pr.next); pr.next++; }
+          while (pr.next <= pr.to && performance.now() - t0 < 30) { if (!cache.has(pr.next) && !prerenderStep(doc, pr.next)) break; pr.next++; }
           if (pr.next > pr.to) { model.prerender = null; model.seek(pr.from / doc.comp.fps); }
           lastKey = '';
           if (!model.prerender || t0 - lastCacheNotify > 250) { lastCacheNotify = t0; model.changed(); }
@@ -484,6 +499,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
 
     // выбор кликом (без перетаскивания)
     let down: { x: number; y: number } | null = null;
+    /** Правая кнопка: вращение/сдвиг камеры тянут ею, меню — только если мышь почти не двигалась. */
+    let rdown: { x: number; y: number; t: number; keys: boolean } | null = null;
     const ndc = (e: MouseEvent) => {
       const r = el.getBoundingClientRect();
       return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -491,20 +508,35 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const pickAt = (e: MouseEvent) => {
       const doc = model.doc;
       if (!doc) return null;
-      const shot = FrameRenderer.visibleShot(evaluate(doc, model.time));
+      const n = ndc(e);
+      if (Math.abs(n.x) > 1 || Math.abs(n.y) > 1) return null; // за краем кадра выбирать нечего
+      const shot = FrameRenderer.focusShot(evaluate(doc, model.time), model.focusShotId);
       if (!shot) return null;
       const cam = viewCam() ?? renderer.camera;
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(ndc(e), cam);
-      const icon = model.mode === 'scene' ? (ray.intersectObjects(icons.children)[0]?.object.userData.layer as string | undefined) : undefined;
-      const id = icon ?? renderer.pick(ndc(e), cam, shot.id);
-      return id ? { shot: shot.id, id } : null;
+      try {
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(n, cam);
+        const icon = model.mode === 'scene' ? (ray.intersectObjects(icons.children)[0]?.object.userData.layer as string | undefined) : undefined;
+        const id = icon ?? renderer.pick(n, cam, shot.id);
+        return id ? { shot: shot.id, id } : null;
+      } catch { return null; } // без WebGL выбрать нельзя — меню всё равно откроется
     };
     const onDown = (e: PointerEvent) => {
       if (model.activePane !== index) { model.activePane = index; model.changed(); }
       down = e.button === 0 && !e.altKey ? { x: e.clientX, y: e.clientY } : null;
+      rdown = e.button === 2 ? { x: e.clientX, y: e.clientY, t: e.timeStamp, keys: false } : null;
+    };
+    /** Правая кнопка отпущена: меню — только если мышь не двигалась, не держали клавишу полёта и не держали долго. */
+    const rightRelease = (e: MouseEvent) => {
+      const r = rdown;
+      rdown = null;
+      if (!r) return;
+      // время событий, а не обработки: на медленной видеокарте поток занят кадром
+      const still = Math.hypot(e.clientX - r.x, e.clientY - r.y) <= 4 && !r.keys && e.timeStamp - r.t < 1000;
+      if (still) { const hit = pickAt(e); model.openMenu(e, hit ? 'layer' : 'viewport', hit ? { kind: 'layer', shot: hit.shot, id: hit.id } : undefined); }
     };
     const onUp = (e: PointerEvent) => {
+      if (e.button === 2 && rdown && model.mode === 'scene') { rightRelease(e); return; }
       const moved = !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
       down = null;
       if (moved || e.button !== 0 || gizmo.dragging || (gizmo as unknown as { axis: string | null }).axis) return;
@@ -517,8 +549,9 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         if (model.pathPick) { model.pathPick = null; model.changed(); }
       }
       const hit = pickAt(e);
-      if (hit) model.select({ kind: 'layer', shot: hit.shot, id: hit.id });
-      else if (model.mode === 'scene' && model.selection?.kind === 'layer' && !model.pathEdit) model.select(null);
+      // Ctrl/Cmd — добавить слой к выделению или убрать, Shift — диапазон по порядку слоёв шота
+      if (hit) model.pick({ kind: 'layer', shot: hit.shot, id: hit.id }, model.pickMode(e), model.areaObjects('layers', hit.shot));
+      else if (model.mode === 'scene' && model.selection?.kind === 'layer' && !model.pathEdit && model.pickMode(e) === 'replace') model.select(null);
     };
     /** Двойной клик: в свободных видах — подлететь к объекту (мимо — ко всей сцене), в виде из камеры — править текст. */
     const onDbl = (e: MouseEvent) => {
@@ -548,6 +581,10 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     cubeEl?.addEventListener('click', onCube);
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointerup', onUp);
+    const noMenu = (e: Event) => e.preventDefault();
+    const onRKey = () => { if (rdown) rdown.keys = true; };
+    window.addEventListener('keydown', onRKey, true);
+    el.addEventListener('contextmenu', noMenu);
     el.addEventListener('dblclick', onDbl);
     const ro = new ResizeObserver(fit);
     ro.observe(box.current!);
@@ -557,7 +594,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); unsub();
       cubeEl?.removeEventListener('click', onCube);
-      el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl);
+      el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl); el.removeEventListener('contextmenu', noMenu); window.removeEventListener('keydown', onRKey, true);
       gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose(); pathOv.dispose();
       window.removeEventListener('keydown', onAlt); window.removeEventListener('keyup', onAlt);
       model.renderHooks.delete(draw);
@@ -575,7 +612,18 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   const q = primary ? model.previewQuality : pane?.quality ?? 'half';
   const setQ = (v: PreviewQuality) => (primary ? model.setPreviewQuality(v) : model.setPaneQuality(index, v));
   return (
-    <div className={`viewport ${multi && model.activePane === index ? 'active' : ''}`} ref={box} aria-label={`Вьюпорт ${index + 1}: ${viewName}`}>
+    <div className={`viewport ${multi && model.activePane === index ? 'active' : ''}`} ref={box} aria-label={`Вьюпорт ${index + 1}: ${viewName}`}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+      onDrop={(e) => {
+        // во вьюпорт: фото и видео — плоскостью в 3D в шот под плейхедом (шота нет — новым шотом), звук — как обычно
+        e.preventDefault();
+        const paths = [...e.dataTransfer.files].map((f) => window.innerlight.pathForFile(f)).filter(Boolean);
+        const sound = paths.filter(isAudioPath), media = paths.filter((p) => !isAudioPath(p));
+        void (async () => {
+          if (sound.length) await model.importAudio(sound);
+          if (media.length) await model.importMedia(media, { t: model.time }, 'scene');
+        })();
+      }}>
       <canvas ref={canvas} data-testid={primary ? 'viewport' : `viewport-${index}`} />
       {primary && <canvas ref={cached} className="cached" aria-hidden style={{ visibility: 'hidden' }} />}
       {(hud || (scene && view !== 'camera') || multi) && <span className="hud">{[primary ? hud : '', scene && (view !== 'camera' || multi) ? viewName : '', model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}

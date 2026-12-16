@@ -25,6 +25,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "dockview-react": "^8.11.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
@@ -50,7 +51,13 @@
     "files": [
       "dist/app/**/*",
       "package.json",
-      "node_modules/ffmpeg-static/**/*"
+      "node_modules/ffmpeg-static/**/*",
+      "node_modules/heic-decode/**/*",
+      "node_modules/libheif-js/package.json",
+      "node_modules/libheif-js/LICENSE",
+      "node_modules/libheif-js/wasm-bundle.js",
+      "node_modules/libheif-js/libheif-wasm/libheif-bundle.js",
+      "node_modules/libheif-js/libheif-wasm/LICENSE"
     ],
     "asar": true,
     "win": {
@@ -100,6 +107,7 @@
   },
   "dependencies": {
     "ffmpeg-static": "^5.3.0",
+    "heic-decode": "^2.1.0",
     "opentype.js": "^2.0.2"
   }
 }

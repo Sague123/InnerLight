@@ -6,7 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
-import { evaluate } from '../../../core/evaluate.js';
+import { evaluate, frameShot, trackOfShot, visibleShot, visibleShots } from '../../../core/evaluate.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { attenuation, kelvinTint, spotFactor } from '../../../core/light.js';
 import { AssetStore, EnvCache } from './assets.js';
@@ -15,10 +15,14 @@ import { defaultMaterial, syncMaterial, type AnyMaterial } from './materials.js'
 import { CHAIN_FX, FxChain, POST_CHAIN_ONLY, type ChainItem } from './fx-chain.js';
 import { cameraPose, type CameraPose } from '../../../core/camera.js';
 import { ParticleSim, type ParticleFrame } from '../../../core/particles.js';
-import type { Frame, InstanceFrame, LayerFrame, ShotFrame } from '../../../core/evaluate.js';
+import type { Frame, InstanceFrame, LayerFrame, ShotFrame, TrackFrame } from '../../../core/evaluate.js';
+import { BLEND_MODES, type BlendMode } from '../../../core/registry.js';
 import type { ProjectDoc } from '../../../core/schema.js';
 import { collectPost, FINISH_SHADER, TEXT_FX_NATIVE, type PostState } from './post.js';
 import { layoutText, revealUnit, TEXT_PX, textPoints, type TextLayout } from './text.js';
+import { mediaFrameSize, mediaOf, mediaTime } from '../../../core/media.js';
+import { ACES_INVERSE_GLSL } from './aces.js';
+import type { MediaTextures } from './media.js';
 
 /**
  * Рисует Frame из evaluate(doc, t). Сам ничего не анимирует: всё, что меняется во времени,
@@ -143,6 +147,10 @@ export interface RenderOptions {
   hidden?: ReadonlySet<string>;
   /** Рисуется вместе со сценой, с глубиной (сетка): прячется за объектами. Только для вида, не для кадра. */
   helpers?: THREE.Object3D[];
+  /** Шот, который правят (выделенный): его камерой рисуются гизмо, в свободном виде виден только он. */
+  focus?: string | null;
+  /** Solo видеодорожек — только вид, не документ: рисуются лишь эти дорожки. */
+  soloTracks?: ReadonlySet<string>;
 }
 
 export class FrameRenderer {
@@ -159,11 +167,15 @@ export class FrameRenderer {
   #lastPose: CameraPose | null = null;
   #sim = new ParticleSim();
   #t = 0;
+  /** Время сцены шота, который сейчас собирается (для анимации материалов). */
+  #sceneT = 0;
   #view: THREE.Camera | null = null;
   #textPts = new Map<string, Float32Array>();
   #hiddenNow: ReadonlySet<string> | undefined;
   /** Файлы проекта (HDRI, текстуры); read задаёт тот, кто знает папку проекта. */
   readonly assets = new AssetStore();
+  /** Текстуры фото, GIF и видео (превью или точные кадры экспорта); null — медиа не рисуется. */
+  media: MediaTextures | null = null;
   #env: EnvCache;
   #chain: FxChain;
   #layerPass: FnPass;
@@ -213,17 +225,23 @@ export class FrameRenderer {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Шот, который виден в кадре (во время перехода — до склейки уходящий, после — входящий). */
-  static visibleShot(frame: Frame): ShotFrame | undefined {
-    const tr = frame.transition;
-    return tr ? frame.shots[tr.progress < 0.5 ? 0 : 1] : frame.shots[0];
+  /**
+   * Шот, который правится и чьей камерой смотрят гизмо: предпочтённый (выделенный), если он виден в кадре,
+   * иначе — видимый шот самой верхней дорожки.
+   */
+  static focusShot(frame: Frame, prefer?: string | null): ShotFrame | undefined {
+    const vis = visibleShots(frame);
+    return (prefer ? vis.find((s) => s.id === prefer) : undefined) ?? vis[vis.length - 1];
   }
 
-  /** Поставить камеру кадра (камеру шота) и вернуть её позу. */
-  poseCamera(frame: Frame, doc: ProjectDoc): CameraPose | null {
-    const shot = FrameRenderer.visibleShot(frame);
-    if (!shot) return null;
-    const pose = cameraPose(shot.layers.find((l) => l.type === 'camera'), frame.t, doc.comp.seed);
+  /** Поставить камеру кадра (камеру шота) и вернуть её позу. shot не задан — шот в фокусе. */
+  poseCamera(frame: Frame, doc: ProjectDoc, prefer?: string | null): CameraPose | null {
+    const shot = FrameRenderer.focusShot(frame, prefer);
+    return shot ? this.#pose(shot, shot.time, doc) : null;
+  }
+
+  #pose(shot: ShotFrame, t: number, doc: ProjectDoc): CameraPose {
+    const pose = cameraPose(shot.layers.find((l) => l.type === 'camera'), t, doc.comp.seed);
     const c = this.camera;
     c.fov = pose.fov;
     c.position.set(...pose.position);
@@ -236,28 +254,92 @@ export class FrameRenderer {
     return pose;
   }
 
+  /**
+   * Кадр: видеодорожки снизу вверх, каждая — своим шотом через пост; нижняя непрозрачна (как до дорожек),
+   * верхние — с прозрачным фоном, сводятся по непрозрачности и режиму наложения шота. Одна дорожка без прозрачности
+   * рисуется сразу на экран, как раньше. В свободном виде (o.view) — только шот в фокусе.
+   */
   render(frame: Frame, doc: ProjectDoc, o: RenderOptions = {}) {
     const r = this.renderer;
-    const shot = FrameRenderer.visibleShot(frame);
-    const pose = this.poseCamera(frame, doc);
+    const focus = FrameRenderer.focusShot(frame, o.focus);
+    let tracks = frame.tracks;
+    if (o.soloTracks?.size) tracks = tracks.filter((tr) => o.soloTracks!.has(tr.id));
+    if (o.view) { const tr = focus ? trackOfShot(frame, focus.id) : tracks[tracks.length - 1]; tracks = tr ? [tr] : []; }
+    const first = tracks[0] ? visibleShot(tracks[0]) : undefined;
+    const direct = tracks.length <= 1 && (!first || (first.opacity >= 0.999 && first.blend === 'normal'));
+    if (direct) this.#renderTrack(tracks[0], frame.t, doc, o, { screen: true, opaque: true });
+    else {
+      const size = r.getDrawingBufferSize(new THREE.Vector2());
+      const acc = [this.#accRT(0, size), this.#accRT(1, size)];
+      let cur = 0;
+      tracks.forEach((tr, i) => {
+        const shot = visibleShot(tr)!;
+        if (i === 0 && shot.opacity >= 0.999 && shot.blend === 'normal') {
+          this.#renderTrack(tr, frame.t, doc, o, { screen: false, opaque: true });
+          this.#chain.copy(this.#composer.readBuffer.texture, acc[cur]!);
+          return;
+        }
+        if (i === 0) {
+          // под нижней дорожкой с прозрачностью — фон клипа (пустой кадр через тот же пост)
+          this.#renderTrack(undefined, frame.t, doc, o, { screen: false, opaque: true });
+          this.#chain.copy(this.#composer.readBuffer.texture, acc[cur]!);
+        }
+        this.#renderTrack(tr, frame.t, doc, o, { screen: false, opaque: i === 0 });
+        this.#chain.pass('blendTrack', acc[cur]!.texture, acc[1 - cur]!, { top: this.#composer.readBuffer.texture, w: shot.opacity, mode: Math.max(0, BLEND_MODES.indexOf(shot.blend as BlendMode)) });
+        cur = 1 - cur;
+      });
+      if (!tracks.length) this.#renderTrack(undefined, frame.t, doc, o, { screen: true, opaque: true });
+      else this.#chain.copy(acc[cur]!.texture, null);
+    }
+    // гизмо, значки и замеры — в камере шота в фокусе
+    if (focus && !o.view) this.#pose(focus, focus.time, doc);
+    if (o.overlay) {
+      r.setRenderTarget(null);
+      r.clearDepth();
+      r.render(o.overlay, o.view ?? this.camera);
+    }
+  }
+
+  #acc: THREE.WebGLRenderTarget[] = [];
+  #accRT(i: number, size: THREE.Vector2): THREE.WebGLRenderTarget {
+    let t = this.#acc[i];
+    if (!t) { t = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, depthBuffer: false }); this.#acc[i] = t; }
+    if (t.width !== size.x || t.height !== size.y) t.setSize(size.x, size.y);
+    return t;
+  }
+
+  /** Один шот дорожки (или пустой кадр) через весь пост: на экран или в composer.readBuffer. */
+  /** Рисуется ли сейчас непрозрачная (нижняя) дорожка — для прозрачных пустота остаётся прозрачной. */
+  #opaque = true;
+
+  #renderTrack(track: TrackFrame | undefined, t: number, doc: ProjectDoc, o: RenderOptions, out: { screen: boolean; opaque: boolean }) {
+    const r = this.renderer;
+    const shot = track ? visibleShot(track) : undefined;
+    // камера и материалы — по времени сцены шота (слоумо, стоп-кадр); частицы сами переводят реальное время в сценное
+    const pose = shot ? this.#pose(shot, shot.time, doc) : null;
     const cam = o.view ?? this.camera;
-    this.#t = frame.t;
+    this.#t = t;
+    this.#sceneT = shot?.time ?? t;
     this.#view = cam;
     this.#hiddenNow = o.hidden;
     const scene = shot ? this.#build(shot, doc, o.hidden).scene : this.#empty;
     if (shot) this.#lightText(shot, scene);
-    this.#ctx = shot ? { doc, shot, hidden: o.hidden, t: frame.t, cam } : null;
+    this.#ctx = shot ? { doc, shot, hidden: o.hidden, t, cam } : null;
     if (shot) this.#assignChannels(shot);
     else this.#fxLayers = [];
     const usePost = o.post ?? !o.view;
-    const post: PostState = collectPost(shot, frame.transition, frame.t);
+    const post: PostState = collectPost(shot, track?.transition ?? null, t);
     this.#postChain = usePost && shot ? postChainItems(shot) : [];
     this.#layerPass.enabled = this.#fxLayers.length > 0;
     this.#postChainPass.enabled = this.#postChain.length > 0;
+    r.setRenderTarget(null);
     r.setClearColor(0x0b0b0e, 1);
-    r.clear();
+    if (out.screen) r.clear();
     this.#renderPass.scene = scene;
     this.#renderPass.camera = cam;
+    // верхняя дорожка: фон прозрачный (перекрывают только объекты и фон «Окружения»)
+    this.#renderPass.clearColor = out.opaque ? new THREE.Color(0x0b0b0e) : new THREE.Color(0, 0, 0);
+    this.#renderPass.clearAlpha = out.opaque ? 1 : 0;
     // DOF — только в виде из камеры
     // размытие по глубине из эффекта «Размытие» — тот же DOF, но со своей дистанцией резкости
     const depth = usePost && !o.view ? post.depthBlur : null;
@@ -277,10 +359,16 @@ export class FrameRenderer {
     this.#bloom.radius = post.bloom.radius;
     this.#bloom.threshold = post.bloom.threshold;
     this.#finish.enabled = true;
-    post.apply(this.#finish.uniforms as Record<string, { value: unknown }>, usePost, this.renderer.getDrawingBufferSize(new THREE.Vector2()));
+    const fu = this.#finish.uniforms as Record<string, { value: unknown }>;
+    post.apply(fu, usePost, this.renderer.getDrawingBufferSize(new THREE.Vector2()));
+    fu.uKeepAlpha!.value = out.opaque ? 0 : 1;
+    this.#composer.renderToScreen = out.screen;
+    // верхняя дорожка: чёрный фон «по умолчанию» не рисуется — видно нижние дорожки; фон из «Окружения» (включён явно) остаётся
+    const bg = scene.background;
+    if (!out.opaque && bg === BLACK) scene.background = null;
+    this.#opaque = out.opaque;
     for (const h of o.helpers ?? []) scene.add(h);
-    try { this.#composer.render(); } finally { for (const h of o.helpers ?? []) scene.remove(h); }
-    if (o.overlay) { r.clearDepth(); r.render(o.overlay, cam); }
+    try { this.#composer.render(); } finally { for (const h of o.helpers ?? []) scene.remove(h); scene.background = bg; this.#opaque = true; }
   }
 
   /** Загрузить всё, что нужно кадрам документа (HDRI, текстуры, шрифты объёмного текста). Экспорт ждёт это до первого кадра. */
@@ -342,7 +430,7 @@ export class FrameRenderer {
     const cam = ctx.cam, mask = cam.layers.mask, bg = scene.background;
     if (ch < 0) cam.layers.enableAll(); else { cam.layers.set(ch); scene.background = null; }
     r.setRenderTarget(this.#iso);
-    r.setClearColor(0x0b0b0e, ch < 0 ? 1 : 0);
+    r.setClearColor(0x0b0b0e, ch < 0 && this.#opaque ? 1 : 0);
     r.clear();
     r.render(scene, cam);
     cam.layers.mask = mask;
@@ -360,9 +448,10 @@ export class FrameRenderer {
     const out: THREE.Texture[] = [];
     for (let k = 1; k <= copies; k++) {
       const t = ctx.t - k * delay;
-      const past = t >= 0 ? evaluate(ctx.doc, t).shots.find((s) => s.id === ctx.shot.id) : undefined;
+      const past = t >= 0 ? frameShot(evaluate(ctx.doc, t), ctx.shot.id) : undefined;
       if (!past || (layerId && !past.layers.some((l) => l.id === layerId))) { const e = this.#chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
       this.#t = t;
+      this.#sceneT = past.time;
       const scene = this.#build(past, ctx.doc, ctx.hidden).scene;
       this.#lightText(past, scene);
       this.#assignChannels(past);
@@ -372,6 +461,7 @@ export class FrameRenderer {
     }
     // вернуть сцену в текущий момент
     this.#t = ctx.t;
+    this.#sceneT = ctx.shot.time;
     const scene = this.#build(ctx.shot, ctx.doc, ctx.hidden).scene;
     this.#lightText(ctx.shot, scene);
     this.#assignChannels(ctx.shot);
@@ -458,7 +548,8 @@ export class FrameRenderer {
     }
     for (const l of shot.layers) {
       const obj = objects.get(l.id)!;
-      const parent = l.parent ? objects.get(l.parent) : undefined;
+      // медиа на весь кадр привязано к камере, а не к родителю
+      const parent = l.parent && !(l.type === 'media' && l.params.space !== 'scene') ? objects.get(l.parent) : undefined;
       const want = parent ?? scene;
       if (obj.parent !== want) want.add(obj);
     }
@@ -532,8 +623,92 @@ export class FrameRenderer {
       this.#particles(obj as THREE.Group, l, shot, doc);
       return;
     }
+    if (l.type === 'media') {
+      this.#mediaLayer(obj as THREE.Group, l, shot, doc);
+      return;
+    }
     // пока не рисуются: частицы (этап 7), модели, код-слои; корректирующий слой действует через пост
     obj.visible = false;
+  }
+
+  /**
+   * Слой «Медиа». На весь кадр: плоскость перед камерой шота в пикселях кадра; если в списке слоёв она раньше 3D-слоёв —
+   * фоном (далеко, за объектами), иначе поверх всего. В сцене: плоскость 1 м по высоте, без света (или со светом — «Освещение»).
+   * Без света цвет файла сохраняется: материал отдаёт обратный ACES, и тональная кривая кадра возвращает исходный цвет.
+   */
+  #mediaLayer(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
+    const p = l.params;
+    const m = mediaOf(doc, l);
+    const t = m ? mediaTime(m, p, l.time) : null;
+    const tex = m && t !== null && this.media ? this.media.texture(m, t, this.#t) : null;
+    if (!m || !tex) { group.visible = false; return; }
+    const scene = p.space === 'scene', lit = scene && p.lit === true;
+    let mesh = group.userData.mesh as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial | THREE.MeshStandardMaterial> | undefined;
+    if (mesh && mesh.userData.lit !== lit) { group.remove(mesh); mesh.material.dispose(); mesh.geometry.dispose(); mesh = undefined; }
+    if (!mesh) {
+      const mat = lit ? withFrameBlend(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, transparent: true, roughness: 0.8, metalness: 0 }), 'il-media-lit') : mediaMaterial();
+      mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+      mesh.userData.lit = lit;
+      mesh.userData.layer = l.id;
+      mesh.castShadow = lit;
+      mesh.receiveShadow = lit;
+      group.add(mesh);
+      group.userData.mesh = mesh;
+    }
+    const mat = mesh.material;
+    if (mat.map !== tex) { mat.map = tex; mat.needsUpdate = true; }
+    // слоумо со смешиванием соседних кадров (точные кадры экспорта); иначе — ближайший кадр
+    const next = p.frameBlend === 'blend' && t !== null ? this.media!.nextFrame(m, t) : null;
+    const fb = frameBlendOf(mat);
+    fb.uNext.value = next?.tex ?? tex;
+    fb.uMix.value = next?.w ?? 0;
+    mat.opacity = Math.max(0, Math.min(1, num(p.opacity, 1)));
+    // обрезка — по UV, плоскость уменьшается на ту же долю
+    const cl = Math.min(0.99, num(p.cropLeft, 0)), cr = Math.min(0.99 - cl, num(p.cropRight, 0));
+    const cb = Math.min(0.99, num(p.cropBottom, 0)), ct = Math.min(0.99 - cb, num(p.cropTop, 0));
+    const ck = `${cl}|${cr}|${cb}|${ct}`;
+    if (mesh.userData.crop !== ck) {
+      const uv = mesh.geometry.attributes.uv as THREE.BufferAttribute;
+      // PlaneGeometry: вершины (−,+), (+,+), (−,−), (+,−)
+      uv.setXY(0, cl, 1 - ct); uv.setXY(1, 1 - cr, 1 - ct); uv.setXY(2, cl, cb); uv.setXY(3, 1 - cr, cb);
+      uv.needsUpdate = true;
+      mesh.userData.crop = ck;
+    }
+    const fw = 1 - cl - cr, fh = 1 - cb - ct;
+    const scale = Math.max(0, num(p.scale, 1));
+    const pos = v3(p.position), rot = v3(p.rotation).map(deg) as [number, number, number];
+    group.visible = true;
+    if (scene) {
+      const aspect = m.w / m.h;
+      mat.depthTest = true;
+      mat.depthWrite = !m.alpha && mat.opacity >= 0.999;
+      mesh.renderOrder = 0;
+      mesh.position.set(((cl - cr) / 2) * aspect, (cb - ct) / 2, 0);
+      mesh.scale.set(aspect * fw, fh, 1);
+      group.position.set(...pos);
+      group.rotation.set(...rot, 'YXZ');
+      group.scale.setScalar(scale);
+      return;
+    }
+    // на весь кадр: пиксели кадра → мир на расстоянии d перед камерой шота
+    const cam = this.camera;
+    const index = shot.layers.findIndex((x) => x.id === l.id);
+    const behind = !shot.layers.slice(0, index).some((x) => x.type === 'text3d' || x.type === 'emitter' || x.type === 'model' || (x.type === 'media' && x.params.space === 'scene'));
+    const d = behind ? cam.far * 0.8 : cam.near * 4;
+    const k = (2 * d * Math.tan(deg(cam.fov) / 2)) / doc.comp.h;
+    const size = mediaFrameSize(m, str(p.fit, 'none'), doc.comp);
+    cam.updateMatrixWorld();
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    group.position.copy(cam.position).addScaledVector(fwd, d).addScaledVector(right, pos[0] * k).addScaledVector(up, pos[1] * k);
+    group.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rot[2]));
+    group.scale.set(size.w * k * scale, size.h * k * scale, 1);
+    mesh.position.set((cl - cr) / 2, (cb - ct) / 2, 0);
+    mesh.scale.set(fw, fh, 1);
+    mat.depthTest = behind;
+    mat.depthWrite = false;
+    mesh.renderOrder = behind ? -1000 + index : 1000 + index;
   }
 
   #text(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
@@ -661,8 +836,8 @@ export class FrameRenderer {
       const s = reveal ? revealUnit(reveal, shot.local, i, n) : { offset: [0, 0, 0] as [number, number, number], scale: 1, opacity: 1 };
       const op = Math.max(0, Math.min(1, num(p.opacity, 1) * s.opacity));
       const pair = st!.mats[i]!;
-      pair[0] = syncMaterial(pair[0], face, this.#t, this.assets, op);
-      pair[1] = syncMaterial(pair[1], side, this.#t, this.assets, op);
+      pair[0] = syncMaterial(pair[0], face, this.#sceneT, this.assets, op);
+      pair[1] = syncMaterial(pair[1], side, this.#sceneT, this.assets, op);
       mesh.material = [pair[0], pair[1]];
       mesh.visible = op > 0.003;
       mesh.scale.setScalar(size * s.scale);
@@ -800,6 +975,34 @@ function lightColor(l: LayerFrame): THREE.Color {
   const k = kelvinTint(num(l.params.temperature, 6500));
   const c = new THREE.Color(str(l.params.color, '#FFFFFF'));
   return c.setRGB(c.r * k[0], c.g * k[1], c.b * k[2]);
+}
+
+/** Материал медиа без света: цвет файла в «обратной ACES» — после тональной кривой кадра выходит исходный. */
+interface FrameBlend { uNext: { value: THREE.Texture | null }; uMix: { value: number } }
+const frameBlendOf = (mat: THREE.Material) => mat.userData.frameBlend as FrameBlend;
+
+/** Смешивание двух кадров в карте материала: map → mix(map, uNext, uMix). */
+function withFrameBlend<M extends THREE.Material>(mat: M, cacheKey: string, extra?: (sh: THREE.WebGLProgramParametersWithUniforms) => void): M {
+  const fb: FrameBlend = { uNext: { value: null }, uMix: { value: 0 } };
+  mat.userData.frameBlend = fb;
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNext = fb.uNext;
+    sh.uniforms.uMix = fb.uMix;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'uniform sampler2D uNext;\nuniform float uMix;\nvoid main() {')
+      .replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'mix( texture2D( map, vMapUv ), texture2D( uNext, vMapUv ), uMix )'));
+    extra?.(sh);
+  };
+  mat.customProgramCacheKey = () => cacheKey;
+  return mat;
+}
+
+function mediaMaterial(): THREE.MeshBasicMaterial {
+  return withFrameBlend(new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false }), 'il-media-aces-inverse', (sh) => {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', `${ACES_INVERSE_GLSL}\nvoid main() {`)
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  gl_FragColor.rgb = ilAcesInverse(gl_FragColor.rgb);');
+  });
 }
 
 function kindOf(l: LayerFrame): string {

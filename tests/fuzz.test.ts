@@ -53,7 +53,8 @@ function randomCommand(doc: ProjectDoc, r: R): Record<string, unknown> {
     for (const s of doc.shots) for (const l of s.layers) for (const p of Object.values(l.params)) if (p.behaviors.length && r.next() < 0.3) return p.behaviors[0]!.id;
     return 'b999';
   };
-  switch (r.int(0, 33)) {
+  const vt = () => (doc.videoTracks.length && r.next() < 0.9 ? r.pick(doc.videoTracks).id : 'nope');
+  switch (r.int(0, 39)) {
     case 0: { const start = r.float(0, 11); return { type: 'add_shot', name: 'шот', start: { s: start }, end: { s: Math.min(12, start + r.float(0.1, 2)) } }; }
     case 1: return { type: 'remove_shot', shot: sid };
     case 2: return { type: 'split_shot', shot: sid, at: r.float(0.1, 11.9) };
@@ -96,6 +97,16 @@ function randomCommand(doc: ProjectDoc, r: R): Record<string, unknown> {
       ? { type: 'remove_audio', clip: doc.audio.length ? r.pick(doc.audio).id : 'nope' }
       : { type: 'remove_audio_track', track: doc.audioTracks.length ? r.pick(doc.audioTracks).id : 'nope', withClips: r.next() < 0.7 };
     case 31: return { type: 'move_audio_track', track: doc.audioTracks.length ? r.pick(doc.audioTracks).id : 'nope', index: r.int(0, 3) };
+    case 32: return { type: 'add_video_track', ...(r.next() < 0.3 ? { index: r.int(0, 2) } : {}) };
+    case 33: return { type: 'set_video_track', track: vt(), ...(r.next() < 0.5 ? { hidden: r.next() < 0.5 } : { locked: r.next() < 0.3 }) };
+    case 34: return { type: 'move_video_track', track: vt(), index: r.int(0, 2) };
+    case 35: return { type: 'remove_video_track', track: vt(), withShots: r.next() < 0.5 };
+    case 36: { const start = r.float(0, 11); return { type: 'add_shot', name: 'верх', track: vt(), start: { s: start }, end: { s: Math.min(12, start + r.float(0.1, 2)) } }; }
+    case 37: { const start = r.float(0, 11); return { type: 'move_shot', shot: sid, track: vt(), start: { s: start }, end: { s: start + r.float(0.1, 2) }, withKeys: r.next() < 0.5 }; }
+    case 38: return r.next() < 0.5
+      ? { type: 'set_param', target: `shots/${sid}/params/${r.pick(['opacity', 'blend'])}`, value: r.next() < 0.5 ? r.float(0, 1) : r.pick(['add', 'screen', 'normal']) }
+      : { type: 'set_key', target: `shots/${sid}/params/opacity`, key: { time: time(), v: r.float(0, 1) } };
+    case 39: return { type: 'set_settings', media: r.pick(['link', 'copy']), exportFormat: r.pick(['mp4', 'prores', 'png']) };
     default: return { type: 'set_macro', macro: { ...(doc.macros.length && r.next() < 0.5 ? { id: r.pick(doc.macros).id } : {}), value: r.float(0, 1) } };
   }
 }
