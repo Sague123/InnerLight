@@ -399,6 +399,60 @@ function sceneOffsetPatch(shot: ShotT, value: number): Patch[] {
   return [shot.params.timeOffset ? { op: 'set', path: [...path, 'value'], value } : { op: 'set', path, value: makeParam(value) }];
 }
 
+/**
+ * Края шота ушли (начало a0 → a1, конец → b1), а сам шот остался: подрезка. Всё, что держится за картинку, остаётся на месте:
+ * кадры медиа и сцена в тех же моментах трека, связанный звук начинается и кончается вместе с шотом (но не раньше начала файла).
+ * Общая часть set_shot и сдвига метки, к которой привязан край шота.
+ */
+function retrimPatches(doc: ProjectDoc, shot: ShotT, a0: number, a1: number, b1: number): Patch[] {
+  const patches: Patch[] = [...mediaShift(doc, shot, P('shots', shot.id), a1 - a0)];
+  if (Math.abs(a1 - a0) > 1e-9) patches.push(...sceneOffsetPatch(shot, sceneOffsetFor(doc, shot, a1)));
+  for (const c of doc.audio) if (c.link === shot.id) {
+    const start = Math.max(c.offset, a1);
+    patches.push({ op: 'set', path: P('audio', c.id, 'in'), value: r4(start - c.offset) });
+    patches.push({ op: 'set', path: P('audio', c.id, 'dur'), value: r4(Math.max(0.001, b1 - start)) });
+  }
+  return patches;
+}
+
+/**
+ * Шот целиком сдвинулся на delta: ключи, заданные моменты внутри него (withKeys) и связанный звук (withLinked) едут вместе с ним.
+ * Общая часть move_shot и сдвига метки, к которой привязаны оба края шота. selfMoved — момент уже едет сам
+ * (привязан к той же метке): его второй раз сдвигать нельзя.
+ */
+function moveContentPatches(doc: ProjectDoc, shot: ShotT, delta: number, o: { withKeys?: boolean; withLinked?: boolean; selfMoved?: (t: TimeRefT) => boolean } = {}): { patches: Patch[]; touched: string[] } {
+  const patches: Patch[] = [], touched: string[] = [];
+  const tc = at(doc);
+  if (o.withKeys !== false && Math.abs(delta) > 1e-9) {
+    const shiftNums = (xs: unknown) => Array.isArray(xs) && xs.every((x) => typeof x === 'number') ? xs.map((x: number) => Math.round(Math.max(0, x + delta) * 10000) / 10000) : null;
+    const params = (base: Path, ps: Record<string, ParamT>) => {
+      for (const [name, p] of Object.entries(ps)) {
+        const pp = [...base, 'params', name];
+        if (p.keys.length) patches.push({ op: 'set', path: [...pp, 'keys'], value: p.keys.map((k) => (o.selfMoved?.(k.time) ? k : { ...k, time: shiftTime(tc, k.time, delta) })) });
+        // заданные моменты (numlist «times») — тоже время клипа
+        if (name === 'times') { const v = shiftNums(p.value); if (v) patches.push({ op: 'set', path: [...pp, 'value'], value: v }); }
+        p.behaviors.forEach((b) => {
+          const v = shiftNums(b.params.times);
+          if (v) patches.push({ op: 'set', path: [...pp, 'behaviors', b.id, 'params', 'times'], value: v });
+        });
+      }
+    };
+    for (const l of shot.layers) {
+      params(P('shots', shot.id, 'layers', l.id), l.params);
+      for (const i of l.stack) params(P('shots', shot.id, 'layers', l.id, 'stack', i.id), i.params);
+    }
+    for (const i of shot.post) params(P('shots', shot.id, 'post', i.id), i.params);
+    params(P('shots', shot.id), shot.params);
+  }
+  // звук видео едет вместе с шотом (withLinked: false — только шот)
+  if (o.withLinked !== false && Math.abs(delta) > 1e-9)
+    for (const a of doc.audio) if (a.link === shot.id) {
+      patches.push({ op: 'set', path: P('audio', a.id, 'offset'), value: r4(a.offset + delta) });
+      touched.push(`audio/${a.id}/offset`);
+    }
+  return { patches, touched };
+}
+
 /** Слои «Медиа» шота: начало шота сдвинулось на d — файл сдвигается так, чтобы кадры остались на своих местах во времени. */
 function mediaShift(doc: ProjectDoc, shot: ShotT, base: Path, d: number): Patch[] {
   if (Math.abs(d) < 1e-9) return [];
@@ -668,14 +722,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         const a0 = resolveTime(tc, shot.start);
         const a1 = cmd.start !== undefined ? resolveTime(tc, cmd.start) : a0;
         const b1 = cmd.end !== undefined ? resolveTime(tc, cmd.end) : resolveTime(tc, shot.end);
-        patches.push(...mediaShift(doc, shot, P('shots', shot.id), a1 - a0));
-        if (Math.abs(a1 - a0) > 1e-9) patches.push(...sceneOffsetPatch(shot, sceneOffsetFor(doc, shot, a1)));
-        // связанный звук: начинается с шотом (но не раньше начала файла), кончается с ним
-        for (const c of doc.audio) if (c.link === shot.id) {
-          const start = Math.max(c.offset, a1);
-          patches.push({ op: 'set', path: P('audio', c.id, 'in'), value: r4(start - c.offset) });
-          patches.push({ op: 'set', path: P('audio', c.id, 'dur'), value: r4(Math.max(0.001, b1 - start)) });
-        }
+        patches.push(...retrimPatches(doc, shot, a0, a1, b1));
       }
       return { patches, touched: patches.map((p) => p.path.join('/')), where: where(shot.id) };
     }
@@ -729,33 +776,9 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         patches.push({ op: 'set', path: P('shots', shot.id, 'track'), value: cmd.track });
         touched.push(`shots/${shot.id}/track`);
       }
-      if (cmd.withKeys !== false && Math.abs(delta) > 1e-9) {
-        const shiftNums = (xs: unknown) => Array.isArray(xs) && xs.every((x) => typeof x === 'number') ? xs.map((x: number) => Math.round(Math.max(0, x + delta) * 10000) / 10000) : null;
-        const params = (base: Path, ps: Record<string, ParamT>) => {
-          for (const [name, p] of Object.entries(ps)) {
-            const pp = [...base, 'params', name];
-            if (p.keys.length) patches.push({ op: 'set', path: [...pp, 'keys'], value: p.keys.map((k) => ({ ...k, time: shiftTime(tc, k.time, delta) })) });
-            // заданные моменты (numlist «times») — тоже время клипа
-            if (name === 'times') { const v = shiftNums(p.value); if (v) patches.push({ op: 'set', path: [...pp, 'value'], value: v }); }
-            p.behaviors.forEach((b) => {
-              const v = shiftNums(b.params.times);
-              if (v) patches.push({ op: 'set', path: [...pp, 'behaviors', b.id, 'params', 'times'], value: v });
-            });
-          }
-        };
-        for (const l of shot.layers) {
-          params(P('shots', shot.id, 'layers', l.id), l.params);
-          for (const i of l.stack) params(P('shots', shot.id, 'layers', l.id, 'stack', i.id), i.params);
-        }
-        for (const i of shot.post) params(P('shots', shot.id, 'post', i.id), i.params);
-        params(P('shots', shot.id), shot.params);
-      }
-      // звук видео едет вместе с шотом (withLinked: false — только шот)
-      if (cmd.withLinked !== false && Math.abs(delta) > 1e-9)
-        for (const a of doc.audio) if (a.link === shot.id) {
-          patches.push({ op: 'set', path: P('audio', a.id, 'offset'), value: r4(a.offset + delta) });
-          touched.push(`audio/${a.id}/offset`);
-        }
+      const moved = moveContentPatches(doc, shot, delta, { withKeys: cmd.withKeys, withLinked: cmd.withLinked });
+      patches.push(...moved.patches);
+      touched.push(...moved.touched);
       return { patches, touched, where: where(shot.id) };
     }
     /* ─── видеодорожки ─── */
@@ -1147,7 +1170,31 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const patches: Patch[] = [];
       for (const k of ['time', 'name', 'color', 'kind'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('markers', cmd.marker, k), value: cmd[k] });
       if (!patches.length) throw new CommandError('empty', 'set_marker без изменений');
-      return { patches, touched: [`markers/${cmd.marker}`], where: { global: true } };
+      const touched = [`markers/${cmd.marker}`];
+      // метка уехала — шоты, чьи края к ней привязаны, уехали сами (ссылка), а то, что держится за их картинку, нужно подтянуть:
+      // оба края на метке — шот сдвинулся, ключи и звук едут с ним (как move_shot); один край — подрезка, звук кончается/начинается
+      // на новой границе (как set_shot). Отдельная музыка и клипы без привязки к метке не трогаются.
+      if (cmd.time !== undefined) {
+        const tcOld = at(doc);
+        const tcNew = timeContext({ grid: doc.grid, markers: doc.markers.map((m) => (m.id === cmd.marker ? { ...m, time: cmd.time! } : m)) });
+        const selfMoved = (t: TimeRefT) => Math.abs(resolveTime(tcNew, t) - resolveTime(tcOld, t)) > 1e-9;
+        for (const shot of doc.shots) {
+          const a0 = resolveTime(tcOld, shot.start), b0 = resolveTime(tcOld, shot.end);
+          const a1 = resolveTime(tcNew, shot.start), b1 = resolveTime(tcNew, shot.end);
+          const da = a1 - a0, db = b1 - b0;
+          if (!(Math.abs(da) > 1e-9 || Math.abs(db) > 1e-9)) continue;
+          if (Math.abs(da - db) < 1e-9) {
+            const moved = moveContentPatches(doc, shot, da, { selfMoved });
+            patches.push(...moved.patches);
+            touched.push(...moved.touched);
+          } else {
+            const trimmed = retrimPatches(doc, shot, a0, a1, b1);
+            patches.push(...trimmed);
+            touched.push(...trimmed.map((p) => p.path.join('/')));
+          }
+        }
+      }
+      return { patches, touched, where: { global: true } };
     }
     case 'remove_marker': {
       const index = doc.markers.findIndex((m) => m.id === cmd.marker);

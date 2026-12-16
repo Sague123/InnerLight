@@ -254,4 +254,52 @@ describe('сценарий CS-эдита', () => {
     expect(hz(startB + 0.01, startB + 0.09)).toBeLessThan(2100);
     await fs.copyFile(path.join(work, 'range', 'frame_00028.png'), path.join(out, 'cs-edit-cut.png')).catch(() => {});
   }, 200000);
+
+  it('метку склейки тянут мышью: звук B и конец звука A едут вместе с картинкой, музыка стоит; Undo возвращает всё', async () => {
+    if (!gl) return;
+    const state = () => withModel<{ cut: number; aStart: number; aEnd: number; bStart: number; bAudio: number; aAudioEnd: number; music: number }>(`
+      const T = (r) => ('s' in r ? r.s : m.doc.markers.find((k) => k.id === r.marker).time.s + r.offset);
+      const a = m.doc.shots.find((x) => x.id === '${A}'), b = m.doc.shots.find((x) => x.id === '${B}');
+      const ca = m.doc.audio.find((c) => c.link === '${A}'), cb = m.doc.audio.find((c) => c.link === '${B}'), mu = m.doc.audio.find((c) => !c.link);
+      return { cut: m.doc.markers[0].time.s, aStart: T(a.start), aEnd: T(a.end), bStart: T(b.start), bAudio: cb.offset + cb.in, aAudioEnd: ca.offset + ca.in + ca.dur, music: mu.offset };`);
+    const before = await state();
+    expect(before.bAudio).toBeCloseTo(before.bStart, 3); // исходно звук и картинка B вместе
+    await page.locator('.timeline .scroller').evaluate((el) => { el.scrollLeft = 0; });
+    const marker = page.locator('.timeline .marker').first();
+    const box = (await marker.boundingBox())!;
+    const zoom = await withModel<number>('return m.zoom;');
+    // Shift — без привязки к долям; тянем на 0,2 с вправо
+    await page.mouse.move(box.x + 2, box.y + box.height / 2);
+    await page.keyboard.down('Shift');
+    await page.mouse.down();
+    await page.mouse.move(box.x + 2 + 0.1 * zoom, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.move(box.x + 2 + 0.2 * zoom, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    const after = await state();
+    const moved = after.cut - before.cut;
+    expect(moved, 'метку сдвинули мышью').toBeGreaterThan(0.15);
+    expect(after.bStart - before.bStart).toBeCloseTo(moved, 3); // картинка B поехала
+    expect(after.bAudio, 'звук B начинается там же, где картинка B').toBeCloseTo(after.bStart, 3);
+    expect(after.aAudioEnd, 'звук A кончается на новой границе').toBeCloseTo(after.aEnd, 3);
+    expect(after.aStart).toBe(before.aStart); // начало A не привязано к метке
+    expect(after.music, 'музыка не привязана к метке').toBe(before.music);
+    // экспорт вокруг склейки: тон B (2 кГц) начинается на кадре 15 клипа B
+    const from = 1.4, to = 2.8;
+    await exportPng(path.join(work, 'dragged'), { from, to });
+    const frames = sequence(path.join(work, 'dragged')).map(readFrame);
+    const frameB15 = frames.findIndex((f) => f.clip === 'B' && f.n >= 15);
+    const x = pcm(path.join(work, 'dragged', 'audio.wav'));
+    let onsetB = -1;
+    for (let i = Math.round((after.bStart - from + 0.3) * SR); i < x.length; i++) if (Math.abs(x[i]!) > 0.12 && Math.abs(x[i]!) < 0.5) { onsetB = i / SR; break; }
+    expect(onsetB, 'тон B есть в экспорте').toBeGreaterThan(0);
+    expect(onsetB, `тон B ${onsetB.toFixed(4)} с против кадра 15 на ${(frameB15 / FPS).toFixed(4)} с`).toBeLessThanOrEqual(frameB15 / FPS + 0.003);
+    expect(onsetB).toBeGreaterThan((frameB15 - 1) / FPS - 0.003);
+    // Undo — одним шагом: метка, шоты, звук как были. Перед экспортом в историю легла смена отрезка — её отменяем первой
+    expect(await withModel<string>('return m.store.history.at(-1).reason ?? "";')).toBe('отрезок');
+    await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+    expect(await state(), 'отмена отрезка не трогает склейку').toEqual(after);
+    await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+    expect(await state(), 'одна отмена возвращает метку, шоты и звук').toEqual(before);
+  }, 300000);
 });
