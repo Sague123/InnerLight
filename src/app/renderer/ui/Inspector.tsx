@@ -135,7 +135,7 @@ function ParamMenu({ model, path, spec, param, shown, onClose, onExpr }: { model
       <button role="menuitem" disabled={prev === undefined} onClick={go(() => model.seek(prev!))}>← К предыдущему ключу</button>
       <button role="menuitem" disabled={next === undefined} onClick={go(() => model.seek(next!))}>К следующему ключу →</button>
       <button role="menuitem" disabled={!param?.keys.length} onClick={go(toBeats)}>Привязать ключи к долям (¼)</button>
-      <button role="menuitem" disabled={!param?.keys.length} onClick={go(() => { model.graphPath = path; model.setMode('scene'); })}>Открыть в graph editor</button>
+      <button role="menuitem" disabled={!param?.keys.length} onClick={go(() => { model.graphPath = path; model.graphPaths = [path]; model.selectedKeys = []; model.setMode('scene'); })}>Открыть в graph editor</button>
       <div className="menu-sep" />
       <button role="menuitem" onClick={behave('trigger', { source: 'beat', amount: vec ? 0.15 : 0.12, mode: spec.type === 'number' && spec.min === 0 ? 'multiply' : 'add', release: 0.2 }, 'пульс на долю')}>∿ Пульс на долю</button>
       <button role="menuitem" onClick={behave('trigger', { source: 'kick', amount: 0.2, mode: 'add', release: 0.25 }, 'реакция на бочку')}>∿ Реакция на бочку</button>

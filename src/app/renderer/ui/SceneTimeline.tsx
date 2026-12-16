@@ -5,16 +5,19 @@ import type { KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from '../../../c
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
-import { clampZoom, gridTicks, snapTime, valueRange } from '../timeline-math.js';
-import { addKeyCommand, comps, dragHandleCommands, easeCommands, findKeys, handleGeoms, moveKeysCommands, PRESETS, scaleAround, shiftBy, type HandleGeom, type KeyRef } from '../keys-edit.js';
+import { gridTicks, snapTime } from '../timeline-math.js';
+import { addKeyCommand, comps, dragHandleCommands, findKeys, handleGeoms, moveKeysCommands, scaleAround, shiftBy, type FoundKey, type HandleGeom, type KeyRef } from '../keys-edit.js';
+import { curveColor, curveKey, dragTarget, fitRange, fitSpan, graphPaths, GRAB_RADIUS, inSpan, niceTicks, pickPoint, tickLabel, zoomRange } from '../graph-math.js';
 import { useModel } from './App.js';
+import { KeyStrip } from './KeyStrip.js';
 import { sceneShot } from './Layers.js';
 import { useWheelZoom, ZoomSlider } from './Zoom.js';
 
 interface Row { id: string; kind: 'ruler' | 'layer' | 'param' | 'hint'; h: number; label: string; layer?: LayerT; path?: string; param?: ParamT; spec?: ParamSpec }
 
-const EASE_LABEL: Record<KeyT['ease'], string> = { bezier: 'По ручкам', linear: 'Линейно', ease: 'Плавно', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом', hold: 'Ступенька' };
-const AXIS = ['#FF6B6B', '#6BD66B', '#4C8DFF'];
+const EASE_LABEL: Record<KeyT['ease'], string> = { bezier: 'Безье', linear: 'Линейный', ease: 'Плавный', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом', hold: 'Ступенька' };
+const AXIS_NAMES = ['X', 'Y', 'Z', 'W'];
+const GTOP = 24;
 
 /** Параметры слоя, которые показываются на таймлайне: анимированные и открытый в graph editor. */
 function paramRows(shot: ShotT, layer: LayerT, graphPath: string | null): Row[] {
@@ -57,6 +60,12 @@ function applyPending(param: ParamT, path: string, pending: Cmd[] | null): Param
   return { ...param, keys };
 }
 
+/** Кривая на графике: один компонент одного параметра. */
+interface Curve { id: string; path: string; ci: number; n: number; color: string; label: string; hidden: boolean }
+type Pick =
+  | { kind: 'handle'; x: number; y: number; g: HandleGeom; ci: number }
+  | { kind: 'key'; x: number; y: number; k: KeyT; t: number; path: string; ci: number };
+
 /** Таймлайн «Сцены»: слои шота, их ключи, поведения и выражения; переключается в graph editor. */
 export function SceneTimeline({ model }: { model: AppModel }) {
   useModel(model);
@@ -69,6 +78,10 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   /** Рамка выделения (в координатах контента). */
   const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [bodyH, setBodyH] = useState(200);
+  /** Шкала значений, замороженная на время жеста: иначе она ехала бы вместе с тем, что тянут, и мышь «промахивалась» бы. */
+  const lockRange = useRef<[number, number] | null>(null);
+  /** Текущая шкала — для колеса с Alt. */
+  const view = useRef({ lo: 0, hi: 1, GH: 100 });
   const graph = model.graphOpen;
   const tc = timeContext(doc);
 
@@ -83,7 +96,8 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const top: Record<string, number> = {};
   let y = 0;
   for (const r of rows) { top[r.id] = y; y += r.h; }
-  const height = graph ? Math.max(bodyH, 120) : Math.max(y, bodyH);
+  // высота графика своя, от высоты строк дорожек не зависит
+  const height = graph ? Math.max(model.graphH ?? bodyH, 120) : Math.max(y, bodyH);
   const width = Math.max(1, doc.comp.duration * model.zoom);
   const x = (t: number) => t * model.zoom;
   const span = shot ? [resolveTime(tc, shot.start), resolveTime(tc, shot.end)] as const : null;
@@ -92,26 +106,66 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   for (const c of pending ?? []) if (c.type === 'set_key') { const k = c.key as KeyT; if (k.time) pendingTime.set(kid(c.target as string, k.id), resolveTime(tc, k.time)); }
   const keyT = (path: string, k: KeyT) => pendingTime.get(kid(path, k.id)) ?? resolveTime(tc, k.time);
 
-  // graph editor: данные выбранного параметра (с предпросмотром перетаскивания)
-  const gref = graph && model.graphPath ? paramRef(doc, model.graphPath) : null;
-  const gparam = gref?.param ? applyPending(gref.param, gref.path, pending) : undefined;
-  const GTOP = 24, GH = height - GTOP - 10;
-  const graphData = (() => {
-    if (!gref || !gparam || !span) return null;
-    const ctx = evalContext(doc);
-    const bare: ParamT = { ...gparam, behaviors: [], expr: null };
-    const keys = gparam.keys.map((k) => ({ k, t: resolveTime(tc, k.time), c: comps(k.v) }));
-    const vals = keys.flatMap((k) => k.c);
-    const t0 = Math.min(span[0], ...keys.map((k) => k.t)), t1 = Math.max(span[1], ...keys.map((k) => k.t));
-    for (let i = 0; i <= 80; i++) vals.push(...comps(evaluateParam(ctx, bare, t0 + ((t1 - t0) * i) / 80, gref.path)));
-    // ручки выделенных ключей тоже должны помещаться
-    const geoms = gref.param ? findKeys(doc, model.selectedKeys.filter((r) => r.path === gref.path), { path: gref.path, param: gparam }).flatMap((f) => comps(f.key.v).flatMap((_, ci) => handleGeoms(f, ci).map((g) => ({ g, ci })))) : [];
-    vals.push(...geoms.map(({ g }) => g.v));
-    const [lo, hi] = valueRange(vals);
-    return { ctx, bare, keys, lo, hi, geoms };
-  })();
-  const vy = (v: number) => (graphData ? GTOP + (1 - (v - graphData.lo) / (graphData.hi - graphData.lo)) * GH : 0);
-  const yv = (py: number) => (graphData ? graphData.lo + (1 - (py - GTOP) / GH) * (graphData.hi - graphData.lo) : 0);
+  /** Параметры с применёнными (ещё не отправленными) правками — для предпросмотра перетаскивания. */
+  const pendParams = new Map<string, ParamT | undefined>();
+  const paramOf = (path: string) => {
+    if (!pendParams.has(path)) { const p = paramRef(doc, path)?.param; pendParams.set(path, p ? applyPending(p, path, pending) : undefined); }
+    return pendParams.get(path);
+  };
+  const foundFor = (refs: KeyRef[]): FoundKey[] => refs.flatMap((r) => { const p = paramOf(r.path); return findKeys(doc, [r], p ? { path: r.path, param: p } : undefined); });
+  /** Ключ виден на графике, если он внутри шота; остальные скрыты подрезкой, но целы в документе. */
+  const visible = (t: number) => !span || inSpan(t, span);
+  const selAll = foundFor(model.selectedKeys);
+  const selFound = graph ? selAll.filter((f) => visible(f.t)) : selAll;
+  const selRefs: KeyRef[] = selFound.map((f) => ({ path: f.path, id: f.key.id }));
+
+  // ───── graph editor: кривые идут за выделением
+  const paths = graph ? graphPaths(selRefs, model.graphPaths, model.graphPath) : [];
+  const ctx = graph ? evalContext(doc) : null;
+  const curves: Curve[] = [];
+  const emptyPaths: string[] = [];
+  const pathData = new Map<string, { bare: ParamT; keys: { k: KeyT; t: number; c: number[] }[] }>();
+  if (graph && span) {
+    const withParam = paths.filter((p) => paramOf(p));
+    for (const path of paths) {
+      const param = paramOf(path), ref = paramRef(doc, path);
+      if (!param || !ref) { emptyPaths.push(path); continue; }
+      const keys = param.keys.map((k) => ({ k, t: resolveTime(tc, k.time), c: comps(k.v) })).filter((k) => visible(k.t));
+      pathData.set(path, { bare: { ...param, behaviors: [], expr: null }, keys });
+      const n = Math.max(comps(param.value).length, comps(param.keys[0]?.v ?? 0).length, 1);
+      for (let ci = 0; ci < n; ci++) {
+        const id = curveKey({ path, ci });
+        const axis = n > 1 ? ` ${ref.spec?.type === 'color' ? 'RGB'[ci] : AXIS_NAMES[ci]}` : '';
+        curves.push({ id, path, ci, n, color: curveColor(curves.length, withParam.length, n), label: `${ref.layer?.name ?? ''} · ${ref.spec?.label ?? ''}${axis}`, hidden: model.graphHidden.has(id) });
+      }
+    }
+  }
+  const shown = curves.filter((c) => !c.hidden);
+  /** Значения кривых (без поведений и выражений) по точкам времени: один расчёт на параметр. */
+  const evalAt = (path: string, t: number) => comps(evaluateParam(ctx!, pathData.get(path)!.bare, t, path));
+  const geoms = graph ? selFound.flatMap((f) => shown.filter((c) => c.path === f.path).flatMap((c) => handleGeoms(f, c.ci).map((g) => ({ g, ci: c.ci })))) : [];
+  const autoRange = (): [number, number] => {
+    const vals: number[] = [];
+    for (const path of new Set(shown.map((c) => c.path))) {
+      const cs = shown.filter((c) => c.path === path), d = pathData.get(path)!;
+      for (const k of d.keys) for (const c of cs) vals.push(k.c[c.ci] ?? 0);
+      if (span) for (let i = 0; i <= 80; i++) { const v = evalAt(path, span[0] + ((span[1] - span[0]) * i) / 80); for (const c of cs) vals.push(v[c.ci] ?? 0); }
+    }
+    vals.push(...geoms.map(({ g }) => g.v)); // ручки выделенных ключей тоже должны помещаться
+    return fitRange(vals);
+  };
+  const [lo, hi] = graph ? lockRange.current ?? model.graphRange ?? autoRange() : [0, 1];
+  const GH = height - GTOP - 10;
+  view.current = { lo, hi, GH };
+  const vy = (v: number) => GTOP + (1 - (v - lo) / (hi - lo)) * GH;
+  const yv = (py: number) => lo + (1 - (py - GTOP) / GH) * (hi - lo);
+  /** Все цели для захвата, ключи и ручки: у них один радиус — больше значка. */
+  const points: Pick[] = graph ? [
+    ...geoms.map(({ g, ci }): Pick => ({ kind: 'handle', x: x(g.t), y: vy(g.v), g, ci })),
+    // порядок: параметр → ключ по времени → компонента (X, Y, Z)
+    ...[...new Set(shown.map((c) => c.path))].flatMap((path) => pathData.get(path)!.keys.flatMap(({ k, t, c: cv }) =>
+      shown.filter((c) => c.path === path).map((c): Pick => ({ kind: 'key', x: x(t), y: vy(cv[c.ci] ?? 0), k, t, path, ci: c.ci })))),
+  ] : [];
 
   const draw = useCallback(() => {
     const c = canvas.current, sc = scroller.current;
@@ -123,9 +177,9 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     g.clearRect(0, 0, w, height);
     const left = sc.scrollLeft, t0 = left / model.zoom, t1 = (left + w) / model.zoom;
     const X = (t: number) => t * model.zoom - left;
-    // вне шота — темнее
+    // вне шота — темнее (в графике сильнее: там это граница, за которой ключи скрыты)
     if (span) {
-      g.fillStyle = 'rgba(0,0,0,0.32)';
+      g.fillStyle = graph ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.32)';
       g.fillRect(0, 0, Math.max(0, X(span[0])), height);
       g.fillRect(X(span[1]), 0, w, height);
     }
@@ -149,31 +203,50 @@ export function SceneTimeline({ model }: { model: AppModel }) {
       g.fillStyle = '#9AA0AA';
       g.fillText(label.length > 90 ? label.slice(0, 90) + '…' : label, Math.max(4, X(span[0]) + 6), top[r.id]! + 15);
     }
-    // кривые graph editor
-    if (graph && graphData && gref) {
-      g.strokeStyle = '#2F3238';
-      for (let i = 0; i <= 4; i++) { const yy = GTOP + (GH * i) / 4; g.beginPath(); g.moveTo(0, yy); g.lineTo(w, yy); g.stroke(); g.fillStyle = '#6B7280'; g.fillText(yv(yy).toFixed(2), 4, yy - 3); }
-      const n = comps(graphData.bare.value).length || 1;
-      for (let ci = 0; ci < n; ci++) {
-        g.strokeStyle = n === 1 ? '#E6E7EA' : AXIS[ci]!;
-        g.lineWidth = 1.5;
-        g.beginPath();
-        for (let px = 0; px <= w; px += 2) {
-          const t = (left + px) / model.zoom;
-          const v = comps(evaluateParam(graphData.ctx, graphData.bare, t, gref.path))[ci] ?? 0;
-          if (px === 0) g.moveTo(px, vy(v)); else g.lineTo(px, vy(v));
-        }
-        g.stroke();
+    if (graph && span) {
+      // шкала значений с круглыми делениями
+      const tk = niceTicks(lo, hi, Math.max(3, Math.round(GH / 60)));
+      const step = tk.length > 1 ? tk[1]! - tk[0]! : undefined;
+      for (const v of tk) {
+        const yy = Math.round(vy(v)) + 0.5;
+        g.strokeStyle = v === 0 ? '#4A4F59' : '#2A2D33'; g.lineWidth = 1;
+        g.beginPath(); g.moveTo(0, yy); g.lineTo(w, yy); g.stroke();
+        g.fillStyle = '#6B7280'; g.fillText(tickLabel(v, step), 4, yy - 3);
       }
+      // кривые: внутри шота — яркие, за его границей — бледным пунктиром, только для ориентира
+      const x0 = X(span[0]), x1 = X(span[1]);
+      const strokeAll = (lw: number, alpha: number, dash: number[]) => {
+        g.lineWidth = lw; g.globalAlpha = alpha; g.setLineDash(dash);
+        for (const path of new Set(shown.map((cv) => cv.path))) {
+          const cs = shown.filter((cv) => cv.path === path), vals: number[][] = [];
+          for (let px = 0; px <= w; px += 2) vals.push(evalAt(path, (left + px) / model.zoom));
+          for (const cv of cs) {
+            g.strokeStyle = cv.color;
+            g.beginPath();
+            vals.forEach((v, i) => { const yy = vy(v[cv.ci] ?? 0); if (i === 0) g.moveTo(0, yy); else g.lineTo(i * 2, yy); });
+            g.stroke();
+          }
+        }
+        g.globalAlpha = 1; g.setLineDash([]);
+      };
+      g.save(); g.beginPath(); g.rect(x0, 0, Math.max(0, x1 - x0), height); g.clip(); strokeAll(1.6, 1, []); g.restore();
+      g.save(); g.beginPath(); g.rect(0, 0, Math.max(0, x0), height); g.rect(x1, 0, Math.max(0, w - x1), height); g.clip(); strokeAll(1.2, 0.4, [4, 4]); g.restore();
+      // границы шота
+      g.strokeStyle = '#B9BEC8'; g.lineWidth = 1; g.setLineDash([5, 4]);
+      for (const bx of [x0, x1]) { const px = Math.round(bx) + 0.5; g.beginPath(); g.moveTo(px, GTOP); g.lineTo(px, height); g.stroke(); }
+      g.setLineDash([]);
+      g.fillStyle = '#B9BEC8';
+      g.fillText('Начало шота', Math.min(w - 80, x0 + 5), height - 14);
+      g.fillText('Конец шота', Math.max(4, x1 - 78), height - 14);
       // ручки выделенных ключей: линия от ключа к ручке
       g.lineWidth = 1;
       g.strokeStyle = '#8A8F98';
-      for (const { g: h, ci } of graphData.geoms) {
+      for (const { g: h, ci } of geoms) {
         const kv = comps(h.key.key.v)[ci] ?? 0;
         g.beginPath(); g.moveTo(X(h.key.t), vy(kv)); g.lineTo(X(h.t), vy(h.v)); g.stroke();
       }
     }
-  }, [doc, model, model.zoom, rows, top, height, graph, graphData, gref, span]);
+  }, [doc, model, model.zoom, rows, top, height, graph, shown, geoms, span, lo, hi]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(draw);
   useEffect(() => {
@@ -195,6 +268,37 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     const sc = scroller.current;
     if (sc && span && (x(span[0]) < sc.scrollLeft || x(span[1]) > sc.scrollLeft + sc.clientWidth)) sc.scrollLeft = Math.max(0, x(span[0]) - 40);
   }, [shotId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // график помнит, чьи кривые показывал, когда выделение снято
+  useEffect(() => {
+    if (!model.selectedKeys.length) return;
+    const ps = [...new Set(model.selectedKeys.map((r) => r.path))];
+    model.graphPaths = ps; model.graphPath = ps.at(-1)!;
+  }, [model, model.selectedKeys]);
+  // ключи за границей шота скрыты подрезкой: в выделении их быть не должно (иначе Delete или стрелки тронули бы невидимое)
+  const sx0 = span?.[0], sx1 = span?.[1];
+  useEffect(() => {
+    if (!graph || sx0 === undefined || sx1 === undefined || !model.selectedKeys.length) return;
+    const keep = findKeys(model.doc!, model.selectedKeys).filter((f) => inSpan(f.t, [sx0, sx1])).map((f) => ({ path: f.path, id: f.key.id }));
+    if (keep.length !== model.selectedKeys.length) { model.selectedKeys = keep; model.changed(); }
+  }, [graph, model, model.selectedKeys, doc, sx0, sx1]);
+  // ручной диапазон значений относится к набору кривых: сменился набор — снова по данным
+  const pathsSig = paths.join('|');
+  useEffect(() => { if (model.graphRange) { model.graphRange = null; model.changed(); } }, [pathsSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  // колесо с Alt — масштаб по значениям вокруг курсора
+  useEffect(() => {
+    const sc = scroller.current!;
+    const onWheel = (e: WheelEvent) => {
+      if (!model.graphOpen || !e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY, v = view.current;
+      const py = e.clientY - sc.getBoundingClientRect().top + sc.scrollTop;
+      const at = v.lo + (1 - (py - GTOP) / v.GH) * (v.hi - v.lo);
+      model.graphRange = zoomRange([v.lo, v.hi], at, Math.exp(-dy * 0.003));
+      model.changed();
+    };
+    sc.addEventListener('wheel', onWheel, { passive: false });
+    return () => sc.removeEventListener('wheel', onWheel);
+  }, [model]);
 
   /** Координаты мыши в контенте таймлайна. */
   const at = (ev: { clientX: number; clientY: number }) => { const sc = scroller.current!, r = sc.getBoundingClientRect(); return { px: ev.clientX - r.left + sc.scrollLeft, py: ev.clientY - r.top + sc.scrollTop }; };
@@ -208,14 +312,20 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   };
   const snap = (t: number, free: boolean) => (free || !model.snap ? Math.round(t * 1000) / 1000 : snapTime(doc.grid, t, 4));
   const setSel = (refs: KeyRef[]) => { model.selectedKeys = refs; model.changed(); };
-  /** Общий жест: пока тянут — pending, отпустили — одна запись истории. */
+  /** Общий жест: пока тянут — pending (кривая) и превью во вьюпорте без записи в историю, отпустили — одна запись истории. */
   const gesture = (onMove: (ev: MouseEvent) => Cmd[] | null, label: string) => {
     let last: Cmd[] | null = null;
-    const move = (ev: MouseEvent) => { last = onMove(ev); setPending(last); };
+    lockRange.current = [lo, hi];
+    const move = (ev: MouseEvent) => {
+      last = onMove(ev);
+      setPending(last);
+      if (last?.length) model.previewCommands(last); else model.endPreview();
+    };
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      lockRange.current = null;
       setPending(null);
-      if (last?.length) model.dispatch(last, label);
+      if (last?.length) { model.dragDoc = null; model.dispatch(last, label); } else model.endPreview();
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
@@ -244,9 +354,10 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     const c0 = comps(k.v);
     gesture((ev) => {
       if (Math.abs(ev.clientX - x0) < 2 && Math.abs(ev.clientY - y0) < 2) return null;
+      // смещение от того места, где взялись, а не абсолютное положение: зона захвата шире значка, ключ не прыгает под курсор
       const nt = snap(t0 + (ev.clientX - x0) / model.zoom, ev.shiftKey);
       const map = scale ? scaleAround(pivot, (nt - pivot) / (t0 - pivot)) : shiftBy(nt - t0);
-      const dv = ci !== undefined && graphData ? { path, ci, dv: yv(vy(c0[ci]!) + (ev.clientY - y0)) - c0[ci]! } : undefined;
+      const dv = ci !== undefined && graph ? { path, ci, dv: yv(vy(c0[ci]!) + (ev.clientY - y0)) - c0[ci]! } : undefined;
       return moveKeysCommands(doc, refs, map, dv);
     }, scale ? 'растянуть ключи' : refs.length > 1 ? 'сдвиг ключей' : 'ключ');
   };
@@ -255,9 +366,11 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const startHandleDrag = (e: React.MouseEvent, h: HandleGeom, ci: number) => {
     e.stopPropagation();
     e.preventDefault();
+    const p0 = at(e);
+    const grab = { x: p0.px - x(h.t), y: p0.py - vy(h.v) }; // чем дальше от центра взялись, тем больше смещение — ручка не прыгает
     gesture((ev) => {
-      const p = at(ev);
-      return dragHandleCommands(doc, h, ci, p.px / model.zoom, yv(p.py), ev.altKey);
+      const p = at(ev), t = dragTarget({ x: p.px, y: p.py }, grab);
+      return dragHandleCommands(doc, h, ci, t.x / model.zoom, yv(t.y), ev.altKey);
     }, 'ручка ключа');
   };
 
@@ -265,6 +378,11 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const startBox = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     const p0 = at(e);
+    if (graph) {
+      // широкая зона захвата: ручка или ключ рядом с курсором берутся и без точного попадания в значок
+      const hit = pickPoint(points, p0.px, p0.py, GRAB_RADIUS);
+      if (hit) { if (hit.kind === 'handle') startHandleDrag(e, hit.g, hit.ci); else startKeyDrag(e, hit.path, hit.k, hit.ci); return; }
+    }
     const add = e.shiftKey;
     let b = { x0: p0.px, y0: p0.py, x1: p0.px, y1: p0.py };
     const move = (ev: MouseEvent) => { const p = at(ev); b = { ...b, x1: p.px, y1: p.py }; setBox(b); };
@@ -274,8 +392,11 @@ export function SceneTimeline({ model }: { model: AppModel }) {
       const [xa, xb] = [Math.min(b.x0, b.x1), Math.max(b.x0, b.x1)], [ya, yb] = [Math.min(b.y0, b.y1), Math.max(b.y0, b.y1)];
       if (xb - xa < 3 && yb - ya < 3) { if (!add && model.selectedKeys.length) setSel([]); return; }
       const inside: KeyRef[] = [];
-      if (graph && graphData && gref) {
-        for (const { k, t, c } of graphData.keys) if (x(t) >= xa && x(t) <= xb && c.some((v) => vy(v) >= ya && vy(v) <= yb)) inside.push({ path: gref.path, id: k.id });
+      if (graph) {
+        for (const c of shown) for (const { k, t, c: cv } of pathData.get(c.path)!.keys) {
+          const vyc = vy(cv[c.ci] ?? 0);
+          if (x(t) >= xa && x(t) <= xb && vyc >= ya && vyc <= yb && !inside.some((r) => r.path === c.path && r.id === k.id)) inside.push({ path: c.path, id: k.id });
+        }
       } else for (const r of rows) {
         if (r.kind !== 'param' || !r.param || !r.path) continue;
         const cy = top[r.id]! + r.h / 2;
@@ -289,13 +410,19 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     window.addEventListener('mouseup', up);
   };
 
-  /** Двойной клик по пустому месту: ключ на этой строке параметра (или на кривой graph editor) в этот момент. */
+  /** Двойной клик по пустому месту: ключ на этой строке параметра (или на ближайшей кривой graph editor) в этот момент. */
   const addKeyAt = (e: React.MouseEvent) => {
     const p = at(e);
     const t = snap(p.px / model.zoom, e.shiftKey);
     let path: string | undefined;
-    if (graph) path = gref?.path;
-    else path = rows.find((r) => r.kind === 'param' && p.py >= top[r.id]! && p.py < top[r.id]! + r.h)?.path;
+    if (graph) {
+      const hit = pickPoint(points, p.px, p.py, GRAB_RADIUS);
+      if (hit?.kind === 'key') { model.seek(hit.t); return; } // двойной клик рядом с ключом — к нему, а не новый ключ
+      if (span && !inSpan(t, span)) return; // за границей шота ключ был бы скрыт
+      let best = Infinity;
+      for (const c of shown) { const d = Math.abs(vy(evalAt(c.path, t)[c.ci] ?? 0) - p.py); if (d < best) { best = d; path = c.path; } }
+      path ??= emptyPaths.at(-1);
+    } else path = rows.find((r) => r.kind === 'param' && p.py >= top[r.id]! && p.py < top[r.id]! + r.h)?.path;
     if (!path) return;
     const cmd = addKeyCommand(doc, path, t);
     if (!cmd) return;
@@ -306,55 +433,60 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     }
   };
 
+  /** Высота графика: тянуть за полоску под ним. Строки дорожек и панель не меняются. */
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const y0 = e.clientY, h0 = height;
+    const move = (ev: MouseEvent) => { model.graphH = Math.round(Math.min(1600, Math.max(120, h0 + ev.clientY - y0))); model.changed(); };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+  /** «Показать весь шот»: оба края шота и все его кривые в кадре. Только вид — ключи, кривые и поведения не меняются. */
+  const fitAll = () => {
+    const sc = scroller.current;
+    if (!sc || !span) return;
+    const f = fitSpan(span, sc.clientWidth);
+    model.zoom = f.zoom; model.graphRange = null;
+    model.changed();
+    requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; sc.scrollTop = 0; });
+  };
+
   const sel = model.selectedKey;
-  const selKey = sel ? paramRef(doc, sel.path)?.param?.keys.find((k) => k.id === sel.id) : undefined;
-  const selFound = findKeys(doc, model.selectedKeys);
-  const eases = new Set(selFound.map((f) => f.key.ease));
-  const commonEase = eases.size === 1 ? [...eases][0]! : '';
-  const anyBroken = selFound.some((f) => f.key.broken);
   return (
     <section className="timeline scene" aria-label="Таймлайн слоёв">
       <div className="toolbar">
         <strong className="small">{shot ? shot.name : 'Нет шота под плейхедом'}</strong>
         <button className={graph ? 'on' : ''} title="Graph editor · G" onClick={() => { model.graphOpen = !graph; if (!model.graphPath && sel) model.graphPath = sel.path; model.changed(); }}>Graph editor</button>
-        {selFound.length > 0 && <>
-          <span className="quiet small">{selFound.length > 1 ? `Ключей: ${selFound.length}` : 'Ключ:'}</span>
-          <select aria-label="Кривая ключа" value={commonEase} title="Кривая до следующего ключа (у всех выделенных)" onChange={(e) => model.dispatch(easeCommands(doc, model.selectedKeys, e.target.value as KeyT['ease']), 'кривая')}>
-            {!commonEase && <option value="">разные</option>}
-            {commonEase === 'bezier' && <option value="bezier">{EASE_LABEL.bezier}</option>}
-            {PRESETS.map((k) => <option key={k} value={k}>{EASE_LABEL[k]}</option>)}
-          </select>
-          <button className={`ghost ${anyBroken ? 'on' : ''}`} title="Связанные ручки двигаются вместе и держат кривую гладкой; разорванные — по отдельности (или Alt при перетаскивании)"
-            onClick={() => model.dispatch(selFound.map((f) => ({ type: 'set_key', target: f.path, key: { id: f.key.id, time: f.key.time, v: f.key.v, broken: anyBroken ? null : true } })), anyBroken ? 'связать ручки' : 'разорвать ручки')}>
-            {anyBroken ? 'Ручки разорваны' : 'Ручки связаны'}
-          </button>
-          {selKey && <button className="ghost" onClick={() => model.seek(resolveTime(tc, selKey.time))}>К ключу</button>}
-          <button className="ghost" aria-label="Удалить ключ" title="Delete" onClick={() => model.deleteSelected()}>Удалить</button>
-        </>}
         <button className={model.snap ? 'on' : ''} title="Shift при перетаскивании — без снапа" onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап ¼ доли</button>
-        <div className="grow" />
-        {span && <button className="ghost" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 60) / (span[1] - span[0])); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
+        {/* быстрая строка занимает место пустой растяжки панели — таймлайн под ней не сдвигается, когда она появляется и исчезает */}
+        {selFound.length > 0 ? <KeyStrip model={model} found={selFound} refs={selRefs} /> : <div className="grow" />}
+        {span && <button className="ghost" title="Весь шот в кадре: масштаб по времени и по значению. Ключи и кривые не меняются" onClick={fitAll}>Показать весь шот</button>}
         <ZoomSlider model={model} />
       </div>
       <div className="body">
         <div className="names" ref={names}>
           {graph ? (
             <div className="graph-names">
-              <div style={{ height: 24 }} />
-              {gref ? <>
-                <div className="small" style={{ fontWeight: 600 }}>{gref.layer?.name}</div>
-                <div className="small">{gref.spec?.label}</div>
-                {comps(gref.param?.value ?? 0).length > 1 && comps(gref.param!.value).map((_, i) => <div key={i} className="small mono" style={{ color: AXIS[i] }}>{gref.spec?.type === 'color' ? 'RGB'[i] : 'XYZ'[i]}</div>)}
-                {!gparam?.keys.length && <div className="small quiet">нет ключей — двойной клик по графику</div>}
-              </> : <div className="small quiet" style={{ whiteSpace: 'normal' }}>Выбери параметр: клик по строке параметра или ⋯ → «Открыть в graph editor».</div>}
+              <div style={{ height: GTOP, display: 'flex', alignItems: 'center' }} className="small quiet">Кривые</div>
+              {curves.map((c) => (
+                <label key={c.id} className="gn-curve" title={c.label}>
+                  <input type="checkbox" checked={!c.hidden} aria-label={`Показать кривую ${c.label}`}
+                    onChange={() => { const s = new Set(model.graphHidden); s.has(c.id) ? s.delete(c.id) : s.add(c.id); model.graphHidden = s; model.changed(); }} />
+                  <i className="sw" style={{ background: c.color }} />
+                  <span>{c.label}</span>
+                </label>
+              ))}
+              {emptyPaths.map((p) => <div key={p} className="small quiet">{paramRef(doc, p)?.spec?.label}: нет ключей — двойной клик по графику</div>)}
+              {!curves.length && !emptyPaths.length && <div className="small quiet" style={{ whiteSpace: 'normal' }}>Выдели ключи — здесь появятся их кривые. Или клик по строке параметра, ⋯ → «Открыть в graph editor».</div>}
             </div>
           ) : rows.map((r) => (
             <div key={r.id} style={{ height: r.h }} className={`n-${r.kind} ${r.path && r.path === model.graphPath ? 'graph' : ''} ${r.layer && model.selection?.kind === 'layer' && model.selection.id === r.layer.id ? 'sel' : ''}`}
               onClick={() => {
                 if (r.kind === 'layer' && r.layer && shot) { model.expanded.has(r.layer.id) ? model.expanded.delete(r.layer.id) : model.expanded.add(r.layer.id); model.select({ kind: 'layer', shot: shot.id, id: r.layer.id }); }
-                if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.changed(); }
+                if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.graphPaths = [r.path]; model.selectedKeys = []; model.changed(); }
               }}
-              onDoubleClick={() => { if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.graphOpen = true; model.changed(); } }}
+              onDoubleClick={() => { if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.graphPaths = [r.path]; model.selectedKeys = []; model.graphOpen = true; model.changed(); } }}
               title={r.kind === 'param' ? 'Клик — выбрать для graph editor, двойной — открыть его' : undefined}>
               {r.kind === 'layer' ? <><span className="caret">{model.expanded.has(r.layer!.id) ? '▾' : '▸'}</span>{r.label}</> : r.kind === 'param' ? <span className="pname">{r.label}</span> : r.kind === 'hint' ? <span className="quiet pname">{r.label}</span> : r.label}
             </div>
@@ -384,16 +516,19 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                     onDoubleClick={(e) => { e.stopPropagation(); model.seek(resolveTime(tc, k.time)); }} />
                 ));
               })}
-              {graph && graphData && gref && graphData.keys.flatMap(({ k, t, c }) => c.map((cv, ci) => (
-                <span key={`${k.id}:${ci}`} role="button" aria-label={`Ключ на графике ${ci}`} aria-pressed={selected.has(kid(gref.path, k.id))} className={`gk ${selected.has(kid(gref.path, k.id)) ? 'sel' : ''} ${k.ease === 'hold' ? 'hold' : k.ease === 'linear' ? 'linear' : 'curve'}`}
-                  style={{ left: x(t), top: vy(cv), borderColor: c.length > 1 ? AXIS[ci] : undefined }}
-                  title={`${EASE_LABEL[k.ease]} · ${cv.toFixed(3)}`}
-                  onMouseDown={(e) => startKeyDrag(e, gref.path, k, ci)}
-                  onDoubleClick={(e) => { e.stopPropagation(); model.seek(t); }} />
-              )))}
-              {graph && graphData && graphData.geoms.map(({ g: h, ci }) => (
-                <span key={`${h.key.key.id}:${h.kind}:${ci}`} role="button" aria-label={`Ручка ${h.kind === 'in' ? 'входа' : 'выхода'} ${ci}`} className="gh"
-                  style={{ left: x(h.t), top: vy(h.v), borderColor: comps(h.key.key.v).length > 1 ? AXIS[ci] : undefined }}
+              {graph && points.filter((p): p is Extract<Pick, { kind: 'key' }> => p.kind === 'key').map((p) => {
+                const cv = shown.find((c) => c.path === p.path && c.ci === p.ci)!;
+                return (
+                  <span key={`${p.path}:${p.k.id}:${p.ci}`} role="button" aria-label={`Ключ на графике ${p.ci}`} aria-pressed={selected.has(kid(p.path, p.k.id))} className={`gk ${selected.has(kid(p.path, p.k.id)) ? 'sel' : ''} ${p.k.ease === 'hold' ? 'hold' : p.k.ease === 'linear' ? 'linear' : 'curve'}`}
+                    style={{ left: p.x, top: p.y, borderColor: curves.length > 1 ? cv.color : undefined }}
+                    title={`${EASE_LABEL[p.k.ease]} · ${(comps(p.k.v)[p.ci] ?? 0).toFixed(3)}`}
+                    onMouseDown={(e) => startKeyDrag(e, p.path, p.k, p.ci)}
+                    onDoubleClick={(e) => { e.stopPropagation(); model.seek(p.t); }} />
+                );
+              })}
+              {graph && geoms.map(({ g: h, ci }) => (
+                <span key={`${h.key.key.id}:${h.kind}:${ci}`} role="button" aria-label={`Ручка ${h.kind === 'in' ? 'входа' : 'выхода'} ${ci}`} className="gh" data-side={h.kind}
+                  style={{ left: x(h.t), top: vy(h.v), borderColor: curves.length > 1 ? shown.find((c) => c.path === h.key.path && c.ci === ci)?.color : undefined }}
                   title="Тянуть — форма кривой; Alt — разорвать с парной ручкой"
                   onMouseDown={(e) => startHandleDrag(e, h, ci)} />
               ))}
@@ -403,8 +538,10 @@ export function SceneTimeline({ model }: { model: AppModel }) {
           </div>
         </div>
       </div>
+      {graph && <div className="graph-grip" role="separator" aria-orientation="horizontal" aria-label="Высота графика" title="Тянуть — высота графика; двойной клик — по высоте панели"
+        onMouseDown={startResize} onDoubleClick={() => { model.graphH = null; model.changed(); }}><i /></div>}
     </section>
   );
 }
 
-export type { ProjectDoc };
+export type { ProjectDoc, ValueT };

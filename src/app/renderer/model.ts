@@ -100,6 +100,14 @@ export class AppModel {
   keyClip: KeyClip | null = null;
   /** Параметр, открытый в graph editor. */
   graphPath: string | null = null;
+  /** Параметры, чьи кривые graph editor показывал последний раз (график идёт за выделением и помнит его, когда выделение снято). */
+  graphPaths: string[] = [];
+  /** Скрытые галочкой кривые (ключ «путь#компонента»). Только вид. */
+  graphHidden = new Set<string>();
+  /** Высота графика в пикселях; null — по высоте панели. Не зависит от высоты строк дорожек. */
+  graphH: number | null = null;
+  /** Ручной диапазон значений (колесо с Alt); null — по данным. Только вид, документ не трогает. */
+  graphRange: [number, number] | null = null;
   /** Развёрнутые слои на таймлайне сцены. */
   expanded = new Set<string>();
   /** Graph editor вместо строк ключей. */
