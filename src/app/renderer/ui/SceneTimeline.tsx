@@ -100,7 +100,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setLayerPreview(null);
       const start = Math.round(next.start * 10000) / 10000, end = Math.round(next.end * 10000) / 10000;
-      if (Math.abs(start - original.start) > 0.0001 || Math.abs(end - original.end) > 0.0001) model.dispatch([{ type: 'set_local_layer_range', comp: local2d.id, layer: layer.id, start, end }], 'интервал слоя');
+      if (Math.abs(start - original.start) > 0.0001 || Math.abs(end - original.end) > 0.0001) model.dispatch([edge === 'move' ? { type: 'move_local_layer', comp: local2d.id, layer: layer.id, delta: Math.round((start - original.start) * 10000) / 10000 } : { type: 'set_local_layer_range', comp: local2d.id, layer: layer.id, start, end }], edge === 'move' ? 'переместить слой' : 'подрезать слой');
     };
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
   };

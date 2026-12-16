@@ -384,7 +384,7 @@ function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
       params,
       stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, sceneTime, `${lb}/stack`, t)),
     };
-    if (l.type === 'media') out.time = mediaFileTime(ctx, shot, l, sceneTime, comp ? 0 : start);
+    if (l.type === 'media') out.time = mediaFileTime(ctx, shot, l, sceneTime, (comp ? 0 : start) + (l.localOrigin ?? 0));
     return out;
   };
   const own = evalParams(ctx, 'shot', 'shot', shot.params, t, base);

@@ -56,6 +56,7 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_comp'), duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
   z.object({ type: z.literal('set_local_comp'), comp: Id, duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
   z.object({ type: z.literal('set_local_layer_range'), comp: Id, layer: Id, start: z.number().min(0), end: z.number().positive() }).strict(),
+  z.object({ type: z.literal('move_local_layer'), comp: Id, layer: Id, delta: z.number() }).strict(),
   /** Отрезок вход/выход (плеер крутит его, экспорт может взять только его); null — убрать. */
   z.object({ type: z.literal('set_range'), range: z.object({ in: TimeRef, out: TimeRef }).strict().nullable() }).strict(),
   /** Настройки проекта: новые файлы ссылкой или копией в media/, формат экспорта по умолчанию. */
@@ -442,6 +443,26 @@ function removeClip(doc: ProjectDoc, id: string): Patch[] {
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   switch (cmd.type) {
     /* ─── клип ─── */
+    case 'move_local_layer': {
+      const comp = doc.compositions.find((c) => c.id === cmd.comp);
+      const layer = comp?.layers.find((l) => l.id === cmd.layer);
+      if (!comp || !layer) throw new CommandError('not_found', 'локальный слой не найден');
+      const range = layer.localRange ?? { start: 0, end: comp.duration };
+      const round = (n: number) => Math.round(n * 10000) / 10000;
+      const start = round(range.start + cmd.delta), end = round(range.end + cmd.delta);
+      if (start < 0 || end > comp.duration + 1e-6) throw new CommandError('invalid', 'интервал вне композиции');
+      const params = [...Object.entries(layer.params).map(([name, p]) => ({ p, path: P('compositions', comp.id, 'layers', layer.id, 'params', name) })), ...layer.stack.flatMap((item) => Object.entries(item.params).map(([name, p]) => ({ p, path: P('compositions', comp.id, 'layers', layer.id, 'stack', item.id, 'params', name) })))];
+      if (params.some(({p}) => p.expr || p.behaviors.length)) throw new CommandError('conflict', 'перенос слоёв с выражениями или поведениями пока не поддержан');
+      const tc = timeContext(doc);
+      if (params.some(({p}) => p.keys.some((k) => 's' in k.time && k.time.s + cmd.delta < -1e-6))) throw new CommandError('conflict', 'скрытый ключ вышел бы раньше нуля');
+      const base = P('compositions', comp.id, 'layers', layer.id);
+      const patches: Patch[] = [
+        { op: 'set', path: [...base, 'localRange'], value: { start, end } },
+        { op: 'set', path: [...base, 'localOrigin'], value: round((layer.localOrigin ?? 0) + cmd.delta) },
+        ...params.filter(({p}) => p.keys.length).map(({p,path}) => ({ op: 'set' as const, path: [...path, 'keys'], value: p.keys.map((key) => ({ ...key, time: shiftTime(tc, key.time, cmd.delta) })) })),
+      ];
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
+    }
     case 'set_local_layer_range': {
       const comp = doc.compositions.find((c) => c.id === cmd.comp);
       const layer = comp?.layers.find((l) => l.id === cmd.layer);

@@ -47,3 +47,22 @@ it('выносит сцену во внутреннюю композицию, с
  expect(st.doc.shots[0]!.comp).toBeNull();
  expect(sample()).toEqual(before);
 });
+
+it('переносит только ключи слоя, сохраняя ссылки на метку и долю', () => {
+ const s = new Store(createProject({duration:12,bpm:120}));
+ const run = (...commands: unknown[]) => { const r=s.dispatch({author:'user',commands}); expect(r.ok,r.ok?'':r.error.message).toBe(true); };
+ run({type:'add_marker',marker:{id:'m',time:{s:2},name:'метка'}},
+ {type:'add_shot',id:'s',name:'2D',start:{s:0},end:{s:8},camera:false},
+ {type:'add_layer',shot:'s',layer:{id:'a',type:'text3d',name:'A'}},
+ {type:'add_layer',shot:'s',layer:{id:'b',type:'text3d',name:'B'}},
+ {type:'extract_composition',shot:'s',id:'c',kind:'2d'},
+ {type:'set_local_layer_range',comp:'c',layer:'a',start:1,end:3},
+ {type:'set_keys',target:'compositions/c/layers/a/params/scale',keys:[{id:'ka',time:{marker:'m',offset:0},v:1},{id:'kb',time:{beat:5},v:2}]},
+ {type:'set_keys',target:'compositions/c/layers/b/params/scale',keys:[{id:'other',time:{s:2},v:1}]});
+ const marker=structuredClone(s.doc.markers), other=structuredClone(s.doc.compositions[0]!.layers[1]);
+ run({type:'move_local_layer',comp:'c',layer:'a',delta:1});
+ expect(s.doc.compositions[0]!.layers[0]!.params.scale!.keys.map(k=>k.time)).toEqual([{marker:'m',offset:1},{beat:7}]);
+ expect(s.doc.markers).toEqual(marker); expect(s.doc.compositions[0]!.layers[1]).toEqual(other);
+ expect(s.undo().ok).toBe(true);
+ expect(s.doc.compositions[0]!.layers[0]!.params.scale!.keys.map(k=>k.time)).toEqual([{marker:'m',offset:0},{beat:5}]);
+});
