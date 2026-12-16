@@ -271,6 +271,7 @@ describe('сцена', () => {
     expect(Math.abs(d1[0]! - d0[0]!) + Math.abs(d1[2]! - d0[2]!)).toBeGreaterThan(0.1);
     // ПКМ + W — полёт вперёд; W не переключает гизмо
     const p0 = (await cam()).position;
+    await page.evaluate(`window.__ev = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'contextmenu', 'keydown', 'blur']) window.addEventListener(t, (e) => window.__ev.push(t + ':' + (e.button ?? e.code ?? '') + '@' + (e.target.tagName || '') + '.' + String(e.target.className || '').slice(0, 24)), true);`);
     await page.mouse.down({ button: 'right' });
     await page.keyboard.down('w');
     // держим W, пока камера не сдвинется (кадры на CI редкие: фиксированные 400 мс бывали пустыми), но не дольше 6 с
@@ -278,7 +279,7 @@ describe('сцена', () => {
       await expect.poll(async () => { const q = (await cam()).position; return Math.hypot(q[0]! - p0[0]!, q[1]! - p0[1]!, q[2]! - p0[2]!); }, { timeout: 6000 }).toBeGreaterThan(0.35);
     } catch (e) {
       // подробности для CI: кадры идут? окно в фокусе? режим навигации?
-      const info = await page.evaluate(`new Promise((r) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 500) requestAnimationFrame(f); else r(JSON.stringify({ rafPer500ms: n, focus: document.hasFocus(), vis: document.visibilityState, view: window.__innerlight.view, mode: window.__innerlight.mode, playing: window.__innerlight.playing, prerender: !!window.__innerlight.prerender, panes: window.__innerlight.paneLayout, active: document.activeElement && document.activeElement.tagName })); }; requestAnimationFrame(f); })`);
+      const info = await page.evaluate(`new Promise((r) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 500) requestAnimationFrame(f); else r(JSON.stringify({ rafPer500ms: n, focus: document.hasFocus(), vis: document.visibilityState, view: window.__innerlight.view, mode: window.__innerlight.mode, playing: window.__innerlight.playing, prerender: !!window.__innerlight.prerender, panes: window.__innerlight.paneLayout, active: document.activeElement && (document.activeElement.tagName + '.' + String(document.activeElement.className).slice(0, 30)), menu: !!window.__innerlight.menu, ev: window.__ev })); }; requestAnimationFrame(f); })`);
       throw new Error(`камера не двинулась при ПКМ + W: ${info}; ${(e as Error).message}`);
     }
     await page.keyboard.up('w');
