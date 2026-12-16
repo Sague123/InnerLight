@@ -81,7 +81,7 @@ export class AppModel {
   store: Store | null = null;
   project: Omit<OpenedProject, 'doc' | 'seq'> | null = null;
   /** Режим (Монтаж/Сцена) — свойство активного рабочего пространства; от него зависят горячие клавиши. */
-  get mode(): WorkMode { return this.activeComposition ? 'scene' : activeWorkspace(this.workspaces).mode; }
+  get mode(): WorkMode { return this.activeComposition ? (this.doc?.compositions.find((c) => c.id === this.activeComposition)?.kind === '3d' ? 'scene' : 'montage') : activeWorkspace(this.workspaces).mode; }
   activeComposition: string | null = null;
   openCompositions: string[] = [];
   private compositionViews = new Map<string, { time: number; zoom: number }>();
@@ -89,7 +89,7 @@ export class AppModel {
   get compositionViewKey() { return this.activeComposition ?? 'main'; }
   switchComposition(id: string | null) {
     const doc = this.doc;
-    if (!doc || id === this.activeComposition || (id && !doc.compositions.some((c) => c.id === id && c.kind === '3d'))) return;
+    if (!doc || id === this.activeComposition || (id && !doc.compositions.some((c) => c.id === id))) return;
     this.pause();
     this.compositionViews.set(this.compositionViewKey, { time: this.#time, zoom: this.zoom });
     this.activeComposition = id;
@@ -326,7 +326,8 @@ export class AppModel {
     const comp = doc?.compositions.find((c) => c.id === this.activeComposition);
     const instance = comp && doc?.shots.find((s) => s.comp === comp.id);
     if (!doc || !comp || !instance) return doc;
-    return { ...doc, comp: { ...doc.comp, w: comp.w, h: comp.h, fps: comp.fps, duration: comp.duration },
+    const { range: _range, ...baseComp } = doc.comp;
+    return { ...doc, comp: { ...baseComp, w: comp.w, h: comp.h, fps: comp.fps, duration: comp.duration },
       shots: [{ ...instance, start: { s: 0 }, end: { s: comp.duration }, comp: null, params: defaultParams('shot', 'shot'), layers: comp.layers, post: comp.post }],
       audio: [], audioTracks: [] };
   }
@@ -363,6 +364,10 @@ export class AppModel {
         this.openCompositions = this.openCompositions.filter((id) => e.doc.compositions.some((c) => c.id === id));
         const main = this.compositionViews.get('main');
         if (main) { this.#time = main.time; this.zoom = main.zoom; }
+      }
+      if (e.type === 'change' && this.activeComposition) {
+        const duration = e.doc.compositions.find((c) => c.id === this.activeComposition)?.duration;
+        if (duration !== undefined && this.time > duration) { this.pause(); this.#time = duration; this.tick(duration); }
       }
       if (e.type === 'change') this.#pruneSelection();
       if (e.type === 'change' || e.type === 'task' || e.type === 'request' || e.type === 'suggestions') this.changed();
@@ -739,12 +744,13 @@ export class AppModel {
   play() {
     const doc = this.doc;
     if (!doc || this.audio.playing) return;
-    if (this.activeComposition) { this.toast('Воспроизведение локальной композиции пока недоступно', 'info'); return; }
-    this.#time = playStart(doc, this.#time);
-    this.audio.play(doc, this.#time, this.audioSolo);
+    const playback = this.activeComposition ? this.renderDoc! : doc;
+    this.#time = playStart(playback, this.#time);
+    if (this.#time >= playback.comp.duration) this.#time = 0;
+    this.audio.play(playback, this.#time, this.activeComposition ? new Set() : this.audioSolo);
     this.changed();
   }
-  pause() { if (this.audio.playing) { this.#time = this.audio.stop(); this.changed(); } }
+  pause() { if (this.audio.playing) { const t = this.audio.stop(); this.#time = Math.min(t, this.renderDoc?.comp.duration ?? t); this.tick(this.#time); this.changed(); } }
   toggle() { this.playing ? this.pause() : this.play(); }
   seek(t: number) {
     const doc = this.doc;
@@ -752,7 +758,7 @@ export class AppModel {
     const was = this.audio.playing;
     if (was) this.audio.stop();
     this.#time = clamped;
-    if (was && doc) this.audio.play(doc, clamped, this.audioSolo);
+    if (was && doc) this.audio.play(this.activeComposition ? this.renderDoc! : doc, clamped, this.activeComposition ? new Set() : this.audioSolo);
     this.tick(clamped);
     this.changed();
   }
@@ -761,8 +767,9 @@ export class AppModel {
     const doc = this.doc;
     if (!doc) return;
     if (this.playing) this.toggle();
-    const f = Math.round(this.time * doc.comp.fps + 1e-6);
-    this.seek(Math.max(0, Math.min(doc.comp.duration, (f + frames) / doc.comp.fps)));
+    const comp = this.activeComposition ? doc.compositions.find((c) => c.id === this.activeComposition) ?? doc.comp : doc.comp;
+    const f = Math.round(this.time * comp.fps + 1e-6);
+    this.seek(Math.max(0, Math.min(comp.duration, (f + frames) / comp.fps)));
   }
   stepBeat(n: number) { const doc = this.doc; if (doc) this.seek(snapTime(doc.grid, this.time + (n * 60) / doc.grid.bpm)); }
 
@@ -819,6 +826,7 @@ export class AppModel {
   clearRange() { if (this.doc?.comp.range) this.dispatch([{ type: 'set_range', range: null }], 'убрать отрезок'); }
   /** Плеер дошёл до выхода отрезка — назад на вход (зовёт цикл кадра). */
   loopPlayback(t: number): boolean {
+    if (this.activeComposition) return false;
     const doc = this.doc;
     if (!doc || !this.audio.playing) return false;
     const to = loopTarget(doc, t);

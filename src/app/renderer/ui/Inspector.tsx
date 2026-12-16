@@ -38,7 +38,13 @@ export function Inspector({ model }: { model: AppModel }) {
     if (composition && layer) return <Panel title={layer.name} sub={getSpec('layer', layer.type)?.label}>
       <Params model={model} kind="layer" type={layer.type} base={`compositions/${composition.id}/layers/${layer.id}`} params={layer.params} />
     </Panel>;
-    if (composition) return <Panel title={composition.name} sub="3D-композиция"><p className="quiet">Выберите объект на локальном таймлайне.</p></Panel>;
+    if (composition) return <Panel title={composition.name} sub={`${composition.kind.toUpperCase()}-композиция`}>
+      <div className="section"><div className="label">Настройки композиции</div>
+        <Num label="Длительность композиции" value={composition.duration} min={0.01} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, duration: v }], 'длительность композиции')} />
+        <Num label="FPS композиции" value={composition.fps} min={1} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, fps: v }], 'fps композиции')} />
+        <Num label="Ширина композиции" value={composition.w} min={16} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, w: Math.round(v) }], 'ширина композиции')} />
+        <Num label="Высота композиции" value={composition.h} min={16} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, h: Math.round(v) }], 'высота композиции')} />
+      </div><p className="quiet">Выберите объект на локальном таймлайне.</p></Panel>;
   }
   if (s?.kind === 'shot') { const shot = doc.shots.find((x) => x.id === s.id); if (shot) return <ShotPanel model={model} id={shot.id} />; }
   if (s?.kind === 'layer') { const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id); if (layer) return <LayerPanel model={model} shot={s.shot} layer={layer} />; }

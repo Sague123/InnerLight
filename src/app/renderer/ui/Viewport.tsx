@@ -377,9 +377,9 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const draw = () => {
       const doc = model.renderDoc;
       if (!doc) return;
-      const t = model.time;
+      const t = model.activeComposition ? Math.min(Math.max(0, Math.ceil(doc.comp.duration * doc.comp.fps) - 1), Math.floor(model.time * doc.comp.fps + 1e-6)) / doc.comp.fps : model.time;
       // готовый кадр из пререндера — только в «Монтаже» (в «Сцене» поверх рисуется гизмо)
-      if (primary && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
+      if (primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
       showCached(undefined);
       const frame = evaluate(doc, t);
       syncMedia(doc);

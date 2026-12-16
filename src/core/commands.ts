@@ -54,6 +54,7 @@ const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 export const Command = z.discriminatedUnion('type', [
   // клип
   z.object({ type: z.literal('set_comp'), duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
+  z.object({ type: z.literal('set_local_comp'), comp: Id, duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
   /** Отрезок вход/выход (плеер крутит его, экспорт может взять только его); null — убрать. */
   z.object({ type: z.literal('set_range'), range: z.object({ in: TimeRef, out: TimeRef }).strict().nullable() }).strict(),
   /** Настройки проекта: новые файлы ссылкой или копией в media/, формат экспорта по умолчанию. */
@@ -440,6 +441,13 @@ function removeClip(doc: ProjectDoc, id: string): Patch[] {
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   switch (cmd.type) {
     /* ─── клип ─── */
+    case 'set_local_comp': {
+      if (!doc.compositions.some((c) => c.id === cmd.comp)) throw new CommandError('not_found', `нет композиции «${cmd.comp}»`);
+      const patches: Patch[] = [];
+      for (const k of ['duration', 'fps', 'w', 'h'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('compositions', cmd.comp, k), value: cmd[k] });
+      if (!patches.length) throw new CommandError('empty', 'нет новых настроек композиции');
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
+    }
     case 'set_comp': {
       const patches: Patch[] = [];
       for (const k of ['duration', 'fps', 'w', 'h'] as const) if (cmd[k] !== undefined) patches.push({ op: 'set', path: P('comp', k), value: cmd[k] });
