@@ -400,3 +400,4 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .fxbody { padding: 6px 8px 6px; border-top: 1px solid var(--line2); }
 .save-preset { display: flex; align-items: center; gap: 8px; width: 100%; justify-content: flex-start; border-color: var(--line2); color: var(--text2); }
 .picker-foot { display: flex; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.menu.local button.danger { color: var(--danger); }

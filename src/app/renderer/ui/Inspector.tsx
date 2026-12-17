@@ -216,6 +216,8 @@ function MaterialSection({ model, base, layer }: { model: AppModel; base: string
   const slots: { slot: 'all' | 'face' | 'bevel'; title: string }[] = text ? [{ slot: 'face', title: 'Лицевая сторона' }, { slot: 'bevel', title: 'Фаска и борта' }] : [{ slot: 'all', title: 'Материал' }];
   const flat = text && layer.params.geometry?.value !== 'extruded';
   const mats = layer.stack.filter((i) => i.type === 'material');
+  // у плоского текста без материалов раздел свёрнут: он только мешает дойти до эффектов
+  const [open, setOpen] = useState(!(flat && !mats.length));
   const add = (slot: string, presetId: string) => {
     const preset = MATERIAL_PRESETS.find((p) => p.id === presetId);
     const params = { ...(preset?.params ?? { color: String(layer.params.color?.value ?? '#F4F5F7') }), slot };
@@ -227,9 +229,9 @@ function MaterialSection({ model, base, layer }: { model: AppModel; base: string
   };
   return (
     <div className="section mat-section">
-      <div className="label">Материал</div>
-      {flat && <p className="quiet small" style={{ marginTop: 0 }}>Плоский текст рисуется своим шейдером. Материал включит объём (Геометрия → extruded).</p>}
-      {slots.map(({ slot, title }) => {
+      <button className="ghost small sec-head" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '▾' : '▸'} Материал{mats.length ? ` · ${mats.length}` : ''}</button>
+      {open && flat && <p className="quiet small" style={{ marginTop: 0 }}>Плоский текст рисуется своим шейдером. Материал включит объём (Геометрия → extruded).</p>}
+      {open && slots.map(({ slot, title }) => {
         const it = mats.find((m) => (m.params.slot?.value ?? 'all') === slot) ?? (slot === 'all' ? mats[0] : undefined);
         const fallback = slot === 'bevel' ? 'как у лица' : 'по умолчанию — матовый цвета слоя';
         return (

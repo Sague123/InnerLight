@@ -37,6 +37,7 @@ afterAll(async () => { await app?.close(); await fs.rm(dir, { recursive: true, f
 describe('материалы', () => {
   it('хром на лицо включает объём; золото на фаску — отдельно', async () => {
     const flat = await frame(2.6);
+    await page.getByRole('button', { name: /^▸ Материал/ }).click(); // у плоского текста раздел свёрнут
     await page.getByRole('combobox', { name: 'Пресет материала: Лицевая сторона' }).selectOption('chrome');
     expect(await M<string>(`return m.doc.shots[0].layers.find((l) => l.id === 'title').params.geometry.value;`)).toBe('extruded');
     await page.getByRole('combobox', { name: 'Пресет материала: Фаска и борта' }).selectOption('gold');
