@@ -160,7 +160,9 @@ export const Command = z.discriminatedUnion('type', [
   /** Удалить файл из проекта; если на него ссылаются слои — только withLayers: true (слои удаляются). */
   z.object({ type: z.literal('remove_media'), media: Id, withLayers: z.boolean().optional() }).strict(),
   // браузер проекта: папки и вложение шотов (только ссылки; файлы и кадр не трогаются)
-  z.object({ type: z.literal('add_folder'), id: Id.optional(), name: z.string().min(1).max(200), tab: z.enum(['media', 'shots']), parent: Id.nullable().optional() }).strict(),
+  z.object({ type: z.literal('add_folder'), id: Id.optional(), name: z.string().min(1).max(200), tab: z.enum(['media', 'shots', 'all']).optional(), parent: Id.nullable().optional() }).strict(),
+  /** Цвет значка папки (#rrggbb); null — сбросить. */
+  z.object({ type: z.literal('set_folder_color'), folder: Id, color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable() }).strict(),
   z.object({ type: z.literal('rename_folder'), folder: Id, name: z.string().min(1).max(200) }).strict(),
   /** Папка уходит, а её содержимое и подпапки поднимаются на уровень выше. */
   z.object({ type: z.literal('remove_folder'), folder: Id }).strict(),
@@ -346,11 +348,11 @@ function browserCleanup(doc: ProjectDoc, refs: string[]): Patch[] {
 }
 
 /** Где сейчас лежит элемент и что с ним разрешено делать: ссылка должна указывать на живое медиа/шот (аудио — любой файл). */
-function browserItem(doc: ProjectDoc, item: string): 'media' | 'shots' {
+function browserItem(doc: ProjectDoc, item: string): void {
   const [kind, ...rest] = item.split(':'), ref = rest.join(':');
-  if (kind === 'media') { mediaOf(doc, ref); return 'media'; }
-  if (kind === 'audio' && ref) return 'media';
-  if (kind === 'shot') { if (!doc.shots.some((s) => s.id === ref)) throw new CommandError('not_found', `шот «${ref}» не найден`); return 'shots'; }
+  if (kind === 'media') { mediaOf(doc, ref); return; }
+  if (kind === 'audio' && ref) return;
+  if (kind === 'shot') { if (!doc.shots.some((s) => s.id === ref)) throw new CommandError('not_found', `шот «${ref}» не найден`); return; }
   throw new CommandError('invalid', `элемент «${item}»: нужна ссылка media:<id>, audio:<файл> или shot:<id>`);
 }
 function folderOf(doc: ProjectDoc, id: string) {
@@ -1141,9 +1143,9 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     case 'add_folder': {
       humanOnly(ctx, 'папки создаёт человек');
       const parent = cmd.parent ?? null;
-      if (parent && folderOf(doc, parent).folder.tab !== cmd.tab) throw new CommandError('invalid', 'подпапка должна быть на той же вкладке, что и родитель');
+      if (parent) folderOf(doc, parent);
       const id = cmd.id ?? ctx.newId('fld');
-      const folder = { id, name: cmd.name.trim() || 'Папка', tab: cmd.tab, parent, items: [] as string[] };
+      const folder = { id, name: cmd.name.trim() || 'Папка', tab: cmd.tab ?? 'all', parent, items: [] as string[] };
       return { patches: [{ op: 'insert', path: P('browser', 'folders'), index: doc.browser.folders.length, value: folder }], touched: [], where: { global: true } };
     }
     case 'rename_folder': {
@@ -1162,12 +1164,18 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       patches.push({ op: 'remove', path: P('browser', 'folders'), index });
       return { patches, touched: [], where: { global: true } };
     }
+    case 'set_folder_color': {
+      humanOnly(ctx, 'цвет папки задаёт человек');
+      const { folder } = folderOf(doc, cmd.folder);
+      if ((folder.color ?? null) === (cmd.color ? cmd.color.toLowerCase() : null)) throw new CommandError('empty', 'у папки уже такой цвет');
+      return { patches: [cmd.color ? { op: 'set', path: P('browser', 'folders', folder.id, 'color'), value: cmd.color.toLowerCase() } : { op: 'unset', path: P('browser', 'folders', folder.id, 'color') }], touched: [], where: { global: true } };
+    }
     case 'move_folder': {
       humanOnly(ctx, 'папки двигает человек');
       const { folder } = folderOf(doc, cmd.folder);
       if (cmd.parent) {
         if (folderTree(doc, folder.id).has(cmd.parent)) throw new CommandError('invalid', 'папку нельзя положить в саму себя или в свою подпапку');
-        if (folderOf(doc, cmd.parent).folder.tab !== folder.tab) throw new CommandError('invalid', 'папка остаётся на своей вкладке');
+        folderOf(doc, cmd.parent);
       }
       if (folder.parent === cmd.parent) throw new CommandError('empty', 'папка уже здесь');
       return { patches: [{ op: 'set', path: P('browser', 'folders', folder.id, 'parent'), value: cmd.parent }], touched: [], where: { global: true } };
@@ -1176,9 +1184,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       humanOnly(ctx, 'элементы раскладывает человек');
       const items = [...new Set(cmd.items)];
       const target = cmd.folder ? folderOf(doc, cmd.folder).folder : null;
-      const tabs = new Set(items.map((i) => browserItem(doc, i)));
-      if (tabs.size > 1) throw new CommandError('invalid', 'медиа и шоты лежат на разных вкладках — одной командой их не переложить');
-      if (target && !tabs.has(target.tab)) throw new CommandError('invalid', `в папку вкладки «${target.tab}» такое не кладётся`);
+      for (const i of items) browserItem(doc, i);
       const patches: Patch[] = [];
       // сначала вынимаем из прежних папок (в том числе из целевой — порядок элементов задаётся этой командой), потом кладём
       const moved = new Map<string, string[]>();

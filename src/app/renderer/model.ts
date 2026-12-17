@@ -783,7 +783,7 @@ export class AppModel {
 
   /* ─── монтаж ─── */
   /** at — с какого момента искать место (по умолчанию плейхед). */
-  addShot(bars = 1, at?: number) {
+  addShot(bars = 1, at?: number, folder: string | null = null) {
     const doc = this.doc;
     if (!doc) return;
     const track = this.activeVideoTrack;
@@ -798,7 +798,13 @@ export class AppModel {
     }
     if (!r) return this.toast('Здесь на этой дорожке уже есть шот — выбери другую дорожку или место', 'error');
     const n = doc.shots.length + 1;
-    if (this.dispatch([...cmds, { type: 'add_shot', name: `Шот ${n}`, start: { s: r.start }, end: { s: r.end }, ...(track ? { track } : {}) }], 'новый шот')) {
+    // в папку — той же записью истории, что и сам шот (один Undo убирает и то и другое)
+    const taken = collectIds(doc);
+    let k = 1;
+    while (taken.has(`s${k}`)) k++;
+    const id = `s${k}`;
+    const into = folder ? [{ type: 'move_to_folder', items: [`shot:${id}`], folder }] : [];
+    if (this.dispatch([...cmds, { type: 'add_shot', id, name: `Шот ${n}`, start: { s: r.start }, end: { s: r.end }, ...(track ? { track } : {}) }, ...into], 'новый шот')) {
       if (cmds.length) this.toast(`Клип удлинён до ${this.doc!.comp.duration.toFixed(2)} с под шот`);
       const created = this.doc!.shots.find((s) => s.name === `Шот ${n}`);
       if (created) this.select({ kind: 'shot', id: created.id });
@@ -820,13 +826,13 @@ export class AppModel {
     return true;
   }
   /** Новый шот из браузера: на плейхеде, а если там занято — сразу после последнего шота активной дорожки (кнопку можно нажимать подряд). */
-  addShotFromBrowser() {
+  addShotFromBrowser(folder: string | null = null) {
     const doc = this.doc;
     if (!doc) return;
     const track = this.activeVideoTrack;
     const busy = !newShotRange(doc, this.time, 1, this.snap, track);
     const last = shotSpans(doc, track).at(-1);
-    this.addShot(1, busy && last ? last.end : undefined);
+    this.addShot(1, busy && last ? last.end : undefined, folder);
   }
   /** Выделить шот и поставить плейхед на его начало, не меняя режим (одиночный щелчок в браузере). */
   focusShot(id: string) {
@@ -839,11 +845,11 @@ export class AppModel {
 
   /* ─── браузер проекта: папки и вложение (только ссылки, исходные файлы не трогаются) ─── */
   /** Новая папка на вкладке; возвращает её id. */
-  addFolder(tab: 'media' | 'shots', parent: string | null = null, name?: string): string | null {
+  addFolder(tab: 'media' | 'shots' | 'all' = 'all', parent: string | null = null, name?: string): string | null {
     const doc = this.doc;
     if (!doc) return null;
     // id выдаёт Store (счётчик), новая папка — последняя в списке
-    if (!this.dispatch([{ type: 'add_folder', name: name ?? newFolderName(doc, tab), tab, parent }], 'новая папка')) return null;
+    if (!this.dispatch([{ type: 'add_folder', name: name ?? newFolderName(doc), tab, parent }], 'новая папка')) return null;
     return this.doc!.browser.folders.at(-1)!.id;
   }
   renameFolder(folder: string, name: string) {
@@ -851,6 +857,7 @@ export class AppModel {
     const next = name.trim();
     if (old && next && next !== old.name) this.dispatch([{ type: 'rename_folder', folder, name: next }], 'имя папки');
   }
+  setFolderColor(folder: string, color: string | null) { return this.dispatch([{ type: 'set_folder_color', folder, color }], 'цвет папки'); }
   removeFolder(folder: string) { this.dispatch([{ type: 'remove_folder', folder }], 'убрать папку'); }
   moveFolder(folder: string, parent: string | null) { return this.dispatch([{ type: 'move_folder', folder, parent }], 'переложить папку'); }
   moveToFolder(items: string[], folder: string | null) { return this.dispatch([{ type: 'move_to_folder', items, folder }], 'переложить в папку'); }

@@ -35,10 +35,11 @@ it('переименование шота, настройки, «Источни�
 
     /* подписи: «Шот» у шота, «Источник» у файла под ним */
     const mp4 = row('ролик.mp4');
-    expect(await mp4.locator('small').first().textContent()).toMatch(/^Шот · /);
+    expect(await mp4.getAttribute('aria-label')).toBe('Шот ролик.mp4'); // шот назван шотом, длительность справа
+    expect(await mp4.locator('.br-tail').textContent()).toMatch(/^\d\d:\d\d\.\d\d$/);
     await mp4.getByRole('button', { name: 'Раскрыть ролик.mp4' }).click();
     const srcRow = br().getByRole('button', { name: 'Медиа ролик.mp4 шота ролик.mp4' });
-    expect(await srcRow.locator('.br-src').textContent()).toBe('Источник');
+    expect(await br().getByText('Источник', { exact: true }).count()).toBe(0); // у файла только имя и значок типа
     expect(await srcRow.locator('svg.br-glyph').count()).toBe(1);
     await br().getByRole('button', { name: 'Раскрыть Припев' }).click();
 
@@ -79,7 +80,7 @@ it('переименование шота, настройки, «Источни�
     await dlg.getByRole('button', { name: 'Готово' }).click();
 
     /* «Убрать из шота»: только связь; шот и оригинал целы */
-    const nested = br().locator('.br-nest');
+    const nested = br().locator('.br-row.link');
     expect(await nested.count()).toBe(1);
     const x = nested.getByRole('button', { name: /^Убрать из шота/ });
     expect(await x.getAttribute('title')).toContain('только связь');
@@ -88,7 +89,7 @@ it('переименование шота, настройки, «Источни�
     expect(await model<boolean>(`m.doc.shots.some((s) => s.id === 'sa')`)).toBe(true);
     expect(await model<number>('m.doc.media.length')).toBe(1);
     await access(video); // файл на диске на месте
-    expect(await br().locator('.br-nest').count()).toBe(0);
+    expect(await br().locator('.br-row.link').count()).toBe(0);
 
     /* после переоткрытия проекта настройки и имена те же */
     await model<void>('m.flush()');

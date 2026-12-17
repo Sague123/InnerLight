@@ -29,7 +29,7 @@ it('переносит медиа в локальную 2D-композицию,
   await page.getByRole('button',{name:'Кадр вперёд'}).click();
   expect(await page.getByLabel('Кадр композиции').textContent()).toContain('Кадр 1 · 60 FPS');
   await page.getByRole('button',{name:'В начало'}).click();
-  expect(await page.getByRole('button',{name:/^Импорт/}).isVisible()).toBe(true);
+  expect(await page.getByRole('tab',{name:'Все',exact:true}).isVisible()).toBe(true);
   expect(await page.getByRole('button',{name:'Добавить video.mp4 в прекомп'}).isVisible()).toBe(true);
   await mkdir(path.join(out,'composition-media'),{recursive:true}); await page.screenshot({path:path.join(out,'composition-media','2d-settings.png')});
   await page.getByRole('button',{name:'Добавить image.png в прекомп'}).click();

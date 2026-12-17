@@ -50,20 +50,67 @@ describe('папки браузера', () => {
     expect(run(s, { type: 'move_to_folder', items: ['media:m1'], folder: null }).ok).toBe(false); // уже на корне
   });
 
-  it('вкладки не смешиваются, битые ссылки и циклы папок отклоняются', () => {
+  it('в папке может лежать всё сразу; битые ссылки и циклы папок отклоняются', () => {
     const s = store();
-    ok(run(s, { type: 'add_folder', id: 'f1', name: 'Медиа', tab: 'media' }, { type: 'add_folder', id: 'g1', name: 'Шоты', tab: 'shots' }, { type: 'add_folder', id: 'f2', name: 'Вложенная', tab: 'media', parent: 'f1' }));
-    expect(run(s, { type: 'move_to_folder', items: ['shot:a'], folder: 'f1' }).ok).toBe(false);
-    expect(run(s, { type: 'move_to_folder', items: ['media:m1', 'shot:a'], folder: null }).ok).toBe(false);
+    ok(run(s, { type: 'add_folder', id: 'f1', name: 'Всё', tab: 'all' }, { type: 'add_folder', id: 'f2', name: 'Вложенная', parent: 'f1' }));
+    ok(run(s, { type: 'move_to_folder', items: ['media:m1', 'shot:a'], folder: 'f1' }));
+    expect(s.doc.browser.folders[0]!.items).toEqual(['media:m1', 'shot:a']);
+    expect(s.doc.browser.folders[1]!.tab).toBe('all'); // без tab папка «со вкладки Все»
     expect(run(s, { type: 'move_to_folder', items: ['media:нет'], folder: 'f1' }).ok).toBe(false);
-    expect(run(s, { type: 'move_to_folder', items: ['shot:нет'], folder: 'g1' }).ok).toBe(false);
+    expect(run(s, { type: 'move_to_folder', items: ['shot:нет'], folder: 'f1' }).ok).toBe(false);
     expect(run(s, { type: 'move_to_folder', items: ['что-то'], folder: 'f1' }).ok).toBe(false);
-    expect(run(s, { type: 'add_folder', name: 'Не там', tab: 'shots', parent: 'f1' }).ok).toBe(false);
     expect(run(s, { type: 'move_folder', folder: 'f1', parent: 'f2' }).ok).toBe(false); // родитель в своей подпапке
     expect(run(s, { type: 'move_folder', folder: 'f1', parent: 'f1' }).ok).toBe(false);
-    expect(run(s, { type: 'move_folder', folder: 'f2', parent: 'g1' }).ok).toBe(false); // чужая вкладка
     ok(run(s, { type: 'move_folder', folder: 'f2', parent: null }));
     expect(s.doc.browser.folders.find((x) => x.id === 'f2')!.parent).toBeNull();
+  });
+
+  it('цвет папки: задаётся, сбрасывается, не трогает содержимое; не hex отклоняется; Claude не может', () => {
+    const s = store();
+    ok(run(s, { type: 'add_folder', id: 'f1', name: 'Цветная' }));
+    ok(run(s, { type: 'move_to_folder', items: ['shot:a'], folder: 'f1' }));
+    ok(run(s, { type: 'set_folder_color', folder: 'f1', color: '#E06C75' }));
+    expect(s.doc.browser.folders[0]).toMatchObject({ color: '#e06c75', items: ['shot:a'], name: 'Цветная' });
+    expect(run(s, { type: 'set_folder_color', folder: 'f1', color: '#e06c75' }).ok).toBe(false); // уже такой
+    expect(run(s, { type: 'set_folder_color', folder: 'f1', color: 'красный' }).ok).toBe(false);
+    ok(s.undo());
+    expect(s.doc.browser.folders[0]!.color).toBeUndefined();
+    ok(s.redo());
+    ok(run(s, { type: 'set_folder_color', folder: 'f1', color: null }));
+    expect('color' in s.doc.browser.folders[0]!).toBe(false);
+    expect(Project.safeParse(s.doc).success).toBe(true);
+    ok(s.startTask({ prompt: 'x', marks: ['shots/a'] }));
+    expect(s.dispatch({ author: 'claude', commands: [{ type: 'set_folder_color', folder: 'f1', color: '#e06c75' }] as never }).ok).toBe(false);
+  });
+
+  it('шот и его место в папке — одна запись истории; удаление непустой папки отменяется одним Undo', () => {
+    const s = store();
+    ok(run(s, { type: 'add_folder', id: 'f1', name: 'Сцены' }));
+    const n = s.doc.shots.length;
+    ok(run(s, { type: 'add_shot', id: 'd', name: 'Новый', start: { s: 6 }, end: { s: 8 }, camera: false }, { type: 'move_to_folder', items: ['shot:d'], folder: 'f1' }));
+    expect(s.doc.browser.folders[0]!.items).toEqual(['shot:d']);
+    ok(run(s, { type: 'add_folder', id: 'f2', name: 'Внутри', parent: 'f1' }, { type: 'move_to_folder', items: ['media:m1'], folder: 'f2' }));
+    const full = structuredClone(s.doc);
+    ok(run(s, { type: 'remove_folder', folder: 'f1' }));
+    expect(s.doc.browser.folders.map((f) => f.id)).toEqual(['f2']); // подпапка поднялась
+    expect(s.doc.shots).toHaveLength(n + 1); // сам шот не удалён
+    ok(s.undo());
+    expect(s.doc).toEqual(full);
+    ok(s.undo()); // и шот с папкой вместе — второй Undo
+    expect(s.doc.shots).toHaveLength(n + 1);
+    ok(s.undo());
+    expect(s.doc.shots).toHaveLength(n);
+  });
+
+  it('убрать вложение — только связь: шот, медиа и файл остаются', () => {
+    const s = store();
+    ok(run(s, { type: 'add_layer', shot: 'a', layer: { id: 'l1', type: 'media', name: 'к', source: 'media:m1' } }));
+    ok(run(s, { type: 'nest_shot', parent: 'a', child: 'b' }));
+    const shots = structuredClone(s.doc.shots), media = structuredClone(s.doc.media);
+    ok(run(s, { type: 'unnest_shot', parent: 'a', child: 'b' }));
+    expect(s.doc.browser.nests).toEqual([]);
+    expect(s.doc.shots).toEqual(shots);
+    expect(s.doc.media).toEqual(media);
   });
 
   it('удаление папки поднимает содержимое и подпапки выше, а не теряет их', () => {

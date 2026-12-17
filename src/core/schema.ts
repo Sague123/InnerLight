@@ -251,9 +251,12 @@ export const BrowserFolder = z
   .object({
     id: Id,
     name: z.string().min(1).max(200),
-    tab: z.enum(['media', 'shots']),
+    /** Где создана: 'all' — со вкладки «Все»; в папке может лежать что угодно (медиа, звук, шоты). */
+    tab: z.enum(['media', 'shots', 'all']),
     parent: Id.nullable(),
     items: z.array(z.string().min(1).max(4100)),
+    /** Цвет значка папки (#rrggbb). Только оформление: на кадр и содержимое не влияет. */
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   })
   .strict();
 /** Вложение шота: parent «содержит» ссылку на child. Только ссылка — child не рисуется внутри parent. */
@@ -456,7 +459,6 @@ function checkBrowser(doc: { browser: z.infer<typeof Browser>; media: { id: stri
     if (f.parent !== null) {
       const up = folders.get(f.parent);
       if (!up) issue(`папка ${f.id}: нет родителя «${f.parent}»`);
-      else if (up.tab !== f.tab) issue(`папка ${f.id}: родитель «${up.id}» — на другой вкладке`);
     }
     const seen = new Set<string>();
     for (let cur: string | null = f.id; cur;) {
@@ -466,7 +468,7 @@ function checkBrowser(doc: { browser: z.infer<typeof Browser>; media: { id: stri
     }
     for (const item of f.items) {
       const [kind, ...rest] = item.split(':'), ref = rest.join(':');
-      if (f.tab === 'shots' ? kind !== 'shot' : kind !== 'media' && kind !== 'audio') issue(`папка ${f.id}: элемент «${item}» не подходит вкладке «${f.tab}»`);
+      if (kind !== 'shot' && kind !== 'media' && kind !== 'audio') issue(`папка ${f.id}: элемент «${item}» — не media:, audio: и не shot:`);
       else if (kind === 'media' && !media.has(ref)) issue(`папка ${f.id}: нет медиа «${ref}»`);
       else if (kind === 'shot' && !shots.has(ref)) issue(`папка ${f.id}: нет шота «${ref}»`);
       const prev = owner.get(item);

@@ -1,6 +1,6 @@
 /** Логика браузера проекта (src/app/renderer/browser.ts): дерево папок, поиск «где лежит», использованные медиа, вложение. */
 import { describe, expect, it } from 'vitest';
-import { audioAssets, clampSize, folderCount, folderItems, folderList, looseItems, newFolderName, nestedShots, nestTargets, shotParents, SIZE_DEFAULT, SIZE_MAX, SIZE_MIN, tabItems, usedMedia } from '../src/app/renderer/browser.js';
+import { audioAssets, clampSize, folderCount, folderItems, folderList, foldersOf, looseItems, searchTree, newFolderName, nestedShots, nestTargets, shotParents, SIZE_DEFAULT, SIZE_MAX, SIZE_MIN, tabItems, usedMedia } from '../src/app/renderer/browser.js';
 import { createProject } from '../src/core/defaults.js';
 import { Store } from '../src/core/store.js';
 
@@ -27,6 +27,7 @@ describe('браузер проекта: чтение документа', () =>
     const { doc } = store();
     expect(tabItems(doc, 'media')).toEqual(['media:m1', 'media:m2', 'audio:/f/трек.wav']);
     expect(tabItems(doc, 'shots')).toEqual(['shot:a', 'shot:b']);
+    expect(tabItems(doc, 'all')).toEqual(['media:m1', 'media:m2', 'audio:/f/трек.wav', 'shot:a', 'shot:b']);
     expect(audioAssets(doc)).toHaveLength(1);
   });
 
@@ -38,19 +39,43 @@ describe('браузер проекта: чтение документа', () =>
     expect(looseItems(doc, 'media')).toEqual([]);
     expect(folderItems(doc, doc.browser.folders[0]!)).toEqual(['media:m1']);
     expect(folderCount(doc, doc.browser.folders[0]!)).toBe(3);
-    expect(folderList(doc, 'media').map((x) => [x.folder.id, x.depth])).toEqual([['f1', 0], ['f2', 1]]);
-    expect(folderList(doc, 'media', 'f1')).toEqual([]); // сама папка и её поддерево не предлагаются
-    expect(folderList(doc, 'shots')).toEqual([]);
-    expect(newFolderName(doc, 'media')).toBe('Папка');
+    expect(folderList(doc).map((x) => [x.folder.id, x.depth])).toEqual([['f1', 0], ['f2', 1]]);
+    expect(folderList(doc, 'f1')).toEqual([]); // сама папка и её поддерево не предлагаются
+    expect(newFolderName(doc)).toBe('Папка');
     run(s, { type: 'add_folder', name: 'Папка', tab: 'media' });
-    expect(newFolderName(s.doc, 'media')).toBe('Папка 2');
-    expect(newFolderName(s.doc, 'shots')).toBe('Папка');
+    expect(newFolderName(s.doc)).toBe('Папка 2');
   });
 
   it('элемент, чей файл пропал из проекта (звук без клипа), в папке не показывается', () => {
     const s = store();
     run(s, { type: 'add_folder', id: 'f1', name: 'Звук', tab: 'media' }, { type: 'move_to_folder', items: ['audio:/нет/такого.wav'], folder: 'f1' });
     expect(folderItems(s.doc, s.doc.browser.folders[0]!)).toEqual([]);
+  });
+
+  it('папки не привязаны к вкладке: в «Медиа»/«Шоты» видна папка с подходящим или пустая', () => {
+    const s = store();
+    run(s, { type: 'add_folder', id: 'f1', name: 'Смесь' }, { type: 'add_folder', id: 'f2', name: 'Только шоты' }, { type: 'add_folder', id: 'f3', name: 'Пустая' });
+    run(s, { type: 'move_to_folder', items: ['media:m1', 'shot:a'], folder: 'f1' }, { type: 'move_to_folder', items: ['shot:b'], folder: 'f2' });
+    const names = (tab: 'all' | 'media' | 'shots') => foldersOf(s.doc, tab, null).map((f) => f.id);
+    expect(names('all')).toEqual(['f1', 'f2', 'f3']);
+    expect(names('media')).toEqual(['f1', 'f3']);
+    expect(names('shots')).toEqual(['f1', 'f2', 'f3']);
+    expect(folderItems(s.doc, s.doc.browser.folders[0]!, 'media')).toEqual(['media:m1']);
+    expect(folderItems(s.doc, s.doc.browser.folders[0]!, 'shots')).toEqual(['shot:a']);
+    expect(looseItems(s.doc, 'all')).toEqual(['media:m2', 'audio:/f/трек.wav']);
+  });
+
+  it('поиск находит вложенное и даёт путь: папки и шоты-родители', () => {
+    const s = store();
+    run(s, { type: 'add_folder', id: 'f1', name: 'Сцены' }, { type: 'move_to_folder', items: ['shot:a'], folder: 'f1' }, { type: 'nest_shot', parent: 'a', child: 'b' });
+    const nameOf = (r: string) => (r.startsWith('shot:') ? s.doc.shots.find((x) => x.id === r.slice(5))?.name : r.startsWith('media:') ? s.doc.media.find((x) => x.id === r.slice(6))?.name : 'трек.wav') ?? '';
+    const find = (q: string, tab: 'all' | 'media' | 'shots' = 'all') => searchTree(s.doc, tab, q, nameOf).map((h) => [h.kind, h.name, h.path.join(' › ')]);
+    expect(find('Б')).toEqual([['link', 'Б', 'Сцены › А'], ['shot', 'Б', '']]); // и ссылка (путь — папка и шот-родитель), и сам шот в корне
+    expect(find('картинка')).toEqual([]);
+    expect(find('один.png')).toEqual([['media', 'один.png', 'Сцены › А'], ['media', 'один.png', '']]); // и как файл шота, и сам файл в корне // файл, использованный в шоте
+    expect(find('сцен')).toEqual([['folder', 'Сцены', '']]);
+    expect(find('один.png', 'shots')).toEqual([]);
+    expect(find('')).toEqual([]);
   });
 
   it('использованные медиа шота — по слоям, без повторов; пустой шот ничего не использует', () => {

@@ -7,7 +7,7 @@ import { mediaIdOf } from '../../core/media.js';
 import type { AudioClipT, BrowserFolderT, LayerT, MediaT, ProjectDoc, ShotT } from '../../core/schema.js';
 import { resolveTime, timeContext } from '../../core/time.js';
 
-export type BrowserTab = 'media' | 'shots';
+export type BrowserTab = 'all' | 'media' | 'shots';
 export type BrowserView = 'list' | 'tiles';
 
 export const mediaRef = (id: string) => `media:${id}`;
@@ -28,38 +28,48 @@ export function audioAssets(doc: ProjectDoc): { ref: string; name: string; file:
   return [...byFile.values()];
 }
 
-/** Все элементы вкладки (ссылки): медиа и звук либо шоты, в порядке документа. */
+/** Элементы вкладки (ссылки). «Все» — медиа, звук и шоты; «Медиа» — медиа и звук; «Шоты» — шоты. */
 export function tabItems(doc: ProjectDoc, tab: BrowserTab): string[] {
-  return tab === 'shots' ? doc.shots.map((s) => shotRef(s.id)) : [...doc.media.map((m) => mediaRef(m.id)), ...audioAssets(doc).map((a) => a.ref)];
+  const media = [...doc.media.map((m) => mediaRef(m.id)), ...audioAssets(doc).map((a) => a.ref)];
+  const shots = doc.shots.map((s) => shotRef(s.id));
+  return tab === 'shots' ? shots : tab === 'media' ? media : [...media, ...shots];
 }
 
-export const foldersOf = (doc: ProjectDoc, tab: BrowserTab, parent: string | null): BrowserFolderT[] => doc.browser.folders.filter((f) => f.tab === tab && f.parent === parent);
+/** Папки не привязаны к вкладке: в «Медиа» и «Шоты» видна папка, где есть подходящее (или которая вся пуста). */
+function folderShown(doc: ProjectDoc, f: BrowserFolderT, tab: BrowserTab): boolean {
+  if (tab === 'all') return true;
+  if (folderItems(doc, f, tab).length) return true;
+  const subs = doc.browser.folders.filter((x) => x.parent === f.id);
+  return subs.some((x) => folderShown(doc, x, tab)) || (!subs.length && folderItems(doc, f, 'all').length === 0);
+}
+export const foldersOf = (doc: ProjectDoc, tab: BrowserTab, parent: string | null): BrowserFolderT[] =>
+  doc.browser.folders.filter((f) => f.parent === parent && folderShown(doc, f, tab));
 
-/** Элементы папки, которые ещё существуют (звук, чей файл пропал из проекта, не показываем). */
-export function folderItems(doc: ProjectDoc, folder: BrowserFolderT): string[] {
-  const live = new Set(tabItems(doc, folder.tab));
+/** Элементы папки, которые ещё существуют и подходят вкладке (звук, чей файл пропал из проекта, не показываем). */
+export function folderItems(doc: ProjectDoc, folder: BrowserFolderT, tab: BrowserTab = 'all'): string[] {
+  const live = new Set(tabItems(doc, tab));
   return folder.items.filter((i) => live.has(i));
 }
 
 /** Элементы вкладки, не лежащие ни в одной папке. */
 export function looseItems(doc: ProjectDoc, tab: BrowserTab): string[] {
-  const inFolder = new Set(doc.browser.folders.filter((f) => f.tab === tab).flatMap((f) => f.items));
+  const inFolder = new Set(doc.browser.folders.flatMap((f) => f.items));
   return tabItems(doc, tab).filter((i) => !inFolder.has(i));
 }
 
 /** Сколько элементов в папке, считая подпапки. */
-export function folderCount(doc: ProjectDoc, folder: BrowserFolderT): number {
-  return folderItems(doc, folder).length + foldersOf(doc, folder.tab, folder.id).reduce((n, f) => n + folderCount(doc, f), 0);
+export function folderCount(doc: ProjectDoc, folder: BrowserFolderT, tab: BrowserTab = 'all'): number {
+  return folderItems(doc, folder, tab).length + foldersOf(doc, tab, folder.id).reduce((n, f) => n + folderCount(doc, f, tab), 0);
 }
 
 /** Папка, где лежит элемент, или null — корень вкладки. */
 export const folderOfItem = (doc: ProjectDoc, ref: string): BrowserFolderT | null => doc.browser.folders.find((f) => f.items.includes(ref)) ?? null;
 
 /** Папки вкладки плоским списком для выбора «куда переложить»: с глубиной вложенности. */
-export function folderList(doc: ProjectDoc, tab: BrowserTab, skipTree: string | null = null): { folder: BrowserFolderT; depth: number }[] {
+export function folderList(doc: ProjectDoc, skipTree: string | null = null): { folder: BrowserFolderT; depth: number }[] {
   const out: { folder: BrowserFolderT; depth: number }[] = [];
   const walk = (parent: string | null, depth: number) => {
-    for (const f of foldersOf(doc, tab, parent)) {
+    for (const f of doc.browser.folders.filter((x) => x.parent === parent)) {
       if (f.id === skipTree) continue;
       out.push({ folder: f, depth });
       walk(f.id, depth + 1);
@@ -70,8 +80,8 @@ export function folderList(doc: ProjectDoc, tab: BrowserTab, skipTree: string | 
 }
 
 /** Новое имя папки: «Папка», «Папка 2», «Папка 3»… среди папок той же вкладки. */
-export function newFolderName(doc: ProjectDoc, tab: BrowserTab, base = 'Папка'): string {
-  const names = new Set(doc.browser.folders.filter((f) => f.tab === tab).map((f) => f.name));
+export function newFolderName(doc: ProjectDoc, base = 'Папка'): string {
+  const names = new Set(doc.browser.folders.map((f) => f.name));
   if (!names.has(base)) return base;
   let n = 2;
   while (names.has(`${base} ${n}`)) n++;
@@ -120,3 +130,44 @@ export function shotSpan(doc: ProjectDoc, shot: ShotT): { start: number; end: nu
   return { start: resolveTime(tc, shot.start), end: resolveTime(tc, shot.end) };
 }
 export const shotTrackName = (doc: ProjectDoc, shot: ShotT) => doc.videoTracks.find((t) => t.id === shot.track)?.name ?? shot.track;
+
+/** Цвета папок: палитра меню «Цвет папки». */
+export const FOLDER_COLORS = ['#e06c75', '#e5a54b', '#e5d04b', '#7fc76f', '#4bc0c8', '#4d8bff', '#b48ead', '#d78fb8'] as const;
+export const DEFAULT_FOLDER_COLOR = '#b9a7c9';
+
+/** Найденный элемент: что это, имя и путь в дереве (папки и шоты-родители), по которому его можно найти. */
+export interface Hit { key: string; kind: 'folder' | 'media' | 'audio' | 'shot' | 'link'; id: string; name: string; path: string[]; via?: string }
+
+/** Поиск по всему дереву, включая вложенные: элементы папок, вложенные шоты и использованные в шотах файлы. */
+export function searchTree(doc: ProjectDoc, tab: BrowserTab, query: string, nameOf: (ref: string) => string): Hit[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const hits: Hit[] = [];
+  const has = (n: string) => n.toLowerCase().includes(q);
+  const walkShot = (shot: ShotT, path: string[], key: string, seen: Set<string>) => {
+    for (const c of nestedShots(doc, shot.id)) {
+      if (seen.has(c.id)) continue;
+      const next = new Set(seen).add(c.id);
+      const here = [...path, shot.name];
+      if (tab !== 'media' && has(c.name)) hits.push({ key: `${key}/${c.id}`, kind: 'link', id: c.id, name: c.name, path: here, via: shot.id });
+      walkShot(c, here, `${key}/${c.id}`, next);
+    }
+    if (tab !== 'shots') for (const m of usedMedia(doc, shot)) if (has(m.name)) hits.push({ key: `${key}/media:${m.id}`, kind: 'media', id: m.id, name: m.name, path: [...path, shot.name], via: shot.id });
+  };
+  const visit = (ref: string, path: string[]) => {
+    const kind = refKind(ref) as 'media' | 'audio' | 'shot';
+    const name = nameOf(ref);
+    if (has(name)) hits.push({ key: ref, kind, id: refValue(ref), name, path });
+    if (kind === 'shot') { const shot = doc.shots.find((s) => s.id === refValue(ref)); if (shot) walkShot(shot, path, shot.id, new Set([shot.id])); }
+  };
+  const walk = (parent: string | null, path: string[]) => {
+    for (const f of foldersOf(doc, tab, parent)) {
+      if (has(f.name)) hits.push({ key: f.id, kind: 'folder', id: f.id, name: f.name, path });
+      for (const r of folderItems(doc, f, tab)) visit(r, [...path, f.name]);
+      walk(f.id, [...path, f.name]);
+    }
+  };
+  walk(null, []);
+  for (const r of looseItems(doc, tab)) visit(r, []);
+  return hits;
+}
