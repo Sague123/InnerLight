@@ -7,7 +7,7 @@ export interface LayoutState {
   /** Таймлайн во всю ширину (как в монтажке) или только под превью (панели на всю высоту). */
   timelineFull: boolean;
 }
-export const DEFAULT_LAYOUT: LayoutState = { left: 250, right: 320, timeline: 300, leftOpen: true, rightOpen: true, timelineOpen: true, timelineFull: true };
+export const DEFAULT_LAYOUT: LayoutState = { left: 250, right: 368, timeline: 300, leftOpen: true, rightOpen: true, timelineOpen: true, timelineFull: true };
 export const LIMITS = { left: [170, 560], right: [240, 640], timeline: [140, 900] } as const;
 /** Высота свёрнутого таймлайна — только панель инструментов. */
 export const TIMELINE_COLLAPSED = 42;

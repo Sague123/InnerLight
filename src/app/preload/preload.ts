@@ -25,6 +25,8 @@ const api = {
   pathForFile: (f: File): string => webUtils.getPathForFile(f),
   autoOpen: (): Promise<string | null> => ipcRenderer.invoke('app:autoOpen'),
   showFile: (file: string): Promise<void> => ipcRenderer.invoke('app:showFile', file),
+  /** Показать файл из папки проекта (путь внутри проекта) в Finder / проводнике. */
+  showMedia: (dir: string, rel: string): Promise<void> => ipcRenderer.invoke('app:showMedia', dir, rel),
   /** Экспорт из окна: без out — диалог сохранения. Ждёт окончания. */
   startExport: (req: { dir: string; out?: string; format: 'mp4' | 'png'; scale: number; mb: number; shutter: number; range?: boolean }): Promise<{ ok: boolean; out?: string; error?: string; cancelled?: boolean }> => ipcRenderer.invoke('export:start', req),
   cancelExport: (): Promise<void> => ipcRenderer.invoke('export:cancel'),

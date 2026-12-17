@@ -141,6 +141,7 @@ function registerIpc() {
 
   ipcMain.handle('app:reveal', (_e, dir: string) => shell.openPath(dir));
   ipcMain.handle('app:showFile', (_e, file: string) => shell.showItemInFolder(file));
+  ipcMain.handle('app:showMedia', (_e, dir: string, rel: string) => shell.showItemInFolder(inside(dir, rel)));
 
   // экспорт из окна: без out — диалог сохранения
   registerExportIpc();

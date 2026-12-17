@@ -1,0 +1,510 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { evalContext, evaluateParam, exprRuntimeError } from '../../../core/evaluate.js';
+import { checkExpr } from '../../../core/expr.js';
+import { getSpec, isAnimatable, type NodeKind, type ParamSpec } from '../../../core/registry.js';
+import type { BehaviorT, ParamT, ProjectDoc, ValueT } from '../../../core/schema.js';
+import { resolveTime, timeContext } from '../../../core/time.js';
+import { addKeyCommand, applyPending, comps, deleteKeysCommands, moveKeysCommands, shiftBy, type KeyRef } from '../keys-edit.js';
+import { axisTicks, clock, editVec, fmt, fromShown, linkedByDefault, norm, scrubValue, shownStep, toShown, unitOf } from '../inspector-math.js';
+import type { AppModel } from '../model.js';
+import { paramRef } from '../params.js';
+import { shotSpans, snapTime, valueRange } from '../timeline-math.js';
+
+/** Подписи значений списков (в документе остаются английские ключи). */
+export const OPTION_LABEL: Record<string, string> = {
+  directional: 'Направленный', point: 'Точечный', spot: 'Прожектор', area: 'Площадной', ambient: 'Общий (ambient)',
+  add: 'Сложение', screen: 'Экран', lighten: 'Светлее', over: 'Поверх', max: 'Максимум', alpha: 'Обычное', multiply: 'Умножение',
+  radial: 'Радиальная', horizontal: 'По горизонтали', vertical: 'По вертикали', both: 'Обе оси',
+  smooth: 'Плавный', turbulent: 'Турбулентный', ridged: 'Гребни', waves: 'Волны',
+  letter: 'Буквы', word: 'Слова', line: 'Строки', sprite: 'Точки', streak: 'Штрихи', mesh: 'Меши', box: 'Куб', sphere: 'Сфера', text: 'Текст',
+  beat: 'Доля', kick: 'Бочка', snare: 'Снейр', hat: 'Хэт', bass: 'Бас', markers: 'Метки', times: 'Моменты',
+  linear: 'Линейно', ease: 'Плавно', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом',
+  left: 'Влево', right: 'Вправо', up: 'Вверх', down: 'Вниз', center: 'По центру',
+};
+
+const round = (x: number) => Math.round(x * 10000) / 10000;
+const AXIS = ['#FF6B6B', '#6BD66B', '#4C8DFF'];
+
+/* ───────────── Поля ввода ───────────── */
+
+interface NumProps {
+  value: number; onCommit: (v: number) => void; label: string;
+  step?: number; min?: number; max?: number;
+  /** Буква оси слева внутри поля (X, Y, Z). */
+  prefix?: string;
+  /** Единица справа внутри поля (%, дБ, с). */
+  suffix?: string;
+  /** Пока число тянут — показать результат без записи в историю. */
+  onPreview?: (v: number) => void;
+  /** Тянуть закончили без изменения — убрать предпросмотр. */
+  onEnd?: () => void;
+}
+
+/**
+ * Число: ввод с клавиатуры (Enter / уход из поля — записать, Escape — отмена) и перетаскивание за само поле
+ * (Shift — точнее, Alt — грубее). Перетаскивание — одна запись истории, когда отпустили.
+ */
+export function NumField({ value, onCommit, label, step = 0.01, min, max, prefix, suffix, onPreview, onEnd }: NumProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [scrub, setScrub] = useState<number | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const v = Number(draft.replace(',', '.'));
+    setDraft(null);
+    if (Number.isFinite(v) && v !== value) onCommit(min !== undefined && max !== undefined ? Math.min(max, Math.max(min, v)) : v);
+  };
+  const down = (e: React.PointerEvent<HTMLInputElement>) => {
+    const el = e.currentTarget;
+    if (e.button !== 0 || document.activeElement === el) return; // в поле уже печатают — обычный курсор
+    const x0 = e.clientX, start = value;
+    let moved = false, cur = start;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x0;
+      if (!moved && Math.abs(dx) < 3) return;
+      if (!moved) { moved = true; el.blur(); document.body.classList.add('resizing-x'); }
+      cur = scrubValue(start, dx, step, { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), shift: ev.shiftKey, alt: ev.altKey });
+      setScrub(cur);
+      onPreview?.(cur);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.classList.remove('resizing-x');
+      if (!moved) return;
+      setScrub(null);
+      if (cur !== start) onCommit(cur); else onEnd?.();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return (
+    <span className="nf">
+      {prefix && <i className="pre" aria-hidden="true">{prefix}</i>}
+      <input type="number" aria-label={label} step={step} min={min} max={max} className={scrub !== null ? 'scrubbing' : ''}
+        value={scrub !== null ? String(scrub) : draft ?? shownText(value)}
+        onPointerDown={down}
+        onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setDraft(null); }} />
+      {suffix && <i className="suf" aria-hidden="true">{suffix}</i>}
+    </span>
+  );
+}
+
+/** Число в поле: до трёх знаков после запятой, у больших (от 100) — один, чтобы не было «273.953 %». */
+const shownText = (v: number) => String(Math.abs(v) >= 100 ? Math.round(v * 10) / 10 : Math.round(v * 1000) / 1000);
+
+/** Обычное числовое поле (без единиц и осей) — для служебных форм инспектора. */
+export const Num = (p: Omit<NumProps, 'prefix' | 'suffix'>) => <NumField {...p} />;
+
+export function Text({ value, onCommit, label }: { value: string; onCommit: (v: string) => void; label: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => { if (draft !== null && draft !== value) onCommit(draft); setDraft(null); };
+  return <input type="text" aria-label={label} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />;
+}
+
+const Chain = ({ on }: { on: boolean }) => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    {on ? <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>
+      : <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-3-6.7" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 3 6.7" /><path d="M4 4l16 16" /></>}
+  </svg>
+);
+
+export interface LinkState { on: boolean; toggle: () => void }
+
+export function ValueEditor({ spec, value, onCommit, onPreview, onEnd, label, link }: {
+  spec: ParamSpec; value: ValueT; onCommit: (v: ValueT) => void; label: string; onPreview?: (v: ValueT) => void; onEnd?: () => void; link?: LinkState;
+}) {
+  switch (spec.type) {
+    case 'number': {
+      return <NumField label={label} value={toShown(spec, Number(value))} step={shownStep(spec)} suffix={unitOf(spec)}
+        {...(spec.min !== undefined ? { min: toShown(spec, spec.min) } : {})} {...(spec.max !== undefined ? { max: toShown(spec, spec.max) } : {})}
+        onCommit={(x) => onCommit(fromShown(spec, x))} {...(onPreview ? { onPreview: (x: number) => onPreview(fromShown(spec, x)) } : {})} {...(onEnd ? { onEnd } : {})} />;
+    }
+    case 'vec2': case 'vec3': {
+      const arr = (Array.isArray(value) ? value : spec.default) as number[];
+      const on = !!link?.on;
+      return (
+        <div className={`vec ${spec.type === 'vec2' ? 'two' : ''} ${link ? 'linked' : ''}`}>
+          {arr.map((x, i) => (
+            <NumField key={i} label={`${label} ${'XYZ'[i]}`} prefix={'XYZ'[i]!} value={round(x)} step={spec.step ?? 0.01}
+              onCommit={(v) => onCommit(editVec(arr, i, v, on))} {...(onPreview ? { onPreview: (v: number) => onPreview(editVec(arr, i, v, on)) } : {})} {...(onEnd ? { onEnd } : {})} />
+          ))}
+          {link && <button className={`ico chain ${on ? 'on' : ''}`} aria-label={`Связать оси: ${label}`} aria-pressed={on} title={on ? 'Оси связаны: правка одной двигает остальные пропорционально' : 'Оси не связаны'} onClick={link.toggle}><Chain on={on} /></button>}
+        </div>
+      );
+    }
+    case 'color': return <input type="color" aria-label={label} defaultValue={String(value)} key={String(value)} onBlur={(e) => e.target.value.toUpperCase() !== String(value).toUpperCase() && onCommit(e.target.value.toUpperCase())} />;
+    case 'bool': return <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onCommit(e.target.checked)} />;
+    case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{OPTION_LABEL[o] ?? o}</option>)}</select>;
+    case 'text': return <Text label={label} value={String(value)} onCommit={onCommit} />;
+    default: return <span className="mono small quiet">{Array.isArray(value) ? value.join(', ') || '—' : String(value)}</span>;
+  }
+}
+
+/* ───────────── Ромб ключа ───────────── */
+
+/** Пустой — ключей нет; бледный — ключи есть, но не здесь; сплошной — ключ в этом кадре. */
+export function Diamond({ state }: { state: 'none' | 'keys' | 'here' }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" className={`dia ${state}`}>
+      <path d="M7 1.4 12.6 7 7 12.6 1.4 7Z" strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/* ───────────── Строка параметра ───────────── */
+
+export type Anchor = { x: number; top: number; bottom: number };
+
+/**
+ * Маленькое меню у кнопки или у курсора — не посреди окна. Закрывается кликом снаружи, Escape и выбором пункта.
+ * Под опорой, а если внизу тесно — над ней; правым краем у опоры, но не за пределами окна.
+ */
+export function Popover({ anchor, width = 232, label, onClose, children }: { anchor: Anchor; width?: number; label: string; onClose: () => void; children: (close: () => void) => ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    window.addEventListener('mousedown', out);
+    window.addEventListener('keydown', esc, true);
+    return () => { window.removeEventListener('mousedown', out); window.removeEventListener('keydown', esc, true); };
+  }, [onClose]);
+  const left = Math.max(8, Math.min(anchor.x - width, innerWidth - width - 8));
+  // открываем вниз, если там хватает места, иначе вверх; высота ограничена свободным местом, длинное меню прокручивается
+  const below = innerHeight - anchor.bottom - 12, above = anchor.top - 12;
+  const style: React.CSSProperties = below > 330 || below >= above ? { left, top: anchor.bottom + 4, width, maxHeight: Math.max(160, below) } : { left, bottom: innerHeight - anchor.top + 4, width, maxHeight: Math.max(160, above) };
+  return <div className="menu local" role="menu" aria-label={label} ref={box} style={style}>{children(onClose)}</div>;
+}
+
+/**
+ * Строка параметра: подпись слева, значения в общей сетке, ромб ключа в правой колонке.
+ * Ромб ставит/убирает ключ в этом кадре (правка при ключах тоже ставит ключ, как в AE).
+ * Меню — правый клик по строке или «⋯»; у анимированного параметра кривая раскрывается под строкой.
+ */
+export function ParamRow({ model, path, spec, param }: { model: AppModel; path: string; name: string; spec: ParamSpec; param: ParamT | undefined }) {
+  const [menu, setMenu] = useState<Anchor | null>(null);
+  const [exprOpen, setExprOpen] = useState(false);
+  const doc = model.doc!;
+  const t = model.time;
+  const animated = !!param?.keys.length;
+  const shown = param ? (animated ? evaluateParam(evalContext(doc), param, t, path) : param.value) : (spec.default as ValueT);
+  const keyHere = model.keyHere(path);
+  const anim = isAnimatable(spec);
+  const curve = animated && model.curveOpen.has(path);
+  const toggleKey = () => model.dispatch([keyHere ? { type: 'delete_key', target: path, key: keyHere.id } : { type: 'set_key', target: path, key: { time: { s: round(t) }, v: shown } }], 'ключ');
+  const marks = `${param?.behaviors.length ? ' ∿' : ''}${param?.expr ? ' ƒ' : ''}`;
+  const arr = Array.isArray(shown) ? (shown as number[]) : [];
+  const link: LinkState | undefined = spec.link && arr.length ? {
+    on: model.linkedAxes.get(path) ?? linkedByDefault(arr),
+    toggle: () => { model.linkedAxes.set(path, !(model.linkedAxes.get(path) ?? linkedByDefault(arr))); model.changed(); },
+  } : undefined;
+  const openAt = (e: React.MouseEvent, anchor: 'button' | 'point') => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setMenu(anchor === 'button' ? { x: r.right, top: r.top, bottom: r.bottom } : { x: e.clientX + 120, top: e.clientY, bottom: e.clientY });
+  };
+  return (
+    <div className={`param ${animated ? 'animated' : ''} ${curve ? 'curve-open' : ''}`} data-path={path}>
+      <div className="prow" onContextMenu={(e) => { if (!anim) return; e.preventDefault(); openAt(e, 'point'); }}>
+        <span className={`pl ${model.graphPath === path ? 'graph' : ''}`} title={`${spec.label}${spec.unit ? `, ${spec.unit}` : ''}${anim ? ' — правый клик: меню' : ''}`}>
+          {animated && (
+            <button className="chev" aria-label={curve ? `Свернуть кривую: ${spec.label}` : `Показать кривую: ${spec.label}`} aria-expanded={curve} onClick={() => model.toggleCurve(path)}>
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d={curve ? 'M1.5 3.2 5 6.8 8.5 3.2' : 'M3.2 1.5 6.8 5 3.2 8.5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            </button>
+          )}
+          <span className="pn">{spec.label}</span>{marks && <span className="quiet">{marks}</span>}
+          {spec.unit && (spec.type === 'vec2' || spec.type === 'vec3') && <span className="pu">{spec.unit}</span>}
+        </span>
+        <div className="pv">
+          <ValueEditor spec={spec} value={shown} label={spec.label} {...(link ? { link } : {})}
+            onCommit={(v) => model.commitParam(path, v, spec.label)}
+            {...(spec.type === 'number' || spec.type === 'vec2' || spec.type === 'vec3' ? { onPreview: (v: ValueT) => model.previewParam(path, v), onEnd: () => model.endPreview() } : {})} />
+        </div>
+        {anim ? <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => (menu ? setMenu(null) : openAt(e, 'button'))}>⋯</button> : <span />}
+        {anim
+          ? <button className="pkey" aria-label={keyHere ? 'Убрать ключ' : 'Поставить ключ'} title={keyHere ? 'Убрать ключ в этом моменте' : 'Поставить ключ в этом моменте'} onClick={toggleKey}><Diamond state={keyHere ? 'here' : animated ? 'keys' : 'none'} /></button>
+          : <span />}
+      </div>
+      {menu && <ParamMenu model={model} path={path} spec={spec} param={param} shown={shown} anchor={menu} onClose={() => setMenu(null)} onExpr={() => setExprOpen(true)} />}
+      {curve && param && <ParamCurve model={model} path={path} spec={spec} param={param} />}
+      {(exprOpen || param?.expr) && <ExprEditor model={model} path={path} param={param} onClose={() => setExprOpen(false)} />}
+      {param?.behaviors.map((b) => <BehaviorRow key={b.id} model={model} path={path} b={b} />)}
+    </div>
+  );
+}
+
+/**
+ * Локальное меню параметра — возле строки, не посреди окна. Три главных пункта; остальное (соседние ключи, привязка к долям,
+ * поведения, выражение, пометка для Claude) — в «Ещё…».
+ */
+function ParamMenu({ model, path, spec, param, shown, anchor, onClose, onExpr }: { model: AppModel; path: string; spec: ParamSpec; param: ParamT | undefined; shown: ValueT; anchor: Anchor; onClose: () => void; onExpr: () => void }) {
+  return (
+    <Popover anchor={anchor} label={`Меню: ${spec.label}`} onClose={onClose}>
+      {(close) => <ParamMenuItems model={model} path={path} spec={spec} param={param} shown={shown} close={close} onExpr={onExpr} />}
+    </Popover>
+  );
+}
+
+function ParamMenuItems({ model, path, spec, param, shown, close, onExpr }: { model: AppModel; path: string; spec: ParamSpec; param: ParamT | undefined; shown: ValueT; close: () => void; onExpr: () => void }) {
+  const doc = model.doc!;
+  const tc = timeContext(doc);
+  const [more, setMore] = useState(false);
+  const times = (param?.keys ?? []).map((k) => resolveTime(tc, k.time)).sort((a, b) => a - b);
+  const t = model.time, eps = 0.5 / doc.comp.fps;
+  const prev = [...times].reverse().find((x) => x < t - eps), next = times.find((x) => x > t + eps);
+  const keyHere = model.keyHere(path);
+  const has = !!param?.keys.length;
+  const curve = model.curveOpen.has(path);
+  const go = (fn: () => unknown) => () => { fn(); close(); };
+  const behave = (type: string, params: Record<string, ValueT>, reason: string) => go(() => model.dispatch([{ type: 'add_behavior', target: path, behavior: { type, params } }], reason));
+  const vec = spec.type !== 'number';
+  const toBeats = () => {
+    const keys = (param?.keys ?? []).map((k) => ({ id: k.id, v: k.v, ease: k.ease, time: { beat: Math.round(((resolveTime(tc, k.time) - doc.grid.downbeat) * doc.grid.bpm) / 60 * 4) / 4 } }));
+    model.dispatch([{ type: 'set_keys', target: path, keys }], 'ключи к долям');
+  };
+  return (
+    <>
+      <button role="menuitem" onClick={go(() => model.dispatch([keyHere ? { type: 'delete_key', target: path, key: keyHere.id } : { type: 'set_key', target: path, key: { time: { s: round(t) }, v: shown } }], 'ключ'))}>
+        <Diamond state={keyHere ? 'here' : 'none'} />{keyHere ? 'Убрать ключ' : 'Поставить ключ'}
+      </button>
+      <button role="menuitem" disabled={!has} title={has ? undefined : 'Сначала поставь ключ — без ключей кривой нет'} onClick={go(() => model.toggleCurve(path, !curve))}>
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M1.5 11.5C5 11.5 5 2.5 8 2.5s3 9 4.5 9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>{curve ? 'Скрыть кривую' : 'Показать кривую'}
+      </button>
+      <button role="menuitem" disabled={!param} onClick={go(() => model.dispatch([{ type: 'reset_param', target: path }], `сброс «${spec.label}»`))} title="Вернуть значение по умолчанию; ключи, поведения и выражение уберутся">
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7a4.5 4.5 0 1 0 1.4-3.3M2.5 1.8v2.6h2.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>Сбросить
+      </button>
+      <div className="menu-sep" />
+      <button role="menuitem" disabled={!has} onClick={go(() => model.openGraph(path))}><span className="mi-sp" />Открыть в Graph Editor</button>
+      <button role="menuitem" aria-expanded={more} onClick={() => setMore(!more)}><span className="mi-sp" />Ещё… <span className="quiet">{more ? '▴' : '▾'}</span></button>
+      {more && <>
+        <button role="menuitem" disabled={prev === undefined} onClick={go(() => model.seek(prev!))}>← К предыдущему ключу</button>
+        <button role="menuitem" disabled={next === undefined} onClick={go(() => model.seek(next!))}>К следующему ключу →</button>
+        <button role="menuitem" disabled={!has} onClick={go(toBeats)}>Привязать ключи к долям (¼)</button>
+        <div className="menu-sep" />
+        <button role="menuitem" onClick={behave('trigger', { source: 'beat', amount: vec ? 0.15 : 0.12, mode: spec.type === 'number' && spec.min === 0 ? 'multiply' : 'add', release: 0.2 }, 'пульс на долю')}>∿ Пульс на долю</button>
+        <button role="menuitem" onClick={behave('trigger', { source: 'kick', amount: 0.2, mode: 'add', release: 0.25 }, 'реакция на бочку')}>∿ Реакция на бочку</button>
+        <button role="menuitem" onClick={behave('trigger', { source: 'snare', amount: 0.2, mode: 'add', release: 0.2 }, 'реакция на снейр')}>∿ Реакция на снейр</button>
+        <button role="menuitem" onClick={behave('trigger', { source: 'markers', amount: 0.3, mode: 'add', release: 0.3 }, 'реакция на метки')}>∿ Реакция на метки</button>
+        <button role="menuitem" onClick={behave('wiggle', { freq: 2, amount: 0.1 }, 'дрожание')}>∿ Дрожание (wiggle)</button>
+        <button role="menuitem" onClick={go(onExpr)}>ƒ Выражение…</button>
+        <div className="menu-sep" />
+        <button role="menuitem" onClick={go(() => model.claude.toggleMark(path))}>{model.claude.marks.includes(path) ? 'Снять пометку для Claude' : 'Отдать Claude этот параметр'}</button>
+      </>}
+    </>
+  );
+}
+
+function ExprEditor({ model, path, param, onClose }: { model: AppModel; path: string; param: ParamT | undefined; onClose: () => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const src = draft ?? param?.expr ?? 'value';
+  const syntax = checkExpr(src);
+  const doc = model.doc!;
+  const runtime = !syntax && param?.expr === src ? exprRuntimeError(evalContext(doc), src, param.value, model.time, path) : null;
+  const apply = () => { if (!syntax && src !== param?.expr) model.dispatch([{ type: 'set_expr', target: path, expr: src }], 'выражение'); setDraft(null); };
+  return (
+    <div className="expr">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <span className="small quiet">ƒ выражение · value, t, local, beat, pulse(), kick(), wiggle()…</span>
+        <span className="row">
+          <button className="ghost small" disabled={!!syntax || src === param?.expr} onClick={apply}>Применить</button>
+          <button className="ghost small" aria-label="Убрать выражение" onClick={() => { if (param?.expr) model.dispatch([{ type: 'set_expr', target: path, expr: null }], 'убрать выражение'); setDraft(null); onClose(); }}>✕</button>
+        </span>
+      </div>
+      <textarea aria-label="Выражение" className="mono" spellCheck={false} rows={2} value={src}
+        onChange={(e) => setDraft(e.target.value)} onBlur={apply}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) apply(); e.stopPropagation(); }} />
+      {(syntax || runtime) && <div className="small err">{syntax ?? runtime}</div>}
+    </div>
+  );
+}
+
+function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: BehaviorT }) {
+  const [open, setOpen] = useState(false);
+  const spec = getSpec('behavior', b.type);
+  const p = b.params as Record<string, ValueT>;
+  const summary = b.type === 'trigger' ? `${String(p.source ?? 'beat')} · ${p.amount ?? ''}` : b.type === 'wiggle' ? `${p.freq ?? 2} Гц · ${p.amount ?? 0.1}` : '';
+  return (
+    <div className="behavior">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <label className="row small"><input type="checkbox" aria-label="Поведение включено" checked={b.enabled} onChange={(e) => model.dispatch([{ type: 'set_behavior', target: path, behavior: b.id, enabled: e.target.checked }])} />∿ {spec?.label.split(' (')[0] ?? b.type} <span className="quiet">{summary}</span></label>
+        <span className="row"><button className="ghost small" onClick={() => setOpen(!open)}>{open ? '▴' : '▾'}</button><button className="ghost small" aria-label="Удалить поведение" onClick={() => model.dispatch([{ type: 'remove_behavior', target: path, behavior: b.id }])}>✕</button></span>
+      </div>
+      {open && spec && Object.entries(spec.params).map(([k, ps]) => (
+        <div key={k} className="prow sub"><span className="pl"><span className="pn">{ps.label}</span></span>
+          <div className="pv"><ValueEditor spec={ps} value={(p[k] ?? ps.default) as ValueT} label={ps.label} onCommit={(v) => model.dispatch([{ type: 'set_behavior', target: path, behavior: b.id, params: { ...p, [k]: v } }], ps.label)} /></div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ───────────── Кривая под параметром ───────────── */
+
+const PL = 38, PR = 8, PT = 8, PB = 18, H = 112;
+type Cmd = Record<string, unknown>;
+
+/**
+ * Кривая параметра прямо в инспекторе. Читает те же ключи документа, что и graph editor, и правит их теми же командами:
+ * ключ тянется по времени и значению (одна запись истории — один Undo), двойной клик по пустому месту — новый ключ,
+ * Delete — убрать выделенный, клик и протяжка по пустому месту — переместить плейхед.
+ * Выделение ключей общее с graph editor.
+ */
+function ParamCurve({ model, path, spec, param }: { model: AppModel; path: string; spec: ParamSpec; param: ParamT }) {
+  const doc: ProjectDoc = model.doc!;
+  const wrap = useRef<HTMLDivElement>(null), svg = useRef<SVGSVGElement>(null), head = useRef<SVGGElement>(null);
+  const [w, setW] = useState(300);
+  const [pending, setPending] = useState<Cmd[] | null>(null);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setW(Math.max(160, Math.round(el.clientWidth))));
+    ro.observe(el);
+    setW(Math.max(160, Math.round(el.clientWidth)));
+    return () => ro.disconnect();
+  }, []);
+  const tc = timeContext(doc);
+  const ref = paramRef(doc, path);
+  const p = applyPending(param, path, pending);
+  const keys = p.keys.map((k) => ({ k, t: resolveTime(tc, k.time), c: comps(k.v) })).sort((a, b) => a.t - b.t);
+  const span = shotSpans(doc).find((s) => s.shot.id === ref?.shot.id);
+  const T0 = Math.min(span?.start ?? keys[0]!.t, ...keys.map((k) => k.t)), T1raw = Math.max(span?.end ?? keys.at(-1)!.t, ...keys.map((k) => k.t));
+  const T1 = T1raw - T0 < 1e-6 ? T0 + 1 : T1raw;
+  const ctx = evalContext(doc);
+  const bare: ParamT = { ...p, behaviors: [], expr: null };
+  const n = Math.max(1, comps(bare.value).length);
+  const pw = w - PL - PR, ph = H - PT - PB;
+  const samples: number[][] = [];
+  const N = Math.min(160, Math.max(24, Math.round(pw / 2)));
+  for (let i = 0; i <= N; i++) samples.push(comps(evaluateParam(ctx, bare, T0 + ((T1 - T0) * i) / N, path)));
+  const all = [...samples.flat(), ...keys.flatMap((k) => k.c)];
+  const dLo = Math.min(...all), dHi = Math.max(...all);
+  const [lo, hi] = valueRange(all);
+  const X = (t: number) => PL + ((t - T0) / (T1 - T0)) * pw;
+  const Y = (v: number) => PT + (1 - norm(v, lo, hi)) * ph;
+  const shownV = (v: number) => `${fmt(toShown(spec, v), shownStep(spec))}${spec.display === 'percent' ? '%' : ''}`;
+  const ticks = dHi - dLo < 1e-9 ? [dLo] : axisTicks(dLo, dHi);
+  const sel = new Set(model.selectedKeys.map((r) => `${r.path}|${r.id}`));
+  const atMouse = (ev: { clientX: number; clientY: number }) => {
+    const r = svg.current!.getBoundingClientRect();
+    return { t: T0 + ((ev.clientX - r.left - PL) / pw) * (T1 - T0), v: lo + (1 - (ev.clientY - r.top - PT) / ph) * (hi - lo) };
+  };
+  const snap = (t: number, free: boolean) => (free || !model.snap ? Math.round(t * 1000) / 1000 : snapTime(doc.grid, t, 4));
+
+  // плейхед двигается и во время проигрывания
+  useEffect(() => model.onTick((t) => { head.current?.setAttribute('transform', `translate(${PL + ((Math.min(T1, Math.max(T0, t)) - T0) / (T1 - T0)) * pw} 0)`); }), [model, T0, T1, pw]);
+
+  /** Пока тянут — предпросмотр (pending), отпустили — одна запись истории. */
+  const gesture = (onMove: (ev: PointerEvent) => Cmd[] | null, label: string) => {
+    let last: Cmd[] | null = null;
+    const move = (ev: PointerEvent) => { last = onMove(ev); setPending(last); };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      setPending(null);
+      if (last?.length) model.dispatch(last, label);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const select = (refs: KeyRef[]) => { model.selectedKeys = refs; model.changed(); };
+  const startKey = (e: React.PointerEvent, key: ParamT['keys'][number], t0: number, ci: number) => {
+    e.stopPropagation(); e.preventDefault();
+    wrap.current?.focus();
+    const me: KeyRef = { path, id: key.id };
+    let refs = model.selectedKeys;
+    const has = (r: KeyRef) => r.path === path && r.id === key.id;
+    if (e.shiftKey) { refs = refs.some(has) ? refs.filter((r) => !has(r)) : [...refs, me]; select(refs); if (!refs.some(has)) return; }
+    else if (!refs.some(has)) { refs = [me]; select(refs); }
+    const x0 = e.clientX, y0 = e.clientY, v0 = comps(key.v)[ci] ?? 0;
+    gesture((ev) => {
+      if (Math.abs(ev.clientX - x0) < 2 && Math.abs(ev.clientY - y0) < 2) return null;
+      const nt = snap(t0 + ((ev.clientX - x0) / pw) * (T1 - T0), ev.shiftKey);
+      const nv = lo + (1 - (Y(v0) + (ev.clientY - y0) - PT) / ph) * (hi - lo);
+      return moveKeysCommands(doc, refs, shiftBy(nt - t0), { path, ci, dv: nv - v0 });
+    }, refs.length > 1 ? 'сдвиг ключей' : 'ключ');
+  };
+  const scrub = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    wrap.current?.focus();
+    model.seek(atMouse(e).t);
+    const move = (ev: PointerEvent) => model.seek(atMouse(ev).t);
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const addKey = (e: React.MouseEvent) => {
+    const t = snap(atMouse(e).t, e.shiftKey);
+    const cmd = addKeyCommand(doc, path, Math.max(0, t));
+    if (!cmd) return;
+    const before = new Set(param.keys.map((k) => k.id));
+    if (model.dispatch([cmd], 'ключ')) {
+      const added = paramRef(model.doc!, path)?.param?.keys.find((k) => !before.has(k.id));
+      if (added) select([{ path, id: added.id }]);
+    }
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    const refs = model.selectedKeys.filter((r) => r.path === path);
+    if (!refs.length) return;
+    e.preventDefault(); e.stopPropagation();
+    model.selectedKeys = model.selectedKeys.filter((r) => r.path !== path);
+    model.dispatch(deleteKeysCommands(doc, refs), refs.length > 1 ? `удалить ключи (${refs.length})` : 'удалить ключ');
+  };
+  const ht = Math.min(T1, Math.max(T0, model.time));
+  return (
+    <div className="pcurve" ref={wrap} tabIndex={0} onKeyDown={onKey} role="group" aria-label={`Кривая: ${spec.label}`}>
+      <div className="pcurve-top">
+        <span className="quiet small">Ключей: {param.keys.length} · двойной клик — новый</span>
+        <button className="link" aria-label={`Открыть график: ${spec.label}`} onClick={() => model.openGraph(path)}>Открыть график <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M5 2H2.5v7.5H10V7M7 2h3v3M10 2 5.5 6.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+      </div>
+      <svg ref={svg} width={w} height={H} role="img" aria-label={`График: ${spec.label}`} onPointerDown={scrub} onDoubleClick={addKey}>
+        {ticks.map((v) => <g key={v}><line x1={PL} x2={w - PR} y1={Y(v)} y2={Y(v)} className="pc-grid" /><text x={PL - 5} y={Y(v) + 3.5} textAnchor="end" className="pc-lab">{shownV(v)}</text></g>)}
+        <line x1={PL} x2={PL} y1={PT} y2={H - PB} className="pc-grid" />
+        {[T0, (T0 + T1) / 2, T1].map((t, i) => <text key={i} x={X(t)} y={H - 4} textAnchor={i === 0 ? 'start' : i === 2 ? 'end' : 'middle'} className="pc-lab">{clock(t)}</text>)}
+        {Array.from({ length: n }, (_, ci) => (
+          <polyline key={ci} className="pc-line" fill="none" stroke={n === 1 ? 'var(--accent)' : AXIS[ci]} strokeWidth="1.75" strokeLinejoin="round"
+            points={samples.map((s, i) => `${X(T0 + ((T1 - T0) * i) / N).toFixed(1)},${Y(s[ci] ?? 0).toFixed(1)}`).join(' ')} />
+        ))}
+        <g ref={head} transform={`translate(${X(ht)} 0)`} className="pc-head"><line y1={PT} y2={H - PB} /><path d={`M-4 ${PT - 6}h8l-4 6z`} /></g>
+        {keys.flatMap(({ k, t, c }) => c.map((cv, ci) => {
+          const on = sel.has(`${path}|${k.id}`);
+          return (
+            <rect key={`${k.id}:${ci}`} role="button" aria-label={`Ключ на кривой ${spec.label}${c.length > 1 ? ` ${'XYZ'[ci]}` : ''}`} aria-pressed={on}
+              className={`pc-key ${on ? 'sel' : ''} ${k.ease === 'hold' ? 'hold' : ''}`} x={-4.5} y={-4.5} width={9} height={9} rx={k.ease === 'hold' ? 1 : k.ease === 'linear' ? 1 : 4.5}
+              transform={`translate(${X(t)} ${Y(cv)})${k.ease === 'linear' ? ' rotate(45)' : ''}`} style={{ ...(c.length > 1 ? { stroke: AXIS[ci] } : {}) }}
+              onPointerDown={(e) => startKey(e, k, t, ci)} onDoubleClick={(e) => { e.stopPropagation(); model.seek(t); }}>
+              <title>{`${clock(t)} · ${shownV(cv)}`}</title>
+            </rect>
+          );
+        }))}
+      </svg>
+    </div>
+  );
+}
+
+/* ───────────── Список параметров ───────────── */
+
+/** Параметры типа из реестра. Когда их много — сверху поиск; для трёх-четырёх он только мешает. */
+export const SEARCH_FROM = 10;
+
+export function Params({ model, kind, type, base, params, skip = [], before }: { model: AppModel; kind: NodeKind; type: string; base: string; params: Record<string, ParamT>; skip?: string[]; before?: ReactNode }) {
+  const [all, setAll] = useState(false);
+  const [q, setQ] = useState('');
+  const spec = getSpec(kind, type);
+  if (!spec) return <p className="quiet">Неизвестный тип «{type}»</p>;
+  const entries = Object.entries(spec.params).filter(([n]) => !skip.includes(n));
+  const main = entries.filter(([, p]) => p.tier === 'main');
+  const focus = entries.some(([n]) => `${base}/params/${n}` === model.focusPath);
+  const search = entries.length >= SEARCH_FROM;
+  const needle = q.trim().toLowerCase();
+  // у короткого списка (до четырёх параметров) прятать нечего: показываем все, кнопка «Все параметры» не нужна
+  const short = entries.length <= 4;
+  const shown = needle ? entries.filter(([n, p]) => p.label.toLowerCase().includes(needle) || n.toLowerCase().includes(needle)) : all || focus || short || !main.length ? entries : main;
+  return (
+    <>
+      {before}
+      {search && <input type="search" className="psearch" aria-label="Найти параметр" placeholder={`Найти параметр (${entries.length})`} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />}
+      {shown.map(([name, p]) => <ParamRow key={name} model={model} path={`${base}/params/${name}`} name={name} spec={p} param={params[name]} />)}
+      {needle && !shown.length && <p className="quiet small">Ничего не нашлось по «{q}».</p>}
+      {!needle && !short && main.length > 0 && main.length < entries.length && <button className="ghost small" onClick={() => setAll(!all)}>{all ? 'Только основное ▴' : `Все параметры (${entries.length}) ▾`}</button>}
+    </>
+  );
+}

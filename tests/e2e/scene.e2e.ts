@@ -43,9 +43,11 @@ describe('сцена', () => {
   it('меню параметра: пульс на долю и выражение', async () => {
     await page.locator('.layers .item', { hasText: 'Заголовок' }).click();
     await page.getByRole('button', { name: 'Меню параметра Масштаб' }).click();
+    await page.getByRole('menuitem', { name: /^Ещё/ }).click();
     await page.getByRole('menuitem', { name: '∿ Пульс на долю' }).click();
     expect(await M<number>(`return m.doc.shots[0].layers.find((l) => l.id === 'title').params.scale.behaviors.length;`)).toBe(1);
     await page.getByRole('button', { name: 'Меню параметра Масштаб' }).click();
+    await page.getByRole('menuitem', { name: /^Ещё/ }).click();
     await page.getByRole('menuitem', { name: 'ƒ Выражение…' }).click();
     const ta = page.getByRole('textbox', { name: 'Выражение' });
     await ta.fill('value * (1 + kick(0.2)');
@@ -216,7 +218,8 @@ describe('сцена', () => {
     await page.getByRole('option', { name: 'Частицы' }).click();
     const stack = await M<string[]>(`const s = m.selection; return m.doc.shots.find((x) => x.id === s.shot).layers.find((l) => l.id === s.id).stack.map((i) => i.type);`);
     expect(stack).toEqual(['spawnRate', 'shape', 'init', 'curl', 'overLife']);
-    await page.getByRole('button', { name: 'Ниже в стеке' }).first().click();
+    await page.getByRole('button', { name: /^Действия: / }).first().click();
+    await page.getByRole('menuitem', { name: /Ниже/ }).click();
     expect((await M<string[]>(`const s = m.selection; return m.doc.shots.find((x) => x.id === s.shot).layers.find((l) => l.id === s.id).stack.map((i) => i.type);`))[1]).toBe('spawnRate');
     if (gl) {
       await M(`m.seek(2.5); m.renderNow();`);

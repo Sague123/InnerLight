@@ -6,7 +6,7 @@ import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
 import { clampZoom, gridTicks, snapTime, valueRange } from '../timeline-math.js';
-import { addKeyCommand, comps, dragHandleCommands, easeCommands, findKeys, handleGeoms, moveKeysCommands, PRESETS, scaleAround, shiftBy, type HandleGeom, type KeyRef } from '../keys-edit.js';
+import { addKeyCommand, applyPending, comps, dragHandleCommands, easeCommands, findKeys, handleGeoms, moveKeysCommands, PRESETS, scaleAround, shiftBy, type HandleGeom, type KeyRef } from '../keys-edit.js';
 import { useModel } from './App.js';
 import { sceneShot } from './Layers.js';
 import { useWheelZoom, ZoomSlider } from './Zoom.js';
@@ -39,23 +39,6 @@ function paramRows(shot: ShotT, layer: LayerT, graphPath: string | null): Row[] 
 
 type Cmd = Record<string, unknown>;
 const kid = (path: string, id: string) => `${path}|${id}`;
-
-/** Ключи параметра с применёнными (ещё не отправленными) set_key — для предпросмотра перетаскивания. */
-function applyPending(param: ParamT, path: string, pending: Cmd[] | null): ParamT {
-  if (!pending) return param;
-  let keys = param.keys;
-  for (const c of pending) {
-    if (c.type !== 'set_key' || c.target !== path) continue;
-    const k = c.key as Partial<KeyT> & { id: string } & Record<string, unknown>;
-    keys = keys.map((x) => {
-      if (x.id !== k.id) return x;
-      const n: Record<string, unknown> = { ...x };
-      for (const [f, val] of Object.entries(k)) { if (val === null) delete n[f]; else if (val !== undefined) n[f] = val; }
-      return n as KeyT;
-    });
-  }
-  return { ...param, keys };
-}
 
 /** Таймлайн «Сцены»: слои шота, их ключи, поведения и выражения; переключается в graph editor. */
 export function SceneTimeline({ model }: { model: AppModel }) {
