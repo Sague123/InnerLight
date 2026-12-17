@@ -5,6 +5,7 @@ import { addKeyCommand, comps, dragHandleCommands, findKeys, handleGeoms, moveKe
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
 import { valueRange } from '../timeline-math.js';
+import { dragTarget, GRAB_RADIUS, pickPoint } from '../graph-math.js';
 import { applyPending } from '../curve-preview.js';
 
 /** Graph in a shot segment. The timeline owns the time scale and row layout. */
@@ -69,7 +70,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
   if (!ref?.spec) return null;
 
   const select = (refs: KeyRef[]) => { model.selectedKeys = refs; model.changed(); };
-  const gesture = (e: PointerEvent<HTMLSpanElement>, move: (event: globalThis.PointerEvent) => Record<string, unknown>[], reason: string) => {
+  const gesture = (e: PointerEvent<HTMLElement>, move: (event: globalThis.PointerEvent) => Record<string, unknown>[], reason: string) => {
     const node = e.currentTarget;
     const left = e.clientX, top = e.clientY;
     let last: Record<string, unknown>[] = [];
@@ -79,6 +80,8 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
       if (Math.abs(ev.clientX - left) < 2 && Math.abs(ev.clientY - top) < 2 && !last.length) return;
       last = move(ev);
       setPending(last);
+      // кривая (pending) и превью во вьюпорте обновляются на ходу, в историю ничего не пишется
+      if (last.length) model.previewCommands(last); else model.endPreview();
     };
     const finish = (event: Event) => {
       node.removeEventListener('pointermove', onMove);
@@ -87,14 +90,67 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
       setPending(null);
       setDragRange(null);
       model.endSnap();
-      if (event.type === 'pointerup' && last.length) model.dispatch(last, reason);
+      if (event.type === 'pointerup' && last.length) { model.dragDoc = null; model.dispatch(last, reason); } else model.endPreview();
     };
     node.addEventListener('pointermove', onMove);
     node.addEventListener('pointerup', finish);
     node.addEventListener('lostpointercapture', finish);
   };
 
-  return <div className="inline-curve" data-area="keys" aria-label={label} ref={plot} style={{ height }}
+  /** Ключ под курсором: выделить (Shift/Ctrl — добавить), потом тянуть группу по времени (и по значению). */
+  const beginKey = (e: PointerEvent<HTMLElement>, key: (typeof keys)[number]['key'], t: number, ci: number) => {
+    e.stopPropagation();
+    if (e.button !== 0 || locked) return;
+    e.preventDefault();
+    const me = { path, id: key.id };
+    const add = e.ctrlKey || e.metaKey || e.shiftKey;
+    const keep = selected.filter((k) => k.path !== path || k.id !== key.id);
+    if (add && isSelected(key.id)) { select(keep); return; }
+    const refs = add || isSelected(key.id) ? [...keep, me] : [me];
+    select(refs);
+    const local = refs.filter((k) => k.path === path);
+    const times = findKeys(doc, local).map((k) => k.t);
+    const left = e.clientX, top = e.clientY;
+    gesture(e, (ev) => {
+      const snapped = model.snapAt(t + (ev.clientX - left) / model.zoom, {
+        free: ev.shiftKey, division: 4, keys: ref.shot.id, offsets: times.map((time) => time - t),
+        exclude: { keys: new Set(local.map((k) => `${k.path}#${k.id}`)) },
+      });
+      const dt = Math.max(Math.min(0, start - Math.min(...times)), Math.min(Math.max(0, end - Math.max(...times)), snapped - t));
+      return moveKeysCommands(doc, local, shiftBy(dt), { path, ci, dv: compact ? 0 : (top - ev.clientY) / (height - 16) * (hi - lo) });
+    }, label);
+  };
+  /** Ручка кривой; поправка на место захвата — зона шире значка, ручка не прыгает под курсор. */
+  const beginHandle = (e: PointerEvent<HTMLElement>, g: (typeof geoms)[number]['g'], ci: number) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const r = plot.current!.getBoundingClientRect();
+    const grab = { x: e.clientX - r.left - (g.t - start) * model.zoom, y: e.clientY - r.top - y(g.v) };
+    gesture(e, (ev) => {
+      const rect = plot.current!.getBoundingClientRect();
+      const p = dragTarget({ x: ev.clientX - rect.left, y: ev.clientY - rect.top }, grab);
+      return dragHandleCommands(doc, g, ci, start + p.x / model.zoom, valueAt(p.y + rect.top), ev.altKey);
+    }, 'ручка ключа');
+  };
+  /** Широкая зона захвата: ключ или ручка рядом с курсором берутся и без точного попадания в значок (ручка важнее). */
+  const pickNear = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || locked || compact) return;
+    const r = plot.current!.getBoundingClientRect();
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    const hit = pickPoint([
+      ...geoms.map(({ g, ci }) => ({ kind: 'handle' as const, x: (g.t - start) * model.zoom, y: y(g.v), g, ci })),
+      ...keys.filter(({ t }) => t >= start && t <= end).flatMap(({ key, t }) => comps(key.v).map((v, ci) => ({ kind: 'key' as const, x: (t - start) * model.zoom, y: y(v), key, t, ci }))),
+    ], px, py, GRAB_RADIUS);
+    if (!hit) {
+      // пустое место графика: снять выделение (как в «Сцене»); Shift/Ctrl — не трогать
+      if (!(e.shiftKey || e.ctrlKey || e.metaKey) && model.selectedKeys.length) select([]);
+      return;
+    }
+    if (hit.kind === 'handle') beginHandle(e, hit.g, hit.ci); else beginKey(e, hit.key, hit.t, hit.ci);
+  };
+
+  return <div className="inline-curve" data-area="keys" aria-label={label} ref={plot} style={{ height }} onPointerDown={pickNear}
     onContextMenu={(e) => model.openMenu(e, 'sceneTimeline')}
     onDoubleClick={(e) => {
       if (locked) return;
@@ -104,32 +160,13 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
       const cmd = addKeyCommand(doc, path, Math.min(end, Math.max(start, snapped)));
       if (cmd) model.dispatch([cmd], label);
     }}>
+    {!compact && <><div className="curve-edge l"><i>Начало клипа</i></div><div className="curve-edge r"><i>Конец клипа</i></div></>}
     {!compact && <canvas ref={canvas} width={Math.min(2048, Math.max(1, Math.round((end - start) * model.zoom)))} height={height} />}
     {keys.filter(({ t }) => t >= start && t <= end).flatMap(({ key, t }) => comps(key.v).map((v, ci) => (
       <span key={`${key.id}:${ci}`} role="button" aria-label={`Ключ ${label}`} aria-pressed={isSelected(key.id)}
         className={`gk ${isSelected(key.id) ? 'sel' : ''}`} style={{ left: `${x(t)}%`, top: compact ? height / 2 : y(v), borderColor: colors[ci] }}
         title={`${t.toFixed(3)} с · ${v.toFixed(3)}`}
-        onPointerDown={(e) => {
-          if (e.button !== 0 || locked) return;
-          e.preventDefault();
-          const me = { path, id: key.id };
-          const add = e.ctrlKey || e.metaKey || e.shiftKey;
-          const keep = selected.filter((k) => k.path !== path || k.id !== key.id);
-          if (add && isSelected(key.id)) { select(keep); return; }
-          const refs = add || isSelected(key.id) ? [...keep, me] : [me];
-          select(refs);
-          const local = refs.filter((k) => k.path === path);
-          const times = findKeys(doc, local).map((k) => k.t);
-          const left = e.clientX, top = e.clientY;
-          gesture(e, (ev) => {
-            const snapped = model.snapAt(t + (ev.clientX - left) / model.zoom, {
-              free: ev.shiftKey, division: 4, keys: ref.shot.id, offsets: times.map((time) => time - t),
-              exclude: { keys: new Set(local.map((k) => `${k.path}#${k.id}`)) },
-            });
-            const dt = Math.max(Math.min(0, start - Math.min(...times)), Math.min(Math.max(0, end - Math.max(...times)), snapped - t));
-            return moveKeysCommands(doc, local, shiftBy(dt), { path, ci, dv: compact ? 0 : (top - ev.clientY) / (height - 16) * (hi - lo) });
-          }, label);
-        }}
+        onPointerDown={(e) => beginKey(e, key, t, ci)}
         onContextMenu={(e) => {
           if (locked) return;
           if (!isSelected(key.id)) select([{ path, id: key.id }]);
@@ -140,11 +177,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
     {!locked && !compact && geoms.map(({ g, ci }) => (
       <span key={`${g.key.key.id}:${g.kind}:${ci}`} className="gh" role="button" aria-label={`Ручка ${g.kind === 'in' ? 'входа' : 'выхода'}`}
         style={{ left: `${x(g.t)}%`, top: y(g.v), borderColor: colors[ci] }}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          e.preventDefault();
-          gesture(e, (ev) => dragHandleCommands(doc, g, ci, start + (ev.clientX - plot.current!.getBoundingClientRect().left) / model.zoom, valueAt(ev.clientY), ev.altKey), 'ручка ключа');
-        }} />
+        onPointerDown={(e) => beginHandle(e, g, ci)} />
     ))}
   </div>;
 }
