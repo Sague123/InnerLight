@@ -130,13 +130,20 @@ header.top { min-width: 0; overflow: hidden; display: flex; align-items: center;
 .comp-end { position: absolute; top: 0; width: 9px; margin-left: -4px; cursor: ew-resize; z-index: 4; }
 .comp-end::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: #e6e7ea; opacity: 0.55; }
 .comp-end:hover::after { opacity: 1; background: var(--accent); }
-.timeline .toolbar .dur-input { width: 64px; }
 .marker { position: absolute; top: 2px; transform: translateX(-1px); border-left: 2px solid var(--claude); padding-left: 4px; font-size: 11px; color: #ffb46b; white-space: nowrap; cursor: pointer; }
 .marker.sel { color: #fff; }
 /* отрезок вход/выход: затемнение снаружи, полоса и ручки на линейке */
 .range-shade { position: absolute; top: 0; background: rgba(0, 0, 0, 0.28); pointer-events: none; z-index: 3; }
 .range-bar { position: absolute; top: 0; height: 4px; background: var(--accent); opacity: 0.85; pointer-events: none; z-index: 4; }
 .range-edge { position: absolute; top: 0; width: 9px; height: 24px; margin-left: -4px; cursor: ew-resize; z-index: 4; }
+.range-edge.ghost { opacity: 0.4; }
+.range-edge.ghost:hover { opacity: 0.95; }
+.range-clear { position: absolute; top: 5px; z-index: 4; width: 16px; height: 16px; padding: 0; line-height: 1; font-size: 12px; border-radius: 8px; background: var(--raised); }
+.magnet-pop { position: fixed; z-index: 1300; min-width: 220px; padding: 6px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.45); }
+.magnet-pop button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; }
+.magnet-pop button span { width: 12px; color: var(--accent); }
+.magnet-pop button:hover, .magnet-pop button.on { background: var(--accent-soft); }
+.magnet-pop p { margin: 6px 8px 2px; }
 .range-edge::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 3px; background: var(--accent); border-radius: 1px; }
 .range-edge.in::before, .range-edge.out::before { content: ''; position: absolute; top: 0; width: 6px; height: 8px; background: var(--accent); }
 .range-edge.in::before { left: 3px; border-radius: 0 0 3px 0; }

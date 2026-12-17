@@ -125,7 +125,7 @@ it('вьюпорт: плеер — оверлей по низу кадра пр�
   await away();
   expect(await page.getByRole('button', { name: 'Пререндер', exact: true }).evaluate((el) => Number((el.ownerDocument.defaultView as unknown as { getComputedStyle(e: unknown): { opacity: string } }).getComputedStyle(el).opacity))).toBe(0); // без наведения кадр чистый
   // инструменты монтажа — в панели инструментов таймлайна
-  expect(await page.locator('.timeline .toolbar .transport-tools button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['Выбор', 'Лезвие', 'Метка', 'Магнит']);
+  expect(await page.locator('.timeline .toolbar .transport-tools > button, .timeline .toolbar .transport-tools button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['Выбор', 'Лезвие', 'Метка', 'Магнит']);
   // время у плейхеда на линейке; номер кадра — только при крупном масштабе
   await page.evaluate('window.__innerlight.seek(1.25); window.__innerlight.zoom = 90; window.__innerlight.changed()');
   await page.waitForTimeout(250);
@@ -245,3 +245,81 @@ it('разрез клипа лезвием и смена кадров после
   await page.getByRole('button', { name: 'Пауза', exact: true }).click();
   expect(await read<number>('m.time')).toBeGreaterThan(0.2);
 }, 120000);
+
+it('таймлайн: одна панель инструментов — метка M, отрезок ручками на линейке, снап в меню магнита, длина в инспекторе', async () => {
+  await resize(1600, 900);
+  await page.evaluate("window.__innerlight.switchComposition(null); window.__innerlight.snap = true; window.__innerlight.zoom = 90; window.__innerlight.changed()");
+  await page.waitForTimeout(250);
+  const toolbar = page.locator('.timeline .toolbar').first();
+  // второй строки нет: в панели только инструменты (и «Анализ аудио» у выделенной дорожки)
+  for (const name of ['Метка · M', 'Вход · I', 'Выход · O', 'Снап к долям']) expect(await toolbar.getByRole('button', { name, exact: true }).count(), name).toBe(0);
+  expect(await toolbar.getByRole('spinbutton').count()).toBe(0);
+  expect(await toolbar.locator('button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['Выбор', 'Лезвие', 'Метка', 'Магнит']);
+
+  // метка: инструмент и клавиша M
+  const markers = () => read<number>('m.doc.markers.length');
+  const m0 = await markers();
+  await page.evaluate('window.__innerlight.seek(3)');
+  await page.keyboard.press('m');
+  expect(await markers()).toBe(m0 + 1);
+  await page.getByRole('button', { name: 'Метка' }).click();
+  expect(await page.getByRole('button', { name: 'Метка' }).getAttribute('aria-pressed')).toBe('true');
+  const sc = await box(page.locator('.timeline .scroller'));
+  const rl = await box(page.getByLabel('Линейка времени'));
+  await page.mouse.click(rl.x + 5 * 90 + 10, rl.y + rl.height / 2); // инструмент «Метка»: клик по линейке ставит метку
+  expect(await markers()).toBe(m0 + 2);
+  await page.getByRole('button', { name: 'Выбор' }).click();
+
+  // отрезок: без него — приглушённые ручки по краям линейки; потянули — отрезок задан; I/O и × работают
+  expect(await read<boolean>('!!m.doc.comp.range')).toBe(false);
+  const ghosts = page.locator('.timeline .range-edge.ghost');
+  expect(await ghosts.count()).toBe(2);
+  const gin = await box(ghosts.first());
+  expect(inside(gin, await box(page.getByLabel('Линейка времени')))).toBe(true);
+  await page.mouse.move(gin.x + gin.width / 2, gin.y + gin.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(gin.x + gin.width / 2 + 180, gin.y + gin.height / 2, { steps: 8 });
+  await page.mouse.up();
+  const r1 = await read<{ in: unknown; out: unknown } | null>('m.doc.comp.range');
+  expect(r1).toBeTruthy();
+  expect(await read<number>('m.doc.comp.range.out.s')).toBe(await read<number>('m.doc.comp.duration'));
+  expect(await page.locator('.timeline .range-edge:not(.ghost)').count()).toBe(2);
+  const edge = await box(page.locator('.timeline .range-edge.in'));
+  expect(Math.abs(edge.x + edge.width / 2 - (sc.x + 2 * 90))).toBeLessThan(20); // вход около 2 с
+  await page.evaluate('window.__innerlight.seek(6)');
+  await page.keyboard.press('o');
+  expect(await read<number>('m.doc.comp.range.out.s ?? m.doc.comp.range.out.beat')).toBeGreaterThan(0);
+  expect(await page.locator('.timeline .range-edge.out').evaluate((el) => (el as unknown as { style: { left: string } }).style.left)).toBe(`${6 * 90}px`);
+  await page.getByRole('button', { name: 'Убрать отрезок' }).click();
+  expect(await read<boolean>('!!m.doc.comp.range')).toBe(false);
+  expect(await page.locator('.timeline .range-edge.ghost').count()).toBe(2);
+  await page.getByRole('button', { name: 'Отменить', exact: true }).click(); // отрезок вернулся — убрать по Alt+X
+  expect(await read<boolean>('!!m.doc.comp.range')).toBe(true);
+  await page.keyboard.press('Alt+x');
+  expect(await read<boolean>('!!m.doc.comp.range')).toBe(false);
+
+  // магнит: меню со снапом к долям; Esc закрывает
+  expect(await read<boolean>('m.snap')).toBe(true);
+  await page.getByRole('button', { name: 'Магнит' }).click();
+  const item = page.getByRole('menuitemcheckbox', { name: 'Снап к долям' });
+  expect(await item.getAttribute('aria-checked')).toBe('true');
+  await item.click();
+  expect(await read<boolean>('m.snap')).toBe(false);
+  expect(await item.getAttribute('aria-checked')).toBe('false');
+  await page.keyboard.press('Escape');
+  expect(await page.getByRole('menu', { name: 'Магнит' }).count()).toBe(0);
+  expect(await page.getByRole('button', { name: 'Магнит' }).getAttribute('class')).toContain('ghost');
+  await page.evaluate('window.__innerlight.snap = true; window.__innerlight.changed()');
+
+  // длина клипа — в инспекторе «Главной»
+  await page.evaluate('window.__innerlight.select(null)');
+  const len = page.getByRole('spinbutton', { name: 'Длина клипа' });
+  await len.fill('15');
+  await len.press('Enter');
+  expect(await read<number>('m.doc.comp.duration')).toBe(15);
+  await len.fill('20');
+  await len.press('Enter');
+  expect(await read<number>('m.doc.comp.duration')).toBe(20);
+  await mkdir(path.join(out, 'compact-bars'), { recursive: true });
+  await page.screenshot({ path: path.join(out, 'compact-bars', 'timeline-one-toolbar.png') });
+});
