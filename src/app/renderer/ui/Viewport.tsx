@@ -12,9 +12,10 @@ import { Grid, type GridPlane } from '../render/grid.js';
 import { NavControls, OrthoNav } from '../render/nav-controls.js';
 import { handleCommand, handlePoint, keyMoveCommand, PathOverlay, sortedKeys } from '../render/path-edit.js';
 import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview-cache.js';
-import { isAudioPath, shotAt } from '../timeline-math.js';
+import { isAudioPath } from '../timeline-math.js';
 import { useModel } from './App.js';
 import { Icon } from './Icons.js';
+import { actualSize, clampFramePan, fitView, framePercent, wheelFactor, wheelIntent, zoomFrameAt, type FrameView } from '../frame-nav.js';
 import { iconPosition, iconSprite, lightGizmo } from '../render/scene-icons.js';
 
 export const VIEWS: [ViewKind, string, string][] = [['camera', 'Камера', '1'], ['free', 'Свободный', '2'], ['top', 'Сверху', '3'], ['side', 'Сбоку', '4'], ['front', 'Спереди', '5']];
@@ -29,6 +30,8 @@ export interface PaneApi {
   focusSelected(): void; frameAll(): void; keyPilot(): boolean;
   /** Где свободная камера вида и куда смотрит (для подписи и проверок). */
   freeCamera(): { position: number[]; direction: number[]; speed: number; animating: boolean };
+  /** Масштаб и положение кадра в 2D-виде (только показ): процент от пикселей кадра, null — вид не 2D. */
+  frame: { percent(): number | null; fit(): void; actual(): void };
 }
 
 /** Какой параметр двигает гизмо у выделенного слоя. */
@@ -90,9 +93,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   useModel(model);
   const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), cached = useRef<HTMLCanvasElement>(null), cube = useRef<SVGSVGElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
-  const [hud, setHud] = useState('');
   const [failed, setFailed] = useState<string | null>(null);
-  const [fps, setFps] = useState(0);
   const [edit, setEdit] = useState<{ path: string; text: string; x: number; y: number } | null>(null);
   const primary = index === 0;
   const scene = model.mode === 'scene';
@@ -207,7 +208,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     nav.onChange = () => { if (piloting() && nav.mode) model.previewParams(pilotEntries()); };
     nav.onEnd = () => { if (piloting() && model.dragDoc) model.commitParams(pilotEntries(), 'пилот камеры'); };
 
-    let raf = 0, lastHud = '', frames = 0, since = performance.now();
+    let raf = 0, frames = 0, since = performance.now();
     const size = { w: 0, h: 0 };
     /** Что нарисовано сейчас — чтобы на паузе не перерисовывать один и тот же кадр каждый тик. */
     let lastKey = '', lastDown = 0, lastCacheNotify = 0, scale = 1;
@@ -239,8 +240,21 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     };
     const viewCam = () => { const v = curView(); return v === 'camera' ? undefined : v === 'free' ? persp : ortho; };
     const quality = (): PreviewQuality => (primary ? model.previewQuality : model.panes[index]?.quality ?? 'half');
+    /** Масштаб и сдвиг показа 2D-вида — только CSS панели; документ, камера и экспорт не затрагиваются. */
+    const viewState = (): FrameView => { let v = model.frameViews.get(index); if (!v) { v = fitView(); model.frameViews.set(index, v); } return v; };
+    const fitSize = () => ({ w: parseFloat(canvas.current?.style.width ?? '') || 1, h: parseFloat(canvas.current?.style.height ?? '') || 1 });
+    const boxSize = () => ({ w: box.current?.clientWidth ?? 1, h: box.current?.clientHeight ?? 1 });
+    const applyView = () => {
+      const b = box.current;
+      if (!b) return;
+      const v = curView() === 'camera' ? viewState() : fitView();
+      b.style.setProperty('--fz', String(v.z)); b.style.setProperty('--fx', `${v.x}px`); b.style.setProperty('--fy', `${v.y}px`);
+    };
+    // перерисовка всего окна (model.changed) здесь не нужна и даже мешает тянуть границы панелей — обновляем только шапку вьюпорта
+    const commitView = (v: FrameView) => { model.frameViews.set(index, v); applyView(); fit(); placeOverlay(); model.notifyFrameView(); };
     const fit = () => {
       syncControls();
+      applyView();
       const doc = model.renderDoc, b = box.current, c = canvas.current;
       if (!doc || !b || !c) return;
       const aspect = doc.comp.w / doc.comp.h;
@@ -251,7 +265,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       // полное = пиксели экрана, но не больше разрешения клипа; дальше ½ и ¼
       const q = quality();
       const k = q === 'auto' ? scale : QUALITY_SCALE[q];
-      const full = Math.min(w * devicePixelRatio, doc.comp.w);
+      const full = Math.min(w * (curView() === 'camera' ? Math.max(1, viewState().z) : 1) * devicePixelRatio, doc.comp.w); // при увеличении рисуем плотнее
       const pw = Math.max(16, Math.round(full * k)), ph = Math.max(9, Math.round((full * k) / aspect));
       if (pw !== size.w || ph !== size.h) { size.w = pw; size.h = ph; renderer.setSize(pw, ph); lastKey = ''; }
       persp.aspect = aspect; persp.updateProjectionMatrix();
@@ -444,6 +458,11 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const api: PaneApi = {
       focusSelected: () => { const s = model.selection; if (!(s?.kind === 'layer' && focusLayer(s.shot, s.id))) frameAll(); },
       frameAll,
+      frame: {
+        percent: () => (curView() === 'camera' && model.renderDoc ? framePercent(viewState(), fitSize().w, model.renderDoc.comp.w) : null),
+        fit: () => commitView(fitView()),
+        actual: () => { if (model.renderDoc) commitView(clampFramePan(actualSize(viewState(), fitSize().w, model.renderDoc.comp.w), boxSize(), fitSize())); },
+      },
       freeCamera: () => ({ position: persp.position.toArray(), direction: persp.getWorldDirection(new THREE.Vector3()).toArray(), speed: nav.speed, animating: nav.animating }),
       keyPilot: () => {
         if (!piloting()) return false;
@@ -480,16 +499,12 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         if (model.playing || model.mode === 'scene' || key !== lastKey || navMoved) draw();
         lastKey = key;
         if (primary && model.playing) model.tick(t);
-        if (primary) {
-          const s = shotAt(doc, t);
-          const next = s ? s.shot.name : '';
-          if (next !== lastHud) { lastHud = next; setHud(next); }
-        }
         frames++;
         const now = performance.now();
         if (now - since > 500) {
           const f = Math.round((frames * 1000) / (now - since));
-          setFps(f); frames = 0; since = now;
+          if (primary) model.setViewportFps(f);
+          frames = 0; since = now;
           if (quality() === 'auto') {
             const s = autoScale(scale, f, Math.min(doc.comp.fps, 60), model.playing, (now - lastDown) / 1000);
             if (s !== scale) { if (s < scale) lastDown = now; scale = s; if (primary) model.previewScale = s; fit(); }
@@ -588,13 +603,39 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     window.addEventListener('keydown', onRKey, true);
     el.addEventListener('contextmenu', noMenu);
     el.addEventListener('dblclick', onDbl);
-    const ro = new ResizeObserver(fit);
+    // колесо: масштаб у курсора (мышь, щипок на трекпаде), два пальца — сдвиг; средняя кнопка — тащить. Только 2D-вид; 3D-виды ведут свои контроллеры
+    const bx = box.current!;
+    const onWheel = (e: WheelEvent) => {
+      if (curView() !== 'camera' || (e.target as HTMLElement).closest('select')) return;
+      e.preventDefault(); // жест не должен прокручивать соседние панели
+      const r = bx.getBoundingClientRect(), cx = e.clientX - (r.left + r.width / 2), cy = e.clientY - (r.top + r.height / 2);
+      const v = viewState();
+      const next = wheelIntent(e) === 'zoom' ? zoomFrameAt(v, wheelFactor(e), cx, cy) : { z: v.z, x: v.x - e.deltaX, y: v.y - e.deltaY };
+      commitView(clampFramePan(next, boxSize(), fitSize()));
+    };
+    let pan: { x: number; y: number; v: FrameView } | null = null;
+    const onPanDown = (e: PointerEvent) => {
+      if (e.button !== 1 || curView() !== 'camera') return;
+      e.preventDefault();
+      bx.setPointerCapture(e.pointerId);
+      pan = { x: e.clientX, y: e.clientY, v: { ...viewState() } };
+      bx.classList.add('panning');
+    };
+    const onPanMove = (e: PointerEvent) => { if (pan) commitView(clampFramePan({ z: pan.v.z, x: pan.v.x + e.clientX - pan.x, y: pan.v.y + e.clientY - pan.y }, boxSize(), fitSize())); };
+    const onPanUp = (e: PointerEvent) => { if (pan && e.button === 1) { pan = null; bx.classList.remove('panning'); } };
+    const noAutoscroll = (e: MouseEvent) => { if (e.button === 1) e.preventDefault(); };
+    bx.addEventListener('wheel', onWheel, { passive: false });
+    bx.addEventListener('pointerdown', onPanDown); bx.addEventListener('pointermove', onPanMove);
+    bx.addEventListener('pointerup', onPanUp); bx.addEventListener('pointercancel', onPanUp); bx.addEventListener('mousedown', noAutoscroll);
+    const ro = new ResizeObserver(() => { fit(); placeOverlay(); model.notifyFrameView(); });
     ro.observe(box.current!);
     const unsub = model.subscribe(fit);
     fit();
     raf = requestAnimationFrame(loop);
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); unsub();
+      bx.removeEventListener('wheel', onWheel); bx.removeEventListener('pointerdown', onPanDown); bx.removeEventListener('pointermove', onPanMove);
+      bx.removeEventListener('pointerup', onPanUp); bx.removeEventListener('pointercancel', onPanUp); bx.removeEventListener('mousedown', noAutoscroll);
       cubeEl?.removeEventListener('click', onCube);
       el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl); el.removeEventListener('contextmenu', noMenu); window.removeEventListener('keydown', onRKey, true);
       gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose(); pathOv.dispose();
@@ -605,13 +646,19 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     };
   }, [model, index, primary, multi]);
 
-  // оверлей плеера лежит по низу самого кадра (канвас по центру панели), а не панели
-  useEffect(() => {
+  // оверлей плеера лежит по низу видимой части кадра (канвас по центру панели, при зуме может выходить за неё)
+  const placeOverlay = () => {
     const c = canvas.current, o = overlay.current, b = box.current;
     if (!c || !o || !b) return;
-    const place = () => { o.style.left = `${c.offsetLeft}px`; o.style.width = `${c.offsetWidth}px`; o.style.top = `${c.offsetTop + c.offsetHeight}px`; };
-    place();
-    const ro = new ResizeObserver(place);
+    const cr = c.getBoundingClientRect(), br = b.getBoundingClientRect();
+    const l = Math.max(cr.left, br.left), r = Math.min(cr.right, br.right), bottom = Math.min(cr.bottom, br.bottom);
+    o.style.left = `${l - br.left}px`; o.style.width = `${Math.max(0, r - l)}px`; o.style.top = `${bottom - br.top}px`;
+  };
+  useEffect(() => { placeOverlay(); });
+  useEffect(() => {
+    const c = canvas.current, b = box.current;
+    if (!c || !b) return;
+    const ro = new ResizeObserver(placeOverlay);
     ro.observe(c); ro.observe(b);
     return () => ro.disconnect();
   }, [primary]);
@@ -640,7 +687,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       }}>
       <canvas ref={canvas} data-testid={primary ? 'viewport' : `viewport-${index}`} />
       {primary && <canvas ref={cached} className="cached" aria-hidden style={{ visibility: 'hidden' }} />}
-      {(hud || (scene && view !== 'camera') || multi) && <span className="hud">{[primary ? hud : '', scene && (view !== 'camera' || multi) ? viewName : '', model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}
+      {((scene && view !== 'camera') || multi) && <span className="hud">{[scene && (view !== 'camera' || multi) ? viewName : '', model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}
       <div className="view-actions">
         {primary && <>
           <select className="on-hover" aria-label="Качество превью" title="Качество превью" value={model.previewQuality} onChange={(e) => model.setPreviewQuality(e.target.value as PreviewQuality)}><option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option></select>
@@ -648,7 +695,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
             ? <button className="on prerender" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер <span className="prerender-bar" role="progressbar" aria-valuenow={prerenderPercent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${prerenderPercent}%` }} /></span> {prerenderPercent} % ✕</button>
             : <button className="prerender on-hover" onClick={() => model.startPrerender()} title="Отрендерить выделенный шот или клип в память">Пререндер</button>}
         </>}
-              <span className="hud fps mono small" title="Кадров в секунду в превью">{fps} fps{q === 'auto' && primary && model.previewScale < 1 ? ` · ${model.previewScale === 0.5 ? '½' : '¼'}` : ''}</span>
+      
       </div>
       {primary && <div className="frame-overlay" ref={overlay} role="toolbar" aria-label="Плеер">
         <button aria-label="Кадр назад" title="Кадр назад (←)" onClick={() => model.step(-1)}><Icon name="back" /></button>

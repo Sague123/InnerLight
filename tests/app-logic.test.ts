@@ -6,6 +6,7 @@ import type { LayerFrame } from '../src/core/evaluate.js';
 import { Store } from '../src/core/store.js';
 import { PARTICLE_PRESETS, presetCommands } from '../src/app/renderer/particle-presets.js';
 import { autoScale, PreviewCache } from '../src/app/renderer/render/preview-cache.js';
+import { actualSize, clampFramePan, FRAME_ZOOM_MAX, FRAME_ZOOM_MIN, fitView, framePercent, wheelFactor, wheelIntent, zoomFrameAt } from '../src/app/renderer/frame-nav.js';
 import { arrangeShot, barBeatLabel, formatTime, gridTicks, rulerLabel, rulerMarks, newShotRange, retime, shotAt, snapTime, zoomAt, ZOOM_MAX } from '../src/app/renderer/timeline-math.js';
 
 const grid = { bpm: 120, downbeat: 0.25, beatsPerBar: 4, source: 'manual' as const };
@@ -147,5 +148,37 @@ describe('линейка таймлайна в секундах', () => {
     const dense = rulerMarks(900, 1, 1.5);
     expect(dense.map((m) => m.t)).toEqual([1, 1.1, 1.2, 1.3, 1.4, 1.5]);
     expect(rulerMarks(90, -3, -1)).toEqual([]);
+  });
+});
+
+describe('навигация по кадру во вьюпорте', () => {
+  const box = { w: 800, h: 500 }, fit = { w: 640, h: 360 };
+  it('масштаб держит точку под курсором', () => {
+    const v0 = { z: 1.5, x: 30, y: -20 };
+    const cx = 120, cy = -60, v1 = zoomFrameAt(v0, 2, cx, cy);
+    // координата кадра под курсором до и после совпадает: (c − сдвиг) / масштаб
+    expect((cx - v0.x) / v0.z).toBeCloseTo((cx - v1.x) / v1.z, 9);
+    expect((cy - v0.y) / v0.z).toBeCloseTo((cy - v1.y) / v1.z, 9);
+    expect(v1.z).toBeCloseTo(3, 9);
+  });
+  it('границы масштаба и сдвиг не выводят кадр за панель', () => {
+    expect(zoomFrameAt({ z: 15, x: 0, y: 0 }, 10, 0, 0).z).toBe(FRAME_ZOOM_MAX);
+    expect(zoomFrameAt({ z: 0.2, x: 0, y: 0 }, 0.01, 0, 0).z).toBe(FRAME_ZOOM_MIN);
+    const far = clampFramePan({ z: 1, x: 5000, y: -5000 }, box, fit);
+    expect(far.x).toBe(800 / 2 + 320 - 48); expect(far.y).toBe(-(500 / 2 + 180 - 48));
+  });
+  it('процент и «100 %»: пиксель кадра = пиксель экрана', () => {
+    expect(framePercent(fitView(), 640, 1920)).toBe(33);
+    const a = actualSize({ z: 1, x: 40, y: 10 }, 640, 1920);
+    expect(framePercent(a, 640, 1920)).toBe(100);
+    expect(a.x).toBeCloseTo(40 * 3, 6); // центр панели неподвижен: сдвиг масштабируется вместе с кадром
+  });
+  it('жесты: щипок и колесо мыши — масштаб, два пальца — сдвиг', () => {
+    expect(wheelIntent({ deltaX: 0, deltaY: -4, deltaMode: 0, ctrlKey: true })).toBe('zoom');
+    expect(wheelIntent({ deltaX: 0, deltaY: 100, deltaMode: 0, ctrlKey: false })).toBe('zoom');
+    expect(wheelIntent({ deltaX: 0, deltaY: 3, deltaMode: 1, ctrlKey: false })).toBe('zoom');
+    expect(wheelIntent({ deltaX: 6, deltaY: 11.5, deltaMode: 0, ctrlKey: false })).toBe('pan');
+    expect(wheelFactor({ deltaX: 0, deltaY: -100, deltaMode: 0, ctrlKey: false })).toBeGreaterThan(1);
+    expect(wheelFactor({ deltaX: 0, deltaY: 100, deltaMode: 0, ctrlKey: false })).toBeLessThan(1);
   });
 });
