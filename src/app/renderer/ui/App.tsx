@@ -86,7 +86,7 @@ function Shell({ model }: { model: AppModel }) {
         {l.leftOpen && <aside className="panel left" aria-label={model.mode === 'montage' ? 'Библиотека' : 'Слои'}>{model.mode === 'montage' ? <Library model={model} /> : <Layers model={model} />}</aside>}
         <Viewport model={model} />
         {l.rightOpen && <aside className="panel right">
-          <div className="tabs small" role="tablist" aria-label="Правая панель" style={{ marginBottom: 10 }}>
+          <div className="dock-tabs" role="tablist" aria-label="Правая панель">
             <button role="tab" aria-selected={model.rightTab === 'inspector'} className={model.rightTab === 'inspector' ? 'active' : ''} onClick={() => { model.rightTab = 'inspector'; model.changed(); }}>Инспектор</button>
             <button role="tab" aria-selected={model.rightTab === 'claude'} className={model.rightTab === 'claude' ? 'active' : ''} onClick={() => { model.rightTab = 'claude'; model.changed(); }}>
               Claude{model.claude.pending.length ? ` · ${model.claude.pending.length}` : model.claude.running ? ' ●' : ''}

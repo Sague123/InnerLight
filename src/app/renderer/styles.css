@@ -31,6 +31,14 @@ header.top { min-width: 0; overflow: hidden; display: flex; align-items: center;
 .tabs { display: flex; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
 .tabs button { border: 0; background: none; color: var(--text2); padding: 6px 14px; border-radius: 6px; }
 .tabs button.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+/* ряд вкладок док-панели: 22 px, ширина по названию; активная — светлее соседей и тонкая янтарная линия.
+   Размеры не зависят от состояния (наведение и выбор ничего не сдвигают). */
+.dock-tabs { display: flex; align-items: stretch; gap: 2px; height: 22px; margin-bottom: 8px; min-width: 0; overflow: hidden; }
+.dock-tabs button { position: relative; flex: none; height: 22px; padding: 0 9px; border: 0; border-radius: 4px; background: none; color: var(--quiet); font-size: 12px; line-height: 22px; font-weight: 500; white-space: nowrap; }
+.dock-tabs button:hover:not(:disabled) { background: #2a2d33; color: var(--text2); }
+.dock-tabs button.active { background: #30343b; color: #f3f4f6; }
+.dock-tabs button.active::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; border-radius: 1px 1px 0 0; background: var(--claude); }
+.dock-tabs button:focus-visible { outline-offset: -2px; }
 .grow { flex: 1; }
 .timecode { font-family: var(--mono); font-size: 15px; min-width: 76px; }
 .pill { padding: 3px 8px; border-radius: 6px; background: var(--raised); font-family: var(--mono); font-size: 12px; }
