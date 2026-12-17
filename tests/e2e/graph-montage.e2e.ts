@@ -100,7 +100,7 @@ describe('Монтаж: граф Velocity / Time Remap', () => {
     expect((await menu.getByRole('menuitemradio').allTextContents()).slice(0, 4).map((x) => x.replace('✓', '').trim())).toEqual(['Линейный', 'Плавный', 'Безье', 'Ступенька']);
     const bb = (await btn.boundingBox())!, mb = (await menu.boundingBox())!;
     expect(Math.abs(mb.x - bb.x)).toBeLessThan(6);
-    expect(mb.y).toBeGreaterThanOrEqual(bb.y + bb.height - 1);
+    expect(mb.y >= bb.y + bb.height - 1 || mb.y + mb.height <= bb.y + 1).toBe(true); // рядом с кнопкой: ниже или (у нижнего края окна) выше
     await shot('3-type-menu-open');
     const seq = await read<number>('m.store.seq');
     const spot = await emptyOnCurve();
@@ -209,12 +209,14 @@ describe('Монтаж: граф Velocity / Time Remap', () => {
     await page.getByRole('menuitemradio', { name: 'Безье' }).click();
     await page.locator('.strip-handles').selectOption('independent');
     const before = await keys('remap');
+    const frames = async () => Promise.all([1.1, 1.2, 1.3, 1.5, 2].map((t) => frame(t)));
+    const framesBefore = await frames();
     expect(before.filter((k) => k.broken).length).toBeGreaterThanOrEqual(2);
     const ins = page.locator('.clip-curve .inline-curve .gh[aria-label="Ручка входа"]');
     await expect.poll(() => ins.count()).toBeGreaterThan(0);
     const bs = await Promise.all((await ins.all()).map(async (l) => (await l.boundingBox())!));
     const h = bs.sort((a, b) => b.x - a.x)[0]!; // левая ручка правого из двух ключей
-    const p0 = { x: h.x + h.width / 2 + 6, y: h.y + h.height / 2 + 4 };
+    const p0 = { x: h.x + h.width / 2 + 1, y: h.y + h.height / 2 }; // ключи Time Remap частые: берём ручку почти по центру
     await page.mouse.move(p0.x, p0.y);
     await page.mouse.down();
     await page.mouse.move(p0.x - 14, p0.y - 10, { steps: 6 });
@@ -223,6 +225,7 @@ describe('Монтаж: граф Velocity / Time Remap', () => {
     const changed = after.filter((k, i) => JSON.stringify(k.in) !== JSON.stringify(before[i]!.in));
     expect(changed.length).toBe(1); // сдвинулась ровно одна левая ручка
     after.forEach((k, i) => expect(k.out).toEqual(before[i]!.out)); // правые ручки не тронуты
+    expect(JSON.stringify(await frames())).not.toBe(JSON.stringify(framesBefore)); // кадр в превью изменился
     await shot('8-time-remap-independent');
   });
 });

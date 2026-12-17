@@ -1,7 +1,7 @@
 /**
  * Этап 16: видеодорожки. Нижняя дорожка — красный фон, верхняя — текст на прозрачном фоне:
  * в кадре видно обе; прозрачность и «скрыть» убирают верхнюю (PSNR с кадром одной V1); «Экран» светлее «Обычного».
- * В интерфейсе: «+ Видеодорожка», шот перетаскивается с V1 на V2, замок не даёт двигать, окно настроек проекта.
+ * В интерфейсе: добавление видеодорожки по ПКМ, шот перетаскивается с V1 на V2, замок не даёт двигать, окно настроек проекта.
  */
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -107,10 +107,13 @@ describe('этап 16: видеодорожки', () => {
     await dispatch([{ type: 'set_video_track', track: 'v2', hidden: false }, { type: 'set_param', target: 'shots/top/params/blend', value: 'normal' }]);
   });
 
-  it('таймлайн: строки V2 и V1, «+ Видеодорожка», шот перетаскивается на другую дорожку, замок не даёт', async () => {
+  it('таймлайн: строки V2 и V1, добавление видеодорожки по ПКМ, шот перетаскивается на другую дорожку, замок не даёт', async () => {
     const tl = page.locator('.timeline');
     await expect(tl.getByLabel('Замок V1', { exact: true }).isVisible()).resolves.toBe(true);
-    await tl.getByRole('button', { name: '+ Видеодорожка' }).click();
+    // постоянной кнопки нет: ПКМ на пустом месте левой колонки
+    const nb = (await tl.locator('.names').boundingBox())!;
+    await page.mouse.click(nb.x + 40, nb.y + nb.height - 6, { button: 'right' });
+    await page.getByRole('menuitem', { name: 'Добавить видеодорожку' }).click();
     await until('m.doc.videoTracks.length === 3');
     expect(await withModel<string[]>('return m.doc.videoTracks.map((t) => t.name);')).toEqual(['V1', 'V2', 'V3']);
     await page.screenshot({ path: path.join(out, 'tracks-ui.png') });

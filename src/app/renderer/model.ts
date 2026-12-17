@@ -950,6 +950,7 @@ export class AppModel {
       else if (r.kind === 'layer') { if (!shots.has(r.shot)) cmds.push({ type: 'remove_layer', shot: r.shot, layer: r.id }); }
       else if (r.kind === 'audio') cmds.push({ type: 'remove_audio', clip: r.id });
       else if (r.kind === 'audioTrack') cmds.push({ type: 'remove_audio_track', track: r.id, withClips: true });
+      else if (r.kind === 'videoTrack') { if (doc.videoTracks.length > 1) cmds.push({ type: 'remove_video_track', track: r.id, withShots: true }); }
       else if (r.kind === 'marker') cmds.push({ type: 'remove_marker', marker: r.id, detach: true });
     }
     if (!cmds.length) return;
@@ -957,7 +958,7 @@ export class AppModel {
     const tracks = new Set(objs.filter((r) => r.kind === 'audioTrack').map((r) => r.id));
     const clean = cmds.filter((c) => !(c.type === 'remove_audio' && tracks.has(doc.audio.find((a) => a.id === c.clip)?.track ?? '')));
     const one = objs.length === 1;
-    const label = !one ? `удалить выделенное (${objs.length})` : objs[0]!.kind === 'audio' ? 'удалить аудиоклип' : objs[0]!.kind === 'audioTrack' ? 'удалить аудиодорожку' : undefined;
+    const label = !one ? `удалить выделенное (${objs.length})` : objs[0]!.kind === 'audio' ? 'удалить аудиоклип' : objs[0]!.kind === 'audioTrack' ? 'удалить аудиодорожку' : objs[0]!.kind === 'videoTrack' ? 'удалить видеодорожку' : undefined;
     if (this.dispatch(clean, label)) this.clearSelection();
   }
 

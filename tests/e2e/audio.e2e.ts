@@ -117,7 +117,9 @@ describe('этап 15: длина клипа и аудиоклипы', () => {
     expect(Math.abs(c.offset - 1)).toBeLessThan(tol);
     expect(c.dur).toBe(1); // клип «до конца файла» получил явную длину
     // новая дорожка и перенос на неё
-    await page.getByRole('button', { name: '+ Аудиодорожка' }).click();
+    const nb = (await page.locator('.timeline .names').boundingBox())!;
+    await page.mouse.click(nb.x + 40, nb.y + nb.height - 6, { button: 'right' });
+    await page.getByRole('menuitem', { name: 'Добавить аудиодорожку' }).click();
     await until(`m.doc.audioTracks.length === 2`);
     const a2 = await withModel<string>(`return m.doc.audioTracks[1].id;`);
     b = await box(CLIP);

@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from './Icons.js';
 import { clipSpan } from '../../../core/audio.js';
 import type { AudioClipT, AudioTrackT, ProjectDoc, ShotT, VideoTrackT } from '../../../core/schema.js';
@@ -33,21 +34,25 @@ type ClipPreview = Pick<AudioClipT, 'id' | 'track' | 'offset' | 'in' | 'dur' | '
 
 /** Высота строки видеодорожки: свёрнутая — тонкая полоска. */
 const vtH = (collapsed: boolean) => (collapsed ? 20 : 38);
+/** Строка линейки: сверху секунды, ниже — метки. */
+const RULER_H = 34;
+/** Шаг подписей линейки (с) так, чтобы подписи не слипались. */
+const SECOND_STEPS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+const secondsLabel = (t: number, step: number) => { if (step >= 60) return `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`; if (step >= 1) return t % 60 === 0 && t > 0 ? `${t / 60}:00` : `${Math.round(t)}с`; return `${t.toFixed(step < 0.1 ? 2 : 1)}с`; };
 
 function rowsOf(doc: ProjectDoc, collapsed: ReadonlySet<string>): Row[] {
-  const rows: Row[] = [{ id: 'ruler', name: 'Время', h: 24 }, { id: 'markers', name: 'Метки', h: 22 }];
+  // линейка в секундах; метки лежат на самой линейке (нижняя половина строки)
+  const rows: Row[] = [{ id: 'ruler', name: 'Секунды', h: RULER_H }];
   const gridTrack = doc.audio.find((a) => a.id === doc.grid.source);
   if (gridTrack?.analysis?.sections.length) rows.push({ id: 'sections', name: 'Части', h: 22 });
   // видеодорожки как в Premiere: верхняя (V2, V3…) — выше, V1 — внизу
   for (const vt of [...doc.videoTracks].reverse()) rows.push({ id: `vtrack:${vt.id}`, name: vt.name, h: vtH(collapsed.has(vt.id)), vtrack: vt });
-  rows.push({ id: 'addvtrack', name: '', h: 26 });
   if (doc.words.length) rows.push({ id: 'words', name: 'Слова', h: 24 });
   for (const at of doc.audioTracks) {
     rows.push({ id: `atrack:${at.id}`, name: at.name, h: 42, atrack: at });
     // удары — под дорожкой, на которой есть проанализированный клип
     if (doc.audio.some((c) => c.track === at.id && c.analysis)) for (const band of ['kick', 'bass', 'snare', 'hat'] as const) rows.push({ id: `${band}:${at.id}`, name: BAND[band][0], h: 16, atrack: at, band });
   }
-  rows.push({ id: 'addtrack', name: '', h: 28 });
   return rows;
 }
 
@@ -101,6 +106,8 @@ export function Timeline({ model }: { model: AppModel }) {
   }, [model, model.selectedKeys, model.doc]);
   const strip = findKeys(doc, model.selectedKeys).filter((f) => keyVisible(doc, f));
   const stripRefs: KeyRef[] = strip.map((f) => ({ path: f.path, id: f.key.id }));
+  /** Клип, над кривой которого показывается строка ключа. */
+  const stripOwner = strip.length ? /^shots\/([^/]+)/.exec(strip.at(-1)!.path)?.[1] : undefined;
   /** Клип, который показывает кнопка: выбранный на монтажной шкале, иначе тот, чьи ключи выделены, иначе под плейхедом. */
   const focusClip = (() => {
     const spans = shotSpans(doc);
@@ -143,7 +150,28 @@ export function Timeline({ model }: { model: AppModel }) {
   }, [focused]);
   const [foldedCurves, setFoldedCurves] = useState<ReadonlySet<string>>(new Set());
   const [groups, setGroups] = useState({ main: true, effects: true });
+  /** Ширина левой колонки: тянется за край; в узкой колонке редкие действия дорожки уходят в «⋯». */
+  const [namesW, setNamesW] = useState(() => (innerWidth < 1000 ? 168 : 236));
+  const narrow = namesW < 214;
+  const [more, setMore] = useState<{ id: string; x: number; y: number } | null>(null);
+  const resizeNames = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const node = e.currentTarget, x0 = e.clientX, w0 = namesW;
+    node.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => setNamesW(Math.max(120, Math.min(380, Math.round(w0 + ev.clientX - x0))));
+    node.addEventListener('pointermove', move);
+    node.addEventListener('lostpointercapture', () => node.removeEventListener('pointermove', move), { once: true });
+  };
+  useEffect(() => {
+    if (!more) return;
+    const close = (e: Event) => { if (!(e.target as Element | null)?.closest?.('.track-more')) setMore(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); setMore(null); } };
+    window.addEventListener('mousedown', close, true); window.addEventListener('keydown', esc, true);
+    return () => { window.removeEventListener('mousedown', close, true); window.removeEventListener('keydown', esc, true); };
+  }, [more]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  /** Группы и графики — только у выбранного клипа. */
+  const isOpen = (id: string) => expanded.has(id) && model.isSelected({ kind: 'shot', id });
   const [curveHeights, setCurveHeights] = useState<Record<string, number>>({});
   const [clipParams, setClipParams] = useState<Record<string, string>>({});
   const [videoHeights, setVideoHeights] = useState<Record<string, number>>({});
@@ -172,16 +200,19 @@ export function Timeline({ model }: { model: AppModel }) {
       if (active) add({ kind: 'curve', label: active.label, height: curveHeight(shot.id) + 12, item: active, active: true });
       return { entries, height: top };
     }
-    add({ kind: 'main', label: 'Основные', height: 20 });
-    if (groups.main) {
+    const mainItems = options.filter((p) => p.keyed && !isEffectCurve(p.path));
+    const effectItems = options.filter((p) => p.keyed && isEffectCurve(p.path));
+    // пустая группа не занимает места: ни заголовка, ни провала между группами
+    if (mainItems.length) add({ kind: 'main', label: 'Основные', height: 20 });
+    if (mainItems.length && groups.main) {
       if (active?.keyed) add({ kind: 'curve', label: active.label, height: foldedCurves.has(active.path) ? 24 : curveHeight(shot.id) + 32, item: active, active: true });
       for (const item of options.filter((p) => p.keyed && !isEffectCurve(p.path) && p.path !== active?.path))
         add({ kind: 'curve', label: item.name ? `${item.name} · ${item.label}` : item.label, height: foldedCurves.has(item.path) ? 24 : 52, item });
     }
-    add({ kind: 'effects', label: 'Эффекты', height: 20 });
-    if (groups.effects) {
+    if (effectItems.length) add({ kind: 'effects', label: 'Эффекты', height: 20 });
+    if (effectItems.length && groups.effects) {
       let lastOwner = '';
-      for (const item of options.filter((p) => p.keyed && isEffectCurve(p.path))) {
+      for (const item of effectItems) {
         const owner = item.path.slice(0, item.path.lastIndexOf('/params/'));
         if (owner !== lastOwner) { add({ kind: 'effect', label: item.name ?? 'Эффект', height: 20 }); lastOwner = owner; }
         add({ kind: 'curve', label: item.label, height: foldedCurves.has(item.path) ? 24 : 52, item });
@@ -191,7 +222,7 @@ export function Timeline({ model }: { model: AppModel }) {
   };
   const rows = rowsOf(doc, model.videoCollapsed).map((row) => {
     if (!row.vtrack || model.videoCollapsed.has(row.vtrack.id)) return row;
-    const heights = doc.shots.filter((shot) => shot.track === row.vtrack!.id && expanded.has(shot.id)).map((shot) => groupLayout(shot).height);
+    const heights = doc.shots.filter((shot) => shot.track === row.vtrack!.id && isOpen(shot.id)).map((shot) => groupLayout(shot).height);
     const trackHeight = trackParams[row.vtrack.id] ? TRACK_CURVE_HEIGHT : 0;
     return { ...row, h: videoHeight(row.vtrack.id, false) + Math.max(0, ...heights) + trackHeight };
   });
@@ -278,7 +309,7 @@ export function Timeline({ model }: { model: AppModel }) {
     if (model.cache.size) {
       const fps = doc.comp.fps;
       g.fillStyle = '#3DDC84';
-      for (const [a, b] of model.cache.ranges()) g.fillRect(X(a / fps), 21, Math.max(1, ((b + 1 - a) / fps) * model.zoom), 3);
+      for (const [a, b] of model.cache.ranges()) g.fillRect(X(a / fps), RULER_H - 4, Math.max(1, ((b + 1 - a) / fps) * model.zoom), 3);
     }
     g.fillStyle = 'rgba(0,0,0,0.35)';
     if (X(shownDur) < w) g.fillRect(X(shownDur), 0, w, height);
@@ -600,45 +631,66 @@ export function Timeline({ model }: { model: AppModel }) {
         {strip.length > 0 ? <KeyStrip model={model} found={strip} refs={stripRefs} compact originHint="время на монтажной шкале" /> : <div className="grow" />}
         <HeadTools><KeyOperations model={model} always /><ZoomMenu model={model} /><button className="ghost small" title="Показать весь клип" disabled={!focusClip} onClick={fitClip}>Показать весь клип</button><button className="ghost small" title="Вся композиция по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 20) / doc.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; }); }}>Вся композиция</button></HeadTools>
       </div>
-      <div className="body">
-        <div className="names" ref={names}>{rows.map((r) => {
-          if (r.id === 'addvtrack') return <div key={r.id} style={{ height: r.h }}><button className="ghost small" onClick={() => model.addVideoTrack()} title="Новая видеодорожка сверху: её шоты лежат поверх нижних">+ Видеодорожка</button></div>;
+      {more && (() => {
+        const vt = doc.videoTracks.find((t) => t.id === more.id);
+        if (!vt) return null;
+        const opts = new Map(doc.shots.filter((shot) => shot.track === vt.id).flatMap((shot) => curves.get(shot.id) ?? []).filter((p) => !(p.key === 'remap' && p.timeOwner && !p.keyed)).map(({ key, type, label }) => [`${key}:${type}`, label]));
+        const hasOpen = doc.shots.some((shot) => shot.track === vt.id && isOpen(shot.id));
+        return createPortal(<div className="track-more" role="menu" aria-label={`Ещё: ${vt.name}`} style={{ left: more.x, top: more.y }}>
+          <button role="menuitem" onClick={() => { model.toggleVideoSolo(vt.id); setMore(null); }}><Icon name="solo" /> Solo {model.videoSolo.has(vt.id) ? '· включён' : ''}</button>
+          <button role="menuitem" onClick={() => { model.dispatch([{ type: 'set_video_track', track: vt.id, locked: !vt.locked }], vt.locked ? 'снять замок' : 'замок дорожки'); setMore(null); }}><Icon name={vt.locked ? 'lock' : 'unlock'} /> {vt.locked ? 'Снять замок' : 'Замок'}</button>
+          {hasOpen && <button role="menuitem" onClick={() => { setFocused((c) => !c); setMore(null); }}><Icon name="curve" /> Фокус Velocity</button>}
+          {opts.size > 0 && <select aria-label={`Линия параметра ${vt.name}`} value={trackParams[vt.id] ?? ''} onChange={(e) => { setTrackParams({ ...trackParams, [vt.id]: e.target.value }); setMore(null); }}>
+            <option value="">Линия параметра: нет</option>
+            {[...opts].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>}
+        </div>, document.body);
+      })()}
+      <div className="body" style={{ gridTemplateColumns: `${namesW}px minmax(0, 1fr)` }}>
+        <div className="names-resize" role="separator" aria-orientation="vertical" aria-label="Ширина колонки имён" title="Потяни, чтобы изменить ширину колонки" style={{ left: namesW - 3 }} onPointerDown={resizeNames} />
+        <div className="names" ref={names} onContextMenu={(e) => model.openMenu(e, 'timeline')}>{rows.map((r) => {
           if (r.vtrack) {
             const vt = r.vtrack, solo = model.videoSolo.has(vt.id), col = model.videoCollapsed.has(vt.id);
             const stop = (e: React.MouseEvent) => e.stopPropagation();
             const options = new Map(doc.shots.filter((shot) => shot.track === vt.id)
-              .flatMap((shot) => curves.get(shot.id) ?? []).map(({ key, type, label }) => [`${key}:${type}`, label]));
+              .flatMap((shot) => curves.get(shot.id) ?? []).filter((p) => !(p.key === 'remap' && p.timeOwner && !p.keyed)).map(({ key, type, label }) => [`${key}:${type}`, label]));
             return (
               <section key={r.id} className="track-curve-header" style={{ height: r.h }}>
               <div style={{ height: videoHeight(vt.id, col) }} className={`a-head v-head ${model.isSelected({ kind: 'videoTrack', id: vt.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'videoTrack', id: vt.id }, doc.videoTracks.map((x) => ({ kind: 'videoTrack' as const, id: x.id })))} onContextMenu={(e) => model.openMenu(e, 'videoTrack', { kind: 'videoTrack', id: vt.id })}>
                 <button className="mini fold" aria-label={`${col ? 'Развернуть' : 'Свернуть'} ${vt.name}`} title={col ? 'Развернуть' : 'Свернуть'} onMouseDown={stop} onClick={() => model.toggleVideoCollapsed(vt.id)}><Icon name={col ? 'right' : 'down'} /></button>
-                <span className="grow">{vt.name}</span>
-                {doc.shots.some((shot) => shot.track === vt.id && expanded.has(shot.id)) && <button className={`mini ${focused ? 'on' : ''}`}
-                  aria-label="Фокус Velocity" aria-pressed={focused} title="Фокус Velocity · повторный клик или Esc — обычная высота"
-                  onMouseDown={stop} onClick={() => {
-                    setFocused((current) => !current);
-                  }}><Icon name="curve" /></button>}
-                <button className={`mini ${vt.hidden ? 'on' : ''}`} aria-label={`Скрыть ${vt.name}`} title="Скрыть дорожку — не рисуется ни в превью, ни в экспорте" onMouseDown={stop}
-                  onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, hidden: !vt.hidden }], vt.hidden ? 'показать дорожку' : 'скрыть дорожку')}>H</button>
-                <button className={`mini ${solo ? 'on' : ''}`} aria-label={`Solo ${vt.name}`} title="Solo — смотреть только эту дорожку; в экспорт не влияет" onMouseDown={stop} onClick={() => model.toggleVideoSolo(vt.id)}>S</button>
-                <button className={`mini ${vt.locked ? 'on' : ''}`} aria-label={`Замок ${vt.name}`} title="Замок — шоты дорожки нельзя менять (ни тебе, ни Claude)" onMouseDown={stop}
-                  onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, locked: !vt.locked }], vt.locked ? 'снять замок' : 'замок дорожки')}>L</button>
-                {!col && options.size > 0 && <select aria-label={`Линия параметра ${vt.name}`} value={trackParams[vt.id] ?? ''}
-                  className={`mini track-curve-select ${trackParams[vt.id] ? 'on' : ''}`} onMouseDown={stop}
-                  title={options.get(trackParams[vt.id] ?? '') ?? 'Линия параметра'}
-                  onChange={(e) => setTrackParams({ ...trackParams, [vt.id]: e.target.value })}>
-                  <option value="">ƒ</option>
-                  {[...options].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                </select>}
+                <input key={vt.name} className="track-name" aria-label={`Имя дорожки ${vt.name}`} title="Имя дорожки — клик, чтобы переименовать" defaultValue={vt.name} disabled={vt.locked} onMouseDown={stop} onContextMenu={undefined}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = vt.name; e.currentTarget.blur(); } }}
+                  onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== vt.name) model.dispatch([{ type: 'set_video_track', track: vt.id, name: v }], 'имя дорожки'); else e.target.value = vt.name; }} />
+                {!narrow && <span className="track-kind" aria-hidden>· Видео</span>}
+                <button className={`mini icon ${vt.hidden ? 'on' : ''}`} aria-label={`Скрыть ${vt.name}`} aria-pressed={!!vt.hidden} title={vt.hidden ? 'Показать дорожку' : 'Скрыть дорожку — не рисуется ни в превью, ни в экспорте'} onMouseDown={stop}
+                  onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, hidden: !vt.hidden }], vt.hidden ? 'показать дорожку' : 'скрыть дорожку')}><Icon name={vt.hidden ? 'eyeoff' : 'eye'} /></button>
+                {!narrow && <>
+                  <button className={`mini icon ${solo ? 'on' : ''}`} aria-label={`Solo ${vt.name}`} title="Solo — смотреть только эту дорожку; в экспорт не влияет" onMouseDown={stop} onClick={() => model.toggleVideoSolo(vt.id)}><Icon name="solo" /></button>
+                  <button className={`mini icon ${vt.locked ? 'on' : ''}`} aria-label={`Замок ${vt.name}`} title="Замок — шоты дорожки нельзя менять (ни тебе, ни Claude)" onMouseDown={stop}
+                    onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, locked: !vt.locked }], vt.locked ? 'снять замок' : 'замок дорожки')}><Icon name={vt.locked ? 'lock' : 'unlock'} /></button>
+                  {doc.shots.some((shot) => shot.track === vt.id && isOpen(shot.id)) && <button className={`mini icon ${focused ? 'on' : ''}`}
+                    aria-label="Фокус Velocity" aria-pressed={focused} title="Фокус Velocity · повторный клик или Esc — обычная высота"
+                    onMouseDown={stop} onClick={() => setFocused((current) => !current)}><Icon name="curve" /></button>}
+                  {!col && options.size > 0 && <select aria-label={`Линия параметра ${vt.name}`} value={trackParams[vt.id] ?? ''}
+                    className={`mini track-curve-select ${trackParams[vt.id] ? 'on' : ''}`} onMouseDown={stop}
+                    title={options.get(trackParams[vt.id] ?? '') ?? 'Линия параметра'}
+                    onChange={(e) => setTrackParams({ ...trackParams, [vt.id]: e.target.value })}>
+                    <option value="">ƒ</option>
+                    {[...options].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  </select>}
+                </>}
+                {narrow && <button className="mini icon" aria-label={`Ещё: ${vt.name}`} aria-haspopup="menu" title="Ещё: Solo, замок, фокус, линия параметра" onMouseDown={stop}
+                  onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMore(more?.id === vt.id ? null : { id: vt.id, x: r.left, y: r.bottom + 4 }); }}><Icon name="more" /></button>}
               </div>
               {!col && (() => {
-                const shot = doc.shots.find((item) => item.track === vt.id && expanded.has(item.id));
+                const shot = doc.shots.find((item) => item.track === vt.id && isOpen(item.id));
                 if (!shot || focused) return null;
                 const layout = groupLayout(shot);
                 return <div className="clip-row-names" style={{ top: videoHeight(vt.id, col), height: layout.height }}>
                   {layout.entries.map((entry, index) => entry.kind === 'main' || entry.kind === 'effects'
-                    ? <button key={index} className="clip-row-heading" style={{ display: 'block', width: '100%', textAlign: 'left' }} aria-expanded={groups[entry.kind]} onClick={() => setGroups({ ...groups, [entry.kind]: !groups[entry.kind as 'main' | 'effects'] })}><Icon name={groups[entry.kind] ? 'down' : 'right'} /> {entry.label}</button>
-                    : <div key={index} className={entry.kind === 'effect' ? 'clip-row-heading' : 'clip-row-name'} style={{ height: entry.height }} title={entry.label}>{entry.kind === 'curve' && entry.item && <button className="mini" aria-label={`${foldedCurves.has(entry.item.path) ? 'Развернуть' : 'Свернуть'} график ${entry.label}`} onClick={() => setFoldedCurves((old) => { const next = new Set(old); if (next.has(entry.item!.path)) next.delete(entry.item!.path); else next.add(entry.item!.path); return next; })}><Icon name={foldedCurves.has(entry.item.path) ? 'right' : 'down'} /></button>}{entry.label}</div>)}
+                    ? <button key={index} className="clip-row-heading lvl1" style={{ display: 'block', width: '100%', textAlign: 'left' }} aria-expanded={groups[entry.kind]} onClick={() => setGroups({ ...groups, [entry.kind]: !groups[entry.kind as 'main' | 'effects'] })}><Icon name={groups[entry.kind] ? 'down' : 'right'} /> {entry.label}</button>
+                    : <div key={index} className={entry.kind === 'effect' ? 'clip-row-heading lvl2' : `clip-row-name ${entry.item && isEffectCurve(entry.item.path) ? 'lvl3' : 'lvl2'}`} style={{ height: entry.height }} title={entry.label}>{entry.kind === 'curve' && entry.item && <button className="mini" aria-label={`${foldedCurves.has(entry.item.path) ? 'Развернуть' : 'Свернуть'} график ${entry.label}`} onClick={() => setFoldedCurves((old) => { const next = new Set(old); if (next.has(entry.item!.path)) next.delete(entry.item!.path); else next.add(entry.item!.path); return next; })}><Icon name={foldedCurves.has(entry.item.path) ? 'right' : 'down'} /></button>}{entry.label}</div>)}
                 </div>;
               })()}
               {!col && <button className="video-track-resize" aria-label={`Высота дорожки ${vt.name}`} title="Изменить высоту дорожки" style={{ top: videoHeight(vt.id, col) - 4 }} onPointerDown={(e) => resizeVideo(e, vt.id)} />}
@@ -646,7 +698,6 @@ export function Timeline({ model }: { model: AppModel }) {
               </section>
             );
           }
-          if (r.id === 'addtrack') return <div key={r.id} style={{ height: r.h }}><button className="ghost small" onClick={() => model.addAudioTrack()} title="Новая пустая аудиодорожка">+ Аудиодорожка</button></div>;
           if (r.atrack && !r.band) {
             const at = r.atrack, solo = model.audioSolo.has(at.id);
             return (
@@ -665,11 +716,11 @@ export function Timeline({ model }: { model: AppModel }) {
           <div className="content" style={{ width, height }}>
             <canvas className="bg" ref={canvas} />
             <div className="layer" style={{ width, height }}>
-              <div style={{ position: 'absolute', left: 0, top: 0, width, height: 24, cursor: 'ew-resize' }} onMouseDown={scrub} aria-label="Линейка времени" />
+              <div style={{ position: 'absolute', left: 0, top: 0, width, height: RULER_H, cursor: 'ew-resize' }} onMouseDown={scrub} aria-label="Линейка времени" />
               {doc.markers.map((m) => {
                 const t = resolveTime(tc, m.time);
                 const shown = drag && dragWhat === `m:${m.id}` ? drag.t : t;
-                return <div key={m.id} className={`marker ${m.kind === 'auto' ? 'auto' : ''} ${model.isSelected({ kind: 'marker', id: m.id }) ? 'sel' : ''}`} style={{ left: x(shown), top: top.markers! + 2, borderColor: m.color }} title="Тяни, чтобы сдвинуть; привязанное к метке поедет вместе с ней"
+                return <div key={m.id} className={`marker ${m.kind === 'auto' ? 'auto' : ''} ${model.isSelected({ kind: 'marker', id: m.id }) ? 'sel' : ''}`} style={{ left: x(shown), top: top.ruler! + 16, borderColor: m.color }} title="Тяни, чтобы сдвинуть; привязанное к метке поедет вместе с ней"
                   onContextMenu={(e) => model.openMenu(e, 'marker', { kind: 'marker', id: m.id })}
                   onMouseDown={(e) => { pickAt(e, { kind: 'marker', id: m.id }, doc.markers.map((x) => ({ kind: 'marker' as const, id: x.id }))); setDragWhat(`m:${m.id}`); dragTime(e, t, (nt) => model.dispatch([{ type: 'set_marker', marker: m.id, time: retime(doc, m.time, nt) as never }], 'сдвиг метки'), 2, { markers: new Set([m.id]) }); }}>{m.name || '•'}</div>;
               })}
@@ -692,7 +743,7 @@ export function Timeline({ model }: { model: AppModel }) {
                 const trackOptions = options.filter(({ key, type }) => `${key}:${type}` === trackParams[trackId]);
                 const trackParam = trackOptions.find((p) => p.animated) ?? trackOptions[0];
                 const layout = rows.find((r) => r.vtrack?.id === trackId)!;
-                const clipOpen = !collapsed && expanded.has(shot.id) && option && b > a;
+                const clipOpen = !collapsed && isOpen(shot.id) && option && b > a;
                 return (
                   <Fragment key={shot.id}>
                   <div className={`clip ${model.isSelected({ kind: 'shot', id: shot.id }) ? 'sel' : ''} ${model.claude.isMarked(`shots/${shot.id}`) ? 'claude-marked' : ''} ${vt.hidden ? 'off' : ''} ${vt.locked ? 'locked' : ''}`} style={{ left: x(a) + 1, width: Math.max(4, x(b) - x(a) - 2), top: ty + 4, height: h }}
@@ -711,8 +762,8 @@ export function Timeline({ model }: { model: AppModel }) {
                     <div className="clip-curve-tools" style={{ display: !focused && foldedCurves.has(option.path) ? 'none' : undefined }}>
                       <select aria-label={`Параметр клипа ${shot.name}`} value={option.path}
                         onChange={(e) => setClipParams({ ...clipParams, [shot.id]: e.target.value })}>
-                        <optgroup label="Основные">{options.filter((p) => !p.path.includes('/stack/') && !p.path.includes('/post/')).map((p) =>
-                          <option key={p.path} value={p.path}>{p.name ? `${p.name} · ` : ''}{p.label}</option>)}</optgroup>
+                        <optgroup label="Основные">{options.filter((p) => !p.path.includes('/stack/') && !p.path.includes('/post/') && !(p.key === 'remap' && p.timeOwner && !p.keyed)).map((p) =>
+                          <option key={p.path} value={p.path}>{p.name ? `${p.name} · ` : ''}{p.timeOwner ? 'Время клипа' : p.label}</option>)}</optgroup>
                       </select>
                       {option.timeOwner && <select aria-label={`Режим времени ${shot.name}`} value={option.key} disabled={vt.locked}
                         onChange={(e) => {
@@ -724,6 +775,8 @@ export function Timeline({ model }: { model: AppModel }) {
                         <option value="speed">Скорость</option><option value="remap">Time Remap</option>
                       </select>}
                       <button title="Graph editor" aria-label="Graph editor" onClick={() => model.openGraph(option.path)}><Icon name="graph" /></button>
+                      {/* настройки ключа — прямо над кривой, в её строке: тип, время, значение, режим ручек (только при выделении) */}
+                      {strip.length > 0 && stripOwner === shot.id && <KeyStrip model={model} found={strip} refs={stripRefs} compact originHint="время на монтажной шкале" />}
                     </div>
                     <InlineCurve model={model} path={option.path} label={`${shot.name} · ${option.label}`} start={a} end={b} height={!focused && foldedCurves.has(option.path) ? 24 : curveHeight(shot.id)} compact={!focused && foldedCurves.has(option.path)} locked={vt.locked} />
                     {(focused || !foldedCurves.has(option.path)) && <button className="curve-resize" aria-label={`Высота графика ${shot.name}`} onPointerDown={(e) => resizeCurve(e, shot.id)}
