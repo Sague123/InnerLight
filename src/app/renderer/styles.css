@@ -690,95 +690,78 @@ header.top > .quiet { flex: 0 1 160px; }
 .vp-head .vp-zoom { color: var(--text2); min-width: 4ch; text-align: right; }
 .vp-head button { height: 20px; padding: 0 6px; font-size: 11px; background: transparent; border-color: transparent; color: var(--text2); }
 .vp-head button:hover:not(:disabled) { background: var(--raised); border-color: var(--line); }
-/* ─── Браузер проекта («Проект»): вкладки «Медиа» и «Шоты», поиск, папки, список и плитки ─── */
-.browser { display: flex; flex-direction: column; gap: 8px; min-height: 100%; min-width: 0; }
-.browser .br-title { margin: 0; font-size: 14px; font-weight: 600; }
-.br-glyph { flex: none; vertical-align: -3px; }
-.br-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.br-tabs { display: flex; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; flex: none; }
-.br-tabs button { border: 1px solid transparent; background: none; color: var(--text2); padding: 3px 11px; border-radius: 6px; font-size: 12px; }
-.br-tabs button.on { background: var(--raised); border-color: #3b3f47; color: var(--text); font-weight: 600; }
-.br-search { flex: 1 1 84px; min-width: 70px; display: flex; align-items: center; gap: 6px; padding: 0 8px; height: 26px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; color: var(--quiet); }
+/* ─── Браузер проекта: «Все / Медиа / Шоты», поиск, вид; дерево с одной высотой строк ─── */
+.browser { --row: 26px; position: relative; display: flex; flex-direction: column; gap: 6px; min-height: 100%; min-width: 0; }
+.br-glyph { flex: none; }
+.br-head { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.br-tabs { display: flex; gap: 2px; flex: none; }
+.br-tabs button { position: relative; border: 0; background: none; color: var(--text2); padding: 4px 7px; border-radius: 0; font-size: 12px; }
+.br-tabs button.on { background: none; color: var(--accent); font-weight: 600; }
+.br-tabs button.on::after { content: ''; position: absolute; left: 4px; right: 4px; bottom: -7px; height: 2px; background: var(--accent); border-radius: 1px; }
+.br-search { flex: 1 1 40px; min-width: 40px; display: flex; align-items: center; gap: 5px; padding: 0 7px; height: 26px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; color: var(--quiet); }
 .br-search:focus-within { border-color: var(--accent-line); }
 .br-search input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; outline: none; font-size: 12px; color: var(--text); }
-.br-import { margin-left: auto; padding: 3px 10px; height: 26px; font-size: 12px; white-space: nowrap; color: var(--text); display: inline-flex; align-items: center; gap: 5px; }
-.br-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.br-tools .ico { flex: none; width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; border-color: transparent; color: var(--quiet); }
-.br-tools .ico:hover { color: var(--text); }
-.br-tools .ico.on { color: var(--text); background: var(--raised); border-color: var(--line); }
-.br-tools .br-size { flex: none; width: 64px; }
-.br-tools { flex-wrap: wrap; row-gap: 4px; }
-.br-tools .br-spacer { flex: 1; }
-.browser .mini { padding: 2px 7px; font-size: 11px; line-height: 16px; white-space: nowrap; }
-.browser .mini.ghost { color: var(--quiet); border-color: transparent; }
-.browser .mini.ghost:hover { color: var(--text); border-color: var(--line); }
+.br-viewbtn { flex: none; height: 26px; padding: 0 5px; display: inline-flex; align-items: center; gap: 1px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; color: var(--text2); }
+.br-viewbtn:hover, .br-viewbtn.on { color: var(--text); border-color: var(--accent-line); }
+.br-pop-back { position: fixed; inset: 0; z-index: 40; }
+.br-pop { position: absolute; right: 0; top: 36px; z-index: 41; width: 200px; padding: 8px; display: flex; flex-direction: column; gap: 8px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+.br-pop-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text2); }
+.br-pop-row .ico { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; padding: 0 6px; font-size: 12px; }
+.br-pop-row .ico.on { background: var(--accent-soft); border-color: var(--accent-line); color: var(--text); }
+.br-pop-row .br-size { flex: 1; width: auto; min-width: 0; }
 .br-body { flex: 1; min-height: 80px; border-radius: 6px; outline: 1px dashed transparent; outline-offset: 2px; }
 .br-body.drop { outline-color: var(--accent-line); }
 .br-empty { padding: 8px 2px; line-height: 1.45; }
 
-.br-frow { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px; cursor: default; user-select: none; }
-.br-frow:hover { background: var(--raised); }
-.br-frow.drop, .br-item.drop { background: rgba(77, 139, 255, 0.14); outline: 1px solid #4d8bff; }
-.br-twist-s { width: 10px; color: var(--quiet); font-size: 10px; }
-.br-ficon { color: var(--text2); display: inline-flex; }
-.br-fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 12px; }
-.br-rename { flex: 1; min-width: 0; padding: 1px 5px; font-size: 12px; }
-.br-count { margin-left: auto; }
-.br-fbody { margin-left: 9px; padding-left: 6px; }
-
-.br-items.list { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 3px; }
-.br-items.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--s) * 1.25), 1fr)); gap: 6px; margin: 4px 0 6px; }
-.br-item { position: relative; display: flex; align-items: center; gap: 7px; padding: 2px 5px; border-radius: 7px; border: 1px solid transparent; cursor: default; user-select: none; }
-.br-item:hover { background: var(--raised); }
-.br-item.sel { background: rgba(77, 139, 255, 0.12); border-color: #4d8bff; }
-.br-item.flash { animation: br-flash 1.8s ease-out; }
-@keyframes br-flash { 0%, 55% { background: rgba(77, 139, 255, 0.18); border-color: #4d8bff; } 100% { background: transparent; border-color: transparent; } }
-.br-thumb { position: relative; flex: none; width: var(--s); max-width: 38%; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: #2a2d34; display: flex; align-items: center; justify-content: center; }
-.br-thumb .clip-thumb, .br-mini .clip-thumb { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; }
-.br-mark { font: 700 12px Unbounded, Inter, sans-serif; color: var(--text2); letter-spacing: 0.04em; text-align: center; padding: 0 2px; overflow: hidden; }
-.br-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.3; }
-.br-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-.br-meta small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-.br-add { padding: 1px 6px; font-size: 10px; flex: none; }
+/* строка: одна высота у папки, шота, файла и ссылки; отступ только от глубины, поэтому соседи одного уровня стоят ровно */
+.br-node, .br-group { display: block; }
+.br-row { position: relative; box-sizing: border-box; height: var(--row); display: flex; align-items: center; gap: 6px; width: 100%; padding: 0 6px 0 calc(4px + var(--depth, 0) * 16px); border: 1px solid transparent; border-radius: 6px; background: none; color: var(--text); text-align: left; cursor: default; user-select: none; font-size: 12px; min-width: 0; }
+.br-row:hover { background: var(--raised); }
+.br-row.sel { background: var(--accent-soft); border-color: var(--accent); }
+.br-row.drop { background: rgba(245, 180, 72, 0.16); outline: 1px solid var(--accent); }
+.br-row.flash { animation: br-flash 1.8s ease-out; }
+@keyframes br-flash { 0%, 55% { background: var(--accent-soft); border-color: var(--accent); } 100% { background: transparent; border-color: transparent; } }
+.br-row .br-glyph { color: var(--text2); width: 16px; height: 16px; }
+.br-row.shot > .br-glyph { color: #7aa7ff; }
+.br-row.link > .br-glyph { color: var(--quiet); }
+.br-row.file { color: var(--text2); }
+.br-row .br-ficon { display: inline-flex; flex: none; }
+.br-row .br-ficon .br-glyph { color: inherit; fill: currentColor; fill-opacity: .18; }
+.br-twist { padding: 0; width: 16px; height: 18px; flex: none; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; color: var(--quiet); }
+.br-twist .br-glyph { width: 14px; height: 14px; color: var(--quiet); transition: transform .12s; }
+button.br-twist[aria-expanded="false"] .br-glyph, .br-chev.shut .br-glyph { transform: rotate(-90deg); }
+.br-chev { display: inline-flex; }
+.br-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.br-row.folder .br-name { font-weight: 600; }
+.br-tail { flex: none; font-size: 11px; }
+.br-path { flex: 0 1 45%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; text-align: right; }
+.br-rename { flex: 1; min-width: 0; padding: 1px 5px; font-size: 12px; height: 20px; box-sizing: border-box; }
+.br-add { padding: 0 6px; height: 20px; font-size: 10px; flex: none; opacity: 0; }
+.br-row:hover .br-add, .br-add:focus-visible, .br-row.sel .br-add { opacity: 1; }
 .br-x { padding: 0 6px; line-height: 16px; flex: none; background: none; border-color: transparent; color: var(--quiet); }
 .br-x:hover { color: var(--text); }
-.br-twist { padding: 0; width: 16px; height: 18px; flex: none; background: none; border: 0; color: var(--quiet); font-size: 11px; }
-
-/* плитки: значок сверху, подпись под ним, «На дорожку» — маленькой кнопкой в углу значка */
-.br-items.tiles .br-item { flex-direction: column; align-items: stretch; gap: 4px; padding: 4px; }
-.br-items.tiles .br-thumb { width: 100%; max-width: none; }
-.br-items.tiles .br-add { position: absolute; top: 7px; right: 7px; background: rgba(22, 23, 26, 0.82); }
-.br-items.tiles .br-twist { position: absolute; top: 7px; left: 7px; z-index: 1; background: rgba(22, 23, 26, 0.82); border-radius: 4px; }
-.br-items.tiles .br-x { position: absolute; top: 7px; right: 7px; background: rgba(22, 23, 26, 0.82); }
-.br-items.tiles .br-meta { flex: none; }
-
-/* раскрытый шот: вложенные шоты и использованные медиа ссылками (значок цепочки) */
-.br-shot { display: block; }
-.br-items.tiles .br-shot { grid-column: 1 / -1; }
-.br-items.tiles .br-shot > .br-item { flex-direction: row; align-items: center; }
-.br-items.tiles .br-shot > .br-item .br-thumb { width: var(--s); max-width: 38%; }
-.br-items.tiles .br-shot > .br-item .br-twist, .br-items.tiles .br-shot > .br-item .br-x { position: static; background: none; }
-.br-sub { margin: 0 0 3px 18px; display: flex; flex-direction: column; gap: 0; }
-.br-sub > p { margin: 0 0 2px; }
-.br-link, .br-nest { display: flex; align-items: center; gap: 6px; text-align: left; padding: 1px 6px; min-height: 22px; background: none; border: 1px solid transparent; color: var(--text2); min-width: 0; border-radius: 6px; cursor: default; user-select: none; width: 100%; }
-.br-link:hover, .br-nest:hover { background: var(--raised); }
-.br-link .br-glyph, .br-nest .br-glyph { color: var(--quiet); width: 13px; height: 13px; }
-.br-link .br-name, .br-nest .br-name { flex: 0 1 auto; }
-.br-link small, .br-nest small { flex: none; font-size: 11px; }
-.br-nest .br-x { margin-left: auto; padding: 0 4px; }
-.br-nest.sel { background: rgba(77, 139, 255, 0.12); border-color: #4d8bff; }
-.br-nest.drop { background: rgba(77, 139, 255, 0.14); outline: 1px solid #4d8bff; }
-.br-nest .br-twist { width: 12px; }
-.br-menu .br-menu-head { padding: 4px 10px 2px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--quiet); }
-.br-menu button:disabled { opacity: 0.4; }
-
-/* карандаш «Переименовать» и ⋯ на строке шота — при наведении и фокусе; «Источник» у ссылки на файл; окно настроек шота */
-.br-acts { display: inline-flex; gap: 1px; flex: none; margin-left: auto; opacity: 0; }
-.br-item:hover .br-acts, .br-nest:hover .br-acts, .br-acts:focus-within, .br-item.sel .br-acts { opacity: 1; }
+.br-acts { display: inline-flex; gap: 1px; flex: none; opacity: 0; }
+.br-row:hover .br-acts, .br-acts:focus-within, .br-row.sel .br-acts { opacity: 1; }
 .br-act { width: 20px; height: 20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: none; border-color: transparent; color: var(--quiet); }
 .br-act:hover { color: var(--text); background: var(--raised); }
-.br-nest .br-x { margin-left: 0; }
-.br-item .br-rename, .br-nest .br-rename { flex: 1; font-size: 12px; }
-.br-src { color: var(--accent); font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; }
+.br-act .br-glyph { width: 14px; height: 14px; }
+
+/* плитки: только файлы; кадр, под ним имя. Без кадра — значок типа */
+.br-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--s) * 1.5), 1fr)); gap: 6px; padding: 2px 4px 4px calc(4px + var(--depth, 0) * 16px); }
+.br-row.card { height: auto; flex-direction: column; align-items: stretch; gap: 3px; padding: 4px; }
+.br-row.card .br-thumb { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: #2a2d34; display: flex; align-items: center; justify-content: center; }
+.br-row.card .br-thumb .br-glyph { width: 22px; height: 22px; }
+.br-thumb .clip-thumb { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; }
+.br-row.card .br-name { flex: none; }
+.br-row.card .br-add { position: absolute; top: 7px; right: 7px; background: rgba(22, 23, 26, 0.82); }
+
+.br-menu .br-menu-head { padding: 4px 10px 2px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--quiet); }
+.br-menu button:disabled { opacity: 0.4; }
+.br-menu button.danger { color: #ff7b72; }
+.br-menu button.danger:hover, .br-menu button.danger:focus { background: #6b2b2b; color: #ffd7d3; }
+.br-colors { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 10px 6px; }
+.ctx-menu .br-swatch { display: inline-flex; justify-content: center; align-items: center; width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 2px solid transparent; flex: none; font-size: 12px; color: var(--text2); }
+.ctx-menu .br-swatch.on { border-color: #fff; }
+.ctx-menu .br-swatch.reset { background: transparent; border-color: var(--line); }
 .br-settings { width: 340px; }
 .br-settings .kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 10px; align-items: center; }

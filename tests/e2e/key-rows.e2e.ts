@@ -19,8 +19,8 @@ it('показывает только параметры с ключами и п
    for (const name of ['+ Аудио', '+ Медиа', '+ Шот', 'Разрезать · S', 'Текст песни…']) expect(await toolbar.getByRole('button',{name,exact:true}).count()).toBe(0);
    await page.getByRole('button',{name:'Лезвие'}).click();
    expect(await page.getByRole('button',{name:'Лезвие'}).getAttribute('aria-pressed')).toBe('true');
-   await page.getByRole('button',{name:/^Импорт/}).click();
-   expect(await page.getByRole('menuitem',{name:'Аудио…',exact:true}).isVisible()).toBe(true);
+   await page.locator('section.browser .br-body').click({button:'right',position:{x:20,y:200}});
+   expect(await page.getByRole('menuitem',{name:'Импорт аудио…',exact:true}).isVisible()).toBe(true);
    await page.keyboard.press('Escape');
    await page.locator('.dv-tab',{hasText:'Библиотека'}).click();
    await page.getByRole('button', {name:'Шоты', exact:true}).click();
