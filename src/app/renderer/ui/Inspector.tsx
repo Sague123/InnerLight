@@ -582,7 +582,7 @@ function TrackSection({ model, id }: { model: AppModel; id: string }) {
         <div className="row">
           <button className="ghost" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index - 1 }], 'дорожка выше')}>↑ Выше</button>
           <button className="ghost" disabled={index === doc.audioTracks.length - 1} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index + 1 }], 'дорожка ниже')}>↓ Ниже</button>
-          <button className="ghost" onClick={() => { if (model.dispatch([{ type: 'remove_audio_track', track: id, withClips: true }], 'удалить аудиодорожку')) model.select(null); }}>Удалить{clips ? ` с клипами (${clips})` : ''}</button>
+          <button className="ghost" onClick={() => { if (clips && !window.confirm('Удалить непустую дорожку вместе с её содержимым? Это действие можно отменить.')) return; if (model.dispatch([{ type: 'remove_audio_track', track: id, withClips: true }], 'удалить аудиодорожку')) model.select(null); }}>Удалить{clips ? ` с клипами (${clips})` : ''}</button>
         </div>
       </>}
     </div>
@@ -723,7 +723,7 @@ function VideoTrackPanel({ model, id }: { model: AppModel; id: string }) {
         <button className="ghost" disabled={index === doc.videoTracks.length - 1} onClick={() => model.dispatch([{ type: 'move_video_track', track: id, index: index + 1 }], 'дорожка выше')}>↑ Выше</button>
         <button className="ghost" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_video_track', track: id, index: index - 1 }], 'дорожка ниже')}>↓ Ниже</button>
         <button className="ghost" disabled={doc.videoTracks.length < 2} title={doc.videoTracks.length < 2 ? 'Последнюю видеодорожку удалить нельзя' : undefined}
-          onClick={() => { if (model.dispatch([{ type: 'remove_video_track', track: id, withShots: true }], 'удалить видеодорожку')) model.select(null); }}>Удалить{shots ? ` с шотами (${shots})` : ''}</button>
+          onClick={() => { if (shots && !window.confirm('Удалить непустую дорожку вместе с её содержимым? Это действие можно отменить.')) return; if (model.dispatch([{ type: 'remove_video_track', track: id, withShots: true }], 'удалить видеодорожку')) model.select(null); }}>Удалить{shots ? ` с шотами (${shots})` : ''}</button>
       </div>
     </Panel>
   );

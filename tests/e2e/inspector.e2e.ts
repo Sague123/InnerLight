@@ -17,7 +17,7 @@ let app: ElectronApplication, page: Page, dir: string, other: string;
 const SCALE = 'shots/a/layers/title/params/scale';
 const M = <T,>(body: string) => page.evaluate(`(async (m) => { ${body} })(window.__innerlight)`) as Promise<T>;
 const keysOf = () => M<{ id: string; time: { beat?: number; s?: number }; v: number; ease: string }[]>(`return structuredClone(m.doc.shots[0].layers.find((l) => l.id === 'title').params.scale.keys);`);
-const panel = () => page.locator('.panel.right');
+const panel = () => page.locator('[data-panel="inspector"]');
 const row = (name: string) => page.locator(`[data-path="${name}"]`);
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** Снимок инспектора: только правая панель, как её видит человек. */
@@ -55,7 +55,7 @@ beforeAll(async () => {
   ({ app, page } = await launch(dir, process.env.INNERLIGHT_2X ? ['--force-device-scale-factor=2'] : []));
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1500, 1180); });
   await page.waitForTimeout(400);
-  await M(`m.setLayout({ right: 380, timelineFull: false }); m.setMode('scene'); m.select({ kind: 'layer', shot: 'a', id: 'title' }); m.seek(2);`);
+  await M(`m.setWorkspace('Сцена'); m.select({ kind: 'layer', shot: 'a', id: 'title' }); m.seek(2);`);
   await page.waitForTimeout(300);
 });
 
@@ -260,7 +260,7 @@ describe('кривая под параметром', () => {
     expect((await keysOf()).length).toBe(n0);
     await M(`m.undo(); m.undo();`);
     expect((await keysOf()).length).toBe(n0);
-    await M(`m.graphOpen = false; m.changed();`);
+    await M(`if (m.graphOpen) m.dock.toggle('graph');`);
   });
   it('«Сбросить» у анимированного параметра просит второго щелчка и откатывается одним Undo', async () => {
     const keys = () => M<number>(`return m.doc.shots[0].layers.find((l) => l.id === 'title').params.scale?.keys.length ?? 0;`);

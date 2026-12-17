@@ -963,6 +963,8 @@ export class AppModel {
     const doc = this.doc;
     const objs = this.selectedObjects;
     if (!objs.length || !doc) return;
+    const affected = objs.filter((r) => r.kind === 'videoTrack' && doc.shots.some((s) => s.track === r.id) || r.kind === 'audioTrack' && doc.audio.some((c) => c.track === r.id));
+    if (affected.length && !window.confirm('Удалить непустую дорожку вместе с её содержимым? Это действие можно отменить.')) return;
     const shots = new Set(objs.filter((r) => r.kind === 'shot').map((r) => r.id));
     const cmds: Record<string, unknown>[] = [];
     for (const r of objs) {
