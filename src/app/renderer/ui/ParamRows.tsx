@@ -248,6 +248,7 @@ function ParamMenuItems({ model, path, spec, param, shown, close, onExpr }: { mo
   const doc = model.doc!;
   const tc = timeContext(doc);
   const [more, setMore] = useState(false);
+  const [armed, setArmed] = useState(false);
   const times = (param?.keys ?? []).map((k) => resolveTime(tc, k.time)).sort((a, b) => a - b);
   const t = model.time, eps = 0.5 / doc.comp.fps;
   const prev = [...times].reverse().find((x) => x < t - eps), next = times.find((x) => x > t + eps);
@@ -255,6 +256,8 @@ function ParamMenuItems({ model, path, spec, param, shown, close, onExpr }: { mo
   const has = !!param?.keys.length;
   const curve = model.curveOpen.has(path);
   const go = (fn: () => unknown) => () => { fn(); close(); };
+  const animatedParam = has || !!param?.behaviors.length || !!param?.expr;
+  const lost = `Убрать ${[has && `ключи (${param!.keys.length})`, param?.behaviors.length && 'поведения', param?.expr && 'выражение'].filter(Boolean).join(', ')}? Нажми ещё раз`;
   const behave = (type: string, params: Record<string, ValueT>, reason: string) => go(() => model.dispatch([{ type: 'add_behavior', target: path, behavior: { type, params } }], reason));
   const vec = spec.type !== 'number';
   const toBeats = () => {
@@ -269,8 +272,13 @@ function ParamMenuItems({ model, path, spec, param, shown, close, onExpr }: { mo
       <button role="menuitem" disabled={!has} title={has ? undefined : 'Сначала поставь ключ — без ключей кривой нет'} onClick={go(() => model.toggleCurve(path, !curve))}>
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M1.5 11.5C5 11.5 5 2.5 8 2.5s3 9 4.5 9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>{curve ? 'Скрыть кривую' : 'Показать кривую'}
       </button>
-      <button role="menuitem" disabled={!param} onClick={go(() => model.dispatch([{ type: 'reset_param', target: path }], `сброс «${spec.label}»`))} title="Вернуть значение по умолчанию; ключи, поведения и выражение уберутся">
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7a4.5 4.5 0 1 0 1.4-3.3M2.5 1.8v2.6h2.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>Сбросить
+      <button role="menuitem" className={armed ? 'danger' : undefined} disabled={!param} onClick={() => {
+        // у анимированного параметра сброс уберёт ключи, поведения и выражение — только после второго щелчка
+        if (animatedParam && !armed) { setArmed(true); return; }
+        model.dispatch([{ type: 'reset_param', target: path }], `сброс «${spec.label}»`);
+        close();
+      }} title="Вернуть значение по умолчанию; ключи, поведения и выражение уберутся">
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7a4.5 4.5 0 1 0 1.4-3.3M2.5 1.8v2.6h2.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>{armed ? lost : 'Сбросить'}
       </button>
       <div className="menu-sep" />
       <button role="menuitem" disabled={!has} onClick={go(() => model.openGraph(path))}><span className="mi-sp" />Открыть в Graph Editor</button>

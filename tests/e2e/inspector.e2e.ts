@@ -262,6 +262,20 @@ describe('кривая под параметром', () => {
     expect((await keysOf()).length).toBe(n0);
     await M(`m.graphOpen = false; m.changed();`);
   });
+  it('«Сбросить» у анимированного параметра просит второго щелчка и откатывается одним Undo', async () => {
+    const keys = () => M<number>(`return m.doc.shots[0].layers.find((l) => l.id === 'title').params.scale?.keys.length ?? 0;`);
+    const n = await keys();
+    expect(n).toBeGreaterThan(0);
+    await row(SCALE).getByRole('button', { name: 'Меню параметра Масштаб' }).click();
+    const item = page.getByRole('menuitem', { name: /^(Сбросить|Убрать ключи)/ });
+    await item.click();
+    expect(await keys()).toBe(n); // первый щелчок только предупреждает
+    expect(await item.textContent()).toMatch(/ключи \(\d+\)/);
+    await item.click();
+    expect(await keys()).toBe(0);
+    await M(`m.undo();`);
+    expect(await keys()).toBe(n);
+  });
 });
 
 describe('эффекты', () => {
