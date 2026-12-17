@@ -257,7 +257,9 @@ function ParamMenuItems({ model, path, spec, param, shown, close, onExpr }: { mo
   const curve = model.curveOpen.has(path);
   const go = (fn: () => unknown) => () => { fn(); close(); };
   const animatedParam = has || !!param?.behaviors.length || !!param?.expr;
-  const lost = `Убрать ${[has && `ключи (${param!.keys.length})`, param?.behaviors.length && 'поведения', param?.expr && 'выражение'].filter(Boolean).join(', ')}? Нажми ещё раз`;
+  // перечисляем только то, что сброс реально удалит у этого параметра
+  const lostParts = [param?.keys.length ? `ключи (${param.keys.length})` : '', param?.expr ? 'выражение' : '', param?.behaviors.length ? `поведения (${param.behaviors.length})` : ''].filter(Boolean);
+  const lost = `Убрать ${lostParts.join(', ')}? Нажми ещё раз`;
   const behave = (type: string, params: Record<string, ValueT>, reason: string) => go(() => model.dispatch([{ type: 'add_behavior', target: path, behavior: { type, params } }], reason));
   const vec = spec.type !== 'number';
   const toBeats = () => {

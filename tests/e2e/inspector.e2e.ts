@@ -276,6 +276,33 @@ describe('кривая под параметром', () => {
     await M(`m.undo();`);
     expect(await keys()).toBe(n);
   });
+  it('«Сбросить»: в подтверждении только то, что есть у параметра (выражение, поведения); без них — сразу', async () => {
+    const T = 'shots/a/layers/title/params/';
+    const param = (n: string) => M<{ value: unknown; keys: unknown[]; expr?: string; behaviors: unknown[] } | null>(`return m.doc.shots[0].layers.find((l) => l.id === 'title').params.${n} ?? null;`);
+    const open = async (n: string, label: string) => { await row(T + n).getByRole('button', { name: `Меню параметра ${label}` }).click(); return page.getByRole('menuitem', { name: /^(Сбросить|Убрать )/ }); };
+    // без ключей, выражения и поведений — сброс сразу, без подтверждения
+    await M(`m.dispatch([{ type: 'set_param', target: '${T}size', value: 0.5 }]);`);
+    let item = await open('size', 'Кегль');
+    expect(await item.textContent()).toBe('Сбросить');
+    await item.click();
+    expect(await param('size')).toBeNull();
+    await M(`m.undo();`);
+    // выражение + поведение, без ключей
+    await M(`m.dispatch([{ type: 'set_expr', target: '${T}size', expr: 'value * 1.25' }, { type: 'add_behavior', target: '${T}size', behavior: { type: 'trigger', params: { source: 'beat', amount: 0.1, mode: 'add', release: 0.2 } } }]);`);
+    const before = await param('size');
+    item = await open('size', 'Кегль');
+    await item.click();
+    expect(await param('size')).toEqual(before); // первый щелчок документ не меняет
+    const text = (await item.textContent())!;
+    expect(text).toContain('выражение');
+    expect(text).toContain('поведения (1)');
+    expect(text).not.toContain('ключи');
+    await item.click();
+    expect(await param('size')).toBeNull();
+    await M(`m.undo();`);
+    expect(await param('size')).toEqual(before); // один Undo возвращает всё
+    await M(`m.undo(); m.undo();`); // пачка «выражение + поведение», затем исходная правка кегля
+  });
 });
 
 describe('эффекты', () => {
