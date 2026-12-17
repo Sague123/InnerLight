@@ -7,7 +7,7 @@ import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import type { ObjectRef } from '../selection.js';
 import type { SnapExclude } from '../snap.js';
-import { arrangeShot, clampZoom, gridTicks, isAudioPath, minDuration, retime, rulerMarks, shotSpans, snapTime, speedLabel, type SpanPos } from '../timeline-math.js';
+import { arrangeShot, clampZoom, gridTicks, isAudioPath, minDuration, rangeEdge, retime, rulerMarks, shotSpans, snapTime, speedLabel, type SpanPos } from '../timeline-math.js';
 import { BLEND_LABELS, getSpec, isAnimatable, type BlendMode, type NodeKind } from '../../../core/registry.js';
 import { ClipThumbnail } from './ClipThumbnail.js';
 import { InlineCurve } from './InlineCurve.js';
@@ -567,15 +567,6 @@ export function Timeline({ model }: { model: AppModel }) {
       }}>
       <div className="toolbar">
         <TimelineTools model={model} />
-        <button onClick={() => model.addMarker()} title="M">Метка · M</button>
-        <button onClick={() => model.setRangeEdge('in')} title="Вход отрезка в плейхед: плеер крутит отрезок, экспорт может взять только его">Вход · I</button>
-        <button onClick={() => model.setRangeEdge('out')} title="Выход отрезка в плейхед">Выход · O</button>
-        {doc.comp.range && <button className="ghost" onClick={() => model.clearRange()} title="Убрать отрезок (Alt+X)">× отрезок</button>}
-        <button className={model.snap ? 'on' : ''} onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап к долям</button>
-        <label className="row small quiet" style={{ gap: 4 }} title="Длина клипа (с). Ещё — тянуть конец клипа на таймлайне">Длина
-          <input key={doc.comp.duration} className="dur-input" type="number" aria-label="Длина клипа" min={0.1} step={0.1} defaultValue={doc.comp.duration}
-            onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
-            onBlur={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) model.setDuration(v); else e.target.value = String(doc.comp.duration); }} />с</label>
         {analyzedTrack && <button className="primary" disabled={model.analysis[analyzedTrack.id]?.status === 'running' || !analyzedTrack.file || !model.audio.has(analyzedTrack.file)} onClick={() => void model.analyze(analyzedTrack.id)}>{model.analysis[analyzedTrack.id]?.status === 'running' ? 'Анализ…' : 'Анализ аудио…'}</button>}
         <div className="grow" />
         <HeadTools>
@@ -778,6 +769,21 @@ export function Timeline({ model }: { model: AppModel }) {
               ))}
               <div className="comp-end" style={{ left: x(shownDur), height }} aria-label="Конец клипа" title="Конец клипа — тяни, чтобы изменить длину (снап к долям, Shift — без)"
                 onMouseDown={(e) => { setDragWhat('comp:end'); dragTime(e, doc.comp.duration, (t) => model.setDuration(t), 2, { kinds: new Set(['bounds'] as const) }); }} />
+              {!range && (() => {
+                // отрезка нет: приглушённые ручки по краям линейки — потяни любую, и отрезок появится (I / O ставят край в плейхед)
+                const make = (edge: 'in' | 'out', t: number) => {
+                  const r = rangeEdge(doc, edge, t, model.snap);
+                  if ('error' in r) return model.toast(r.error, 'error');
+                  model.dispatch([{ type: 'set_range', range: r }], edge === 'in' ? 'вход отрезка' : 'выход отрезка');
+                };
+                const gin = drag && dragWhat === 'range:in' ? drag.t : 0, gout = drag && dragWhat === 'range:out' ? drag.t : shownDur;
+                return <>
+                  <div className="range-edge in ghost" style={{ left: x(gin) + (gin === 0 ? 5 : 0) }} aria-label="Вход отрезка" title="Вход отрезка — потяни, чтобы задать отрезок (I — в плейхед, Shift — без снапа)"
+                    onMouseDown={(e) => { setDragWhat('range:in'); dragTime(e, 0, (t) => make('in', t), 2, { kinds: new Set(['range'] as const) }); }} />
+                  <div className="range-edge out ghost" style={{ left: x(gout) - (gout === shownDur ? 9 : 0) }} aria-label="Выход отрезка" title="Выход отрезка — потяни, чтобы задать отрезок (O — в плейхед, Shift — без снапа)"
+                    onMouseDown={(e) => { setDragWhat('range:out'); dragTime(e, shownDur, (t) => make('out', t), 2, { kinds: new Set(['range'] as const) }); }} />
+                </>;
+              })()}
               {range && (() => {
                 const a = drag && dragWhat === 'range:in' ? drag.t : range.a, b = drag && dragWhat === 'range:out' ? drag.t : range.b;
                 const cr = doc.comp.range!;
@@ -793,6 +799,7 @@ export function Timeline({ model }: { model: AppModel }) {
                     onMouseDown={(e) => { setDragWhat('range:in'); dragTime(e, range.a, (t) => setEdge('in', t), 2, { kinds: new Set(['range'] as const) }); }} />
                   <div className="range-edge out" style={{ left: x(b) }} aria-label="Выход отрезка" title="Выход отрезка — тяни (Shift — без снапа)"
                     onMouseDown={(e) => { setDragWhat('range:out'); dragTime(e, range.b, (t) => setEdge('out', t), 2, { kinds: new Set(['range'] as const) }); }} />
+                  <button className="range-clear" style={{ left: x(b) + 8 }} aria-label="Убрать отрезок" title="Убрать отрезок (Alt+X)" onMouseDown={(e) => e.stopPropagation()} onClick={() => model.clearRange()}>×</button>
                 </>;
               })()}
               {model.snapHit && <SnapGuide hit={model.snapHit} left={x(model.snapHit.t)} height={height} />}

@@ -90,7 +90,7 @@ describe('этап 15: длина клипа и аудиоклипы', () => {
   });
 
   it('длина клипа: полем, концом на таймлайне; короче последнего шота — нельзя', async () => {
-    const input = page.locator('.timeline').getByRole('spinbutton', { name: 'Длина клипа' });
+    const input = page.getByRole('spinbutton', { name: 'Длина клипа' }) // поле «Длина» теперь только в инспекторе «Главной»;
     await input.fill('5');
     await input.press('Enter');
     await until(`m.doc.comp.duration === 5`);

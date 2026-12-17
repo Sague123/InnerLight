@@ -1,15 +1,40 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from './Icons.js';
 import type { AppModel } from '../model.js';
 
-/** Инструменты монтажа (выбор, лезвие, метка, магнит) — в панели инструментов таймлайна, где они и работают. */
+/** Магнит: кнопка открывает меню привязки («Снап к долям»); горит, пока привязка включена. */
+function MagnetMenu({ model }: { model: AppModel }) {
+  const [open, setOpen] = useState<{ top: number; left: number } | null>(null);
+  const button = useRef<HTMLButtonElement>(null), pop = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => { const n = e.target as Node; if (!pop.current?.contains(n) && !button.current?.contains(n)) setOpen(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(null); button.current?.focus(); } };
+    const close = () => setOpen(null);
+    document.addEventListener('mousedown', down); document.addEventListener('keydown', key, true); window.addEventListener('resize', close);
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true); window.removeEventListener('resize', close); };
+  }, [open]);
+  return <>
+    <button ref={button} className={model.snap ? 'on' : 'ghost'} aria-label="Магнит" aria-haspopup="menu" aria-expanded={!!open}
+      title="Магнит: привязка к долям, меткам и краям клипов" onClick={() => { const r = button.current!.getBoundingClientRect(); setOpen(open ? null : { top: r.bottom + 4, left: r.left }); }}><Icon name="magnet" /></button>
+    {open && createPortal(<div ref={pop} className="magnet-pop" role="menu" aria-label="Магнит" style={{ top: open.top, left: open.left }}>
+      <button role="menuitemcheckbox" aria-checked={model.snap} className={model.snap ? 'on' : ''} onClick={() => { model.snap = !model.snap; model.changed(); }}>
+        <span aria-hidden>{model.snap ? '✓' : ''}</span>Снап к долям
+      </button>
+      <p className="quiet small">Доли, метки и края клипов. Shift при перетаскивании — без снапа.</p>
+    </div>, document.body)}
+  </>;
+}
+
+/** Инструменты монтажа (выбор, лезвие, метка, магнит) — единственная панель инструментов таймлайна. Метка — ещё и клавиша M. */
 export function TimelineTools({ model }: { model: AppModel }) {
   return (
     <div className="transport-tools" role="group" aria-label="Инструменты таймлайна">
-      {([['select', 'Выбор'], ['blade', 'Лезвие'], ['marker', 'Метка']] as const).map(([id, label]) =>
+      {([['select', 'Выбор', 'Выбор'], ['blade', 'Лезвие', 'Лезвие: клик по клипу — разрез (S)'], ['marker', 'Метка', 'Метка: клик по таймлайну ставит метку (M — в плейхед)']] as const).map(([id, label, hint]) =>
         <button key={id} className={model.timelineTool === id ? 'on' : 'ghost'} aria-label={label}
-          aria-pressed={model.timelineTool === id} title={label} onClick={() => { model.timelineTool = id; model.changed(); }}><Icon name={id} /></button>)}
-      <button className={model.snap ? 'on' : 'ghost'} aria-label="Магнит" aria-pressed={model.snap}
-        title="Привязка к долям, меткам и краям клипов" onClick={() => { model.snap = !model.snap; model.changed(); }}><Icon name="magnet" /></button>
+          aria-pressed={model.timelineTool === id} title={hint} onClick={() => { model.timelineTool = id; model.changed(); }}><Icon name={id} /></button>)}
+      <MagnetMenu model={model} />
     </div>
   );
 }

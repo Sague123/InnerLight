@@ -108,7 +108,9 @@ describe('экспорт', () => {
     if (!gl) return;
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
     await page.getByRole('dialog', { name: 'Экспорт' }).getByRole('button', { name: 'Закрыть' }).click();
-    await page.getByRole('button', { name: 'Снап к долям' }).click(); // без снапа — границы ровно в плейхеде
+    await page.getByRole('button', { name: 'Магнит' }).click(); // снап — в меню магнита; без снапа границы ровно в плейхеде
+    await page.getByRole('menuitemcheckbox', { name: 'Снап к долям' }).click();
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Home');
     for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowRight'); // 0.5 с при 24 к/с
     await page.keyboard.press('i');
