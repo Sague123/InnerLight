@@ -118,7 +118,7 @@ function ProjectPanel({ model }: { model: AppModel }) {
         {doc.comp.range && <div className="row end"><button className="ghost small" onClick={() => model.dispatch([{ type: 'set_range', range: null }], 'отрезок снят')}>Весь клип</button></div>}
       </div>
       <div className="group">
-        <div className="label">Сетка <span className="quiet" style={{ textTransform: 'none', letterSpacing: 0 }}>· {src}</span></div>
+        <div className="label"><span>Сетка</span> <span className="quiet" style={{ textTransform: 'none', letterSpacing: 0 }}>· {src}</span></div>
         <Row label="BPM"><NumField label="BPM" value={g.bpm} step={0.01} min={20} max={400} onCommit={(v) => model.dispatch([{ type: 'set_grid', bpm: v }], 'BPM')} /></Row>
         <Row label="Первая доля"><NumField label="Первая доля" value={g.downbeat} step={0.001} min={0} suffix="с" onCommit={(v) => model.dispatch([{ type: 'set_grid', downbeat: v }], 'первая доля')} /></Row>
         <Row label="Долей в такте"><NumField label="Долей в такте" value={g.beatsPerBar} step={1} min={1} max={16} onCommit={(v) => model.dispatch([{ type: 'set_grid', beatsPerBar: Math.round(v) }])} /></Row>
