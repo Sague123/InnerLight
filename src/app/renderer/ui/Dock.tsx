@@ -1,5 +1,5 @@
 import 'dockview-react/dist/styles/dockview.css';
-import { DockviewReact, themeDark, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react';
+import { DockviewReact, themeDark, type DockviewApi, type DockviewReadyEvent, type IDockviewHeaderActionsProps, type IDockviewPanelProps } from 'dockview-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppModel, DockHandle } from '../model.js';
 import { activeWorkspace, DEFAULT_STEPS, freeId, kindOf, panelDef, panelTitle, type PanelKind } from '../panels.js';
@@ -69,6 +69,26 @@ function CompositionTimeline({ model }: { model: AppModel }) {
   </div>;
 }
 
+/** Рядом с вкладкой «Вьюпорт»: fps превью и компактный масштаб кадра (процент, «100%», «Вписать») — без отдельного ряда. */
+function ViewportHeader({ model }: { model: AppModel }) {
+  useModel(model);
+  const [fps, setFps] = useState(model.viewportFps);
+  useEffect(() => model.onFps(setFps), [model]);
+  const [, bump] = useState(0);
+  useEffect(() => model.onFrameView(() => bump((n) => n + 1)), [model]);
+  const api = model.paneApi.get(model.activePane);
+  const percent = api?.frame.percent() ?? null;
+  const auto = model.previewQuality === 'auto' && model.previewScale < 1 ? ` · ${model.previewScale === 0.5 ? '½' : '¼'}` : '';
+  return <div className="vp-head">
+    <span className="mono" title="Кадров в секунду в превью">{fps} fps{auto}</span>
+    {percent !== null && <>
+      <span className="vp-zoom mono" title="Масштаб кадра в превью. Колесо — масштаб у курсора, средняя кнопка мыши — двигать; на трекпаде щипок — масштаб, два пальца — сдвиг">{percent}%</span>
+      <button title="100%: один пиксель кадра на один пиксель экрана" onClick={() => api?.frame.actual()}>100%</button>
+      <button title="Вписать: весь кадр по центру, по размеру панели" onClick={() => api?.frame.fit()}>Вписать</button>
+    </>}
+  </div>;
+}
+
 /** Окно рабочей области: панели dockview. Раскладка живёт в настройках пользователя, не в документе. */
 export function Dock({ model }: { model: AppModel }) {
   const apiRef = useRef<DockviewApi | null>(null);
@@ -92,6 +112,8 @@ export function Dock({ model }: { model: AppModel }) {
       graph: live(() => <SceneTimeline model={model} graph />),
     };
   }, [model]);
+
+  const headerActions = useMemo(() => function Actions(p: IDockviewHeaderActionsProps) { return p.activePanel && kindOf(p.activePanel.id) === 'viewport' ? <ViewportHeader model={model} /> : null; }, [model]);
 
   const handle = useMemo<DockHandle>(() => {
     const api = () => apiRef.current!;
@@ -172,7 +194,7 @@ export function Dock({ model }: { model: AppModel }) {
 
   return (
     <div className="dock" data-testid="dock">
-      <DockviewReact components={components} onReady={onReady} theme={themeDark} watermarkComponent={() => <div className="dock-empty">Все панели закрыты — открой нужные в меню «Панели» в шапке.</div>} />
+      <DockviewReact components={components} onReady={onReady} theme={themeDark} leftHeaderActionsComponent={headerActions} watermarkComponent={() => <div className="dock-empty">Все панели закрыты — открой нужные в меню «Панели» в шапке.</div>} />
     </div>
   );
 }

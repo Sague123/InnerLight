@@ -77,7 +77,10 @@ header.top { min-width: 0; overflow: hidden; display: flex; align-items: center;
 .tile .thumb { aspect-ratio: 16/9; border-radius: 5px; display: flex; align-items: flex-end; padding: 6px; font: 800 12px Unbounded, Inter, sans-serif; }
 
 .viewport-wrap { height: 100%; display: flex; flex-direction: column; min-height: 0; padding: 12px; gap: 8px; }
-.viewport { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.viewport { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; overscroll-behavior: contain; touch-action: none; }
+.viewport.panning { cursor: grabbing; }
+/* масштаб и сдвиг 2D-вида: переменные ставит вьюпорт; кадр целиком — z = 1, сдвиг 0 */
+.viewport canvas:not(.cached) { transform: translate(var(--fx, 0px), var(--fy, 0px)) scale(var(--fz, 1)); }
 .viewport canvas { background: #0b0b0e; border: 1px solid var(--line); border-radius: 8px; max-width: 100%; max-height: 100%; }
 .viewport .hud { position: absolute; left: 12px; top: 10px; padding: 3px 8px; border-radius: 6px; background: rgba(11,11,14,0.72); font-size: 12px; color: var(--text2); pointer-events: none; }
 .viewport .empty { position: absolute; color: var(--quiet); pointer-events: none; text-align: center; }
@@ -253,7 +256,7 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .preview-controls { display: inline-flex; align-items: center; gap: 4px; }
 .preview-controls select, .preview-controls button { height: 24px; padding: 2px 8px; font-size: 11px; }
 .transport .ghost { min-width: 26px; padding-left: 4px; padding-right: 4px; font-size: 15px; }
-.viewport canvas.cached { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+.viewport canvas.cached { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) translate(var(--fx, 0px), var(--fy, 0px)) scale(var(--fz, 1)); pointer-events: none; }
 .viewport .previewbar { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 6px; align-items: center; opacity: 0.85; }
 .viewport .previewbar select, .viewport .previewbar button { font-size: 11px; padding: 2px 8px; height: 24px; background: rgba(11,11,14,0.72); }
 header.top button { white-space: nowrap; }
@@ -312,7 +315,6 @@ input.search { width: 100%; margin-bottom: 8px; }
 /* компактные действия в углу вьюпорта: качество, пререндер (прогресс — только во время него), fps */
 .view-actions { position: absolute; right: 12px; top: 8px; display: flex; align-items: center; gap: 6px; z-index: 6; }
 .view-actions select, .view-actions button { height: 24px; padding: 2px 8px; font-size: 11px; background: rgba(11,11,14,0.72); }
-.view-actions .hud.fps { position: static; }
 /* пока курсор не на вьюпорте, кадр чистый: действия видны при наведении, а прогресс пререндера — всегда, пока он идёт */
 .view-actions .on-hover { opacity: 0; transition: opacity 0.15s; }
 .viewport:hover .view-actions .on-hover, .view-actions:has(:focus-visible) .on-hover { opacity: 1; }
@@ -455,3 +457,9 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .timeline .toolbar button:not(.on):not(.primary), .timeline .toolbar select { background: transparent; border-color: transparent; }
 .timeline .toolbar button:not(.on):not(.primary):hover:not(:disabled), .timeline .toolbar select:hover:not(:disabled) { background: var(--raised); border-color: var(--line); }
 .timeline .toolbar button, .timeline .toolbar select { height: 26px; padding-top: 2px; padding-bottom: 2px; font-size: 12px; }
+
+/* шапка панели «Вьюпорт»: fps и компактный масштаб рядом с названием, без нового ряда */
+.vp-head { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px; font-size: 11px; color: var(--quiet); white-space: nowrap; min-width: 0; }
+.vp-head .vp-zoom { color: var(--text2); min-width: 4ch; text-align: right; }
+.vp-head button { height: 20px; padding: 0 6px; font-size: 11px; background: transparent; border-color: transparent; color: var(--text2); }
+.vp-head button:hover:not(:disabled) { background: var(--raised); border-color: var(--line); }

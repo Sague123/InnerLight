@@ -146,6 +146,17 @@ export class AppModel {
   toggleGrid() { this.showGrid = !this.showGrid; savePref('showGrid', this.showGrid); this.changed(); }
   /** Что умеет каждый вьюпорт (ставит сам вьюпорт): подлететь, показать всё, ключ пилота. */
   readonly paneApi = new Map<number, import('./ui/Viewport.js').PaneApi>();
+  /** Масштаб и сдвиг показа 2D-вида каждого вьюпорта — состояние окна, не документа. */
+  readonly frameViews = new Map<number, import('./frame-nav.js').FrameView>();
+  /** Частота кадров превью главного вьюпорта (её показывает шапка панели «Вьюпорт»). */
+  viewportFps = 0;
+  readonly #fpsListeners = new Set<(fps: number) => void>();
+  setViewportFps(fps: number) { this.viewportFps = fps; for (const fn of this.#fpsListeners) fn(fps); }
+  readonly #frameListeners = new Set<() => void>();
+  /** Масштаб или размер кадра во вьюпорте изменился — обновить шапку панели (без перерисовки всего окна). */
+  notifyFrameView() { for (const fn of this.#frameListeners) fn(); }
+  onFrameView(fn: () => void) { this.#frameListeners.add(fn); return () => { this.#frameListeners.delete(fn); }; }
+  onFps(fn: (fps: number) => void) { this.#fpsListeners.add(fn); return () => { this.#fpsListeners.delete(fn); }; }
   setPaneQuality(i: number, q: PreviewQuality) { const p = this.panes[i]; if (p) { p.quality = q; savePref('panes', this.panes); this.changed(); } }
   gizmo: 'translate' | 'rotate' = 'translate';
   solo = new Set<string>();
