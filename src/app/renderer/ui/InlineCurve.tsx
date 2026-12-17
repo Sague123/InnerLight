@@ -5,7 +5,7 @@ import { addKeyCommand, comps, dragHandleCommands, findKeys, handleGeoms, moveKe
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
 import { valueRange } from '../timeline-math.js';
-import { dragTarget, GRAB_RADIUS, pickPoint } from '../graph-math.js';
+import { dragTarget, GRAB_RADIUS, niceTicks, pickPoint, tickLabel } from '../graph-math.js';
 import { applyPending } from '../curve-preview.js';
 
 /** Graph in a shot segment. The timeline owns the time scale and row layout. */
@@ -36,6 +36,10 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
   const x = (t: number) => (t - start) / (end - start) * 100;
   const y = (v: number) => 8 + (hi - v) / (hi - lo) * (height - 16);
   const valueAt = (clientY: number) => hi - (clientY - plot.current!.getBoundingClientRect().top - 8) / (height - 16) * (hi - lo);
+  // деления по вертикали: ремап — время исходника в секундах, скорость — проценты
+  const unit = path.endsWith('/params/remap') ? ' с' : path.endsWith('/params/speed') ? '%' : '';
+  const ticks = compact ? [] : niceTicks(lo, hi, Math.max(3, Math.floor((height - 16) / 22)));
+  const tickStep = ticks.length > 1 ? ticks[1]! - ticks[0]! : undefined;
   const colors = path.endsWith('/params/speed') ? ['#c36df0', '#FF9F67', '#7BDA9F'] : ['#67A9FF', '#FF9F67', '#7BDA9F'];
   useEffect(() => {
     const c = canvas.current;
@@ -56,6 +60,9 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
         g.stroke();
       }
     };
+    g.globalAlpha = 1;
+    g.fillStyle = 'rgba(255,255,255,0.07)';
+    for (const v of ticks) g.fillRect(0, Math.round(cy(v)), c.width, 1);
     draw(curve, 1);
     if (result) draw(result, 0.4);
     g.globalAlpha = 1;
@@ -162,6 +169,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
     }}>
     {!compact && <><div className="curve-edge l"><i>Начало клипа</i></div><div className="curve-edge r"><i>Конец клипа</i></div></>}
     {!compact && <canvas ref={canvas} width={Math.min(2048, Math.max(1, Math.round((end - start) * model.zoom)))} height={height} />}
+    {ticks.map((v) => <i key={v} className="vtick" style={{ top: y(v) }}>{tickLabel(v, tickStep)}{unit}</i>)}
     {keys.filter(({ t }) => t >= start && t <= end).flatMap(({ key, t }) => comps(key.v).map((v, ci) => (
       <span key={`${key.id}:${ci}`} role="button" aria-label={`Ключ ${label}`} aria-pressed={isSelected(key.id)}
         className={`gk ${isSelected(key.id) ? 'sel' : ''}`} style={{ left: `${x(t)}%`, top: compact ? height / 2 : y(v), borderColor: colors[ci] }}

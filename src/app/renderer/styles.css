@@ -365,7 +365,9 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .clip:has(.clip-curve-toggle) { padding-right: 25px; }
 .clip-curve-toggle { position: absolute; right: 9px; padding: 0 3px; height: 17px; line-height: 1; }
 .clip-curve { position: absolute; background: #22252a; box-shadow: inset 1px 0 var(--line), inset -1px 0 var(--line); z-index: 1; }
-.clip-curve-tools { display: flex; gap: 3px; height: 24px; overflow: auto hidden; scrollbar-width: none; }
+.clip-curve-tools { display: flex; align-items: center; gap: 3px; height: 24px; overflow: visible; }
+.clip-curve-tools > * { flex: 0 0 auto; }
+.clip-curve-tools .key-strip { background: #22252a; padding-right: 6px; position: relative; z-index: 3; }
 .clip-curve-tools select { min-width: 64px; padding: 1px 3px; }
 .inline-curve { position: relative; overflow: hidden; touch-action: none; }
 .inline-curve canvas { position: absolute; width: 100%; height: 100%; pointer-events: none; }
@@ -433,7 +435,7 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .key-strip .strip-handles { min-width: 160px; }
 .key-strip .strip-count { color: var(--text2); padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; white-space: nowrap; }
 .key-strip .strip-handles.compact { min-width: 112px; }
-.key-strip.compact .strip-field { width: 66px; }
+.key-strip.compact .strip-field { width: 74px; }
 /* границы клипа на встроенном графике «Монтажа» */
 .inline-curve .curve-edge { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed #B9BEC8; pointer-events: none; z-index: 2; }
 .inline-curve .curve-edge.l { left: 0; }
@@ -441,3 +443,29 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .inline-curve .curve-edge i { position: absolute; bottom: 2px; font: 10px/1 var(--mono); font-style: normal; color: #B9BEC8; white-space: nowrap; }
 .inline-curve .curve-edge.l i { left: 4px; }
 .inline-curve .curve-edge.r i { right: 4px; }
+
+/* дорожка → группа → параметр: каждый уровень глубже на 14px */
+.timeline .names .clip-row-heading.lvl1 { padding-left: 16px; }
+.timeline .names .clip-row-heading.lvl2 { padding-left: 30px; }
+.timeline .names .clip-row-name.lvl2 { padding-left: 30px; }
+.timeline .names .clip-row-name.lvl3 { padding-left: 44px; }
+.clip-curve-tools .key-strip .type-btn, .clip-curve-tools .key-strip select, .clip-curve-tools .key-strip input { height: 22px; padding-top: 0; padding-bottom: 0; font-size: 11.5px; }
+.inline-curve .vtick { position: absolute; left: 3px; transform: translateY(-50%); font: 10px/1 var(--mono); font-style: normal; color: #8b919b; pointer-events: none; z-index: 2; text-shadow: 0 0 3px #22252a, 0 0 3px #22252a; }
+/* заголовок видеодорожки: одна строка «имя · Видео», справа иконки */
+.timeline .names .v-head { gap: 3px; padding: 0 4px; }
+.timeline .names .v-head .track-name { flex: 1 1 40px; min-width: 36px; width: 0; height: 22px; padding: 0 5px; background: transparent; border: 1px solid transparent; color: var(--text); font-weight: 600; text-overflow: ellipsis; }
+.timeline .names .v-head .track-name:hover { border-color: var(--line); }
+.timeline .names .v-head .track-name:focus { background: var(--raised); border-color: var(--accent-line); outline: none; }
+.timeline .names .v-head .track-kind { flex: 0 0 auto; color: var(--quiet); font-size: 11px; }
+.timeline .names .v-head .mini.icon { flex: 0 0 auto; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid transparent; background: transparent; color: var(--text2); }
+.timeline .names .v-head .mini.icon svg { width: 14px; height: 14px; }
+.timeline .names .v-head .mini.icon:hover { background: var(--accent-soft); }
+.timeline .names .v-head .mini.icon.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.timeline .names .v-head .track-curve-select { flex: 0 0 auto; width: 26px; }
+.timeline .names-resize { position: absolute; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; }
+.timeline .names-resize:hover { background: var(--accent-soft); }
+.track-more { position: fixed; z-index: 70; min-width: 190px; display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--raised); border: 1px solid #3a3e46; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.track-more button { display: flex; align-items: center; gap: 8px; border: 0; background: none; text-align: left; padding: 5px 8px; border-radius: 5px; }
+.track-more button:hover { background: var(--accent-soft); }
+.track-more svg { width: 14px; height: 14px; }
+.track-more select { margin: 2px 4px; }
