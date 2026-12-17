@@ -38,6 +38,7 @@ describe('эффекты', () => {
   it('окно эффектов: категории, превью, поиск; пресет глитча на текст', async () => {
     const before = await frame(2);
     await page.getByRole('button', { name: 'Добавить эффект: Заголовок' }).click();
+    await page.getByRole('button', { name: 'Превью и пресеты…' }).click(); // маленькая панель рядом; окно с превью — по ссылке в ней
     const dlg = page.getByRole('dialog', { name: 'Эффекты' });
     await dlg.waitFor();
     expect(await dlg.locator('.fx-tile').count()).toBeGreaterThanOrEqual(16);
@@ -72,14 +73,17 @@ describe('эффекты', () => {
 
   it('свой пресет из отмеченных эффектов → «Мои»', async () => {
     const sec = page.locator('.fx-section');
-    await sec.getByRole('checkbox', { name: /Отметить Свечение/ }).check();
-    await sec.getByRole('checkbox', { name: /Отметить Глитч/ }).check();
+    for (const name of ['Свечение', 'Глитч']) {
+      await sec.getByRole('button', { name: `Действия: ${name}` }).click();
+      await page.getByRole('menuitem', { name: /Отметить для пресета/ }).click();
+    }
     await sec.getByRole('button', { name: /Сохранить как пресет \(2\)/ }).click();
     await sec.getByRole('textbox', { name: 'Название пресета' }).fill('Неоновый сбой');
     await sec.getByRole('button', { name: 'Сохранить' }).click();
     expect(await M<string[][]>(`return m.fxPresets.map((p) => p.items.map((i) => i.type));`)).toEqual([['glow', 'glitch']]);
     await M(`m.select({ kind: 'layer', shot: 'b', id: 'line' }); m.seek(5);`);
     await page.getByRole('button', { name: /Добавить эффект: Строка/ }).click();
+    await page.getByRole('button', { name: 'Превью и пресеты…' }).click();
     const dlg = page.getByRole('dialog', { name: 'Эффекты' });
     await dlg.getByRole('group', { name: 'Категории эффектов' }).getByRole('button', { name: /^Мои/ }).click();
     await dlg.getByRole('button', { name: /Неоновый сбой/ }).first().click();

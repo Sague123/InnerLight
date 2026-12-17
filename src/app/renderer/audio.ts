@@ -1,6 +1,7 @@
 import { clipGain } from '../../core/audio.js';
 import type { AudioClipT, ProjectDoc } from '../../core/schema.js';
 import { clipWarp, linkedMediaLayer, renderVarispeed } from '../../core/varispeed.js';
+import { sniffAudio, type Sniffed } from './audio-sniff.js';
 
 /**
  * Звук: декодирование (декодер Chromium понимает WAV, MP3, AAC/M4A, FLAC, OGG/Opus),
@@ -12,6 +13,7 @@ export class AudioEngine {
   readonly ctx = new AudioContext({ latencyHint: 'interactive' });
   #buffers = new Map<string, AudioBuffer>();
   #peaks = new Map<string, Float32Array>();
+  #sniffed = new Map<string, Sniffed>();
   #sources: AudioBufferSourceNode[] = [];
   #startCtx = 0;
   #startT = 0;
@@ -22,10 +24,19 @@ export class AudioEngine {
   get playing() { return this.#playing; }
   has(file: string) { return this.#buffers.has(file); }
   duration(file: string) { return this.#buffers.get(file)?.duration ?? 0; }
+  /** Что известно о декодированном файле (пусто, пока файл не загружен). */
+  facts(file: string | null): { sampleRate?: number; channels?: number; duration?: number } {
+    const b = file ? this.#buffers.get(file) : undefined;
+    if (!b) return {};
+    // частота — из заголовка файла (буфер пересчитан под звуковую карту); число каналов буфер сохраняет
+    const f = this.#sniffed.get(file!);
+    return { ...(f?.sampleRate ? { sampleRate: f.sampleRate } : {}), channels: f?.channels ?? b.numberOfChannels, duration: b.duration };
+  }
 
   async load(file: string, read: () => Promise<Uint8Array>): Promise<void> {
     if (this.#buffers.has(file)) return;
     const bytes = await read();
+    this.#sniffed.set(file, sniffAudio(bytes));
     const copy = bytes.slice().buffer; // decodeAudioData забирает буфер себе
     this.#buffers.set(file, await this.ctx.decodeAudioData(copy));
   }

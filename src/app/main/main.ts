@@ -9,7 +9,7 @@ import { PrefsStore } from '../../node/prefs.js';
 import { appendJournal, openProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
 import { registerClaudeIpc } from './claude.js';
 import { cancelExport, parseExportArgs, registerExportIpc, runExport, type ExportRequest } from './export.js';
-import { allowDoc, registerMediaIpc, registerMediaScheme } from './media.js';
+import { allowDoc, readable, registerMediaIpc, registerMediaScheme } from './media.js';
 
 registerMediaScheme();
 
@@ -107,6 +107,7 @@ function registerIpc() {
 
   ipcMain.handle('app:reveal', (_e, dir: string) => shell.openPath(dir));
   ipcMain.handle('app:showFile', (_e, file: string) => shell.showItemInFolder(file));
+  ipcMain.handle('app:showMedia', (_e, dir: string, rel: string) => shell.showItemInFolder(readable(dir, rel)));
 
   // экспорт из окна: без out — диалог сохранения
   registerExportIpc();

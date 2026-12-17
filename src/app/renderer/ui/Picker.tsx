@@ -35,7 +35,15 @@ export function itemsOf(kinds: readonly NodeKind[], filter: (type: string) => bo
  * Кнопка «+ …» с выпадающим списком: поиск сверху, разбивка по категориям, стрелки и Enter.
  * Заменяет длинные select'ы эффектов, модулей и слоёв.
  */
-export function Picker({ label, text, items, onPick }: { label: string; text: string; items: PickItem[]; onPick: (value: string) => void }) {
+export function Picker({ label, text, items, onPick, className, align, footer }: {
+  label: string; text: string; items: PickItem[]; onPick: (value: string) => void;
+  /** Классы кнопки (например, `primary small`). */
+  className?: string;
+  /** `right` — панель правым краем у кнопки (кнопка у правого края панели). */
+  align?: 'right';
+  /** Строка внизу панели (например, «Превью и пресеты…»); получает функцию закрытия. */
+  footer?: (close: () => void) => React.ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [hi, setHi] = useState(0);
@@ -44,7 +52,7 @@ export function Picker({ label, text, items, onPick }: { label: string; text: st
   /** Список — поверх всего окна (панели с прокруткой его бы обрезали): под кнопкой, а если внизу тесно — над ней. */
   const toggle = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const left = Math.max(8, Math.min(r.left, innerWidth - 258));
+    const left = Math.max(8, Math.min(align === 'right' ? r.right - 250 : r.left, innerWidth - 258));
     setPos(innerHeight - r.bottom > 300 ? { left, top: r.bottom + 4 } : { left, bottom: innerHeight - r.top + 4 });
     setOpen(!open); setHi(0);
   };
@@ -60,7 +68,7 @@ export function Picker({ label, text, items, onPick }: { label: string; text: st
   const pick = (v: string) => { setOpen(false); setQ(''); onPick(v); };
   return (
     <div className="picker" ref={box}>
-      <button aria-label={label} aria-haspopup="listbox" aria-expanded={open} onClick={toggle}>{text}</button>
+      <button className={className} aria-label={label} aria-haspopup="listbox" aria-expanded={open} onClick={toggle}>{text}</button>
       {open && createPortal(
         <div className="picker-pop" role="dialog" aria-label={label} style={pos} ref={pop}>
           <input type="search" autoFocus aria-label={`${label}: поиск`} placeholder="Поиск…" value={q} onChange={(e) => { setQ(e.target.value); setHi(0); }}
@@ -79,7 +87,7 @@ export function Picker({ label, text, items, onPick }: { label: string; text: st
                 {shown.filter((i) => i.group === g).map((i) => {
                   const n = ordered.indexOf(i);
                   return (
-                    <button key={i.value} role="option" aria-selected={n === hi} className={n === hi ? 'hi' : ''} onMouseEnter={() => setHi(n)} onClick={() => pick(i.value)}>
+                    <button key={i.value} data-value={i.value} role="option" aria-selected={n === hi} className={n === hi ? 'hi' : ''} onMouseEnter={() => setHi(n)} onClick={() => pick(i.value)}>
                       {i.label}{i.note && <span className="quiet small"> · {i.note}</span>}
                     </button>
                   );
@@ -87,6 +95,7 @@ export function Picker({ label, text, items, onPick }: { label: string; text: st
               </div>
             ))}
           </div>
+          {footer && <div className="picker-foot">{footer(() => setOpen(false))}</div>}
         </div>,
         document.body,
       )}

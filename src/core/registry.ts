@@ -21,6 +21,10 @@ export interface ParamSpec {
   animatable?: boolean;
   /** 'main' — видно сразу в инспекторе; 'all' — в «Все параметры». */
   tier?: 'main' | 'all';
+  /** Как показывать число человеку: 'percent' — 0…1 как 0…100 %. В документе остаётся само число. */
+  display?: 'percent';
+  /** У вектора можно связать оси: правка одной двигает остальные пропорционально (размеры, масштабы). */
+  link?: boolean;
 }
 
 export type NodeKind = 'layer' | 'effect' | 'module' | 'animator' | 'material' | 'behavior' | 'transition' | 'shot';
@@ -103,8 +107,8 @@ const main = { tier: 'main' as const };
 const transform = {
   position: v3('Позиция', [0, 0, 0], main),
   rotation: v3('Поворот', [0, 0, 0], { ...main, unit: '°' }),
-  scale: n('Масштаб', 1, { ...main, min: 0 }),
-  opacity: n('Прозрачность', 1, { ...main, min: 0, max: 1 }),
+  scale: n('Масштаб', 1, { ...main, min: 0, display: 'percent' }),
+  opacity: n('Прозрачность', 1, { ...main, min: 0, max: 1, display: 'percent' }),
 };
 
 /* ───────────── Шот ───────────── */
@@ -189,7 +193,7 @@ register({
     decay: n('Затухание', 2, { min: 0, max: 4 }),
     angle: n('Угол конуса', 30, { min: 1, max: 179, unit: '°' }),
     softness: n('Мягкость края', 0.3, { min: 0, max: 1 }),
-    size: v2('Размер (area)', [1, 1]),
+    size: v2('Размер (area)', [1, 1], { link: true }),
     castShadow: b('Тени', true, { animatable: false }),
     shadowSoftness: n('Мягкость теней', 0.4, { min: 0, max: 1 }),
   },
@@ -218,7 +222,7 @@ register({
     seed: n('Сид', 1, { animatable: false }),
     maxParticles: n('Максимум частиц', 20000, { min: 1, max: 500000, animatable: false }),
     prewarm: n('Прогрев', 0, { min: 0, unit: 'с', animatable: false }),
-    opacity: n('Прозрачность', 1, { min: 0, max: 1 }),
+    opacity: n('Прозрачность', 1, { min: 0, max: 1, display: 'percent' }),
   },
 });
 
@@ -357,7 +361,7 @@ register({
 const modules: [string, string, Record<string, ParamSpec>][] = [
   ['spawnRate', 'Спавн: поток', { rate: n('Частиц в секунду', 100, { ...main, min: 0 }) }],
   ['spawnBurst', 'Спавн: вспышки', { count: n('Частиц за вспышку', 200, { ...main, min: 0 }), on: e('По', ['beat', 'kick', 'snare', 'hat', 'bass', 'markers', 'times'], 'kick', { ...main, animatable: false }), times: { type: 'numlist', label: 'Моменты (с)', default: [], animatable: false } }],
-  ['shape', 'Форма', { kind: e('Форма', ['point', 'box', 'sphere', 'text', 'mesh'], 'point', { ...main, animatable: false }), size: v3('Размер', [1, 1, 1]), source: txt('Слой-источник', '', { animatable: false }) }],
+  ['shape', 'Форма', { kind: e('Форма', ['point', 'box', 'sphere', 'text', 'mesh'], 'point', { ...main, animatable: false }), size: v3('Размер', [1, 1, 1], { link: true }), source: txt('Слой-источник', '', { animatable: false }) }],
   ['init', 'Начальные параметры', { life: n('Жизнь', 1.5, { ...main, min: 0.01, unit: 'с' }), lifeVar: n('Разброс жизни', 0.3, { min: 0, max: 1 }), size: n('Размер', 0.03, { ...main, min: 0 }), sizeVar: n('Разброс размера', 0.5, { min: 0, max: 1 }), speed: n('Скорость', 1, { min: 0 }), speedVar: n('Разброс скорости', 0.5, { min: 0, max: 1 }), direction: v3('Направление', [0, 1, 0]), spread: n('Конус', 30, { min: 0, max: 180, unit: '°' }), color: col('Цвет', '#FF9F43', main) }],
   ['gravity', 'Гравитация', { strength: n('Сила', -1, main) }],
   ['curl', 'Curl-шум', { strength: n('Сила', 0.5, main), scale: n('Масштаб', 1, { min: 0.01 }), speed: n('Скорость', 0.5) }],

@@ -197,9 +197,29 @@ export class AppModel {
   deleteFxPreset(id: string) { this.fxPresets = this.fxPresets.filter((p) => p.id !== id); savePref('fxPresets', this.fxPresets); this.changed(); }
   /** Положить эффекты (один или набор из пресета) в стек одной записью истории. */
   addEffects(target: string, items: { type: string; params?: Record<string, unknown> }[], reason = 'эффект') {
-    return this.dispatch(items.map((it) => ({ type: 'add_stack', target, item: { type: it.type, ...(it.params && Object.keys(it.params).length ? { params: it.params } : {}) } })), reason);
+    const before = new Set(this.stackOf(target).map((i) => i.id));
+    const ok = this.dispatch(items.map((it) => ({ type: 'add_stack', target, item: { type: it.type, ...(it.params && Object.keys(it.params).length ? { params: it.params } : {}) } })), reason);
+    // свежедобавленный эффект сразу раскрыт, чтобы его параметры были перед глазами
+    if (ok) for (const i of this.stackOf(target)) if (!before.has(i.id)) this.fxOpen.set(`${target}/${i.id}`, true);
+    return ok;
   }
-
+  /** Стек слоя (`shots/s/layers/l`) или пост шота (`shots/s`). */
+  stackOf(target: string): { id: string }[] {
+    const s = target.split('/'), shot = this.doc?.shots.find((x) => x.id === s[1]);
+    if (!shot) return [];
+    return s[2] === 'layers' ? shot.layers.find((l) => l.id === s[3])?.stack ?? [] : shot.post;
+  }
+  /** Раскрытые карточки эффектов (ключ — путь + id). Вид, не документ: сворачивание эффект не выключает. */
+  fxOpen = new Map<string, boolean>();
+  /** Параметры с раскрытой кривой под строкой. */
+  curveOpen = new Set<string>();
+  toggleCurve(path: string, on?: boolean) {
+    const open = on ?? !this.curveOpen.has(path);
+    open ? this.curveOpen.add(path) : this.curveOpen.delete(path);
+    this.changed();
+  }
+  /** Связаны ли оси вектора в поле (вид; по умолчанию — если равны). */
+  linkedAxes = new Map<string, boolean>();
   /** Окно справки. */
   helpOpen = false;
   hotkeysOpen = false;
@@ -1114,6 +1134,25 @@ export class AppModel {
     cmds.push({ type: 'add_layer', shot, layer: { type: 'media', name: media.name, source: `media:${media.id}`, params: media.kind === 'gif' ? { end: 'loop' } : {} } });
     if (media.kind === 'video' && media.audio) cmds.push({ type: 'add_audio', clip: { name: media.name, file: media.file, role: 'sfx', offset: r4(place.start), dur: r4(len), link: shot } });
     if (this.dispatch(cmds, `медиа ${media.name}`)) { void this.loadAudio(); this.media?.load(this.doc!); }
+  }
+
+  /* ─── файл клипа ─── */
+  /** Показать файл клипа в Finder / проводнике. */
+  showClipFile(file: string | null) { const dir = this.project?.dir; if (dir && file) void this.api.showMedia(dir, file); }
+  /** Подменить файл аудиоклипа другим (копия в проект); окно клипа сжимается под короткий файл, анализ старого файла сбрасывается. Одна запись истории. */
+  async replaceAudioFile(id: string, paths?: string[]) {
+    const dir = this.project?.dir;
+    if (!dir) return;
+    const [f] = await this.api.importAudio(dir, paths);
+    if (!f) return;
+    try { await this.audio.load(f.file, () => this.api.readMedia(dir, f.file)); }
+    catch (e) { return this.toast(`Не удалось прочитать «${f.name}»: ${(e as Error).message}`, 'error'); }
+    const c = this.doc?.audio.find((x) => x.id === id);
+    if (!c) return;
+    const len = this.audio.duration(f.file);
+    const cmds: unknown[] = [{ type: 'set_audio', clip: id, file: f.file, name: f.name, ...(c.dur !== null && len > 0 && c.in + c.dur > len ? { dur: r4(Math.max(0.05, len - c.in)) } : {}) }];
+    if (c.analysis) cmds.push({ type: 'set_analysis', clip: id, analysis: null });
+    if (this.dispatch(cmds, `заменить файл: ${f.name}`)) this.toast(`Файл клипа заменён на «${f.name}»`, 'info', { label: 'Отменить', run: () => this.undo() });
   }
 
   /* ─── длина клипа и аудиоклипы ─── */
