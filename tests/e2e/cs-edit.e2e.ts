@@ -82,6 +82,7 @@ async function exportPng(target: string, range: { from: number; to: number } | n
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+E' : 'Control+E');
     await dlg.waitFor();
   }
+  if (range) await page.getByRole('combobox', { name: 'Что экспортировать' }).selectOption('range'); // диапазон — только по явному выбору
   await page.getByRole('combobox', { name: 'Формат' }).selectOption('png');
   await page.getByRole('combobox', { name: 'Размер', exact: true }).selectOption('1');
   await page.getByRole('combobox', { name: 'Motion blur' }).selectOption('1');

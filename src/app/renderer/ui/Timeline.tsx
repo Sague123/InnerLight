@@ -14,6 +14,7 @@ import { ClipThumbnail } from './ClipThumbnail.js';
 import { InlineCurve } from './InlineCurve.js';
 import { KeyOperations } from './KeyOperations.js';
 import { KeyStrip } from './KeyStrip.js';
+import { ToolStrip } from './ToolStrip.js';
 import { findKeys, keyVisible, type KeyRef } from '../keys-edit.js';
 import { fitSpan } from '../graph-math.js';
 import { useModel } from './App.js';
@@ -33,6 +34,8 @@ type ClipPreview = Pick<AudioClipT, 'id' | 'track' | 'offset' | 'in' | 'dur' | '
 const vtH = (collapsed: boolean) => (collapsed ? 20 : 38);
 /** Строка линейки: сверху секунды, ниже — метки. */
 const RULER_H = 34;
+/** Ширина вертикальной полоски инструментов слева от имён. */
+const TOOLS_W = 32;
 /** Шаг подписей линейки (с) так, чтобы подписи не слипались. */
 const SECOND_STEPS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
 const secondsLabel = (t: number, step: number) => { if (step >= 60) return `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`; if (step >= 1) return t % 60 === 0 && t > 0 ? `${t / 60}:00` : `${Math.round(t)}с`; return `${t.toFixed(step < 0.1 ? 2 : 1)}с`; };
@@ -113,13 +116,34 @@ export function Timeline({ model }: { model: AppModel }) {
     const owner = strip.at(-1) && /^shots\/([^/]+)/.exec(strip.at(-1)!.path)?.[1];
     return spans.find(({ shot }) => shot.id === owner) ?? spans.find(({ start, end }) => model.time >= start && model.time < end);
   })();
+  const focusClipRef = useRef(focusClip), fitClipRef = useRef<() => void>(() => {});
+  focusClipRef.current = focusClip;
   const fitClip = () => {
     const sc = scroller.current;
     if (!sc || !focusClip) return;
     const f = fitSpan([focusClip.start, focusClip.end], sc.clientWidth);
     model.zoom = f.zoom; model.changed();
-    requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; });
+    requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; model.emitView(); });
   };
+  fitClipRef.current = fitClip;
+  // шапка показывает и меняет видимую область этого таймлайна; сам документ она не трогает
+  useEffect(() => {
+    const sc = scroller.current; if (!sc) return;
+    const get = (): [number, number] => [sc.scrollLeft / model.zoom, (sc.scrollLeft + sc.clientWidth) / model.zoom];
+    model.views.montage = {
+      get,
+      set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); },
+      fitClip: () => fitClipRef.current(),
+      canFitClip: () => !!focusClipRef.current,
+      fitAll: () => { model.zoom = clampZoom((sc.clientWidth - 20) / model.doc!.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; model.emitView(); }); },
+    };
+    const emit = () => model.emitView();
+    sc.addEventListener('scroll', emit);
+    const ro = new ResizeObserver(emit); ro.observe(sc);
+    emit();
+    return () => { sc.removeEventListener('scroll', emit); ro.disconnect(); if (model.views.montage?.get === get) delete model.views.montage; };
+  }, [model]);
+  useEffect(() => { model.emitView(); }, [model, model.zoom]);
   useEffect(() => {
     const sc = scroller.current; if (!sc) return;
     const key = model.compositionViewKey, saved = model.timelineScroll.get(key);
@@ -630,24 +654,6 @@ export function Timeline({ model }: { model: AppModel }) {
           if (media.length) await model.importMedia(media, inside ? { t, ...(vtrackAtY(e.clientY) ? { track: vtrackAtY(e.clientY)! } : {}) } : undefined);
         })();
       }}>
-      <div className="toolbar">
-        <button onClick={() => model.addMarker()} title="M">Метка · M</button>
-        <button onClick={() => model.setRangeEdge('in')} title="Вход отрезка в плейхед: плеер крутит отрезок, экспорт может взять только его">Вход · I</button>
-        <button onClick={() => model.setRangeEdge('out')} title="Выход отрезка в плейхед">Выход · O</button>
-        {doc.comp.range && <button className="ghost" onClick={() => model.clearRange()} title="Убрать отрезок (Alt+X)">× отрезок</button>}
-        <button className={model.snap ? 'on' : ''} onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап к долям</button>
-        <label className="row small quiet" style={{ gap: 4 }} title="Длина клипа (с). Ещё — тянуть конец клипа на таймлайне">Длина
-          <input key={doc.comp.duration} className="dur-input" type="number" aria-label="Длина клипа" min={0.1} step={0.1} defaultValue={doc.comp.duration}
-            onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
-            onBlur={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) model.setDuration(v); else e.target.value = String(doc.comp.duration); }} />с</label>
-        {analyzedTrack && <button className="primary" disabled={model.analysis[analyzedTrack.id]?.status === 'running' || !analyzedTrack.file || !model.audio.has(analyzedTrack.file)} onClick={() => void model.analyze(analyzedTrack.id)}>{model.analysis[analyzedTrack.id]?.status === 'running' ? 'Анализ…' : 'Анализ аудио…'}</button>}
-        <div className="grow" />
-        <span className="quiet small">Масштаб</span>
-        <button className="ghost small" title="Показать весь клип: выбранный клип (или клип с выделенными ключами, или под плейхедом) по ширине окна. Ключи и кривые не меняются" disabled={!focusClip} onClick={fitClip}>Показать весь клип</button>
-        <button className="ghost small" title="Вся композиция по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 20) / doc.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; }); }}>Вся композиция</button>
-        {model.selectedKeys.length > 0 && <KeyOperations model={model} />}
-        <ZoomSlider model={model} />
-      </div>
       {more && (() => {
         const vt = doc.videoTracks.find((t) => t.id === more.id);
         if (!vt) return null;
@@ -663,8 +669,9 @@ export function Timeline({ model }: { model: AppModel }) {
           </select>}
         </div>, document.body);
       })()}
-      <div className="body" style={{ gridTemplateColumns: `${namesW}px minmax(0, 1fr)` }}>
-        <div className="names-resize" role="separator" aria-orientation="vertical" aria-label="Ширина колонки имён" title="Потяни, чтобы изменить ширину колонки" style={{ left: namesW - 3 }} onPointerDown={resizeNames} />
+      <div className="body" style={{ gridTemplateColumns: `${TOOLS_W}px ${namesW}px minmax(0, 1fr)` }}>
+        <ToolStrip model={model} />
+        <div className="names-resize" role="separator" aria-orientation="vertical" aria-label="Ширина колонки имён" title="Потяни, чтобы изменить ширину колонки" style={{ left: TOOLS_W + namesW - 3 }} onPointerDown={resizeNames} />
         <div className="names" ref={names} onContextMenu={(e) => model.openMenu(e, 'timeline')}>{rows.map((r) => {
           if (r.vtrack) {
             const vt = r.vtrack, solo = model.videoSolo.has(vt.id), col = model.videoCollapsed.has(vt.id);
@@ -727,6 +734,13 @@ export function Timeline({ model }: { model: AppModel }) {
               </div>
             );
           }
+          if (r.id === 'ruler') return (
+            <div key={r.id} style={{ height: r.h }}>
+              <span className="grow">{r.name}</span>
+              <input key={doc.comp.duration} className="dur-input" type="number" aria-label="Длина клипа" title="Длина клипа (с). Ещё — тянуть конец клипа на таймлайне" min={0.1} step={0.1} defaultValue={doc.comp.duration}
+                onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+                onBlur={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) model.setDuration(v); else e.target.value = String(doc.comp.duration); }} />
+            </div>);
           return <div key={r.id} style={{ height: r.h, color: r.band ? BAND[r.band][1] : undefined }}>{r.name}</div>;
         })}</div>
         <div className="scroller" ref={scroller} onContextMenu={(e) => model.openMenu(e, 'timeline')}>

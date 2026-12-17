@@ -459,6 +459,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       if (doc) {
         let t = model.time;
         if (primary && model.playing && model.loopPlayback(t)) t = model.time;
+        const lim = primary && model.playing ? model.sceneLimit() : null;
+        if (lim && t >= lim.b) { model.pause(); model.seek(lim.b, { free: true }); t = lim.b; } // «Сцена»: остановка на последнем кадре открытого шота
         if (primary && model.playing && t >= doc.comp.duration) model.pause();
         if (primary && !model.dragDoc && cache.sync(String(model.store?.seq ?? 0))) { model.stopPrerender(); model.changed(); }
         const pr = primary ? model.prerender : null;

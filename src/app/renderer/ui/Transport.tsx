@@ -31,13 +31,6 @@ export function Transport({ model }: { model: AppModel }) {
         {model.prerender ? <button className="on" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер {Math.round(((model.prerender.next - model.prerender.from) / (model.prerender.to - model.prerender.from + 1)) * 100)} % ✕</button> : <button onClick={() => model.startPrerender()} title="Отрендерить выделенный шот или клип в память">Пререндер</button>}
       </span>
       <div className="grow" />
-      <div className="transport-tools" role="group" aria-label="Инструменты таймлайна">
-        {([['select', 'Выбор'], ['blade', 'Лезвие'], ['marker', 'Метка']] as const).map(([id, label]) =>
-          <button key={id} className={model.timelineTool === id ? 'on' : 'ghost'} aria-label={label}
-            aria-pressed={model.timelineTool === id} title={label} onClick={() => { model.timelineTool = id; model.changed(); }}><Icon name={id} /></button>)}
-        <button className={model.snap ? 'on' : 'ghost'} aria-label="Магнит" aria-pressed={model.snap}
-          title="Привязка к долям, меткам и краям клипов" onClick={() => { model.snap = !model.snap; model.changed(); }}><Icon name="magnet" /></button>
-      </div>
       <span className="quiet mono small" ref={bar}>{barBeatLabel(doc.grid, model.time)}</span>
     </div>
   );

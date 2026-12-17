@@ -1,3 +1,4 @@
+import { HeaderRanges } from './HeaderRanges.js';
 import { Icon } from './Icons.js';
 import { KeyOperationDialog } from './KeyOperations.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -114,6 +115,7 @@ function Header({ model }: { model: AppModel }) {
         })}
       </div>
       <span className="quiet" title={model.project?.dir}>{model.project?.name} · {model.saveState === 'saved' ? 'сохранено' : model.saveState === 'saving' ? 'сохраняю…' : 'ошибка сохранения'}</span>
+      <HeaderRanges model={model} />
       <div className="grow" />
       <button aria-label="Отменить" title="Отменить (Ctrl/Cmd+Z)" disabled={!model.store?.canUndo} onClick={() => model.undo()}>↶</button>
       <button aria-label="Повторить" title="Повторить (Shift+Ctrl/Cmd+Z)" disabled={!model.store?.canRedo} onClick={() => model.redo()}>↷</button>
