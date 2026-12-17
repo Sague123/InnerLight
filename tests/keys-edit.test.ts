@@ -4,7 +4,7 @@ import { createProject } from '../src/core/defaults.js';
 import { evalContext, evaluateParam } from '../src/core/evaluate.js';
 import { Store } from '../src/core/store.js';
 import { resolveTime, timeContext } from '../src/core/time.js';
-import { addKeyCommand, copyKeys, dragHandleCommands, easeCommands, findKeys, handleGeoms, keyOperationCommands, moveKeysCommands, pasteCommands, scaleAround, shiftBy } from '../src/app/renderer/keys-edit.js';
+import { addKeyCommand, bezierCommands, copyKeys, dragHandleCommands, easeCommands, editKeyCommands, findKeys, handleGeoms, handleModeCommands, keySpan, keyOperationCommands, keyVisible, moveKeysCommands, pasteCommands, scaleAround, shiftBy } from '../src/app/renderer/keys-edit.js';
 import { paramRef } from '../src/app/renderer/params.js';
 
 const OP = 'shots/a/layers/t/params/opacity', POS = 'shots/a/layers/t/params/position';
@@ -163,5 +163,100 @@ describe('групповые операции этапа 20', () => {
     expect(post[1]!.enabled).toBe(false);
     expect(s.undo().ok).toBe(true);
     expect(s.doc.shots[0]!.post).toHaveLength(1);
+  });
+});
+
+describe('быстрая строка ключа и независимые ручки', () => {
+  const key = (s: Store, id: string) => paramRef(s.doc, OP)!.param!.keys.find((k) => k.id === id)!;
+  /** Три ключа по Безье: у среднего есть и левая (in), и правая (out) ручка. */
+  function bez() {
+    const s = store();
+    run(s, [
+      { type: 'set_key', target: OP, key: { id: 'o1', time: { s: 0 }, v: 0, ease: 'bezier', out: [0.3, 0.1] } },
+      { type: 'set_key', target: OP, key: { id: 'o2', time: { s: 1 }, v: 1, ease: 'bezier', in: [0.6, 0.9], out: [0.3, 0.4] } },
+      { type: 'set_key', target: OP, key: { id: 'o3', time: { s: 2 }, v: 0, in: [0.7, 0.8] } },
+    ]);
+    return s;
+  }
+  const side = (s: Store, kind: 'in' | 'out') => handleGeoms(findKeys(s.doc, [{ path: OP, id: 'o2' }])[0]!, 0).find((h) => h.kind === kind)!;
+
+  it('независимые ручки: левую тянем — правая не двигается (ни по времени, ни по наклону)', () => {
+    const s = bez();
+    run(s, handleModeCommands(s.doc, [{ path: OP, id: 'o2' }], true));
+    expect(key(s, 'o2').broken).toBe(true);
+    const outBefore = key(s, 'o2').out, nextIn = key(s, 'o3').in;
+    run(s, dragHandleCommands(s.doc, side(s, 'in'), 0, 0.55, 0.3, false)); // даже без Alt: режим уже независимый
+    const o2 = key(s, 'o2');
+    expect(o2.in).not.toEqual([0.6, 0.9]);
+    expect(o2.in![0]).toBeCloseTo(0.55, 3);
+    expect(o2.out).toEqual(outBefore);
+    expect(key(s, 'o3').in).toEqual(nextIn);
+  });
+
+  it('независимые ручки: правую тянем — левая не двигается', () => {
+    const s = bez();
+    run(s, handleModeCommands(s.doc, [{ path: OP, id: 'o2' }], true));
+    const inBefore = key(s, 'o2').in;
+    run(s, dragHandleCommands(s.doc, side(s, 'out'), 0, 1.4, 0.9, false));
+    expect(key(s, 'o2').in).toEqual(inBefore);
+    expect(key(s, 'o2').out).not.toEqual([0.3, 0.4]);
+  });
+
+  it('связанные ручки: левую тянем — правая поворачивается (контраст с независимыми)', () => {
+    const s = bez();
+    const outBefore = key(s, 'o2').out;
+    run(s, dragHandleCommands(s.doc, side(s, 'in'), 0, 0.55, 0.3, false));
+    expect(key(s, 'o2').out).not.toEqual(outBefore);
+  });
+
+  it('режим «связаны» снимает признак; режим применяется к нескольким ключам сразу', () => {
+    const s = bez();
+    const refs = [{ path: OP, id: 'o1' }, { path: OP, id: 'o2' }];
+    run(s, handleModeCommands(s.doc, refs, true));
+    expect(key(s, 'o1').broken && key(s, 'o2').broken).toBe(true);
+    run(s, handleModeCommands(s.doc, refs, false));
+    expect(key(s, 'o1').broken).toBeUndefined();
+    expect(key(s, 'o2').broken).toBeUndefined();
+  });
+
+  it('тип «Безье» из меню сохраняет форму прежней кривой; уже Безье — без команд', () => {
+    const s = store(); // o1 — linear, o2 — linear, o3 — ease
+    const ctx = () => evalContext(s.doc), v = (t: number) => evaluateParam(ctx(), paramRef(s.doc, OP)!.param!, t, OP) as number;
+    const before = [0.1, 0.4, 0.7, 1.2, 1.6].map(v);
+    run(s, bezierCommands(s.doc, [{ path: OP, id: 'o1' }, { path: OP, id: 'o2' }]));
+    expect(key(s, 'o1').ease).toBe('bezier');
+    expect(key(s, 'o2').ease).toBe('bezier');
+    [0.1, 0.4, 0.7, 1.2, 1.6].forEach((t, i) => expect(v(t)).toBeCloseTo(before[i]!, 4));
+    expect(bezierCommands(s.doc, [{ path: OP, id: 'o1' }])).toEqual([]);
+    expect(easeCommands(s.doc, [{ path: OP, id: 'o1' }], 'bezier')).toEqual([]);
+    // и обратно в пресет: «Ступенька»
+    run(s, easeCommands(s.doc, [{ path: OP, id: 'o1' }], 'hold'));
+    expect(key(s, 'o1').ease).toBe('hold');
+  });
+
+  it('время и значение из строки: время сдвигает группу, значение — тот же параметр на ту же разность, привязка к долям держится', () => {
+    const s = store();
+    const refs = [{ path: OP, id: 'o1' }, { path: OP, id: 'o2' }];
+    run(s, editKeyCommands(s.doc, refs, { path: OP, id: 'o2' }, { time: 1.5 })); // o2 был на beat 2 = 1 с
+    expect(times(s, OP)).toEqual([0.5, 1.5, 2]);
+    expect(key(s, 'o2').time).toEqual({ beat: 3 });
+    const vrefs = [{ path: OP, id: 'o1' }, { path: OP, id: 'o3' }]; // оба на 0
+    run(s, editKeyCommands(s.doc, vrefs, { path: OP, id: 'o3' }, { value: 0.5 }));
+    expect(key(s, 'o3').v).toBe(0.5);
+    expect(key(s, 'o1').v).toBe(0.5); // 0 + 0.5
+    expect(key(s, 'o2').v).toBe(1); // не выделен
+    expect(editKeyCommands(s.doc, refs, { path: OP, id: 'o2' }, { value: 1, time: 1.5 })).toEqual([]); // ничего не изменилось
+  });
+});
+
+describe('границы клипа для ключей', () => {
+  it('ключ виден внутри своего шота (края включены), за краем скрыт; после раздвижения края — снова виден', () => {
+    const s = store(); // шот a: 0…4 с
+    expect(keySpan(s.doc, OP)).toEqual([0, 4]);
+    expect(keyVisible(s.doc, { path: OP, t: 0 })).toBe(true);
+    expect(keyVisible(s.doc, { path: OP, t: 4 })).toBe(true);
+    expect(keyVisible(s.doc, { path: OP, t: 4.2 })).toBe(false);
+    run(s, [{ type: 'set_shot', shot: 'a', end: { s: 6 } }]);
+    expect(keyVisible(s.doc, { path: OP, t: 4.2 })).toBe(true);
   });
 });

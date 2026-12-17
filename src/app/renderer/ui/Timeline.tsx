@@ -12,6 +12,9 @@ import { BLEND_LABELS, getSpec, isAnimatable, type BlendMode, type NodeKind } fr
 import { ClipThumbnail } from './ClipThumbnail.js';
 import { InlineCurve } from './InlineCurve.js';
 import { KeyOperations } from './KeyOperations.js';
+import { KeyStrip } from './KeyStrip.js';
+import { findKeys, keyVisible, type KeyRef } from '../keys-edit.js';
+import { fitSpan } from '../graph-math.js';
 import { useModel } from './App.js';
 import { SnapGuide } from './SnapGuide.js';
 import { Playhead, syncPlayhead } from './PlayheadTime.js';
@@ -87,6 +90,32 @@ export function Timeline({ model }: { model: AppModel }) {
   const doc = model.doc!;
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
   useWheelZoom(scroller, model);
+  const lastSpans = useRef('');
+  // ключи за краем клипа скрыты подрезкой: в выделении их быть не должно (иначе Delete или стрелки тронули бы невидимое)
+  useEffect(() => {
+    const spans = model.doc!.shots.map((s) => JSON.stringify([s.id, s.start, s.end])).join('|');
+    const changed = spans !== lastSpans.current; lastSpans.current = spans;
+    if (!changed || !model.selectedKeys.length) return; // только подрезка: ключи, сдвинутые операциями, выделение не теряют
+    const keep = findKeys(model.doc!, model.selectedKeys).filter((f) => keyVisible(model.doc!, f)).map((f) => ({ path: f.path, id: f.key.id }));
+    if (keep.length !== model.selectedKeys.length) { model.selectedKeys = keep; model.changed(); }
+  }, [model, model.selectedKeys, model.doc]);
+  const strip = findKeys(doc, model.selectedKeys).filter((f) => keyVisible(doc, f));
+  const stripRefs: KeyRef[] = strip.map((f) => ({ path: f.path, id: f.key.id }));
+  /** Клип, который показывает кнопка: выбранный на монтажной шкале, иначе тот, чьи ключи выделены, иначе под плейхедом. */
+  const focusClip = (() => {
+    const spans = shotSpans(doc);
+    const picked = spans.find(({ shot }) => model.isSelected({ kind: 'shot', id: shot.id }));
+    if (picked) return picked;
+    const owner = strip.at(-1) && /^shots\/([^/]+)/.exec(strip.at(-1)!.path)?.[1];
+    return spans.find(({ shot }) => shot.id === owner) ?? spans.find(({ start, end }) => model.time >= start && model.time < end);
+  })();
+  const fitClip = () => {
+    const sc = scroller.current;
+    if (!sc || !focusClip) return;
+    const f = fitSpan([focusClip.start, focusClip.end], sc.clientWidth);
+    model.zoom = f.zoom; model.changed();
+    requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; });
+  };
   useEffect(() => {
     const sc = scroller.current; if (!sc) return;
     const key = model.compositionViewKey, saved = model.timelineScroll.get(key);
@@ -568,12 +597,8 @@ export function Timeline({ model }: { model: AppModel }) {
       <div className="toolbar">
         <TimelineTools model={model} />
         {analyzedTrack && <button className="primary" disabled={model.analysis[analyzedTrack.id]?.status === 'running' || !analyzedTrack.file || !model.audio.has(analyzedTrack.file)} onClick={() => void model.analyze(analyzedTrack.id)}>{model.analysis[analyzedTrack.id]?.status === 'running' ? 'Анализ…' : 'Анализ аудио…'}</button>}
-        <div className="grow" />
-        <HeadTools>
-          <KeyOperations model={model} always />
-          <ZoomMenu model={model} />
-          <button className="ghost small" title="Весь клип по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 20) / doc.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; }); }}>Весь клип</button>
-        </HeadTools>
+        {strip.length > 0 ? <KeyStrip model={model} found={strip} refs={stripRefs} compact originHint="время на монтажной шкале" /> : <div className="grow" />}
+        <HeadTools><KeyOperations model={model} always /><ZoomMenu model={model} /><button className="ghost small" title="Показать весь клип" disabled={!focusClip} onClick={fitClip}>Показать весь клип</button><button className="ghost small" title="Вся композиция по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 20) / doc.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; }); }}>Вся композиция</button></HeadTools>
       </div>
       <div className="body">
         <div className="names" ref={names}>{rows.map((r) => {

@@ -490,3 +490,34 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .timeline .toolbar button:not(.on):not(.primary), .timeline .toolbar select { background: transparent; border-color: transparent; }
 .timeline .toolbar button:not(.on):not(.primary):hover:not(:disabled), .timeline .toolbar select:hover:not(:disabled) { background: var(--raised); border-color: var(--line); }
 .timeline .toolbar button, .timeline .toolbar select { height: 26px; padding-top: 2px; padding-bottom: 2px; font-size: 12px; }
+
+/* ───── Graph editor: быстрая строка ключа, список кривых, высота графика ───── */
+/* Зона захвата точек шире значка — её задаёт GRAB_RADIUS (graph-math.ts), подбор ближайшей цели идёт по фону графика. */
+.timeline .toolbar > .key-strip { flex: 1 0 auto; }
+.key-strip { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.key-strip > * { flex-shrink: 0; }
+.key-strip > .grow { flex: 1 1 0; min-width: 0; }
+.key-strip .type-wrap { position: relative; }
+.key-strip .type-btn { height: 26px; }
+.key-strip .type-btn { min-width: 104px; text-align: left; display: flex; justify-content: space-between; gap: 8px; }
+.key-strip .type-btn.on { background: var(--accent-soft); border-color: var(--accent-line); }
+.type-menu { position: fixed; z-index: 60; min-width: 150px; max-height: min(280px, 60vh); overflow-y: auto; background: var(--raised); border: 1px solid #3a3e46; border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; }
+.type-menu button { border: 0; background: none; text-align: left; padding: 5px 8px 5px 4px; border-radius: 5px; display: flex; align-items: center; gap: 4px; }
+.type-menu button:hover { background: var(--accent-soft); }
+.type-menu button.cur { color: var(--accent); }
+.type-menu button.more { color: var(--quiet); font-size: 11.5px; padding-top: 3px; padding-bottom: 3px; }
+.type-menu .tick { width: 14px; text-align: center; }
+.type-menu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
+.key-strip .strip-field { width: 76px; padding: 3px 6px; text-align: right; user-select: text; }
+.key-strip .strip-comp { width: 50px; }
+.key-strip .strip-handles { min-width: 160px; }
+.key-strip .strip-count { color: var(--text2); padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; white-space: nowrap; }
+.key-strip .strip-handles.compact { min-width: 112px; }
+.key-strip.compact .strip-field { width: 66px; }
+/* границы клипа на встроенном графике «Монтажа» */
+.inline-curve .curve-edge { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed #B9BEC8; pointer-events: none; z-index: 2; }
+.inline-curve .curve-edge.l { left: 0; }
+.inline-curve .curve-edge.r { right: 0; }
+.inline-curve .curve-edge i { position: absolute; bottom: 2px; font: 10px/1 var(--mono); font-style: normal; color: #B9BEC8; white-space: nowrap; }
+.inline-curve .curve-edge.l i { left: 4px; }
+.inline-curve .curve-edge.r i { right: 4px; }

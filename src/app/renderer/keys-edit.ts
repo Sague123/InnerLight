@@ -67,6 +67,7 @@ export function addKeyCommand(doc: ProjectDoc, path: string, t: number): Cmd | n
 
 /** Пресет кривой на выделенные ключи: ручки отрезка убираются (in у следующего ключа тоже). */
 export function easeCommands(doc: ProjectDoc, refs: KeyRef[], ease: KeyT['ease']): Cmd[] {
+  if (ease === 'bezier') return bezierCommands(doc, refs);
   const changes = new Map<string, { path: string; key: KeyT; patch: Record<string, unknown> }>();
   const update = (path: string, key: KeyT, patch: Record<string, unknown>) => {
     const id = `${path}|${key.id}`;
@@ -78,6 +79,56 @@ export function easeCommands(doc: ProjectDoc, refs: KeyRef[], ease: KeyT['ease']
     if (next?.key.in) update(f.path, next.key, { in: null });
   }
   return [...changes.values()].map(({ path, key, patch }) => ({ type: 'set_key', target: path, key: { id: key.id, time: key.time, v: key.v, ...patch } }));
+}
+
+/**
+ * «Безье» из меню типа: отрезок после ключа становится кубическим Безье с теми же ручками, что давал прежний тип
+ * (форма не прыгает — можно сразу тянуть ручки). Уже «по ручкам» — без изменений. У последнего ключа отрезка нет:
+ * просто помечается типом.
+ */
+export function bezierCommands(doc: ProjectDoc, refs: KeyRef[]): Cmd[] {
+  const cmds: Cmd[] = [];
+  for (const f of findKeys(doc, refs)) {
+    if (f.key.ease === 'bezier') continue;
+    const next = f.sorted[f.index + 1];
+    if (!next) { cmds.push({ type: 'set_key', target: f.path, key: { id: f.key.id, time: f.key.time, v: f.key.v, ease: 'bezier' } }); continue; }
+    const [out, nin] = segmentHandles(f.key, next.key);
+    cmds.push({ type: 'set_key', target: f.path, key: { id: f.key.id, time: f.key.time, v: f.key.v, ease: 'bezier', out } });
+    if (!next.key.in) cmds.push({ type: 'set_key', target: f.path, key: { id: next.key.id, time: next.key.time, v: next.key.v, in: nin } });
+  }
+  return cmds;
+}
+
+/** Режим ручек выделенных ключей: independent — левая и правая живут сами по себе, иначе связаны через ключ. */
+export function handleModeCommands(doc: ProjectDoc, refs: KeyRef[], independent: boolean): Cmd[] {
+  return findKeys(doc, refs).map((f) => ({ type: 'set_key', target: f.path, key: { id: f.key.id, time: f.key.time, v: f.key.v, broken: independent ? true : null } }));
+}
+
+/**
+ * Время и значение основного ключа из быстрой строки. Правка времени сдвигает всю группу на ту же разность,
+ * значение компоненты ci — все ключи того же параметра на ту же разность (как при перетаскивании).
+ */
+export function editKeyCommands(doc: ProjectDoc, refs: KeyRef[], primary: KeyRef, edit: { time?: number; value?: number; ci?: number }): Cmd[] {
+  const f = findKeys(doc, [primary])[0];
+  if (!f) return [];
+  const ci = edit.ci ?? 0;
+  const dv = edit.value !== undefined ? { path: f.path, ci, dv: edit.value - (comps(f.key.v)[ci] ?? 0) } : undefined;
+  const dt = edit.time !== undefined ? Math.max(0, edit.time) - f.t : 0;
+  if (!dv?.dv && Math.abs(dt) < 1e-6) return [];
+  return moveKeysCommands(doc, refs, shiftBy(dt), dv);
+}
+
+/** Границы, в которых ключ виден на графике: шот, которому принадлежит параметр. Ключи за краем скрыты подрезкой, но целы. */
+export function keySpan(doc: ProjectDoc, path: string): readonly [number, number] | null {
+  const shot = paramRef(doc, path)?.shot;
+  if (!shot) return null;
+  const tc = timeContext(doc);
+  return [resolveTime(tc, shot.start), resolveTime(tc, shot.end)];
+}
+/** Ключ виден: внутри шота своего параметра (границы включены). */
+export function keyVisible(doc: ProjectDoc, f: Pick<FoundKey, 'path' | 't'>): boolean {
+  const span = keySpan(doc, f.path);
+  return !span || (f.t >= span[0] - 1e-6 && f.t <= span[1] + 1e-6);
 }
 
 export function deleteKeysCommands(doc: ProjectDoc, refs: KeyRef[]): Cmd[] {
