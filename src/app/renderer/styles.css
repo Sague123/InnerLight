@@ -492,6 +492,7 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .timeline .toolbar button:not(.on):not(.primary), .timeline .toolbar select { background: transparent; border-color: transparent; }
 .timeline .toolbar button:not(.on):not(.primary):hover:not(:disabled), .timeline .toolbar select:hover:not(:disabled) { background: var(--raised); border-color: var(--line); }
 .timeline .toolbar button, .timeline .toolbar select { height: 26px; padding-top: 2px; padding-bottom: 2px; font-size: 12px; }
+.graph-panel .toolbar { height: 34px; box-sizing: border-box; flex: 0 0 34px; }
 
 /* ───── Graph editor: быстрая строка ключа, список кривых, высота графика ───── */
 /* Зона захвата точек шире значка — её задаёт GRAB_RADIUS (graph-math.ts), подбор ближайшей цели идёт по фону графика. */

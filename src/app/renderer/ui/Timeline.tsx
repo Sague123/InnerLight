@@ -628,7 +628,7 @@ export function Timeline({ model }: { model: AppModel }) {
       <div className="toolbar">
         <TimelineTools model={model} />
         {analyzedTrack && <button className="primary" disabled={model.analysis[analyzedTrack.id]?.status === 'running' || !analyzedTrack.file || !model.audio.has(analyzedTrack.file)} onClick={() => void model.analyze(analyzedTrack.id)}>{model.analysis[analyzedTrack.id]?.status === 'running' ? 'Анализ…' : 'Анализ аудио…'}</button>}
-        {strip.length > 0 ? <KeyStrip model={model} found={strip} refs={stripRefs} compact originHint="время на монтажной шкале" /> : <div className="grow" />}
+        <div className="grow" />
         <HeadTools><KeyOperations model={model} always /><ZoomMenu model={model} /><button className="ghost small" title="Показать весь клип" disabled={!focusClip} onClick={fitClip}>Показать весь клип</button><button className="ghost small" title="Вся композиция по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 20) / doc.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; }); }}>Вся композиция</button></HeadTools>
       </div>
       {more && (() => {
