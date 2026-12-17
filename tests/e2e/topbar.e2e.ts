@@ -141,7 +141,7 @@ describe('верхняя панель, обычное окно', () => {
     await page.getByRole('menu', { name: 'Справка' }).waitFor();
     await page.keyboard.press('ArrowDown');
     expect(await page.evaluate(() => document.activeElement?.textContent)).toContain('Управление мышью');
-    await page.mouse.click(700, 400);
+    await header().locator('.brand').click();
     await page.getByRole('menu').waitFor({ state: 'detached' });
     // горячие клавиши проекта не срабатывают, пока меню открыто: Пробел не запускает плеер
     await header().getByRole('button', { name: 'Настройки' }).click();
