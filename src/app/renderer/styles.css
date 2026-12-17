@@ -646,3 +646,32 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .save-preset { display: flex; align-items: center; gap: 8px; width: 100%; justify-content: flex-start; border-color: var(--line2); color: var(--text2); }
 .picker-foot { display: flex; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
 .menu.local button.danger { color: var(--danger); }
+/* вертикальная полоска инструментов «Монтажа» */
+.timeline .tool-strip { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; border-right: 1px solid var(--line); background: var(--panel); }
+.timeline .tool-strip button { width: 26px; height: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.timeline .tool-strip svg { width: 15px; height: 15px; }
+.snap-menu { position: fixed; z-index: 80; min-width: 190px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--raised); border: 1px solid #3a3e46; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.5); font-size: 12px; }
+.snap-menu .snap-group { display: flex; flex-direction: column; gap: 4px; }
+.snap-menu .snap-group b { font-weight: 600; color: var(--text2); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.snap-menu label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.snap-menu label.off { opacity: .45; }
+.snap-menu .snap-only { padding-top: 6px; border-top: 1px solid var(--line); font-weight: 600; }
+/* две пары таймкодов в шапке */
+.range-pairs { display: flex; align-items: center; gap: 12px; flex: 0 1 auto; min-width: 0; }
+.range-pairs .pair { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
+.range-pairs .pair-icon { display: inline-flex; width: 18px; color: var(--quiet); }
+.range-pairs .pair.range .pair-icon { color: #FFB46B; }
+.range-pairs .pair-icon svg { width: 16px; height: 16px; }
+.range-pairs .tc-field { width: 62px; padding: 2px 4px; text-align: center; font-size: 11.5px; height: 24px; }
+.range-pairs .pair.range .tc-field { border-color: rgba(255,180,107,.45); }
+.range-pairs .mini.icon { width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.range-pairs .mini.icon svg { width: 14px; height: 14px; }
+.range-pairs .zoom input[type=range] { width: 84px !important; }
+header.top > .quiet { flex: 0 1 160px; }
+.range-pairs { flex-shrink: 0; }
+.range-pairs .tc-field { width: 74px; }
+.range-pairs select { flex: 0 0 auto; max-width: 150px; }
+.snap-menu { max-height: calc(100vh - 16px); overflow: auto; }
+@media (max-width: 1500px) { header.top > .quiet, header.top .pill, .range-pairs .zoom input[type=range] { display: none; } }
+@media (max-width: 1050px) { header.top .pill, header.top > button[aria-label="Справка"], header.top > button[title^="Открыть папку"], .range-pairs select, .range-pairs > .primary { display: none; } .range-pairs { gap: 8px; } .range-pairs .tc-field { width: 60px; font-size: 11px; padding: 2px 2px; } }
+.timeline .names .dur-input { width: 56px; height: 22px; padding: 0 4px; margin-left: auto; }

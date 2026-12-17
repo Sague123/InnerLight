@@ -59,6 +59,8 @@ async function exportFromWindow(format: string, target: string) {
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+E' : 'Control+E');
     await dlg.waitFor();
   }
+  const what = page.getByRole('combobox', { name: 'Что экспортировать' });
+  if (await what.locator('option[value="range"]').count()) await what.selectOption('range'); // диапазон — только по явному выбору
   await page.getByRole('combobox', { name: 'Формат' }).selectOption(format);
   await page.getByRole('combobox', { name: 'Размер', exact: true }).selectOption('1');
   await page.getByRole('combobox', { name: 'Motion blur' }).selectOption('1');

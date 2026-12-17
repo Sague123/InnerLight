@@ -14,13 +14,13 @@ import type { ClaudeSession } from './claude/session.js';
 import { paramRef, previewDoc } from './params.js';
 import { fadeClip, freeAudioTrack, mediaPlacement, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
 import { clipSpan } from '../../core/audio.js';
-import { loopTarget, playStart } from '../../core/range.js';
+import { loopTarget, playStart, rangeOf } from '../../core/range.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
 import { decodeGif, loadImage, MediaTextures } from './render/media.js';
 import { Command, compile } from '../../core/commands.js';
 import { applyPatches } from '../../core/patch.js';
 import * as sx from './selection.js';
-import { snapTo, type SnapExclude, type SnapTarget } from './snap.js';
+import { DEFAULT_SNAP, snapTo, type SnapConfig, type SnapExclude, type SnapTarget } from './snap.js';
 import type { MenuTarget } from './actions.js';
 import type { ObjectRef, PickMode, Ref, SelectionSet } from './selection.js';
 import { copyKeys, deleteKeysCommands, KEY_OPERATIONS, keyOperationCommands, type KeyOperation, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
@@ -114,6 +114,32 @@ export class AppModel {
   timelineTool: 'select' | 'blade' | 'marker' = 'select';
   zoom = 90; // px на секунду
   snap = true;
+  /** Настройки магнита (ПКМ по кнопке); «только края клипов» не стирает остальные — они возвращаются при снятии. */
+  snapCfg: SnapConfig = (() => { try { return { ...DEFAULT_SNAP, ...JSON.parse(localStorage.getItem('innerlight.snap') ?? '{}') } as SnapConfig; } catch { return { ...DEFAULT_SNAP }; } })();
+  snapMenu: { x: number; y: number } | null = null;
+  setSnapCfg(patch: Partial<SnapConfig>) {
+    this.snapCfg = { ...this.snapCfg, ...patch };
+    try { localStorage.setItem('innerlight.snap', JSON.stringify(this.snapCfg)); } catch { /* без хранилища — на сессию */ }
+    this.changed();
+  }
+  /** Видимая область таймлайна: активный таймлайн регистрирует чтение и установку; шапка только показывает и просит. */
+  views: Partial<Record<'montage' | 'scene', { get: () => [number, number]; set: (a: number, b: number) => void; fitClip?: () => void; fitAll?: () => void; canFitClip?: () => boolean }>> = {};
+  #viewListeners = new Set<() => void>();
+  onView(fn: () => void) { this.#viewListeners.add(fn); return () => { this.#viewListeners.delete(fn); }; }
+  emitView() { for (const fn of this.#viewListeners) fn(); }
+  get activeView() { return this.views[this.mode === 'scene' ? 'scene' : 'montage']; }
+  /**
+   * Границы плейхеда в «Сцене»: открытый шот — от его первого до последнего кадра. В «Монтаже» и в локальных композициях — без этого
+   * ограничения. Вход и выход пререндера плейхед не ограничивают.
+   */
+  sceneLimit(from = this.#time): { a: number; b: number } | null {
+    const doc = this.doc;
+    if (!doc || this.activeComposition || this.mode !== 'scene') return null;
+    const focus = this.focusShotId;
+    const span = this.shotHere(from) ?? (focus ? shotSpans(doc).find((x) => x.shot.id === focus) : undefined);
+    if (!span) return null;
+    return { a: span.start, b: Math.max(span.start, span.end - 1 / doc.comp.fps) };
+  }
   saveState: 'saved' | 'saving' | 'error' = 'saved';
   analysis: Record<string, AnalysisState> = {};
   toasts: Toast[] = [];
@@ -274,6 +300,7 @@ export class AppModel {
     this.workspaces = { ...this.workspaces, active: name };
     this.#saveWorkspaces();
     this.dock?.load();
+    if (this.mode === 'scene') this.seek(this.#time); // плейхед сразу внутрь открытого шота
   }
   /** Стандартная раскладка активного пространства. */
   resetLayout() { this.workspaces = resetActive(this.workspaces); this.#saveWorkspaces(); this.dock?.load(); }
@@ -314,7 +341,9 @@ export class AppModel {
     if (this.playing) this.pause();
     const sel = this.selection;
     const span = sel?.kind === 'shot' ? shotSpans(doc).find((s) => s.shot.id === sel.id) : sel?.kind === 'layer' ? shotSpans(doc).find((s) => s.shot.id === sel.shot) : undefined;
-    const a = span ? span.start : 0, b = span ? span.end : doc.comp.duration;
+    // In/Out пререндера (жёлтые ручки), если заданы; иначе выделенный шот, иначе весь клип
+    const r = rangeOf(doc);
+    const a = r ? r.a : span ? span.start : 0, b = r ? r.b : span ? span.end : doc.comp.duration;
     const from = Math.floor(a * doc.comp.fps + 1e-6), to = Math.max(from, Math.ceil(b * doc.comp.fps - 1e-6) - 1);
     this.prerender = { from, to, next: from };
     this.changed();
@@ -567,7 +596,7 @@ export class AppModel {
   snapAt(t: number, o: { free?: boolean; division?: number; offsets?: number[]; exclude?: SnapExclude; keys?: string | null } = {}): number {
     const doc = this.doc;
     if (!doc || !this.snap || o.free) { this.#setSnapHit(null); return Math.round(t * 1000) / 1000; }
-    const r = snapTo({ doc, playhead: this.time, fileDur: (f) => this.fileDur(f) }, { t, zoom: this.zoom, division: o.division ?? 2, ...(o.offsets ? { offsets: o.offsets } : {}), ...(o.exclude ? { exclude: o.exclude } : {}), keysOfShot: o.keys ?? null });
+    const r = snapTo({ doc, playhead: this.time, fileDur: (f) => this.fileDur(f) }, { t, zoom: this.zoom, division: o.division ?? 2, config: this.snapCfg, ...(o.offsets ? { offsets: o.offsets } : {}), ...(o.exclude ? { exclude: o.exclude } : {}), keysOfShot: o.keys ?? null });
     this.#setSnapHit(r.hit);
     return r.t;
   }
@@ -773,16 +802,20 @@ export class AppModel {
     const doc = this.doc;
     if (!doc || this.audio.playing) return;
     const playback = this.activeComposition ? this.renderDoc! : doc;
-    this.#time = playStart(playback, this.#time);
-    if (this.#time >= playback.comp.duration) this.#time = 0;
+    const lim = this.sceneLimit();
+    if (lim) this.#time = this.#time >= lim.b - 1e-6 || this.#time < lim.a ? lim.a : this.#time; // «Сцена»: играем внутри шота, отрезок не при чём
+    else this.#time = playStart(playback, this.#time);
+    if (!lim && this.#time >= playback.comp.duration) this.#time = 0;
     this.audio.play(playback, this.#time, this.activeComposition ? new Set() : this.audioSolo);
     this.changed();
   }
   pause() { if (this.audio.playing) { const t = this.audio.stop(); this.#time = Math.min(t, this.renderDoc?.comp.duration ?? t); this.tick(this.#time); this.changed(); } }
   toggle() { this.playing ? this.pause() : this.play(); }
-  seek(t: number) {
+  /** free — без границ открытого шота (служебные перемещения: остановка у последнего кадра). */
+  seek(t: number, o: { free?: boolean } = {}) {
     const doc = this.doc;
-    const clamped = Math.max(0, Math.min(doc?.compositions.find((c) => c.id === this.activeComposition)?.duration ?? doc?.comp.duration ?? 0, t));
+    const lim = o.free ? null : this.sceneLimit(this.time);
+    const clamped = Math.max(lim?.a ?? 0, Math.min(lim?.b ?? doc?.compositions.find((c) => c.id === this.activeComposition)?.duration ?? doc?.comp.duration ?? 0, t));
     const was = this.audio.playing;
     if (was) this.audio.stop();
     this.#time = clamped;
@@ -854,7 +887,7 @@ export class AppModel {
   clearRange() { if (this.doc?.comp.range) this.dispatch([{ type: 'set_range', range: null }], 'убрать отрезок'); }
   /** Плеер дошёл до выхода отрезка — назад на вход (зовёт цикл кадра). */
   loopPlayback(t: number): boolean {
-    if (this.activeComposition) return false;
+    if (this.activeComposition || this.mode === 'scene') return false; // в «Сцене» границы — открытый шот, а не отрезок
     const doc = this.doc;
     if (!doc || !this.audio.playing) return false;
     const to = loopTarget(doc, t);

@@ -108,9 +108,7 @@ describe('экспорт', () => {
     if (!gl) return;
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
     await page.getByRole('dialog', { name: 'Экспорт' }).getByRole('button', { name: 'Закрыть' }).click();
-    await page.getByRole('button', { name: 'Магнит' }).click(); // снап — в меню магнита; без снапа границы ровно в плейхеде
-    await page.getByRole('menuitemcheckbox', { name: 'Снап к долям' }).click();
-    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Магнит' }).click(); // без снапа — границы ровно в плейхеде
     await page.keyboard.press('Home');
     for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowRight'); // 0.5 с при 24 к/с
     await page.keyboard.press('i');
@@ -121,7 +119,9 @@ describe('экспорт', () => {
     await page.screenshot({ path: path.join(out, 'range-timeline.png') });
     await page.keyboard.press(`${mod}+E`);
     await page.getByRole('dialog', { name: 'Экспорт' }).waitFor();
-    expect(await page.getByRole('combobox', { name: 'Что экспортировать' }).inputValue()).toBe('range');
+    // отрезок задан, но по умолчанию экспортируется весь клип: диапазон — только по явному выбору
+    expect(await page.getByRole('combobox', { name: 'Что экспортировать' }).inputValue()).toBe('all');
+    await page.getByRole('combobox', { name: 'Что экспортировать' }).selectOption('range');
     const r = path.join(work, 'range');
     await exportFromWindow({ format: 'png', scale: '0.25', mb: '1' }, r);
     const full = await hashes(path.join(work, 'a'));

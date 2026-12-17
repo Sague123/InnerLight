@@ -24,7 +24,7 @@ export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () 
   const w = Math.round((doc.comp.w * o.scale) / 2) * 2, h = Math.round((doc.comp.h * o.scale) / 2) * 2;
   // отрезок: если задан — по умолчанию экспортируется он (выбор живёт, пока открыто окно)
   const range = rangeOf(doc);
-  const [useRange, setUseRange] = useState(!!range);
+  const [useRange, setUseRange] = useState(false); // диапазон In/Out — только по явному выбору
   const span = exportFrames(doc, useRange && !!range);
   const frames = span.count;
   const start = async (out?: string) => {

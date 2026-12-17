@@ -4,6 +4,7 @@ import { prettyCombo } from '../keys-label.js';
 import { buildMenus, buildMoreMenu, selectable, tierFor, type ActionLookup, type Menu, type MenuHost, type MenuItem, type Tier } from '../menus.js';
 import type { AppModel } from '../model.js';
 import { PanelsBody } from './PanelsMenu.js';
+import { HeaderRanges } from './HeaderRanges.js';
 
 /** Знак InnerLight: кольцо и луч света, как на иконке приложения. */
 function Logo() {
@@ -202,6 +203,7 @@ export function TopBar({ model }: { model: AppModel }) {
       </nav>
       <span className="projectinfo quiet" title={model.project?.dir}>{model.project?.name} · {saved}</span>
       <div className="grow" />
+      <HeaderRanges model={model} />
       <div className="tools">
         <button className="ghost icon" aria-label="Отменить" title={`Отменить (${prettyCombo('Mod+Z', os)})`} disabled={!model.store?.canUndo} onClick={() => model.undo()}>↶</button>
         <button className="ghost icon" aria-label="Повторить" title={`Повторить (${prettyCombo('Shift+Mod+Z', os)})`} disabled={!model.store?.canRedo} onClick={() => model.redo()}>↷</button>

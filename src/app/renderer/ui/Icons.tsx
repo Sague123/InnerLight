@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 const shapes: Record<string, ReactNode> = {
   select: <path d="M4 3v13l3.5-3.5 3 5 2-1.2-3-5H15z" />,
   blade: <><path d="M3 4l14 14M17 4L3 18"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="16" r="2"/></>,
-  marker: <><path d="M5 19V3m0 1h10l-2 3 2 3H5"/></>,
+  marker: <><path d="M5 18V2.5"/><path d="M5 3.5h10.5l-2.8 3.3 2.8 3.3H5z" fill="currentColor" fillOpacity=".4"/></>,
   magnet: <><path d="M4 4v7a6 6 0 0012 0V4h-4v7a2 2 0 01-4 0V4zM4 7h4m4 0h4"/></>,
   start: <><path d="M4 4v12M15 4L6 10l9 6z"/></>,
   back: <path d="M12 4l-6 6 6 6"/>, next: <path d="M8 4l6 6-6 6"/>,
@@ -19,6 +19,10 @@ const shapes: Record<string, ReactNode> = {
   lock: <><rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 016 0V9"/></>,
   unlock: <><rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 015.6-1.5"/></>,
   solo: <><circle cx="10" cy="10" r="3"/><path d="M3 10a7 7 0 0014 0 7 7 0 00-14 0"/></>,
+  viewspan: <><rect x="2" y="4.5" width="16" height="11" rx="2"/><path d="M6 10h8M8.2 7.8L6 10l2.2 2.2M11.8 7.8L14 10l-2.2 2.2"/></>,
+  prerange: <><path d="M6.5 3.5h-3v13h3M13.5 3.5h3v13h-3"/><path d="M8 10h4" /></>,
+  fit: <><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4"/></>,
+  fitall: <><path d="M2.5 10h15M5.5 7l-3 3 3 3M14.5 7l3 3-3 3"/></>,
   more: <><circle cx="4.5" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="15.5" cy="10" r="1"/></>,
 };
 export function Icon({name}: {name: keyof typeof shapes}) {

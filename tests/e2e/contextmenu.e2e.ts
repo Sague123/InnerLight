@@ -99,7 +99,7 @@ describe('этап 19.3: контекстное меню', () => {
   }, 60000);
 
   it('слои: правый клик по выделенному не сбрасывает выделение; «Удалить» убирает все выделенные одной записью', async () => {
-    await withModel(`m.setMode('scene'); m.seek(1);`);
+    await withModel(`m.setMode('scene'); m.seek(1, { free: true });`);
     await layer('a').waitFor();
     await layer('a').click();
     await layer('c').click({ modifiers: ['Shift'] });
@@ -143,7 +143,7 @@ describe('этап 19.3: контекстное меню', () => {
   it('вьюпорт «Сцены»: правый клик по пустому месту — вид и выделение; тянуть правой — не меню', async () => {
     await withModel('m.clearSelection();');
     // шот «Второй» без слоёв: в углу кадра заведомо пусто, какой бы ни была видеокарта
-    await withModel('m.seek(6);');
+    await withModel('m.seek(6, { free: true });');
     const vp = page.locator('.viewport-wrap canvas').first();
     const b = (await vp.boundingBox())!;
     await page.mouse.click(b.x + 8, b.y + 8, { button: 'right' });

@@ -64,6 +64,18 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     sc.addEventListener('scroll', remember);
     return () => { sc.removeEventListener('scroll', remember); };
   }, [model, graph]);
+  // видимая область для шапки: читает и ставит масштаб/прокрутку, документ не трогает
+  useEffect(() => {
+    const sc = scroller.current; if (!sc || graph) return;
+    const get = (): [number, number] => [sc.scrollLeft / model.zoom, (sc.scrollLeft + sc.clientWidth) / model.zoom];
+    model.views.scene = { get, set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); } };
+    const emit = () => model.emitView();
+    sc.addEventListener('scroll', emit);
+    const ro = new ResizeObserver(emit); ro.observe(sc);
+    emit();
+    return () => { sc.removeEventListener('scroll', emit); ro.disconnect(); if (model.views.scene?.get === get) delete model.views.scene; };
+  }, [model, graph]);
+  useEffect(() => { if (!graph) model.emitView(); }, [model, graph, model.zoom]);
   /** Команды перетаскивания, ещё не отправленные: по ним рисуется предпросмотр. */
   const [pending, setPending] = useState<Cmd[] | null>(null);
   /** Рамка выделения (в координатах контента). */

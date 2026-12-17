@@ -69,7 +69,7 @@ describe('Монтаж: граф Velocity / Time Remap', () => {
   });
 
   it('два ключа Velocity: строка появляется, раскладка не прыгает, счётчик «Выбрано: 2»', async () => {
-    const before = { curve: await box('.clip-curve .inline-curve'), body: await box('.timeline .body'), tool: await box('.timeline .toolbar') };
+    const before = { curve: await box('.clip-curve .inline-curve'), body: await box('.timeline .body') };
     const keysOnCurve = page.locator('.clip-curve .inline-curve .gk');
     expect(await keysOnCurve.count()).toBe(5);
     await keysOnCurve.nth(1).click();
@@ -78,7 +78,7 @@ describe('Монтаж: граф Velocity / Time Remap', () => {
     await page.keyboard.up('Shift');
     await expect.poll(() => page.locator('.key-strip').count()).toBe(1);
     expect(await page.locator('.strip-count').textContent()).toBe('Выбрано: 2');
-    const after = { curve: await box('.clip-curve .inline-curve'), body: await box('.timeline .body'), tool: await box('.timeline .toolbar') };
+    const after = { curve: await box('.clip-curve .inline-curve'), body: await box('.timeline .body') };
     expect(after).toEqual(before); // график, тело таймлайна и панель инструментов остались на месте
     // и при снятии выделения тоже
     await page.mouse.click(...Object.values(await emptyOnCurve()) as [number, number]);
