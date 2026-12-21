@@ -10,6 +10,7 @@ import { AUTO_MARKER_STYLE, autoMarkers, existingAuto, type AutoMarkerSource } f
 import { loadPref, savePref } from '../model.js';
 import { itemsOf, Picker, FX_CATEGORY, FX_WORDS } from './Picker.js';
 import { tileMatches } from './Library.js';
+import { isParticleLayer } from '../particles/editor-state.js';
 import { LIGHT_PRESETS } from '../light-presets.js';
 import { MATERIAL_PRESETS } from '../../../core/material-presets.js';
 import { BUILTIN_HDRI } from '../render/assets.js';
@@ -314,7 +315,7 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
         )}
       </div>
       {layer.type === 'text3d' && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
-      {layer.type === 'emitter' && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
+      {isParticleLayer(layer.type) && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
       {layer.type === 'light' && (
         <div className="group">
           <Row keys label="Пресет">

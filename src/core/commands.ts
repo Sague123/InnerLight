@@ -10,6 +10,8 @@ import {
   type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
 } from './schema.js';
 import { resolveTime, shiftTime, timeContext } from './time.js';
+import { PARTICLE_COMMAND_SCHEMAS } from './particle-system.js';
+import { compileParticle, isParticleCommand } from './particle-commands.js';
 
 /* ───────────── Ошибки ───────────── */
 
@@ -197,6 +199,8 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('remove_macro'), macro: Id }).strict(),
   z.object({ type: z.literal('add_note'), note: z.object({ id: Id.optional(), t: TimeRef, text: z.string().min(1).max(2000) }).strict() }).strict(),
   z.object({ type: z.literal('resolve_note'), note: Id, status: NoteStatus }).strict(),
+  // система частиц: система → эмиттеры → модули по стадиям (particle-system.ts, particle-commands.ts)
+  ...PARTICLE_COMMAND_SCHEMAS,
 ]);
 
 export type CommandT = z.infer<typeof Command>;
@@ -230,7 +234,7 @@ const P = (...segs: (string | number)[]): Path => segs.map(String);
 const at = (doc: ProjectDoc) => timeContext(doc);
 
 /** Шот для правки: на замкнутой дорожке менять нельзя. */
-function shotOf(doc: ProjectDoc, id: string): { shot: ShotT; index: number } {
+export function shotOf(doc: ProjectDoc, id: string): { shot: ShotT; index: number } {
   const index = doc.shots.findIndex((s) => s.id === id);
   if (index < 0) throw new CommandError('not_found', `шот «${id}» не найден`);
   const shot = doc.shots[index]!;
@@ -249,7 +253,7 @@ function unlockedTrack(doc: ProjectDoc, id: string) {
   return track;
 }
 
-function layerOf(shot: ShotT, id: string): { layer: LayerT; index: number } {
+export function layerOf(shot: ShotT, id: string): { layer: LayerT; index: number } {
   const index = shot.layers.findIndex((l) => l.id === id);
   if (index < 0) throw new CommandError('not_found', `слой «${id}» в шоте «${shot.id}» не найден`);
   return { layer: shot.layers[index]!, index };
@@ -326,7 +330,7 @@ const keyIndex = (doc: ProjectDoc, keys: KeyT[], time: TimeRefT) => {
   return keys.filter((k) => resolveTime(ctx, k.time) <= s).length;
 };
 
-function ownerCleanup(doc: ProjectDoc, prefix: string): Patch[] {
+export function ownerCleanup(doc: ProjectDoc, prefix: string): Patch[] {
   const hit = (k: string) => k === prefix || k.startsWith(prefix + '/');
   return [
     ...Object.keys(doc.meta.owner).filter(hit).map((k) => ({ op: 'unset' as const, path: P('meta', 'owner', k) })),
@@ -549,6 +553,7 @@ function removeClip(doc: ProjectDoc, id: string): Patch[] {
 }
 
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
+  if (isParticleCommand(cmd)) return compileParticle(doc, cmd, ctx);
   switch (cmd.type) {
     case 'add_local_media': {
       const comp = doc.compositions.find((c) => c.id === cmd.comp);

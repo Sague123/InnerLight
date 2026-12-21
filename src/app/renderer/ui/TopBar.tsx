@@ -3,6 +3,7 @@ import { allActions } from '../actions.js';
 import { prettyCombo } from '../keys-label.js';
 import { buildMenus, buildMoreMenu, selectable, tierFor, type ActionLookup, type Menu, type MenuHost, type MenuItem, type Tier } from '../menus.js';
 import type { AppModel } from '../model.js';
+import { visibleWorkspaces } from '../panels.js';
 import { PanelsBody } from './PanelsMenu.js';
 import { HeaderRanges } from './HeaderRanges.js';
 
@@ -31,17 +32,18 @@ function hostOf(m: AppModel): { host: MenuHost; action: ActionLookup } {
 }
 
 /** Ширина панели: от неё зависит, что уходит в «Ещё». */
-function useTier(ref: React.RefObject<HTMLElement | null>): Tier {
+function useTier(ref: React.RefObject<HTMLElement | null>, extra = 0): Tier {
   const [tier, setTier] = useState<Tier>('wide');
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const read = () => setTier(tierFor(el.getBoundingClientRect().width));
+    // лишние вкладки пространств («Частицы», свои) занимают место — меню уходят в «Ещё» раньше
+    const read = () => setTier(tierFor(el.getBoundingClientRect().width - extra));
     read();
     const ro = new ResizeObserver(read);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ref]);
+  }, [ref, extra]);
   return tier;
 }
 
@@ -152,7 +154,8 @@ type Open = 'panels' | 'settings' | 'help' | 'more';
 export function TopBar({ model }: { model: AppModel }) {
   const os = window.innerlight.platform === 'darwin' ? 'mac' : 'win';
   const bar = useRef<HTMLElement>(null);
-  const tier = useTier(bar);
+  const tabs = visibleWorkspaces(model.workspaces, !!model.particles);
+  const tier = useTier(bar, Math.max(0, tabs.length - 2) * 90);
   const [open, setOpen] = useState<Open | null>(null);
   const [section, setSection] = useState<Menu['id'] | null>(null); // раскрытый раздел в «Ещё»
   const buttons = useRef<Partial<Record<string, HTMLButtonElement | null>>>({});
@@ -188,7 +191,7 @@ export function TopBar({ model }: { model: AppModel }) {
     <header className={`top tier-${tier}`} ref={bar}>
       <div className="brand" title="InnerLight"><Logo /><strong className="brand-name">InnerLight</strong></div>
       <div className="tabs workspace-switch" role="tablist" aria-label="Рабочее пространство">
-        {model.workspaces.items.map((w) => {
+        {tabs.map((w) => {
           const on = w.name === model.workspaces.active;
           return (
             <button key={w.name} role="tab" aria-selected={on} className={on ? 'active' : ''} onClick={() => model.setWorkspace(w.name)}

@@ -172,6 +172,9 @@ export class FrameRenderer {
   #view: THREE.Camera | null = null;
   #textPts = new Map<string, Float32Array>();
   #hiddenNow: ReadonlySet<string> | undefined;
+  #particleCounts = new Map<string, number>();
+  /** Сколько частиц нарисовано у каждого эмиттера в последнем render() (по id слоя) — счётчик Particle Editor. */
+  get particleCounts(): ReadonlyMap<string, number> { return this.#particleCounts; }
   /** Файлы проекта (HDRI, текстуры); read задаёт тот, кто знает папку проекта. */
   readonly assets = new AssetStore();
   /** Текстуры фото, GIF и видео (превью или точные кадры экспорта); null — медиа не рисуется. */
@@ -261,6 +264,7 @@ export class FrameRenderer {
    */
   render(frame: Frame, doc: ProjectDoc, o: RenderOptions = {}) {
     const r = this.renderer;
+    this.#particleCounts.clear();
     const focus = FrameRenderer.focusShot(frame, o.focus);
     let tracks = frame.tracks;
     if (o.soloTracks?.size) tracks = tracks.filter((tr) => o.soloTracks!.has(tr.id));
@@ -623,6 +627,13 @@ export class FrameRenderer {
       this.#particles(obj as THREE.Group, l, shot, doc);
       return;
     }
+    if (l.type === 'particleSystem') {
+      // система частиц: общее преобразование эмиттеров-потомков (их частицы — в координатах системы)
+      obj.position.set(...v3(p.position));
+      obj.rotation.set(...(v3(p.rotation).map(deg) as [number, number, number]), 'YXZ');
+      obj.scale.setScalar(num(p.scale, 1));
+      return;
+    }
     if (l.type === 'media') {
       this.#mediaLayer(obj as THREE.Group, l, shot, doc);
       return;
@@ -851,6 +862,7 @@ export class FrameRenderer {
   /** Частицы: кадр из детерминированной симуляции ядра → буферы GPU (обновляется только живая часть). */
   #particles(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
     const f = this.#sim.frame(doc, shot.id, l.id, this.#t, (src) => this.#pointsOf(src));
+    if (!this.#hiddenNow?.has(l.id)) this.#particleCounts.set(l.id, f?.count ?? 0);
     let po = group.userData.particles as ParticleObjects | undefined;
     const need = f?.count ?? 0;
     if (!po || po.cap < need) {

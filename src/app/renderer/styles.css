@@ -54,7 +54,7 @@ header.top.tier-tight .projectinfo { display: none; }
 header.top.tier-tight .brand-name { display: none; }
 header.top.tier-tight { gap: 4px; }
 /* выпадающее меню и окно «Панели» */
-.dropdown { position: fixed; z-index: 70; min-width: 220px; max-width: min(360px, calc(100vw - 12px)); overflow-y: auto; padding: 4px; background: var(--panel); border: 1px solid #3a3e46; border-radius: 8px; box-shadow: 0 12px 32px rgba(0,0,0,0.5); outline: none; }
+.dropdown { position: fixed; z-index: 1300; min-width: 220px; max-width: min(360px, calc(100vw - 12px)); overflow-y: auto; padding: 4px; background: var(--panel); border: 1px solid #3a3e46; border-radius: 8px; box-shadow: 0 12px 32px rgba(0,0,0,0.5); outline: none; }
 .dropdown .mitem { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 5px; padding: 5px 8px; color: var(--text); font-size: 12.5px; }
 .dropdown .mitem:focus, .dropdown .mitem:hover:not(:disabled) { background: var(--raised); outline: none; }
 .dropdown .mitem:disabled { opacity: 0.4; }

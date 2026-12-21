@@ -229,31 +229,27 @@ describe('сцена', () => {
     }
   });
 
-  it('редактор частиц: окно, пресет, модуль встаёт в свой этап, окно таскается', async () => {
+  it('редактор частиц: пространство «Частицы» из «Сцены», пресет, модуль встаёт в свою стадию, возврат в «Сцену»', async () => {
     const stackOf = `const s = m.selection; return m.doc.shots.find((x) => x.id === s.shot).layers.find((l) => l.id === s.id).stack.map((i) => i.type);`;
+    expect(await M<string>(`return m.workspaces.active;`)).toBe('Сцена');
     await page.getByRole('button', { name: 'Редактор частиц…' }).click();
-    const win = page.getByRole('dialog', { name: 'Редактор частиц' });
-    await expect.poll(() => win.count()).toBe(1);
-    await win.getByRole('button', { name: 'Пресет частиц' }).click();
+    const panel = page.getByTestId('particle-editor');
+    await expect.poll(() => panel.count(), { timeout: 15000 }).toBe(1);
+    // отдельное рабочее пространство из четырёх панелей, а не окно поверх приложения
+    expect(await M<string>(`return m.workspaces.active;`)).toBe('Частицы');
+    expect((await M<string[]>(`return m.dock.ids();`)).sort()).toEqual(['particleParams', 'particleTimeline', 'particleTree', 'particleView']);
+    await panel.getByRole('button', { name: 'Пресет эмиттера' }).click();
     await page.getByRole('option', { name: 'Снег' }).click();
     expect(await M<string[]>(stackOf)).toEqual(['spawnRate', 'shape', 'init', 'gravity', 'curl', 'drag', 'overLife', 'render']);
-    await win.getByRole('button', { name: 'Модуль: силы' }).click();
+    await panel.getByRole('button', { name: 'Модуль: Update · каждый шаг' }).click();
     await page.getByRole('option', { name: 'Притяжение' }).click();
-    expect((await M<string[]>(stackOf))[6]).toBe('attract'); // после последней силы, до «Вида»
+    expect((await M<string[]>(stackOf))[7]).toBe('attract'); // в конец стадии Update (после «За время жизни»), до Render
     await M(`m.undo(); m.undo();`);
-    const head = (await win.locator('.floating-head').boundingBox())!;
-    await page.mouse.move(head.x + 200, head.y + 10);
-    await page.mouse.down();
-    await page.mouse.move(head.x + 100, head.y + 60, { steps: 4 });
-    await page.mouse.up();
-    const moved = (await win.boundingBox())!;
-    expect(Math.abs(moved.y - head.y - 50)).toBeLessThan(3);
-    // положение окна — в настройках пользователя (файл), не в документе
-    const ud = await app.evaluate(({ app }) => app.getPath('userData'));
-    await expect.poll(async () => { try { return await fs.readFile(path.join(ud, 'ui.json'), 'utf8'); } catch { return ''; } }, { timeout: 5000 }).toMatch(/"particleWin":\{[^}]*"y":\d+/);
     if (gl) await shot('particle-editor');
-    await win.getByRole('button', { name: 'Закрыть редактор частиц' }).click();
-    expect(await win.count()).toBe(0);
+    await panel.getByRole('button', { name: 'Закрыть редактор частиц' }).click();
+    await expect.poll(() => M<string>(`return m.workspaces.active;`), { timeout: 15000 }).toBe('Сцена');
+    await expect.poll(() => panel.count()).toBe(0);
+    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена']);
   });
 
   it('навигация: полёт ПКМ + WASD, фокус, куб осей, сетка; 2 и 4 вьюпорта; пилот камеры с K', async () => {

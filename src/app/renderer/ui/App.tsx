@@ -9,7 +9,6 @@ import { ContextMenu } from './ContextMenu.js';
 import { Dock } from './Dock.js';
 import { Palette } from './Palette.js';
 import { TopBar } from './TopBar.js';
-import { ParticleEditor } from './ParticleEditor.js';
 import { LyricsDialog } from './LyricsDialog.js';
 import { HelpDialog } from './HelpDialog.js';
 import { HotkeysDialog } from './HotkeysDialog.js';
@@ -40,7 +39,6 @@ export function App({ model }: { model: AppModel }) {
   return (
     <>
       {model.project ? <Shell model={model} /> : <Welcome model={model} />}
-      {model.project && model.particles && <ParticleEditor model={model} />}
       {model.project && model.paletteOpen && <Palette model={model} />}
       {model.keyOperation && <KeyOperationDialog model={model} operation={model.keyOperation} />}
       {model.project && model.menu && <ContextMenu model={model} {...model.menu} />}
