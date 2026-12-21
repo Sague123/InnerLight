@@ -1,3 +1,4 @@
+import { Icon } from '../ui/Icons.js';
 import { useEffect, useState } from 'react';
 import type { DockviewPanelApi, IDockviewHeaderActionsProps } from 'dockview-react';
 import { getSpec } from '../../../core/registry.js';
@@ -75,7 +76,7 @@ export function ParticleTreePanel({ model, dock }: { model: AppModel; dock?: Doc
         <span className="quiet small">{v.system ? `${v.emitters.length} эм.` : 'эмиттер'} · {v.shot.name}</span>
         <div className="grow" />
         <button className="small" onClick={() => addEmitter(model, v, choose)} title={v.system ? 'Новый эмиттер в системе' : 'Сделать систему из этого эмиттера и добавить в неё новый'}>+ Эмиттер</button>
-        <button className="ghost small" aria-label="Закрыть редактор частиц" title={`Закрыть систему и вернуться в «${back ?? 'Сцена'}»`} onClick={() => model.closeParticles()}>✕</button>
+        <button className="ghost small" aria-label="Закрыть редактор частиц" title={`Закрыть систему и вернуться в «${back ?? 'Сцена'}»`} onClick={() => model.closeParticles()}><Icon name="close" /></button>
       </div>
       <section className="pe-tree" aria-label="Система и эмиттеры">
         <SystemTree model={model} v={v} pick={pick} choose={choose} />
@@ -144,7 +145,7 @@ function SystemTree({ model, v, pick, choose }: { model: AppModel; v: SystemView
           {label(v.system)}
           <span className="pe-acts">
             <button className="ghost" title="Дублировать систему со всеми эмиттерами" aria-label="Дублировать систему" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'duplicate_particle_system', shot, system: v.system!.id }], 'дубль системы частиц'); }}>⧉</button>
-            <button className="ghost" title="Удалить систему с эмиттерами" aria-label="Удалить систему" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'remove_particle_system', shot, system: v.system!.id }], 'удалить систему частиц'); }}>✕</button>
+            <button className="ghost" title="Удалить систему с эмиттерами" aria-label="Удалить систему" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'remove_particle_system', shot, system: v.system!.id }], 'удалить систему частиц'); }}><Icon name="close" /></button>
           </span>
         </li>
       )}
@@ -160,7 +161,7 @@ function SystemTree({ model, v, pick, choose }: { model: AppModel; v: SystemView
                 <button className="ghost" disabled={i === v.emitters.length - 1} title="Ниже" aria-label={`Эмиттер ниже: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'move_emitter', shot, emitter: e.id, index: i + 1 }], 'порядок эмиттеров'); }}>↓</button>
               </>}
               <button className="ghost" title="Дублировать эмиттер" aria-label={`Дублировать эмиттер: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'duplicate_emitter', shot, emitter: e.id }], 'дубль эмиттера'); }}>⧉</button>
-              <button className="ghost" title="Удалить эмиттер" aria-label={`Удалить эмиттер: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'remove_layer', shot, layer: e.id }], 'удалить эмиттер'); }}>✕</button>
+              <button className="ghost" title="Удалить эмиттер" aria-label={`Удалить эмиттер: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'remove_layer', shot, layer: e.id }], 'удалить эмиттер'); }}><Icon name="close" /></button>
             </span>
           </li>
         );
@@ -206,7 +207,7 @@ function ModuleStack({ model, v, em, pick, choose }: { model: AppModel; v: Syste
                   <button className="ghost" disabled={it.index === 0} aria-label={`Модуль выше: ${label}`} title="Выше в стадии" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'move_module', target, item: it.id, index: it.index - 1 }], 'порядок модулей'); }}>↑</button>
                   <button className="ghost" disabled={it.index === it.of - 1} aria-label={`Модуль ниже: ${label}`} title="Ниже в стадии" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'move_module', target, item: it.id, index: it.index + 1 }], 'порядок модулей'); }}>↓</button>
                   <button className="ghost" aria-label={`Дублировать модуль: ${label}`} title="Дублировать" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'duplicate_module', target, item: it.id }], 'дубль модуля'); }}>⧉</button>
-                  <button className="ghost" aria-label={`Удалить модуль: ${label}`} title="Удалить" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'remove_stack', target, item: it.id }], 'удалить модуль'); }}>✕</button>
+                  <button className="ghost" aria-label={`Удалить модуль: ${label}`} title="Удалить" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'remove_stack', target, item: it.id }], 'удалить модуль'); }}><Icon name="close" /></button>
                 </span>
               </div>
             );
