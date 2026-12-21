@@ -4,7 +4,7 @@ import { checkValue, getSpec, listSpecs } from '../src/core/registry.js';
 
 describe('пресеты эффектов', () => {
   it('у каждого эффекта 2–4 базовых пресета', () => {
-    for (const s of listSpecs('effect')) {
+    for (const s of listSpecs('effect').filter((spec) => spec.fx?.pipeline === 'legacy-hybrid')) {
       const n = BASE_FX_PRESETS[s.type]?.length ?? 0;
       expect(n, s.type).toBeGreaterThanOrEqual(2);
       expect(n, s.type).toBeLessThanOrEqual(4);
@@ -52,10 +52,13 @@ import { Store } from '../src/core/store.js';
 describe('контракт FX 25A', () => {
   it('метаданные относятся к существующим типам и не обещают общий mix', () => {
     for (const spec of listSpecs('effect')) {
-      expect(spec.fx, spec.type).toMatchObject({ version: 1, category: expect.any(String), targets: ['layer', 'shot-post'], enabled: true, mix: false, alpha: 'legacy-per-effect', requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' } });
+      expect(spec.fx, spec.type).toMatchObject({ version: 1, category: expect.any(String), enabled: true, mix: false, requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' } });
+      if (spec.fx?.pipeline === 'keying-multipass') expect(spec.fx).toMatchObject({ targets: ['layer'], alpha: 'premultiplied' });
+      else expect(spec.fx).toMatchObject({ targets: ['layer', 'shot-post'], alpha: 'legacy-per-effect' });
     }
     expect(listBuiltInFxPresets().every((p) => p.version === 1)).toBe(true);
     expect(fxPresetCommands('missing', 'shots/a')).toBeNull();
+    expect(listBuiltInFxPresets().filter((p) => p.id.startsWith('keying-')).map((p) => p.id).sort()).toEqual(['keying-blue-screen','keying-clean-edges','keying-green-screen','keying-hair-detail','keying-remove-black','keying-remove-white']);
   });
   it('пресет — одна транзакция, Undo/Redo; права агента не обходятся', () => {
     const s = new Store(createProject({ duration: 3 }));

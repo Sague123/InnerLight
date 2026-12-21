@@ -428,7 +428,7 @@ function EffectsSection({ model, target, items, all, title, where }: { model: Ap
     <div className="group fx-section">
       <div className="fx-title">
         <div className="label" style={{ margin: 0 }}>{title}{items.length ? ` · ${items.length}` : ''}</div>
-        <Picker label={`Добавить эффект: ${where}`} text="+ Эффект" className="primary small" align="right" items={itemsOf(['effect'])} onPick={add}
+        <Picker label={`Добавить эффект: ${where}`} text="+ Эффект" className="primary small" align="right" items={itemsOf(['effect'], (type) => target.includes('/layers/') || !!getSpec('effect', type)?.fx?.targets.includes('shot-post'))} onPick={add}
           footer={(close) => <button className="ghost small" onClick={() => { close(); model.fxBrowser = { target, title: where }; model.changed(); }}>Превью и пресеты…</button>} />
       </div>
       {!items.length && <p className="quiet small">Эффектов нет. Работают сверху вниз.</p>}

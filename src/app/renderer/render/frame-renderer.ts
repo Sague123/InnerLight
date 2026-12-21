@@ -65,7 +65,7 @@ void main() {
 const BLACK = new THREE.Color(0x0b0b0e);
 
 /** Слои, у которых есть картинка — на них работают эффекты. */
-const VISUAL = new Set(['text3d', 'emitter', 'model', 'code']);
+const VISUAL = new Set(['text3d', 'emitter', 'model', 'code', 'media']);
 const fxOf = (l: LayerFrame) => l.stack.filter((i) => CHAIN_FX.has(i.type));
 /** Слою нужна цепочка эффектов (рисуется отдельно и кладётся поверх кадра). Текст сам умеет свечение, размытие и вспышку. */
 export function needsChain(l: LayerFrame): boolean {

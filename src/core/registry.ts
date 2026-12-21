@@ -1,3 +1,4 @@
+import { KEYING_SPECS, type KeyerType } from './keying/params.js';
 /**
  * Реестр типов: слои, эффекты, модули частиц, аниматоры текста, поведения и переходы
  * описываются одинаково — набором параметров. Из описания строятся значения по умолчанию,
@@ -35,7 +36,7 @@ export interface NodeSpec {
   label: string;
   params: Record<string, ParamSpec>;
   /** Метаданные текущего FX-пути; идентификатор type остаётся форматом документа. */
-  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect'; enabled: true; mix: false };
+  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid' | 'keying-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
   stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
@@ -319,6 +320,17 @@ for (const [type, label, params] of effects) register({ kind: 'effect', type, la
   version: 1, category: effectCategories[type]!, targets: ['layer', 'shot-post'], pipeline: 'legacy-hybrid',
   requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' }, alpha: 'legacy-per-effect', enabled: true, mix: false,
 } });
+
+// Реестр показывает только подключённые к слою типы; Difference/Track Matte ждут второго источника.
+export const KEYING_TYPES = ['chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine'] as const;
+for (const type of KEYING_TYPES) {
+  const def = KEYING_SPECS[type as KeyerType];
+  register({ kind: 'effect', type, label: def.label, params: def.params, fx: {
+    version: 1, category: 'Keying & Matte', targets: ['layer'], pipeline: 'keying-multipass',
+    requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+    alpha: 'premultiplied', enabled: true, mix: false,
+  } });
+}
 
 /* ───────────── Материал (свойство объекта) ───────────── */
 

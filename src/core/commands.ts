@@ -258,7 +258,7 @@ function layerOf(shot: ShotT, id: string): { layer: LayerT; index: number } {
 /** Какой вид элемента стека подходит слою для этого типа. */
 function stackKindFor(layer: LayerT | null, type: string): NodeKind {
   if (!layer) {
-    if (getSpec('effect', type)) return 'effect';
+    if (getSpec('effect', type)?.fx?.targets.includes('shot-post')) return 'effect';
     throw new CommandError('invalid', `«${type}» нельзя положить в пост шота — только эффекты`);
   }
   const spec = getSpec('layer', layer.type);

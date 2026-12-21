@@ -7,7 +7,7 @@ import { fxPreview } from '../render/fx-preview.js';
 import { tileMatches } from './Library.js';
 import { FX_CATEGORY, FX_WORDS } from './Picker.js';
 
-const CATS = ['Свет', 'Размытие', 'Искажение', 'Стилизация', 'Цвет и плёнка', 'Время'] as const;
+const CATS = ['Свет', 'Размытие', 'Искажение', 'Стилизация', 'Цвет и плёнка', 'Время', 'Keying & Matte'] as const;
 /** Эффекты, которые двигаются сами (без ключей). */
 const LIVE = new Set(['displace', 'glitch', 'grain', 'echo']);
 
@@ -36,6 +36,7 @@ export function EffectBrowser({ model }: { model: AppModel }) {
   const close = () => { model.fxBrowser = null; model.changed(); };
   const add = (items: FxPresetItem[], reason: string) => { if (model.addEffects(fb.target, items, reason)) close(); };
   const specs = listSpecs('effect').filter((s) => {
+    if (!fb.target.includes('/layers/') && !s.fx?.targets.includes('shot-post')) return false;
     if (live && !LIVE.has(s.type)) return false;
     if (q) return tileMatches({ name: s.label, mark: s.type, words: `${FX_WORDS[s.type] ?? ''} ${(BASE_FX_PRESETS[s.type] ?? []).map((p) => p.name).join(' ')}` }, q);
     return !cat || cat === 'Мои' ? cat !== 'Мои' : FX_CATEGORY[s.type] === cat;

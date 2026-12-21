@@ -1,3 +1,4 @@
+import { KEYING_PRESETS } from './keying/params.js';
 /**
  * Пресеты эффектов: готовые наборы параметров. Пресет — это просто значения (без ключей),
  * один или несколько эффектов подряд. Базовые лежат здесь; пользовательские хранит приложение.
@@ -84,6 +85,11 @@ export const BASE_FX_PRESETS: Record<string, FxPreset[]> = {
     one('pix-8bit', '8-бит', 'pixelate', { size: 48 }),
   ],
 };
+
+// Встроенные пресеты используют тот же реестр и путь add_stack, без поддельного второго источника.
+for (const preset of KEYING_PRESETS) {
+  (BASE_FX_PRESETS[preset.type] ??= []).push(one(`keying-${preset.id}`, preset.name, preset.type, preset.params));
+}
 
 /** Один источник для UI и агента; операции выполняются одним Store.dispatch. */
 export function listBuiltInFxPresets(): FxPreset[] {
