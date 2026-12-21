@@ -26,7 +26,7 @@ export interface ParamSpec {
   hint?: string;
 }
 
-export type EffectType = 'deepGlow' | 'lightStreaks' | 'lightSweep' | 'flash';
+export type EffectType = 'deepGlow' | 'lightStreaks' | 'lightSweep' | 'flashPro';
 export type ParamValues = Record<string, number | string | boolean>;
 
 const n = (label: string, def: number, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'number', label, default: def, min: 0, max: 1, step: 0.01, animatable: true, ...o });
@@ -95,8 +95,8 @@ export const GLOW_SPECS: Record<EffectType, { label: string; params: Record<stri
       maskByAlpha: b('По альфе слоя', true, { hint: 'Свет добавляется только там, где у слоя есть непрозрачность (блик лежит на объекте, а не в пустоте). Выключено — полоса светит и на прозрачном.' }),
     },
   },
-  flash: {
-    label: 'Flash',
+  flashPro: {
+    label: 'Flash Pro',
     params: {
       intensity: n('Интенсивность', 1, { ...main, min: 0, max: 10, work: [0, 3], hint: 'Сила вспышки (HDR). Атаку и затухание задают ключами этого параметра (например 0 → 2 за 2 кадра, затем спад по кривой) — шейдер времени не знает; так же её сможет вести звук.' }),
       color: c('Цвет', '#FFFFFF', { ...main, hint: 'Цвет вспышки (линейный свет после декодирования sRGB-значения).' }),
@@ -135,10 +135,23 @@ export const GLOW_PRESETS: GlowPreset[] = [
   { id: 'starburst', name: 'Starburst', type: 'lightStreaks', params: { intensity: 1.8, length: 360, angle: 22.5, width: 4, directions: 4, falloff: 0.6, threshold: 1.5, softness: 0.5, color: '#FFF0D8' } },
   { id: 'metallic-sweep', name: 'Metallic Sweep', type: 'lightSweep', params: { position: 0.5, angle: 25, width: 170, softness: 0.8, intensity: 1.4, color: '#FFF3DC', mode: 'highlight', maskByAlpha: true } },
   { id: 'text-reveal', name: 'Text Reveal', type: 'lightSweep', params: { position: 0.5, angle: 0, width: 130, softness: 0.55, intensity: 2.4, color: '#FFE2B0', mode: 'reveal', maskByAlpha: true } },
-  { id: 'white-hit', name: 'White Hit', type: 'flash', params: { intensity: 1.5, color: '#FFFFFF', blend: 'add', maskByAlpha: true } },
-  { id: 'red-impact', name: 'Red Impact', type: 'flash', params: { intensity: 2, color: '#FF2010', blend: 'screen', maskByAlpha: true } },
+  { id: 'white-hit', name: 'White Hit', type: 'flashPro', params: { intensity: 1.5, color: '#FFFFFF', blend: 'add', maskByAlpha: true } },
+  { id: 'red-impact', name: 'Red Impact', type: 'flashPro', params: { intensity: 2, color: '#FF2010', blend: 'screen', maskByAlpha: true } },
 ];
 export function applyPreset(type: EffectType, current: Partial<ParamValues>, preset: GlowPreset): ParamValues {
   if (preset.type !== type) throw new Error(`Пресет «${preset.name}» для ${preset.type}, а не для ${type}`);
   return normalizeParams(type, { ...current, ...preset.params });
+}
+
+/**
+ * Те же пресеты в форме существующего реестра пресетов проекта (`src/core/effect-presets.ts`: `BASE_FX_PRESETS: Record<тип, FxPreset[]>`,
+ * `FxPreset = { id, name, items: [{ type, params }] }`, параметры — просто значения без ключей). Типы объявлены локально (из ядра ничего не импортируется);
+ * при интеграции эту функцию заменяет прямое добавление записей в `BASE_FX_PRESETS`. id получают префикс типа, чтобы не пересекаться с имеющимися.
+ */
+export interface FxPresetItem { type: string; params: Record<string, unknown> }
+export interface FxPreset { id: string; name: string; items: FxPresetItem[] }
+export function toFxPresets(): Record<string, FxPreset[]> {
+  const out: Record<string, FxPreset[]> = {};
+  for (const p of GLOW_PRESETS) (out[p.type] ??= []).push({ id: `${p.type}-${p.id}`, name: p.name, items: [{ type: p.type, params: { ...p.params } }] });
+  return out;
 }

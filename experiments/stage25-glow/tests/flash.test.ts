@@ -11,7 +11,7 @@ const run = (src: Img, p: Partial<ParamValues>) => runPlanCpu(planFlash(p, ctxOf
 const flat = (c: [number, number, number, number]) => newImg(W, H, c);
 const px = (im: Img, ch = 0) => im.data[(40 * W + 70) * 4 + ch]!;
 
-describe('Flash', () => {
+describe('Flash Pro', () => {
   it('интенсивность 0 → кадр идентичен входу бит-в-бит (любой режим)', () => {
     const src = makeScene('neon', W).layer;
     for (const blend of ['add', 'screen', 'mix']) { const o = run(src, { intensity: 0, blend }); for (let i = 0; i < src.data.length; i++) expect(o.data[i]).toBe(src.data[i]); }

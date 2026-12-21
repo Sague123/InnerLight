@@ -12,7 +12,7 @@ const add = async (effect: EffectType, name: string, params: Partial<ParamValues
   const plan = planFor(effect, params, ctxOf(w, h, q)).passes, r = await parity(plan, { src }, g);
   rows.push({ effect, case: name, size: `${w}×${h}${q === 'final' ? '' : ' ' + q}`, maxAbs: r.diff.max, peak: r.peak, rel: r.diff.max / Math.max(1, r.peak), passes: plan.length });
 };
-for (const t of ['deepGlow', 'lightStreaks', 'lightSweep', 'flash'] as EffectType[]) {
+for (const t of ['deepGlow', 'lightStreaks', 'lightSweep', 'flashPro'] as EffectType[]) {
   await add(t, 'по умолчанию', {}, 241, 135);
   await add(t, 'нечётный размер', {}, 211, 123);
   for (const p of GLOW_PRESETS.filter((x) => x.type === t)) {

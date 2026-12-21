@@ -218,7 +218,7 @@
    "passes": 1
   },
   {
-   "effect": "flash",
+   "effect": "flashPro",
    "case": "по умолчанию",
    "size": "241×135",
    "maxAbs": 0,
@@ -227,7 +227,7 @@
    "passes": 1
   },
   {
-   "effect": "flash",
+   "effect": "flashPro",
    "case": "нечётный размер",
    "size": "211×123",
    "maxAbs": 0,
@@ -236,7 +236,7 @@
    "passes": 1
   },
   {
-   "effect": "flash",
+   "effect": "flashPro",
    "case": "White Hit",
    "size": "241×135",
    "maxAbs": 9.5367431640625e-7,
@@ -245,7 +245,7 @@
    "passes": 1
   },
   {
-   "effect": "flash",
+   "effect": "flashPro",
    "case": "White Hit (сцена neon)",
    "size": "320×180",
    "maxAbs": 2.384185791015625e-7,
@@ -254,7 +254,7 @@
    "passes": 1
   },
   {
-   "effect": "flash",
+   "effect": "flashPro",
    "case": "Red Impact",
    "size": "241×135",
    "maxAbs": 1.1920928955078125e-7,
@@ -263,7 +263,7 @@
    "passes": 1
   },
   {
-   "effect": "flash",
+   "effect": "flashPro",
    "case": "Red Impact (сцена neon)",
    "size": "320×180",
    "maxAbs": 1.1920928955078125e-7,

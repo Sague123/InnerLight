@@ -127,7 +127,7 @@ d('GLSL ≙ CPU: Flash', () => {
     ['add по умолчанию', {}, 211, 123], ['screen, HDR-интенсивность 6', { blend: 'screen', intensity: 6, color: '#33AAFF' }, 211, 123],
     ['mix 0.5 и 3', { blend: 'mix', intensity: 0.5 }, 241, 135], ['mix 3', { blend: 'mix', intensity: 3, color: '#FF8800' }, 241, 135],
     ['без маски', { maskByAlpha: false, intensity: 2 }, 211, 123],
-    ...GLOW_PRESETS.filter((p) => p.type === 'flash').map((p): [string, Partial<ParamValues>, number, number] => ['пресет ' + p.name, p.params, 241, 135]),
+    ...GLOW_PRESETS.filter((p) => p.type === 'flashPro').map((p): [string, Partial<ParamValues>, number, number] => ['пресет ' + p.name, p.params, 241, 135]),
   ];
   for (const [name, params, w, h] of cases) it(name, async () => {
     const r = await parity(planFlash(params, ctxOf(w, h)).passes, { src: testFrame(w, h) });

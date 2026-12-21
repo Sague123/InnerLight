@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GLOW_PRESETS, GLOW_SPECS, applyPreset, defaultsOf, normalizeParams, type EffectType } from '../src/params.js';
+import { GLOW_PRESETS, GLOW_SPECS, applyPreset, toFxPresets, defaultsOf, normalizeParams, type EffectType } from '../src/params.js';
 
 describe('параметры', () => {
   it('у Deep Glow есть все нужные параметры с диапазонами и умолчаниями', () => {
@@ -52,16 +52,26 @@ describe('параметры', () => {
     for (const p of ls) for (const [k, v] of Object.entries(p.params)) { expect(GLOW_SPECS.lightSweep.params[k], `${p.name}.${k}`).toBeDefined(); expect(normalizeParams('lightSweep', { [k]: v })[k], `${p.name}.${k}`).toEqual(v); }
     expect(GLOW_PRESETS.find((p) => p.id === 'text-reveal')!.params.mode).toBe('reveal');
   });
-  it('Flash: параметры и пресеты White Hit / Red Impact; интенсивность и цвет анимируемы', () => {
-    for (const k of ['intensity', 'color', 'blend', 'maskByAlpha']) expect(GLOW_SPECS.flash.params[k], k).toBeDefined();
-    expect(GLOW_SPECS.flash.params.intensity!.animatable).toBe(true); expect(GLOW_SPECS.flash.params.color!.animatable).toBe(true);
-    const fl = GLOW_PRESETS.filter((p) => p.type === 'flash');
+  it('Flash Pro: параметры и пресеты White Hit / Red Impact; интенсивность и цвет анимируемы', () => {
+    for (const k of ['intensity', 'color', 'blend', 'maskByAlpha']) expect(GLOW_SPECS.flashPro.params[k], k).toBeDefined();
+    expect(GLOW_SPECS.flashPro.params.intensity!.animatable).toBe(true); expect(GLOW_SPECS.flashPro.params.color!.animatable).toBe(true);
+    const fl = GLOW_PRESETS.filter((p) => p.type === 'flashPro');
     expect(fl.map((p) => p.name)).toEqual(['White Hit', 'Red Impact']);
-    for (const p of fl) for (const [k, v] of Object.entries(p.params)) { expect(GLOW_SPECS.flash.params[k], `${p.name}.${k}`).toBeDefined(); expect(normalizeParams('flash', { [k]: v })[k], `${p.name}.${k}`).toEqual(v); }
+    for (const p of fl) for (const [k, v] of Object.entries(p.params)) { expect(GLOW_SPECS.flashPro.params[k], `${p.name}.${k}`).toBeDefined(); expect(normalizeParams('flashPro', { [k]: v })[k], `${p.name}.${k}`).toEqual(v); }
+  });
+  it('пресеты в форме реестра проекта (FxPreset): id уникальны и не пересекаются со старыми, параметры — значения из схемы, типы — не старые glow/bloom/flash', () => {
+    const reg = toFxPresets(), ids = Object.values(reg).flat().map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length); expect(ids.length).toBe(GLOW_PRESETS.length);
+    expect(Object.keys(reg).sort()).toEqual(['deepGlow', 'flashPro', 'lightStreaks', 'lightSweep']);
+    for (const [type, list] of Object.entries(reg)) for (const p of list) {
+      expect(p.items).toHaveLength(1); expect(p.items[0]!.type).toBe(type);
+      for (const [k, v] of Object.entries(p.items[0]!.params)) expect(normalizeParams(type as EffectType, { [k]: v as number })[k], `${p.id}.${k}`).toEqual(v);
+    }
+    for (const old of ['glow', 'bloom', 'flash']) expect(reg[old]).toBeUndefined();
   });
   it('applyPreset накладывает поверх текущих и не смешивает типы', () => {
     const r = applyPreset('deepGlow', { glowOnly: true, hue: 30 }, GLOW_PRESETS.find((p) => p.id === 'neon')!);
     expect(r.glowOnly).toBe(true); expect(r.radius).toBe(22);
-    expect(() => applyPreset('flash', {}, GLOW_PRESETS.find((p) => p.id === 'neon')!)).toThrow();
+    expect(() => applyPreset('flashPro', {}, GLOW_PRESETS.find((p) => p.id === 'neon')!)).toThrow();
   });
 });
