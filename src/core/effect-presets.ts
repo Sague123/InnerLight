@@ -1,3 +1,4 @@
+import { toFxPresets } from './glow/params.js';
 import { KEYING_PRESETS } from './keying/params.js';
 /**
  * Пресеты эффектов: готовые наборы параметров. Пресет — это просто значения (без ключей),
@@ -90,6 +91,8 @@ export const BASE_FX_PRESETS: Record<string, FxPreset[]> = {
 for (const preset of KEYING_PRESETS) {
   (BASE_FX_PRESETS[preset.type] ??= []).push(one(`keying-${preset.id}`, preset.name, preset.type, preset.params));
 }
+
+for (const [type, presets] of Object.entries(toFxPresets())) (BASE_FX_PRESETS[type] ??= []).push(...presets);
 
 /** Один источник для UI и агента; операции выполняются одним Store.dispatch. */
 export function listBuiltInFxPresets(): FxPreset[] {

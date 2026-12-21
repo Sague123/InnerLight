@@ -1,3 +1,4 @@
+import { GLOW_SPECS } from './glow/params.js';
 import { KEYING_SPECS, type KeyerType } from './keying/params.js';
 /**
  * Реестр типов: слои, эффекты, модули частиц, аниматоры текста, поведения и переходы
@@ -26,6 +27,8 @@ export interface ParamSpec {
   display?: 'percent';
   /** У вектора можно связать оси: правка одной двигает остальные пропорционально (размеры, масштабы). */
   link?: boolean;
+  work?: [number, number];
+  hint?: string;
 }
 
 export type NodeKind = 'layer' | 'effect' | 'module' | 'animator' | 'material' | 'behavior' | 'transition' | 'shot';
@@ -36,7 +39,7 @@ export interface NodeSpec {
   label: string;
   params: Record<string, ParamSpec>;
   /** Метаданные текущего FX-пути; идентификатор type остаётся форматом документа. */
-  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid' | 'keying-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
+  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid' | 'keying-multipass' | 'glow-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
   stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
@@ -325,8 +328,21 @@ for (const [type, label, params] of effects) register({ kind: 'effect', type, la
 export const KEYING_TYPES = ['chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine'] as const;
 for (const type of KEYING_TYPES) {
   const def = KEYING_SPECS[type as KeyerType];
-  register({ kind: 'effect', type, label: def.label, params: def.params, fx: {
+  // Ранее у keying диапазон work не использовался UI; не меняем существующие поля.
+  const params = Object.fromEntries(Object.entries(def.params).map(([key, { work: _work, ...spec }]) => [key, spec]));
+  register({ kind: 'effect', type, label: def.label, params, fx: {
     version: 1, category: 'Keying & Matte', targets: ['layer'], pipeline: 'keying-multipass',
+    requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+    alpha: 'premultiplied', enabled: true, mix: false,
+  } });
+}
+
+// Световые эффекты имеют новые ID; прежний flash и transition не меняются.
+export const GLOW_TYPES = ['deepGlow', 'lightStreaks', 'lightSweep', 'flashPro'] as const;
+for (const type of GLOW_TYPES) {
+  const def = GLOW_SPECS[type];
+  register({ kind: 'effect', type, label: type === 'flashPro' ? 'Flash Pro' : def.label, params: def.params, fx: {
+    version: 1, category: 'Свет', targets: ['layer'], pipeline: 'glow-multipass',
     requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
     alpha: 'premultiplied', enabled: true, mix: false,
   } });

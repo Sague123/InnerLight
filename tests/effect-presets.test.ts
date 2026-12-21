@@ -53,12 +53,13 @@ describe('контракт FX 25A', () => {
   it('метаданные относятся к существующим типам и не обещают общий mix', () => {
     for (const spec of listSpecs('effect')) {
       expect(spec.fx, spec.type).toMatchObject({ version: 1, category: expect.any(String), enabled: true, mix: false, requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' } });
-      if (spec.fx?.pipeline === 'keying-multipass') expect(spec.fx).toMatchObject({ targets: ['layer'], alpha: 'premultiplied' });
+      if (spec.fx?.pipeline === 'keying-multipass' || spec.fx?.pipeline === 'glow-multipass') expect(spec.fx).toMatchObject({ targets: ['layer'], alpha: 'premultiplied' });
       else expect(spec.fx).toMatchObject({ targets: ['layer', 'shot-post'], alpha: 'legacy-per-effect' });
     }
     expect(listBuiltInFxPresets().every((p) => p.version === 1)).toBe(true);
     expect(fxPresetCommands('missing', 'shots/a')).toBeNull();
     expect(listBuiltInFxPresets().filter((p) => p.id.startsWith('keying-')).map((p) => p.id).sort()).toEqual(['keying-blue-screen','keying-clean-edges','keying-green-screen','keying-hair-detail','keying-remove-black','keying-remove-white']);
+    expect(listBuiltInFxPresets().filter((p) => ['deepGlow', 'lightStreaks', 'lightSweep', 'flashPro'].includes(p.items[0]!.type))).toHaveLength(11);
   });
   it('пресет — одна транзакция, Undo/Redo; права агента не обходятся', () => {
     const s = new Store(createProject({ duration: 3 }));

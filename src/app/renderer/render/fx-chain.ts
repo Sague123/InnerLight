@@ -1,4 +1,7 @@
-import { KEYING_COMMON, KEYING_HEAD, KEYING_PASSES, type PassName } from '../../../core/keying/glsl.js';
+import { GLOW_HEAD, GLOW_COMMON, GLOW_PASSES, NEAREST_SAMPLERS } from '../../../core/glow/glsl.js';
+import { planFor as planGlow } from '../../../core/glow/plan.js';
+import type { EffectType as GlowType, ParamValues as GlowParams } from '../../../core/glow/params.js';
+import { KEYING_COMMON, KEYING_HEAD, KEYING_PASSES } from '../../../core/keying/glsl.js';
 import { planKeyer } from '../../../core/keying/plan.js';
 import { lastReads } from '../../../core/keying/liveness.js';
 import type { KeyerType, ParamValues } from '../../../core/keying/params.js';
@@ -172,7 +175,7 @@ void main() {
 type ShaderName = keyof typeof SHADERS;
 
 /** Эффекты, которые цепочка умеет (эхо — вместе с FrameRenderer). */
-export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine']);
+export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro']);
 /** Эффекты поста, которых нет в финальном шейдере — их пост прогоняет через цепочку. */
 export const POST_CHAIN_ONLY = new Set(['goo', 'glitch', 'mirror', 'pixelate', 'echo']);
 
@@ -185,7 +188,7 @@ const NEUTRAL_COLOR = {
 
 export class FxChain {
   #quad = new FullScreenQuad();
-  #keyMats = new Map<PassName, THREE.ShaderMaterial>();
+  #keyMats = new Map<string, THREE.ShaderMaterial>();
   #mats = new Map<ShaderName, THREE.ShaderMaterial>();
   #pool = new Map<string, THREE.WebGLRenderTarget[]>();
   #used: THREE.WebGLRenderTarget[] = [];
@@ -239,60 +242,77 @@ export class FxChain {
     this.#pool.get(`${target.width}x${target.height}`)!.push(target);
   }
 
-  /** Изолированный план: R матте — отдельные float targets, цвет — src; без alias чтения/записи. */
-  #keying(input: THREE.Texture, w: number, h: number, type: KeyerType, params: Record<string, unknown>, srcLinear = true): THREE.Texture {
-    const previousTargets = new Set(this.#used);
+  /** Единый исполнитель для многопроходных FX. Каждая цель живёт до последнего чтения. */
+  #multipass(input: THREE.Texture, w: number, h: number, steps: readonly { shader: string; inputs: Record<string, string>; output: string; uniforms: Record<string, number | number[]>; size?: [number, number] }[], shaders: Record<string, string>, head: string, nearest: (shader: string, sampler: string) => boolean, family: string): THREE.Texture {
+    const previous = new Set(this.#used);
     try {
-    const plan = planKeyer(type, params as Partial<ParamValues>, { srcLinear, premulIn: true, premulOut: true, scale: h / 1080 });
-    const last = lastReads(plan);
-    const source = this.rt(w, h);
-    this.pass('copy', input, source);
-    source.texture.minFilter = THREE.NearestFilter; source.texture.magFilter = THREE.NearestFilter; source.texture.needsUpdate = true;
-    const buffers = new Map<string, THREE.WebGLRenderTarget>([['src', source]]);
-    for (let i = 0; i < plan.length; i++) {
-      const step = plan[i]!;
-      let mat = this.#keyMats.get(step.shader);
-      if (!mat) {
-        mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: KEYING_HEAD + KEYING_COMMON + KEYING_PASSES[step.shader],
-          depthTest: false, depthWrite: false, transparent: false, blending: THREE.NoBlending, toneMapped: false, uniforms: {} });
-        this.#keyMats.set(step.shader, mat);
+      const last = lastReads(steps);
+      // Копия принадлежит этому плану: ни один внешний вход не попадёт в пул раньше времени.
+      const source = this.rt(w, h);
+      this.pass('copy', input, source);
+      const buffers = new Map<string, THREE.WebGLRenderTarget>([['src', source]]);
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i]!;
+        const name = family + ':' + step.shader;
+        let mat = this.#keyMats.get(name);
+        if (!mat) {
+          const shader = shaders[step.shader];
+          if (!shader) throw new Error(`FX: неизвестный проход ${name}`);
+          mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: head + shader, depthTest: false, depthWrite: false, transparent: false, blending: THREE.NoBlending, toneMapped: false, uniforms: {} });
+          this.#keyMats.set(name, mat);
+        }
+        const [tw, th] = step.size ?? [w, h];
+        const target = this.rt(tw, th);
+        let added = false;
+        const set = (name: string, value: unknown) => {
+          if (!mat!.uniforms[name]) { mat!.uniforms[name] = { value }; added = true; }
+          else mat!.uniforms[name]!.value = value;
+        };
+        set('res', new THREE.Vector2(tw, th));
+        const changed = new Map<THREE.Texture, [THREE.MinificationTextureFilter, THREE.MagnificationTextureFilter]>();
+        for (const [sampler, id] of Object.entries(step.inputs)) {
+          const sourceBuffer = buffers.get(id);
+          if (!sourceBuffer) throw new Error(`FX: нет входа ${id} для ${name}`);
+          const tex = sourceBuffer.texture;
+          if (nearest(step.shader, sampler) && !changed.has(tex)) {
+            changed.set(tex, [tex.minFilter, tex.magFilter]);
+            tex.minFilter = THREE.NearestFilter; tex.magFilter = THREE.NearestFilter; tex.needsUpdate = true;
+          }
+          set(sampler, tex);
+        }
+        for (const [key, value] of Object.entries(step.uniforms)) set(key, value);
+        if (added) mat.needsUpdate = true;
+        mat.uniformsNeedUpdate = true;
+        try {
+          this.#quad.material = mat;
+          this.renderer.setRenderTarget(target);
+          this.#quad.render(this.renderer);
+        } finally {
+          for (const [tex, [min, mag]] of changed) { tex.minFilter = min; tex.magFilter = mag; tex.needsUpdate = true; }
+        }
+        buffers.set(step.output, target);
+        for (const id of new Set(Object.values(step.inputs))) if (last.get(id) === i) {
+          const obsolete = buffers.get(id)!; buffers.delete(id); this.#retire(obsolete);
+        }
       }
-      const target = this.rt(w, h);
-      target.texture.minFilter = THREE.NearestFilter; target.texture.magFilter = THREE.NearestFilter; target.texture.needsUpdate = true;
-      // Three.js кеширует объект uniforms после первой компиляции. Не заменяем его:
-      // повторные проходы (и последующий скраб) обязаны менять те же слоты.
-      let added = false;
-      const setUniform = (name: string, value: unknown) => {
-        if (!mat!.uniforms[name]) { mat!.uniforms[name] = { value }; added = true; }
-        else mat!.uniforms[name]!.value = value;
-      };
-      setUniform('res', new THREE.Vector2(w, h));
-      for (const [name, id] of Object.entries(step.inputs)) {
-        const sourceBuffer = buffers.get(id);
-        if (!sourceBuffer) throw new Error(`keying: нет входа ${id} для ${step.shader}`);
-        setUniform(name, sourceBuffer.texture);
-      }
-      for (const [name, value] of Object.entries(step.uniforms)) setUniform(name, value);
-      if (added) mat.needsUpdate = true;
-      mat.uniformsNeedUpdate = true;
-      this.#quad.material = mat;
-      this.renderer.setRenderTarget(target);
-      this.#quad.render(this.renderer);
-      buffers.set(step.output, target);
-      for (const id of new Set(Object.values(step.inputs))) if (last.get(id) === i) {
-        const obsolete = buffers.get(id)!;
-        buffers.delete(id);
-        this.#retire(obsolete);
-      }
-    }
-    const result = buffers.get('out');
-    if (!result) throw new Error('keying: результат отсутствует');
-    return result.texture;
+      const result = buffers.get('out');
+      if (!result) throw new Error('FX: результат отсутствует');
+      return result.texture;
     } catch (error) {
-      // Не освобождаем цели вызывающего FX даже при ошибке построения плана.
-      for (const target of this.#used.slice()) if (!previousTargets.has(target)) this.#retire(target);
+      for (const target of this.#used.slice()) if (!previous.has(target)) this.#retire(target);
       throw error;
     }
+  }
+
+  #keying(input: THREE.Texture, w: number, h: number, type: KeyerType, params: Record<string, unknown>): THREE.Texture {
+    const plan = planKeyer(type, params as Partial<ParamValues>, { srcLinear: true, premulIn: true, premulOut: true, scale: h / 1080 });
+    return this.#multipass(input, w, h, plan, KEYING_PASSES, KEYING_HEAD + KEYING_COMMON, () => true, 'key');
+  }
+
+  #glow(input: THREE.Texture, w: number, h: number, type: GlowType, params: Record<string, unknown>): THREE.Texture {
+    // Один final-план для превью и экспорта: draft не меняет вид проекта.
+    const plan = planGlow(type, params as Partial<GlowParams>, { width: w, height: h, quality: 'final' });
+    return this.#multipass(input, w, h, plan.passes, GLOW_PASSES, GLOW_HEAD + GLOW_COMMON, (shader, sampler) => NEAREST_SAMPLERS[shader]?.includes(sampler) ?? false, 'glow');
   }
 
   /** Один проход: шейдер name над tex → out (null — экран/текущая цель не меняется). */
@@ -349,6 +369,8 @@ export class FxChain {
     switch (fx.type) {
       case 'chromaKey': case 'colorKey': case 'lumaKey': case 'despill': case 'matteRefine':
         return this.#keying(tex, w, h, fx.type, p);
+      case 'deepGlow': case 'lightStreaks': case 'lightSweep': case 'flashPro':
+        return this.#glow(tex, w, h, fx.type, p);
       case 'blur': {
         const amount = num(p.amount, 0.2);
         if (amount <= 0) return null;

@@ -38,9 +38,9 @@ function sample(dx: number): THREE.Texture {
 
 /** Картинка превью для набора эффектов (null — нет WebGL). */
 export function fxPreview(items: FxPresetItem[]): string | null {
-  // Этим эффектам нужен осмысленный источник с ключевым фоном; общий образец
-  // не показывает их действия и запускает десятки тяжёлых проходов на плитку.
-  if (items.some((it) => ['chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine'].includes(it.type))) return null;
+  // Общий sRGB-образец не подходит keying и линейным HDR-эффектам; не выдаём
+  // неверную миниатюру и не запускаем десятки тяжёлых проходов на плитку.
+  if (items.some((it) => ['chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro'].includes(it.type))) return null;
   const key = JSON.stringify(items);
   const hit = cache.get(key);
   if (hit) return hit;

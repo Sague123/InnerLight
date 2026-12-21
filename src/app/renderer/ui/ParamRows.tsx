@@ -107,14 +107,28 @@ const Chain = ({ on }: { on: boolean }) => <ControlIcon name={on ? 'link' : 'unl
 
 export interface LinkState { on: boolean; toggle: () => void }
 
+/** Рабочий диапазон ползунка не ограничивает точный ввод. Один жест — одна команда. */
+function WorkSlider({ spec, value, label, onCommit, onPreview, onEnd }: { spec: ParamSpec; value: number; label: string; onCommit: (v: ValueT) => void; onPreview?: (v: ValueT) => void; onEnd?: () => void }) {
+  const [drag, setDrag] = useState<number | null>(null);
+  const dragging = useRef(false);
+  const last = useRef(value);
+  const [lo, hi] = spec.work!;
+  return <input type="range" aria-label={`Регулировать: ${label}`} title={spec.hint} min={toShown(spec, lo)} max={toShown(spec, hi)} step={shownStep(spec)}
+    value={Math.max(toShown(spec, lo), Math.min(toShown(spec, hi), toShown(spec, drag ?? value)))}
+    onPointerDown={() => { dragging.current = true; last.current = value; }}
+    onChange={(e) => { const v = fromShown(spec, Number(e.target.value)); last.current = v; if (dragging.current) { setDrag(v); onPreview?.(v); } else onCommit(v); }}
+    onPointerUp={() => { dragging.current = false; setDrag(null); if (last.current !== value) onCommit(last.current); else onEnd?.(); }}
+    onPointerCancel={() => { dragging.current = false; setDrag(null); onEnd?.(); }} />;
+}
+
 export function ValueEditor({ spec, value, onCommit, onPreview, onEnd, label, link, xyOnly = false }: {
   spec: ParamSpec; value: ValueT; onCommit: (v: ValueT) => void; label: string; onPreview?: (v: ValueT) => void; onEnd?: () => void; link?: LinkState; xyOnly?: boolean;
 }) {
   switch (spec.type) {
     case 'number': {
-      return <NumField label={label} value={toShown(spec, Number(value))} step={shownStep(spec)} suffix={unitOf(spec)}
+      return <>{spec.work && <WorkSlider spec={spec} value={Number(value)} label={label} onCommit={onCommit} {...(onPreview ? { onPreview } : {})} {...(onEnd ? { onEnd } : {})} />}<NumField label={label} value={toShown(spec, Number(value))} step={shownStep(spec)} suffix={unitOf(spec)}
         {...(spec.min !== undefined ? { min: toShown(spec, spec.min) } : {})} {...(spec.max !== undefined ? { max: toShown(spec, spec.max) } : {})}
-        onCommit={(x) => onCommit(fromShown(spec, x))} {...(onPreview ? { onPreview: (x: number) => onPreview(fromShown(spec, x)) } : {})} {...(onEnd ? { onEnd } : {})} />;
+        onCommit={(x) => onCommit(fromShown(spec, x))} {...(onPreview ? { onPreview: (x: number) => onPreview(fromShown(spec, x)) } : {})} {...(onEnd ? { onEnd } : {})} /></>;
     }
     case 'vec2': case 'vec3': {
       const arr = (Array.isArray(value) ? value : spec.default) as number[];
@@ -199,7 +213,7 @@ export function ParamRow({ model, path, spec, param }: { model: AppModel; path: 
   return (
     <div className={`param ${animated ? 'animated' : ''} ${curve ? 'curve-open' : ''}`} data-path={path}>
       <div className="prow" onContextMenu={(e) => { if (!anim) return; e.preventDefault(); openAt(e, 'point'); }}>
-        <span className={`pl ${model.graphPath === path ? 'graph' : ''}`} title={`${spec.label}${spec.unit ? `, ${spec.unit}` : ''}${anim ? ' — правый клик: меню' : ''}`}>
+        <span className={`pl ${model.graphPath === path ? 'graph' : ''}`} title={`${spec.label}${spec.unit ? `, ${spec.unit}` : ''}${spec.hint ? ` — ${spec.hint}` : ''}${anim ? ' — правый клик: меню' : ''}`}>
           {animated && (
             <button className="chev" aria-label={curve ? `Свернуть кривую: ${spec.label}` : `Показать кривую: ${spec.label}`} aria-expanded={curve} onClick={() => model.toggleCurve(path)}>
               <ControlIcon name={curve ? 'down' : 'right'} size={12} />
