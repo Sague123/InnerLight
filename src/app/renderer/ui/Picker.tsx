@@ -5,11 +5,8 @@ import { tileMatches } from './Library.js';
 
 export interface PickItem { value: string; label: string; group: string; note?: string; words?: string }
 
-/** Категории типов из реестра — только для удобства выбора; сам реестр о них не знает. */
-export const FX_CATEGORY: Record<string, string> = {
-  glow: 'Свет', bloom: 'Свет', flash: 'Свет', blur: 'Размытие', zoomBlur: 'Размытие', chromatic: 'Искажение', displace: 'Искажение', goo: 'Искажение', mirror: 'Искажение',
-  glitch: 'Стилизация', pixelate: 'Стилизация', grade: 'Цвет и плёнка', grain: 'Цвет и плёнка', vignette: 'Цвет и плёнка', letterbox: 'Цвет и плёнка', echo: 'Время',
-};
+/** Категории эффектов берём из единого реестра типов. */
+export const FX_CATEGORY: Record<string, string> = Object.fromEntries(listSpecs('effect').map((s) => [s.type, s.fx!.category]));
 const GROUPS: Record<string, Record<string, string>> = {
   effect: FX_CATEGORY,
   module: { spawnRate: 'Рождение', spawnBurst: 'Рождение', shape: 'Рождение', init: 'Рождение', gravity: 'Силы', curl: 'Силы', attract: 'Силы', drag: 'Силы', overLife: 'Вид', render: 'Вид' },

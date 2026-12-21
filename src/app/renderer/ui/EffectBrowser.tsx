@@ -87,7 +87,7 @@ export function EffectBrowser({ model }: { model: AppModel }) {
                   </button>
                   <div className="fx-presets">
                     {(BASE_FX_PRESETS[s.type] ?? []).map((p) => (
-                      <button key={p.id} className="chip-sm" title={`Пресет: ${p.name}`} onClick={() => add(p.items, `${s.label.toLowerCase()}: ${p.name.toLowerCase()}`)}>{p.name}</button>
+                      <button key={p.id} className="chip-sm" title={`Пресет: ${p.name}`} onClick={() => { if (model.addBuiltInFxPreset(fb.target, p.id, `${s.label.toLowerCase()}: ${p.name.toLowerCase()}`)) close(); }}>{p.name}</button>
                     ))}
                   </div>
                 </div>

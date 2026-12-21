@@ -44,3 +44,40 @@ describe('пресеты материала', () => {
     }
   });
 });
+
+import { fxPresetCommands, listBuiltInFxPresets } from '../src/core/effect-presets.js';
+import { createProject } from '../src/core/defaults.js';
+import { Store } from '../src/core/store.js';
+
+describe('контракт FX 25A', () => {
+  it('метаданные относятся к существующим типам и не обещают общий mix', () => {
+    for (const spec of listSpecs('effect')) {
+      expect(spec.fx, spec.type).toMatchObject({ version: 1, category: expect.any(String), targets: ['layer', 'shot-post'], enabled: true, mix: false, alpha: 'legacy-per-effect' });
+    }
+    expect(listBuiltInFxPresets().every((p) => p.version === 1)).toBe(true);
+    expect(fxPresetCommands('missing', 'shots/a')).toBeNull();
+  });
+  it('пресет — одна транзакция, Undo/Redo; права агента не обходятся', () => {
+    const s = new Store(createProject({ duration: 3 }));
+    expect(s.dispatch({ author: 'user', commands: [
+      { type: 'add_shot', id: 'a', name: 'Шот', start: { s: 0 }, end: { s: 3 }, camera: false },
+      { type: 'add_layer', shot: 'a', layer: { id: 't', type: 'text3d', name: 'Текст' } },
+    ] }).ok).toBe(true);
+    const path = 'shots/a/layers/t';
+    const commands = fxPresetCommands('glow-gentle-v1', path)!;
+    expect(s.startTask({ prompt: 'FX', marks: [] }).ok).toBe(true);
+    expect(s.dispatch({ author: 'claude', commands }).ok).toBe(false);
+    expect(s.doc.shots[0]!.layers[0]!.stack).toHaveLength(0);
+    expect(s.dispatch({ author: 'user', commands }).ok).toBe(true);
+    expect(s.doc.shots[0]!.layers[0]!.stack[0]).toMatchObject({ type: 'glow', enabled: true, params: { intensity: { value: 0.45 } } });
+    expect(s.undo().ok).toBe(true);
+    expect(s.doc.shots[0]!.layers[0]!.stack).toHaveLength(0);
+    expect(s.redo().ok).toBe(true);
+    expect(s.doc.shots[0]!.layers[0]!.stack).toHaveLength(1);
+  });
+});
+
+import { TOOLS } from '../src/app/shared/claude-tools.js';
+it('FX MCP экспортирует список и применение пресета', () => {
+  expect(TOOLS.map((tool) => tool.name)).toEqual(expect.arrayContaining(['list_fx_presets', 'apply_fx_preset']));
+});

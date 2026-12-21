@@ -27,6 +27,16 @@ export const TOOLS: ToolDef[] = [
     inputSchema: obj({ kind: { type: 'string', enum: ['layer', 'effect', 'module', 'animator', 'behavior', 'transition'] } }),
   },
   {
+    name: 'list_fx_presets',
+    description: 'Встроенные пресеты эффектов с устойчивыми ID, версией и параметрами из общего реестра.',
+    inputSchema: obj({}),
+  },
+  {
+    name: 'apply_fx_preset',
+    description: 'Применить встроенный пресет одной записью Undo через те же команды и права, что apply. target — shots/<id> или shots/<id>/layers/<id>.',
+    inputSchema: obj({ id: str('ID встроенного пресета'), target: str('путь к шоту или слою') }, ['id', 'target']),
+  },
+  {
     name: 'apply',
     description: 'Применить команды одной записью истории (сразу видно в редакторе, человек может откатить по слою). Команды — как в справке из инструкции. Ошибка not_granted — места нет в пометках: попроси доступ через request_access.',
     inputSchema: obj({ commands: { type: 'array', items: { type: 'object' }, minItems: 1, maxItems: 200 }, reason: str('коротко, что и зачем (видно в истории)') }, ['commands']),

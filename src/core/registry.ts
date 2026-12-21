@@ -34,6 +34,8 @@ export interface NodeSpec {
   type: string;
   label: string;
   params: Record<string, ParamSpec>;
+  /** Метаданные текущего FX-пути; идентификатор type остаётся форматом документа. */
+  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid'; alpha: 'legacy-per-effect'; enabled: true; mix: false };
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
   stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
@@ -307,7 +309,16 @@ const effects: [string, string, Record<string, ParamSpec>][] = [
   ['mirror', 'Зеркало / калейдоскоп', { segments: n('Сегментов', 2, { ...main, min: 2, max: 24, step: 1 }), angle: n('Угол', 0, { unit: '°' }), center: v2('Центр', [0.5, 0.5]) }],
   ['pixelate', 'Пикселизация', { size: n('Размер пикселя', 12, { ...main, min: 1, unit: 'px @1080' }) }],
 ];
-for (const [type, label, params] of effects) register({ kind: 'effect', type, label, params });
+const effectCategories: Record<string, string> = {
+  glow: 'Свет', bloom: 'Свет', flash: 'Свет', blur: 'Размытие', zoomBlur: 'Размытие',
+  chromatic: 'Искажение', displace: 'Искажение', goo: 'Искажение', mirror: 'Искажение',
+  glitch: 'Стилизация', pixelate: 'Стилизация', grade: 'Цвет и плёнка', grain: 'Цвет и плёнка',
+  vignette: 'Цвет и плёнка', letterbox: 'Цвет и плёнка', echo: 'Время',
+};
+for (const [type, label, params] of effects) register({ kind: 'effect', type, label, params, fx: {
+  version: 1, category: effectCategories[type]!, targets: ['layer', 'shot-post'], pipeline: 'legacy-hybrid',
+  alpha: 'legacy-per-effect', enabled: true, mix: false,
+} });
 
 /* ───────────── Материал (свойство объекта) ───────────── */
 

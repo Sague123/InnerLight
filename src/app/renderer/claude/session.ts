@@ -1,8 +1,9 @@
+import { fxPresetCommands, listBuiltInFxPresets } from '../../../core/effect-presets.js';
 /**
  * Claude в редакторе: пометки, переписка, задача в Store, запросы доступа и выполнение инструментов MCP.
  * Claude меняет проект только через Store.dispatch с author: 'claude' — права проверяет ядро.
  */
-import { getSpec, listSpecs, type NodeKind } from '../../../core/registry.js';
+import { getSpec, isAnimatable, listSpecs, type NodeKind } from '../../../core/registry.js';
 import type { AccessRequest } from '../../../core/store.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { ClaudeEvent } from '../../../node/claude-cli.js';
@@ -14,7 +15,7 @@ import { frameBase64, measureLayer, stripBase64 } from './snapshot.js';
 export interface ChatMsg { id: number; role: 'user' | 'claude' | 'tool' | 'system'; text: string; error?: boolean }
 
 const TOOL_LABEL: Record<string, string> = {
-  get_project: 'смотрит проект', get_layer: 'читает слой', list_types: 'смотрит справочник', apply: 'правит', request_access: 'просит доступ',
+  list_fx_presets: 'смотрит пресеты эффектов', apply_fx_preset: 'применяет пресет эффекта', get_project: 'смотрит проект', get_layer: 'читает слой', list_types: 'смотрит справочник', apply: 'правит', request_access: 'просит доступ',
   render_frame: 'смотрит кадр', render_strip: 'смотрит раскадровку', measure: 'замеряет', analyze_audio: 'анализирует трек', finish_task: 'заканчивает',
 };
 const short = (name: string) => name.replace(/^mcp__innerlight__/, '');
@@ -217,7 +218,14 @@ export class ClaudeSession {
       }
       case 'list_types': {
         const kinds: NodeKind[] = a.kind ? [a.kind as NodeKind] : ['layer', 'effect', 'module', 'animator', 'behavior', 'transition'];
-        return json(Object.fromEntries(kinds.map((k) => [k, listSpecs(k).map((s) => ({ type: s.type, label: s.label, ...(s.stack ? { stack: s.stack } : {}), params: Object.fromEntries(Object.entries(s.params).map(([n, p]) => [n, { type: p.type, label: p.label, default: p.default, ...(p.min !== undefined ? { min: p.min } : {}), ...(p.max !== undefined ? { max: p.max } : {}), ...(p.options ? { options: p.options } : {}), ...(p.unit ? { unit: p.unit } : {}) }])) }))])));
+        return json(Object.fromEntries(kinds.map((k) => [k, listSpecs(k).map((s) => ({ type: s.type, label: s.label, ...(s.fx ? { fx: s.fx } : {}), ...(s.stack ? { stack: s.stack } : {}), params: Object.fromEntries(Object.entries(s.params).map(([n, p]) => [n, { type: p.type, label: p.label, default: p.default, ...(p.min !== undefined ? { min: p.min } : {}), ...(p.max !== undefined ? { max: p.max } : {}), ...(p.options ? { options: p.options } : {}), ...(p.unit ? { unit: p.unit } : {}), animatable: isAnimatable(p), tier: p.tier ?? 'all' }])) }))])));
+      }
+      case 'list_fx_presets': return json(listBuiltInFxPresets());
+      case 'apply_fx_preset': {
+        const commands = fxPresetCommands(String(a.id ?? ''), String(a.target ?? ''));
+        if (!commands) return text('Встроенный пресет не найден', true);
+        const r = store.dispatch({ author: 'claude', reason: `пресет ${String(a.id)}`, commands });
+        return r.ok ? json({ ok: true, txId: r.txId }) : text(`Не применено (${r.error.code}): ${r.error.message}`, true);
       }
       case 'apply': {
         const commands = Array.isArray(a.commands) ? a.commands : [];

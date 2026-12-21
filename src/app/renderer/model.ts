@@ -1,3 +1,4 @@
+import { fxPresetCommands } from '../../core/effect-presets.js';
 import { copyParameters, pasteParameters, pasteStack, type AnimationClipboard } from './animation-clipboard.js';
 import { defaultParams } from '../../core/defaults.js';
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
@@ -233,6 +234,15 @@ export class AppModel {
     this.changed();
   }
   deleteFxPreset(id: string) { this.fxPresets = this.fxPresets.filter((p) => p.id !== id); savePref('fxPresets', this.fxPresets); this.changed(); }
+  /** Встроенный пресет имеет общий ID и одинаковый набор команд для человека и агента. */
+  addBuiltInFxPreset(target: string, id: string, reason = 'пресет эффекта') {
+    const commands = fxPresetCommands(id, target);
+    if (!commands) { this.toast('Пресет не найден', 'error'); return false; }
+    const before = new Set(this.stackOf(target).map((i) => i.id));
+    const ok = this.dispatch(commands, reason);
+    if (ok) for (const i of this.stackOf(target)) if (!before.has(i.id)) this.fxOpen.set(`${target}/${i.id}`, true);
+    return ok;
+  }
   /** Положить эффекты (один или набор из пресета) в стек одной записью истории. */
   addEffects(target: string, items: { type: string; params?: Record<string, unknown> }[], reason = 'эффект') {
     const before = new Set(this.stackOf(target).map((i) => i.id));

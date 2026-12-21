@@ -107,6 +107,20 @@ describe('этап 16: видеодорожки', () => {
     await dispatch([{ type: 'set_video_track', track: 'v2', hidden: false }, { type: 'set_param', target: 'shots/top/params/blend', value: 'normal' }]);
   });
 
+  it('альфа: свечение верхнего слоя не заливает прозрачный фон и отключается с непрозрачностью шота', async () => {
+    expect(gl).toBe(true);
+    expect(await dispatch([{ type: 'add_stack', target: 'shots/top/layers/txt', item: { id: 'fx-alpha-test', type: 'glow', params: { intensity: 0.6, radius: 0.35 } } }])).toBe(true);
+    const withGlow = await frame(1);
+    const corner = await pixel(withGlow, 0.05, 0.08);
+    expect(corner[0]).toBeGreaterThan(120);
+    expect(corner[1]).toBeLessThan(80);
+    await dispatch([{ type: 'set_video_track', track: 'v2', hidden: true }]);
+    const onlyBackground = await frame(1);
+    await dispatch([{ type: 'set_video_track', track: 'v2', hidden: false }, { type: 'set_param', target: 'shots/top/params/opacity', value: 0 }]);
+    expect(await psnr(onlyBackground, await frame(1))).toBeGreaterThan(40);
+    await dispatch([{ type: 'set_param', target: 'shots/top/params/opacity', value: 1 }, { type: 'remove_stack', target: 'shots/top/layers/txt', item: 'fx-alpha-test' }]);
+  });
+
   it('таймлайн: строки V2 и V1, добавление видеодорожки по ПКМ, шот перетаскивается на другую дорожку, замок не даёт', async () => {
     const tl = page.locator('.timeline');
     await expect(tl.getByLabel('Замок V1', { exact: true }).isVisible()).resolves.toBe(true);

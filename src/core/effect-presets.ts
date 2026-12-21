@@ -4,13 +4,16 @@
  */
 
 export interface FxPresetItem { type: string; params: Record<string, unknown> }
-export interface FxPreset { id: string; name: string; items: FxPresetItem[] }
+export interface FxPreset { id: string; name: string; items: FxPresetItem[]; version?: 1 }
+/** Существующие встроенные ID сохраняются; версия 1 относится к форме пресета, не проекта. */
+export const FX_PRESET_VERSION = 1 as const;
 
 const one = (id: string, name: string, type: string, params: Record<string, unknown>): FxPreset => ({ id, name, items: [{ type, params }] });
 
 /** Базовые пресеты по типу эффекта. */
 export const BASE_FX_PRESETS: Record<string, FxPreset[]> = {
   glow: [
+    one('glow-gentle-v1', 'Мягкое сияние', 'glow', { intensity: 0.45, radius: 0.7, threshold: 0.5 }),
     one('glow-soft', 'Мягкое', 'glow', { intensity: 0.6, radius: 0.6, threshold: 0.4 }),
     one('glow-neon', 'Неон', 'glow', { intensity: 1.6, radius: 0.35, threshold: 0.2, color: '#FF4FA0' }),
     one('glow-halo', 'Ореол', 'glow', { intensity: 1, radius: 1.2, threshold: 0.5, blend: 'screen' }),
@@ -81,3 +84,12 @@ export const BASE_FX_PRESETS: Record<string, FxPreset[]> = {
     one('pix-8bit', '8-бит', 'pixelate', { size: 48 }),
   ],
 };
+
+/** Один источник для UI и агента; операции выполняются одним Store.dispatch. */
+export function listBuiltInFxPresets(): FxPreset[] {
+  return Object.values(BASE_FX_PRESETS).flat().map((p) => ({ ...p, version: FX_PRESET_VERSION }));
+}
+export function fxPresetCommands(id: string, target: string): { type: 'add_stack'; target: string; item: FxPresetItem }[] | null {
+  const preset = listBuiltInFxPresets().find((p) => p.id === id);
+  return preset ? preset.items.map((item) => ({ type: 'add_stack' as const, target, item: structuredClone(item) })) : null;
+}
