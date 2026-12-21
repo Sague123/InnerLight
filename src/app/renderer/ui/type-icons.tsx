@@ -1,3 +1,4 @@
+import { Icon as AppIcon } from './Icons.js';
 /**
  * Значки типов объектов: один рисунок для списка слоёв, библиотеки и спрайтов во вьюпорте.
  * Пути — в квадрате 24×24, линиями (stroke), чтобы читались и мелко, и на тёмном фоне сцены.
@@ -41,13 +42,9 @@ export function iconKey(type: string, lightKind?: unknown): string {
   return ICON_PATHS[type] ? type : 'code';
 }
 
-export function Icon({ name, color = 'currentColor', size = 14, title }: { name: string; color?: string; size?: number; title?: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden={title ? undefined : true} role={title ? 'img' : undefined}>
-      {title && <title>{title}</title>}
-      <path d={ICON_PATHS[name] ?? ICON_PATHS.code} />
-    </svg>
-  );
+export function Icon({ name, color = 'currentColor', size = 16, title }: { name: string; color?: string; size?: number; title?: string }) {
+  const aliases: Record<string, string> = { text3d: 'text', model: 'object3d', media: 'image', eyeOff: 'eyeoff', point: 'light', spot: 'light', directional: 'light', area: 'light', ambient: 'light', environment: 'image', emitter: 'effects' };
+  return <AppIcon name={aliases[name] ?? name} color={color} size={size} title={title} />;
 }
 
 /** SVG-строка значка — для текстур спрайтов во вьюпорте. */

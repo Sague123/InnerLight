@@ -75,7 +75,7 @@ export function Viewport({ model }: { model: AppModel }) {
             onClick={() => { model.pathEdit = !model.pathEdit; model.pathPick = null; model.changed(); }}>Путь</button>
           <button className={model.showGrid ? 'on' : ''} title="Сетка координат в свободных видах" onClick={() => model.toggleGrid()}>Сетка</button>
           <button className={model.safeZones ? 'on' : ''} onClick={() => { model.safeZones = !model.safeZones; model.changed(); }}>Safe zones</button>
-          {model.solo.size > 0 && <button className="on" onClick={() => { model.solo = new Set(); model.changed(); }}>Solo · {model.solo.size} ✕</button>}
+          {model.solo.size > 0 && <button className="on" onClick={() => { model.solo = new Set(); model.changed(); }}>Solo · {model.solo.size} <Icon name="close" /></button>}
         </div>
       )}
       <div className={`panes panes-${n}`}>
@@ -692,7 +692,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         {primary && <>
           <select className="on-hover" aria-label="Качество превью" title="Качество превью" value={model.previewQuality} onChange={(e) => model.setPreviewQuality(e.target.value as PreviewQuality)}><option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option></select>
           {model.prerender
-            ? <button className="on prerender" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер <span className="prerender-bar" role="progressbar" aria-valuenow={prerenderPercent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${prerenderPercent}%` }} /></span> {prerenderPercent} % ✕</button>
+            ? <button className="on prerender" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер <span className="prerender-bar" role="progressbar" aria-valuenow={prerenderPercent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${prerenderPercent}%` }} /></span> {prerenderPercent} % <Icon name="close" /></button>
             : <button className="prerender on-hover" onClick={() => model.startPrerender()} title="Отрендерить выделенный шот или клип в память">Пререндер</button>}
         </>}
       
@@ -716,7 +716,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           <option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option>
         </select>
         {primary && (model.prerender
-          ? <button className="on" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер {Math.round(((model.prerender.next - model.prerender.from) / (model.prerender.to - model.prerender.from + 1)) * 100)} % ✕</button>
+          ? <button className="on" onClick={() => model.stopPrerender()} title="Остановить пререндер">Пререндер {Math.round(((model.prerender.next - model.prerender.from) / (model.prerender.to - model.prerender.from + 1)) * 100)} % <Icon name="close" /></button>
           : <button onClick={() => model.startPrerender()} title="Отрендерить выделенный шот (или весь клип) в память — играет без рывков. Сбрасывается при любой правке.">Пререндер</button>)}
       </div>}
       {model.safeZones && scene && view === 'camera' && <div className="safe" aria-hidden><div style={{ inset: '5%' }} /><div style={{ inset: '10%' }} /></div>}

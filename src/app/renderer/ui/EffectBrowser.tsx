@@ -1,3 +1,4 @@
+import { Icon as ControlIcon } from './Icons.js';
 import { useState } from 'react';
 import { BASE_FX_PRESETS, type FxPreset, type FxPresetItem } from '../../../core/effect-presets.js';
 import { listSpecs } from '../../../core/registry.js';
@@ -46,7 +47,7 @@ export function EffectBrowser({ model }: { model: AppModel }) {
       <div className="palette fx-browser" role="dialog" aria-label="Эффекты" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') close(); }}>
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
           <h3 style={{ margin: 0 }}>Эффекты · {fb.title}</h3>
-          <button className="ghost small" aria-label="Закрыть" onClick={close}>✕</button>
+          <button className="ghost small" aria-label="Закрыть" onClick={close}><ControlIcon name="close" /></button>
         </div>
         <input type="search" autoFocus className="search" aria-label="Поиск эффекта" placeholder="Поиск: свечение, глитч, неон, kaleido…" value={q} onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && specs[0]) add([{ type: specs[0].type, params: {} }], specs[0].label.toLowerCase()); }} />
@@ -69,7 +70,7 @@ export function EffectBrowser({ model }: { model: AppModel }) {
                     <span className="small">{p.name}</span>
                     <span className="quiet small">{p.items.length > 1 ? `${p.items.length} эффекта` : listSpecs('effect').find((s) => s.type === p.items[0]?.type)?.label}</span>
                   </button>
-                  <button className="ghost small fx-del" aria-label={`Удалить пресет ${p.name}`} onClick={() => model.deleteFxPreset(p.id)}>✕</button>
+                  <button className="ghost small fx-del" aria-label={`Удалить пресет ${p.name}`} onClick={() => model.deleteFxPreset(p.id)}><ControlIcon name="close" /></button>
                 </div>
               ))}
             </div>

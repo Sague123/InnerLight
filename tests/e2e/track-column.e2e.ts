@@ -56,7 +56,7 @@ describe('Монтаж: левая колонка и линейка', () => {
   it('дорожка — одна строка «V1 · Видео»: имя правится, справа видимость, Solo, замок с подсказками', async () => {
     const head = page.locator('.v-head').first();
     expect((await head.boundingBox())!.height).toBeLessThanOrEqual(40);
-    expect(await head.locator('.track-kind').textContent()).toBe('· Видео');
+    expect(await head.locator('.track-kind').count()).toBe(0); // имя V1 уже обозначает видеодорожку
     for (const [label, hint] of [['Скрыть V1', /Скрыть дорожку/], ['Solo V1', /Solo/], ['Замок V1', /Замок/]] as const)
       expect(await head.getByLabel(label).getAttribute('title')).toMatch(hint);
     const input = head.getByLabel('Имя дорожки V1');

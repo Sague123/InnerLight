@@ -58,7 +58,7 @@ export function HeaderRanges({ model }: { model: AppModel }) {
         <i className="pair-icon" title="In/Out пререндера: жёлтые ручки на линейке, клавиши I / O. В экспорт попадает, только если в окне экспорта выбрать «Отрезок»"><Icon name="prerange" /></i>
         <TimeField label="In пререндера" title="In пререндера (мм:сс.хх); I — в плейхед" value={r ? r.a : null} onCommit={(t) => setRange('in', t)} />
         <TimeField label="Out пререндера" title="Out пререндера (мм:сс.хх); O — в плейхед" value={r ? r.b : null} onCommit={(t) => setRange('out', t)} />
-        {doc.comp.range && <button className="mini icon" aria-label="Сбросить In/Out" title="Сбросить In/Out пререндера (Alt+X)" onClick={() => model.clearRange()}>✕</button>}
+        {doc.comp.range && <button className="mini icon" aria-label="Сбросить In/Out" title="Сбросить In/Out пререндера (Alt+X)" onClick={() => model.clearRange()}><Icon name="close" /></button>}
       </span>
       {montage && clip?.fitClip && <span className="pair zoom" role="group" aria-label="Масштаб">
         <button className="mini icon" aria-label="Показать весь клип" title="Показать весь клип: выбранный клип (или клип с выделенными ключами, или под плейхедом) по ширине окна. Ключи и кривые не меняются" disabled={!clip.canFitClip?.()} onClick={() => clip.fitClip?.()}><Icon name="fit" /></button>

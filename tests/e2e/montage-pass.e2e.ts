@@ -47,6 +47,13 @@ afterAll(async () => { await app?.close(); await rm(dir, { recursive: true, forc
 
 describe('Монтаж: инструменты, диапазоны, магнит, плейхед', () => {
   it('инструменты — узкая вертикальная полоска слева от имён; горизонтального ряда нет; флажок «Метки» с подсказкой', async () => {
+    // Измеряем всю полосу dockview, а не внутреннюю плашку вкладки.
+    const heights = await page.locator('.dock .dv-tabs-and-actions-container').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    expect(heights.length).toBeGreaterThan(2);
+    for (const h of heights) expect(h).toBeCloseTo(22, 0);
+    const iconSizes = await page.locator('.timeline .tool-strip button svg').evaluateAll((els) => els.map((el) => [el.getBoundingClientRect().width, el.getBoundingClientRect().height]));
+    expect(iconSizes.length).toBeGreaterThanOrEqual(4);
+    for (const [w, h] of iconSizes) { expect(w).toBeGreaterThanOrEqual(16); expect(h).toBeGreaterThanOrEqual(16); }
     expect(await page.locator('.timeline .toolbar').count()).toBe(0);
     const strip = await box('.timeline .tool-strip'), names = await box('.timeline .names');
     expect(strip.width).toBeLessThan(40);

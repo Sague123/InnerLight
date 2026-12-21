@@ -1,3 +1,4 @@
+import { Icon as ControlIcon } from './Icons.js';
 import { clipSpan } from '../../../core/audio.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { getSpec, listSpecs, type NodeKind } from '../../../core/registry.js';
@@ -248,7 +249,7 @@ function MaterialSection({ model, base, layer }: { model: AppModel; base: string
   };
   return (
     <div className="section mat-section">
-      <button className="ghost small sec-head" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '▾' : '▸'} Материал{mats.length ? ` · ${mats.length}` : ''}</button>
+      <button className="ghost small sec-head" aria-expanded={open} onClick={() => setOpen(!open)}><ControlIcon name={open ? 'down' : 'right'} size={12} /> Материал{mats.length ? ` · ${mats.length}` : ''}</button>
       {open && flat && <p className="quiet small" style={{ marginTop: 0 }}>Плоский текст рисуется своим шейдером. Материал включит объём (Геометрия → extruded).</p>}
       {open && slots.map(({ slot, title }) => {
         const it = mats.find((m) => (m.params.slot?.value ?? 'all') === slot) ?? (slot === 'all' ? mats[0] : undefined);
@@ -269,7 +270,7 @@ function MaterialSection({ model, base, layer }: { model: AppModel; base: string
                   {!it && <option value="base">Базовый</option>}
                   {MATERIAL_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
-                {it && <button className="ghost small" aria-label={`Убрать материал: ${title}`} onClick={() => model.dispatch([{ type: 'remove_stack', target: base, item: it.id }], 'материал')}>✕</button>}
+                {it && <button className="ghost small" aria-label={`Убрать материал: ${title}`} onClick={() => model.dispatch([{ type: 'remove_stack', target: base, item: it.id }], 'материал')}><ControlIcon name="close" /></button>}
               </span>
             </div>
             {!it && <p className="quiet small" style={{ margin: '4px 0 0' }}>{fallback}</p>}
@@ -279,7 +280,7 @@ function MaterialSection({ model, base, layer }: { model: AppModel; base: string
                 <span className="row">
                   <span className="small mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 110 }}>{String(it.params.map?.value || '—').split('/').pop()}</span>
                   <button className="ghost small" onClick={async () => { const rel = await window.innerlight.importAsset(model.project!.dir, 'image'); if (rel) model.dispatch([{ type: 'set_param', target: `${base}/stack/${it.id}/params/map`, value: rel }], 'текстура'); }}>Файл…</button>
-                  {it.params.map?.value ? <button className="ghost small" aria-label="Убрать текстуру" onClick={() => model.dispatch([{ type: 'set_param', target: `${base}/stack/${it.id}/params/map`, value: '' }], 'текстура')}>✕</button> : null}
+                  {it.params.map?.value ? <button className="ghost small" aria-label="Убрать текстуру" onClick={() => model.dispatch([{ type: 'set_param', target: `${base}/stack/${it.id}/params/map`, value: '' }], 'текстура')}><ControlIcon name="close" /></button> : null}
                 </span>
               </div>
               <Params model={model} kind="material" type="material" base={`${base}/stack/${it.id}`} params={it.params} skip={['slot', 'map', ...(MAT_SKIP[String(it.params.model?.value ?? 'pbr')] ?? [])]} />
@@ -387,7 +388,7 @@ export function StackItem({ model, target, item, kind, layerType, index, total, 
           <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><path d={open ? 'M1.5 6.8 5 3.2l3.5 3.6' : 'M1.5 3.2 5 6.8l3.5-3.6'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
         <button className="ghost more" aria-label={`Действия: ${label}`} aria-haspopup="menu" aria-expanded={!!menu}
-          onClick={(e) => { if (menu) return setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right, top: r.top, bottom: r.bottom }); }}>⋯</button>
+          onClick={(e) => { if (menu) return setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right, top: r.top, bottom: r.bottom }); }}><ControlIcon name="more" /></button>
       </div>
       {menu && (
         <Popover anchor={menu} width={196} label={`Действия: ${label}`} onClose={() => setMenu(null)}>

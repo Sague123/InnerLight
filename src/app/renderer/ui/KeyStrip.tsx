@@ -1,3 +1,4 @@
+import { Icon } from './Icons.js';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { KeyT } from '../../../core/schema.js';
@@ -98,7 +99,7 @@ export function KeyStrip({ model, found, refs, origin = 0, originHint, compact =
       <span className="type-wrap">
         <button ref={btn} className={`type-btn ${open ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={open} title="Тип ключа — кривая до следующего ключа"
           onClick={toggle}>
-          {common ? EASE_LABEL[common] : 'Разные'} <span aria-hidden>▾</span>
+          {common ? EASE_LABEL[common] : 'Разные'} <Icon name="down" size={12} />
         </button>
         {open && createPortal(
           <div ref={menu} className="type-menu" role="menu" aria-label="Тип ключа" style={at ?? undefined}>

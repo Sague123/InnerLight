@@ -721,9 +721,9 @@ export function Timeline({ model }: { model: AppModel }) {
               <div key={r.id} style={{ height: r.h }} className={`a-head ${model.isSelected({ kind: 'audioTrack', id: at.id }) ? 'sel' : ''}`} onMouseDown={(e) => pickAt(e, { kind: 'audioTrack', id: at.id }, doc.audioTracks.map((x) => ({ kind: 'audioTrack' as const, id: x.id })))} onContextMenu={(e) => model.openMenu(e, 'audioTrack', { kind: 'audioTrack', id: at.id })}>
                 <span className="grow">{at.name}</span>
                 <button className={`mini ${at.muted ? 'on' : ''}`} aria-label={`Без звука ${at.name}`} title="Без звука — и в экспорте" onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => model.dispatch([{ type: 'set_audio_track', track: at.id, muted: !at.muted }], at.muted ? 'включить дорожку' : 'заглушить дорожку')}>M</button>
+                  onClick={() => model.dispatch([{ type: 'set_audio_track', track: at.id, muted: !at.muted }], at.muted ? 'включить дорожку' : 'заглушить дорожку')}><Icon name={at.muted ? 'mute' : 'speaker'} /></button>
                 <button className={`mini ${solo ? 'on' : ''}`} aria-label={`Solo ${at.name}`} title="Solo — только для прослушивания, в экспорт не влияет" onMouseDown={(e) => e.stopPropagation()}
-                  onClick={() => model.toggleAudioSolo(at.id)}>S</button>
+                  onClick={() => model.toggleAudioSolo(at.id)}><Icon name="solo" /></button>
               </div>
             );
           }
@@ -901,7 +901,7 @@ export function Timeline({ model }: { model: AppModel }) {
                     onMouseDown={(e) => { setDragWhat('range:in'); dragTime(e, range.a, (t) => setEdge('in', t), 2, { kinds: new Set(['range'] as const) }); }} />
                   <div className="range-edge out" style={{ left: x(b) }} aria-label="Выход отрезка" title="Выход отрезка — тяни (Shift — без снапа)"
                     onMouseDown={(e) => { setDragWhat('range:out'); dragTime(e, range.b, (t) => setEdge('out', t), 2, { kinds: new Set(['range'] as const) }); }} />
-                  <button className="range-clear" style={{ left: x(b) + 8 }} aria-label="Убрать отрезок" title="Убрать отрезок (Alt+X)" onMouseDown={(e) => e.stopPropagation()} onClick={() => model.clearRange()}>×</button>
+                  <button className="range-clear" style={{ left: x(b) + 8 }} aria-label="Убрать отрезок" title="Убрать отрезок (Alt+X)" onMouseDown={(e) => e.stopPropagation()} onClick={() => model.clearRange()}><Icon name="close" /></button>
                 </>;
               })()}
               {model.snapHit && <SnapGuide hit={model.snapHit} left={x(model.snapHit.t)} height={height} />}

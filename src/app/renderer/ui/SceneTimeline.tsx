@@ -1,3 +1,4 @@
+import { Icon as ControlIcon } from './Icons.js';
 import { applyPending } from '../curve-preview.js';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { evalContext, evaluateParam } from '../../../core/evaluate.js';
@@ -484,7 +485,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
                   {colors.length > 1 && colors.map((color, i) => <span key={i} style={{ color }}> {'XYZ'[i]}</span>)}
                 </button>
                 <button type="button" aria-label={`Скрыть кривую ${ref.layer?.name ?? ref.shot.name} · ${ref.spec?.label}`}
-                  onClick={() => { setFit(null); model.graphPaths.add(path); model.toggleGraphPath(path); }}>×</button>
+                  onClick={() => { setFit(null); model.graphPaths.add(path); model.toggleGraphPath(path); }}><ControlIcon name="close" /></button>
               </div>)}
               {!curves.length && <div className="small quiet" style={{ whiteSpace: 'normal' }}>Добавь кривую из списка или открой параметр из инспектора.</div>}
 
@@ -498,7 +499,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
               onContextMenu={(e) => { if (r.kind === 'layer' && r.layer && shot) model.openMenu(e, 'layer', { kind: 'layer', shot: shot.id, id: r.layer.id }); else model.openMenu(e, 'sceneTimeline'); }}
               onDoubleClick={() => { if (r.kind === 'param' && r.path) model.openGraph(r.path); }}
               title={r.kind === 'param' ? 'Клик — выбрать для graph editor, двойной — открыть его' : undefined}>
-              {r.kind === 'layer' ? <><span className="caret">{model.expanded.has(r.layer!.id) ? '▾' : '▸'}</span>{r.label}</> : r.kind === 'param' ? <span className="pname">{r.label}</span> : r.kind === 'hint' ? <span className="quiet pname">{r.label}</span> : r.label}
+              {r.kind === 'layer' ? <><span className="caret"><ControlIcon name={model.expanded.has(r.layer!.id) ? 'down' : 'right'} size={12} /></span>{r.label}</> : r.kind === 'param' ? <span className="pname">{r.label}</span> : r.kind === 'hint' ? <span className="quiet pname">{r.label}</span> : r.label}
             </div>
           ))}
         </div>

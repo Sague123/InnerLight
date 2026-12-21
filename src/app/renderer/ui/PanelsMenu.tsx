@@ -1,3 +1,4 @@
+import { Icon as ControlIcon } from './Icons.js';
 import { useState } from 'react';
 import type { AppModel } from '../model.js';
 import { kindOf, PANELS, panelTitle } from '../panels.js';
@@ -38,7 +39,7 @@ export function PanelsBody({ model, onDone }: { model: AppModel; onDone: () => v
       {model.workspaces.items.map((w) => (
         <div key={w.name} className="panels-row">
           <button className={`ghost ws ${w.name === model.workspaces.active ? 'on' : ''}`} onClick={() => { model.setWorkspace(w.name); onDone(); }}>{w.name}</button>
-          {!w.builtin && <button className="ghost small" aria-label={`Удалить пространство ${w.name}`} title="Удалить" onClick={() => model.deleteWorkspace(w.name)}>✕</button>}
+          {!w.builtin && <button className="ghost small" aria-label={`Удалить пространство ${w.name}`} title="Удалить" onClick={() => model.deleteWorkspace(w.name)}><ControlIcon name="close" /></button>}
         </div>
       ))}
       <div className="panels-row">

@@ -1,3 +1,4 @@
+import { Icon as ControlIcon } from './Icons.js';
 import { useEffect, useRef, useState } from 'react';
 import type { AppModel } from '../model.js';
 import { useModel } from './App.js';
@@ -31,7 +32,7 @@ export function ClaudePanel({ model }: { model: AppModel }) {
       <div className="section">
         <div className="label">Можно менять</div>
         <div className="chips">
-          {c.marks.map((p) => <span key={p} className="chip" title={p}>{c.label(p)}<button aria-label={`Снять пометку ${c.label(p)}`} onClick={() => c.toggleMark(p)}>✕</button></span>)}
+          {c.marks.map((p) => <span key={p} className="chip" title={p}>{c.label(p)}<button aria-label={`Снять пометку ${c.label(p)}`} onClick={() => c.toggleMark(p)}><ControlIcon name="close" /></button></span>)}
           {!c.marks.length && <span className="quiet small">Ничего не помечено — Claude будет спрашивать доступ.</span>}
         </div>
         {selPath && !c.isMarked(selPath) && <button className="small" style={{ marginTop: 6 }} onClick={() => c.toggleMark(selPath)}>+ Пометить выделенное: {c.label(selPath)}</button>}

@@ -1,3 +1,4 @@
+import { Icon as ControlIcon } from './Icons.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { evalContext, evaluateParam, exprRuntimeError } from '../../../core/evaluate.js';
 import { checkExpr } from '../../../core/expr.js';
@@ -102,12 +103,7 @@ export function Text({ value, onCommit, label }: { value: string; onCommit: (v: 
   return <input type="text" aria-label={label} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />;
 }
 
-const Chain = ({ on }: { on: boolean }) => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-    {on ? <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>
-      : <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-3-6.7" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 3 6.7" /><path d="M4 4l16 16" /></>}
-  </svg>
-);
+const Chain = ({ on }: { on: boolean }) => <ControlIcon name={on ? 'link' : 'unlink'} />;
 
 export interface LinkState { on: boolean; toggle: () => void }
 
@@ -146,9 +142,7 @@ export function ValueEditor({ spec, value, onCommit, onPreview, onEnd, label, li
 /** Пустой — ключей нет; бледный — ключи есть, но не здесь; сплошной — ключ в этом кадре. */
 export function Diamond({ state }: { state: 'none' | 'keys' | 'here' }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" className={`dia ${state}`}>
-      <path d="M7 1.4 12.6 7 7 12.6 1.4 7Z" strokeWidth="1.5" strokeLinejoin="round" />
-    </svg>
+    <ControlIcon name="keyframe" className={`dia ${state}`} />
   );
 }
 
@@ -208,7 +202,7 @@ export function ParamRow({ model, path, spec, param }: { model: AppModel; path: 
         <span className={`pl ${model.graphPath === path ? 'graph' : ''}`} title={`${spec.label}${spec.unit ? `, ${spec.unit}` : ''}${anim ? ' — правый клик: меню' : ''}`}>
           {animated && (
             <button className="chev" aria-label={curve ? `Свернуть кривую: ${spec.label}` : `Показать кривую: ${spec.label}`} aria-expanded={curve} onClick={() => model.toggleCurve(path)}>
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d={curve ? 'M1.5 3.2 5 6.8 8.5 3.2' : 'M3.2 1.5 6.8 5 3.2 8.5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              <ControlIcon name={curve ? 'down' : 'right'} size={12} />
             </button>
           )}
           <span className="pn">{spec.label}</span>{marks && <span className="quiet">{marks}</span>}
@@ -219,7 +213,7 @@ export function ParamRow({ model, path, spec, param }: { model: AppModel; path: 
             onCommit={(v) => model.commitParam(path, v, spec.label)}
             {...(spec.type === 'number' || spec.type === 'vec2' || spec.type === 'vec3' ? { onPreview: (v: ValueT) => model.previewParam(path, v), onEnd: () => model.endPreview() } : {})} />
         </div>
-        {anim ? <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => (menu ? setMenu(null) : openAt(e, 'button'))}>⋯</button> : <span />}
+        {anim ? <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => (menu ? setMenu(null) : openAt(e, 'button'))}><ControlIcon name="more" /></button> : <span />}
         {anim
           ? <button className="pkey" aria-label={keyHere ? 'Убрать ключ' : 'Поставить ключ'} title={keyHere ? 'Убрать ключ в этом моменте' : 'Поставить ключ в этом моменте'} onClick={toggleKey}><Diamond state={keyHere ? 'here' : animated ? 'keys' : 'none'} /></button>
           : <span />}
@@ -272,7 +266,7 @@ function ParamMenuItems({ model, path, spec, param, shown, close, onExpr }: { mo
         <Diamond state={keyHere ? 'here' : 'none'} />{keyHere ? 'Убрать ключ' : 'Поставить ключ'}
       </button>
       <button role="menuitem" disabled={!has} title={has ? undefined : 'Сначала поставь ключ — без ключей кривой нет'} onClick={go(() => model.toggleCurve(path, !curve))}>
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M1.5 11.5C5 11.5 5 2.5 8 2.5s3 9 4.5 9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>{curve ? 'Скрыть кривую' : 'Показать кривую'}
+        <ControlIcon name="curve" />{curve ? 'Скрыть кривую' : 'Показать кривую'}
       </button>
       <button role="menuitem" className={armed ? 'danger' : undefined} disabled={!param} onClick={() => {
         // у анимированного параметра сброс уберёт ключи, поведения и выражение — только после второго щелчка
@@ -284,7 +278,7 @@ function ParamMenuItems({ model, path, spec, param, shown, close, onExpr }: { mo
       </button>
       <div className="menu-sep" />
       <button role="menuitem" disabled={!has} onClick={go(() => model.openGraph(path))}><span className="mi-sp" />Открыть в Graph Editor</button>
-      <button role="menuitem" aria-expanded={more} onClick={() => setMore(!more)}><span className="mi-sp" />Ещё… <span className="quiet">{more ? '▴' : '▾'}</span></button>
+      <button role="menuitem" aria-expanded={more} onClick={() => setMore(!more)}><span className="mi-sp" />Ещё… <span className="quiet"><ControlIcon name={more ? 'up' : 'down'} size={12} /></span></button>
       {more && <>
         <button role="menuitem" disabled={prev === undefined} onClick={go(() => model.seek(prev!))}>← К предыдущему ключу</button>
         <button role="menuitem" disabled={next === undefined} onClick={go(() => model.seek(next!))}>К следующему ключу →</button>
@@ -316,7 +310,7 @@ function ExprEditor({ model, path, param, onClose }: { model: AppModel; path: st
         <span className="small quiet">ƒ выражение · value, t, local, beat, pulse(), kick(), wiggle()…</span>
         <span className="row">
           <button className="ghost small" disabled={!!syntax || src === param?.expr} onClick={apply}>Применить</button>
-          <button className="ghost small" aria-label="Убрать выражение" onClick={() => { if (param?.expr) model.dispatch([{ type: 'set_expr', target: path, expr: null }], 'убрать выражение'); setDraft(null); onClose(); }}>✕</button>
+          <button className="ghost small" aria-label="Убрать выражение" onClick={() => { if (param?.expr) model.dispatch([{ type: 'set_expr', target: path, expr: null }], 'убрать выражение'); setDraft(null); onClose(); }}><ControlIcon name="close" /></button>
         </span>
       </div>
       <textarea aria-label="Выражение" className="mono" spellCheck={false} rows={2} value={src}
@@ -336,7 +330,7 @@ function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: Beh
     <div className="behavior">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <label className="row small"><input type="checkbox" aria-label="Поведение включено" checked={b.enabled} onChange={(e) => model.dispatch([{ type: 'set_behavior', target: path, behavior: b.id, enabled: e.target.checked }])} />∿ {spec?.label.split(' (')[0] ?? b.type} <span className="quiet">{summary}</span></label>
-        <span className="row"><button className="ghost small" onClick={() => setOpen(!open)}>{open ? '▴' : '▾'}</button><button className="ghost small" aria-label="Удалить поведение" onClick={() => model.dispatch([{ type: 'remove_behavior', target: path, behavior: b.id }])}>✕</button></span>
+        <span className="row"><button className="ghost small" onClick={() => setOpen(!open)}><ControlIcon name={open ? 'up' : 'down'} size={12} /></button><button className="ghost small" aria-label="Удалить поведение" onClick={() => model.dispatch([{ type: 'remove_behavior', target: path, behavior: b.id }])}><ControlIcon name="close" /></button></span>
       </div>
       {open && spec && Object.entries(spec.params).map(([k, ps]) => (
         <div key={k} className="prow sub"><span className="pl"><span className="pn">{ps.label}</span></span>
@@ -514,7 +508,7 @@ export function Params({ model, kind, type, base, params, skip = [], before }: {
       {search && <input type="search" className="psearch" aria-label="Найти параметр" placeholder={`Найти параметр (${entries.length})`} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />}
       {shown.map(([name, p]) => <ParamRow key={name} model={model} path={`${base}/params/${name}`} name={name} spec={p} param={params[name]} />)}
       {needle && !shown.length && <p className="quiet small">Ничего не нашлось по «{q}».</p>}
-      {!needle && !short && main.length > 0 && main.length < entries.length && <button className="ghost small" onClick={() => setAll(!all)}>{all ? 'Только основное ▴' : `Все параметры (${entries.length}) ▾`}</button>}
+      {!needle && !short && main.length > 0 && main.length < entries.length && <button className="ghost small" onClick={() => setAll(!all)}>{all ? 'Только основное' : `Все параметры (${entries.length})`} <ControlIcon name={all ? 'up' : 'down'} size={12} /></button>}
     </>
   );
 }

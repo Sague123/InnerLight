@@ -1,3 +1,4 @@
+import { Icon as ControlIcon } from './Icons.js';
 import { useEffect, useRef } from 'react';
 import { getSpec } from '../../../core/registry.js';
 import { loadPref, savePref, type AppModel } from '../model.js';
@@ -68,7 +69,7 @@ export function ParticleEditor({ model }: { model: AppModel }) {
         <span className="quiet small">{shot.name}</span>
         <div className="grow" />
         <Picker label="Пресет частиц" text="Пресет…" items={PARTICLE_PRESETS.map((p) => ({ value: p.id, label: p.name, group: 'Пресеты', ...(p.needsAnalysis ? { note: 'нужен анализ' } : {}) }))} onPick={applyPreset} />
-        <button className="ghost" aria-label="Закрыть редактор частиц" title="Закрыть (Esc)" onClick={() => model.closeParticles()}>✕</button>
+        <button className="ghost" aria-label="Закрыть редактор частиц" title="Закрыть (Esc)" onClick={() => model.closeParticles()}><ControlIcon name="close" /></button>
       </div>
       <div className="floating-body" onKeyDown={(e) => { if (e.key === 'Escape') model.closeParticles(); }}>
         <section className="pe-col">

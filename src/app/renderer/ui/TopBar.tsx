@@ -4,6 +4,7 @@ import { prettyCombo } from '../keys-label.js';
 import { buildMenus, buildMoreMenu, selectable, tierFor, type ActionLookup, type Menu, type MenuHost, type MenuItem, type Tier } from '../menus.js';
 import type { AppModel } from '../model.js';
 import { PanelsBody } from './PanelsMenu.js';
+import { Icon } from './Icons.js';
 import { HeaderRanges } from './HeaderRanges.js';
 
 /** Знак InnerLight: кольцо и луч света, как на иконке приложения. */
@@ -125,7 +126,7 @@ function Dropdown({ anchor, items, label, onClose, onSide, onDone, model }: { an
           return (
             <button key={i} data-i={i} role="menuitem" className="mitem group" aria-expanded={it.expanded}
               onMouseEnter={(e) => e.currentTarget.focus()} onClick={it.run}>
-              <span className="tick" aria-hidden="true">{it.expanded ? '▾' : '▸'}</span>
+              <span className="tick" aria-hidden="true"><Icon name={it.expanded ? 'down' : 'right'} size={12} /></span>
               <span className="mtext">{it.label}</span>
             </button>
           );
@@ -205,8 +206,8 @@ export function TopBar({ model }: { model: AppModel }) {
       <div className="grow" />
       <HeaderRanges model={model} />
       <div className="tools">
-        <button className="ghost icon" aria-label="Отменить" title={`Отменить (${prettyCombo('Mod+Z', os)})`} disabled={!model.store?.canUndo} onClick={() => model.undo()}>↶</button>
-        <button className="ghost icon" aria-label="Повторить" title={`Повторить (${prettyCombo('Shift+Mod+Z', os)})`} disabled={!model.store?.canRedo} onClick={() => model.redo()}>↷</button>
+        <button className="ghost icon" aria-label="Отменить" title={`Отменить (${prettyCombo('Mod+Z', os)})`} disabled={!model.store?.canUndo} onClick={() => model.undo()}><Icon name="undo" /></button>
+        <button className="ghost icon" aria-label="Повторить" title={`Повторить (${prettyCombo('Shift+Mod+Z', os)})`} disabled={!model.store?.canRedo} onClick={() => model.redo()}><Icon name="redo" /></button>
       </div>
       <button className="primary export" title={`Экспорт видео (${prettyCombo('Mod+E', os)})`} onClick={() => { model.exportOpen = true; model.changed(); }}>Экспорт</button>
       {open && anchor && (open === 'panels'
