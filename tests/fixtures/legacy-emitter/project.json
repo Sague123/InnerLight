@@ -1,0 +1,541 @@
+{
+  "format": "innerlight",
+  "seq": 0,
+  "doc": {
+    "version": 4,
+    "comp": {
+      "w": 1920,
+      "h": 1080,
+      "fps": 60,
+      "duration": 6,
+      "seed": 42
+    },
+    "settings": {
+      "media": "link",
+      "exportFormat": "mp4"
+    },
+    "grid": {
+      "bpm": 120,
+      "downbeat": 0,
+      "beatsPerBar": 4,
+      "source": "manual"
+    },
+    "videoTracks": [
+      {
+        "id": "vt1",
+        "name": "V1",
+        "hidden": false,
+        "locked": false
+      }
+    ],
+    "audioTracks": [],
+    "audio": [],
+    "audioAssets": [],
+    "media": [],
+    "compositions": [],
+    "browser": {
+      "folders": [],
+      "nests": []
+    },
+    "markers": [],
+    "words": [],
+    "shots": [
+      {
+        "id": "a",
+        "name": "A",
+        "track": "vt1",
+        "start": {
+          "s": 0
+        },
+        "end": {
+          "s": 6
+        },
+        "transition": null,
+        "comp": null,
+        "params": {
+          "opacity": {
+            "value": 1,
+            "keys": [],
+            "behaviors": [],
+            "expr": null
+          },
+          "blend": {
+            "value": "normal",
+            "keys": [],
+            "behaviors": [],
+            "expr": null
+          },
+          "timeMode": {
+            "value": "speed",
+            "keys": [],
+            "behaviors": [],
+            "expr": null
+          },
+          "speed": {
+            "value": 100,
+            "keys": [],
+            "behaviors": [],
+            "expr": null
+          },
+          "remap": {
+            "value": 0,
+            "keys": [],
+            "behaviors": [],
+            "expr": null
+          },
+          "timeOffset": {
+            "value": 0,
+            "keys": [],
+            "behaviors": [],
+            "expr": null
+          }
+        },
+        "layers": [
+          {
+            "id": "cam1",
+            "type": "camera",
+            "name": "Камера",
+            "enabled": true,
+            "parent": null,
+            "source": null,
+            "params": {
+              "position": {
+                "value": [
+                  0,
+                  0,
+                  5
+                ],
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "rotation": {
+                "value": [
+                  0,
+                  0,
+                  0
+                ],
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "useTarget": {
+                "value": true,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "target": {
+                "value": [
+                  0,
+                  0,
+                  0
+                ],
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "fov": {
+                "value": 35,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "roll": {
+                "value": 0,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "push": {
+                "value": 0,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "focusTarget": {
+                "value": "",
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "focusDistance": {
+                "value": 5,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "focusPull": {
+                "value": 0.3,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "aperture": {
+                "value": 0,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "handheldAmp": {
+                "value": 0,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "handheldFreq": {
+                "value": 0.8,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "handheldDrift": {
+                "value": 0,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "shutter": {
+                "value": 180,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              }
+            },
+            "stack": []
+          },
+          {
+            "id": "em",
+            "type": "emitter",
+            "name": "Искры",
+            "enabled": true,
+            "parent": null,
+            "source": null,
+            "params": {
+              "position": {
+                "value": [
+                  0,
+                  -0.5,
+                  0
+                ],
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "rotation": {
+                "value": [
+                  0,
+                  0,
+                  0
+                ],
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "seed": {
+                "value": 3,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "maxParticles": {
+                "value": 20000,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "prewarm": {
+                "value": 0.5,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              },
+              "opacity": {
+                "value": 1,
+                "keys": [],
+                "behaviors": [],
+                "expr": null
+              }
+            },
+            "stack": [
+              {
+                "id": "rate",
+                "type": "spawnRate",
+                "enabled": true,
+                "params": {
+                  "rate": {
+                    "value": 300,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  }
+                }
+              },
+              {
+                "id": "burst",
+                "type": "spawnBurst",
+                "enabled": true,
+                "params": {
+                  "count": {
+                    "value": 120,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "on": {
+                    "value": "times",
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "times": {
+                    "value": [
+                      1,
+                      2.5,
+                      4
+                    ],
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  }
+                }
+              },
+              {
+                "id": "shape",
+                "type": "shape",
+                "enabled": true,
+                "params": {
+                  "kind": {
+                    "value": "sphere",
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "size": {
+                    "value": [
+                      0.6,
+                      0.6,
+                      0.6
+                    ],
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "source": {
+                    "value": "",
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  }
+                }
+              },
+              {
+                "id": "init",
+                "type": "init",
+                "enabled": true,
+                "params": {
+                  "life": {
+                    "value": 1.4,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "lifeVar": {
+                    "value": 0.3,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "size": {
+                    "value": 0.03,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "sizeVar": {
+                    "value": 0.5,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "speed": {
+                    "value": 2.5,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "speedVar": {
+                    "value": 0.5,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "direction": {
+                    "value": [
+                      0,
+                      1,
+                      0
+                    ],
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "spread": {
+                    "value": 120,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "color": {
+                    "value": "#FFB36B",
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  }
+                }
+              },
+              {
+                "id": "grav",
+                "type": "gravity",
+                "enabled": true,
+                "params": {
+                  "strength": {
+                    "value": -3,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  }
+                }
+              },
+              {
+                "id": "drag",
+                "type": "drag",
+                "enabled": true,
+                "params": {
+                  "amount": {
+                    "value": 0.8,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  }
+                }
+              },
+              {
+                "id": "curl",
+                "type": "curl",
+                "enabled": true,
+                "params": {
+                  "strength": {
+                    "value": 0.6,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "scale": {
+                    "value": 1,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "speed": {
+                    "value": 0.5,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  }
+                }
+              },
+              {
+                "id": "life",
+                "type": "overLife",
+                "enabled": true,
+                "params": {
+                  "sizeEnd": {
+                    "value": 0.3,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "fadeIn": {
+                    "value": 0.1,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "fadeOut": {
+                    "value": 0.4,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "colorEnd": {
+                    "value": "#FF4D2E",
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "colorShift": {
+                    "value": 0.7,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  }
+                }
+              },
+              {
+                "id": "rend",
+                "type": "render",
+                "enabled": true,
+                "params": {
+                  "mode": {
+                    "value": "streak",
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "blend": {
+                    "value": "add",
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "softness": {
+                    "value": 0.5,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  },
+                  "stretch": {
+                    "value": 1.2,
+                    "keys": [],
+                    "behaviors": [],
+                    "expr": null
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "post": []
+      }
+    ],
+    "macros": [],
+    "notes": [],
+    "meta": {
+      "owner": {},
+      "created": {
+        "shots/a": "user",
+        "shots/a/layers/em": "user",
+        "shots/a/layers/em/stack/rate": "user",
+        "shots/a/layers/em/stack/burst": "user",
+        "shots/a/layers/em/stack/shape": "user",
+        "shots/a/layers/em/stack/init": "user",
+        "shots/a/layers/em/stack/grav": "user",
+        "shots/a/layers/em/stack/drag": "user",
+        "shots/a/layers/em/stack/curl": "user",
+        "shots/a/layers/em/stack/life": "user",
+        "shots/a/layers/em/stack/rend": "user"
+      }
+    }
+  }
+}

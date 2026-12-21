@@ -7,6 +7,12 @@
  *
  * Модули стека применяются в порядке стека (как в Niagara): спавн, форма и начальные параметры — при рождении,
  * силы — каждый шаг, «За время жизни» и «Отрисовка» — при выдаче кадра.
+ *
+ * Окно эмиттера (start / duration / loop, время сцены от начала шота): рождение идёт, пока возраст эмиттера
+ * a = время сцены − (начало шота + start) лежит в [−prewarm, duration) (duration = 0 — без конца; loop — всегда),
+ * вспышка «start» — в начале эмиттера и каждого цикла. При start > 0 до начала эмиттера частиц не видно
+ * (прогрев идёт скрыто). Значения по умолчанию (0, 0, нет) дают прежнее поведение — старые проекты не меняются.
+ * Эмиттер внутри выключенной системы частиц (родитель типа particleSystem) не даёт кадра.
  */
 import { eventTimes, evalContext, evaluateParam, shotSceneTime, strHash, type EvalContext } from './evaluate.js';
 import { getSpec } from './registry.js';
@@ -38,6 +44,9 @@ export interface ParticleFrame {
 
 /** Точки формы «Текст» в координатах слоя-источника (x y z подряд). Даёт рендер — ядро не знает про шрифты. */
 export type TextPoints = (layer: LayerT) => Float32Array | null;
+
+/** Окно эмиттера во времени сцены: начало E, прогрев, длительность (0 — без конца), цикл. */
+interface Window { E: number; pre: number; dur: number; loop: boolean }
 
 interface Entry { sig: string; t0: number; snaps: ParticleState[]; work: ParticleState | null; out: ParticleFrame | null; bytes: number }
 
@@ -95,6 +104,15 @@ function sceneClock(ctx: EvalContext, shot: ShotT, start: number): (t: number) =
   return (t) => (t < start ? s0 + (t - start) : shotSceneTime(ctx, shot, t));
 }
 
+/** Сколько начал эмиттера (или его циклов) попало в возраст [a, b): без цикла — только 0, с циклом — k · duration. */
+export function cycleStarts(a: number, b: number, win: Pick<Window, 'dur' | 'loop'>): number {
+  if (!(b > a)) return 0;
+  if (!win.loop || win.dur <= 0) return a <= 0 && 0 < b ? 1 : 0;
+  // целые k с a ≤ k·dur < b; малый допуск, чтобы граница шага не теряла и не дублировала цикл
+  const eps = 1e-9;
+  return Math.max(0, Math.ceil((b - eps) / win.dur) - Math.ceil((a - eps) / win.dur));
+}
+
 export class ParticleSim {
   #entries = new Map<string, Entry>();
 
@@ -106,9 +124,12 @@ export class ParticleSim {
     const shot = doc.shots.find((s) => s.id === shotId);
     const layer = shot?.layers.find((l) => l.id === layerId);
     if (!shot || !layer || layer.type !== 'emitter') return null;
+    const system = layer.parent ? shot.layers.find((l) => l.id === layer.parent) : undefined;
+    if (system?.type === 'particleSystem' && !system.enabled) return null;
     const tc = timeContext(doc);
     const start = resolveTime(tc, shot.start), end = resolveTime(tc, shot.end);
     const prewarm = num(layer.params.prewarm?.value, 0);
+    const emStart = Math.max(0, num(layer.params.start?.value, 0));
     const t0 = start - prewarm;
     const src = this.#source(shot.layers, layer);
     const key = `${shotId}/${layerId}`;
@@ -123,6 +144,9 @@ export class ParticleSim {
     const k = Math.floor((t - t0) / DT + 1e-7);
     const ctx = evalContext(doc);
     const clock = sceneClock(ctx, shot, start);
+    const win: Window = { E: clock(start) + emStart, pre: prewarm, dur: Math.max(0, num(layer.params.duration?.value, 0)), loop: layer.params.loop?.value === true };
+    // эмиттер с отложенным началом не виден до своего начала (а прогрев идёт скрыто)
+    if (emStart > 0 && clock(t) < win.E) return null;
     const base = `shots/${shotId}/layers/${layerId}`;
     const maxN = Math.max(1, Math.min(500000, Math.floor(num(layer.params.maxParticles?.value, 20000))));
     // откуда продолжать: рабочее состояние (проигрывание) или ближайший снимок не позже k (скраб)
@@ -131,7 +155,7 @@ export class ParticleSim {
     if (!st || (snap && snap.step > st.step)) st = snap ? clone(snap) : this.#initial(doc, layer, maxN);
     if (st.data.length < maxN * S) { const d = new Float32Array(maxN * S); d.set(st.data.subarray(0, st.n * S)); st.data = d; }
     while (st.step < k) {
-      this.#step(ctx, doc, shot.layers, layer, base, st, t0, maxN, textPoints, src, clock);
+      this.#step(ctx, doc, shot.layers, layer, base, st, t0, maxN, textPoints, src, clock, win);
       if (st.step % SNAP === 0 && !e.snaps.some((s) => s.step === st!.step)) {
         const c = clone(st);
         e.snaps.push(c);
@@ -170,10 +194,13 @@ export class ParticleSim {
   }
 
   /** Один шаг: рождение новых частиц на отрезке (t, t + DT], силы, движение, смерть. */
-  #step(ctx: EvalContext, doc: ProjectDoc, layers: LayerT[], layer: LayerT, base: string, st: ParticleState, t0: number, maxN: number, textPoints: TextPoints | undefined, src: LayerT | undefined, clock: (t: number) => number) {
+  #step(ctx: EvalContext, doc: ProjectDoc, layers: LayerT[], layer: LayerT, base: string, st: ParticleState, t0: number, maxN: number, textPoints: TextPoints | undefined, src: LayerT | undefined, clock: (t: number) => number, win: Window) {
     // ta, tb — реальное время трека (залпы на удары); za — время сцены, dt — шаг сцены (0 в стоп-кадре)
     const ta = t0 + st.step * DT, tb = ta + DT;
     const za = clock(ta), dt = Math.max(0, clock(tb) - za);
+    // возраст эмиттера: рождение только в его окне
+    const age = za - win.E;
+    const active = age >= -win.pre - 1e-9 && (win.loop || win.dur <= 0 || age < win.dur);
     const mods = layer.stack.filter((i) => i.enabled && getSpec('module', i.type));
     const P = (i: InstanceT) => paramsAt(ctx, 'module', i.type, i.params, za, `${base}/stack/${i.id}`, ta);
     const L = paramsAt(ctx, 'layer', 'emitter', layer.params, za, base, ta);
@@ -181,7 +208,7 @@ export class ParticleSim {
 
     // сколько родится
     let born = 0;
-    for (const m of mods) {
+    for (const m of active ? mods : []) {
       if (m.type === 'spawnRate') {
         st.acc += Math.max(0, num(P(m).rate, 0)) * dt;
         const whole = Math.floor(st.acc);
@@ -189,9 +216,9 @@ export class ParticleSim {
       } else if (m.type === 'spawnBurst') {
         const p = P(m);
         const on = String(p.on ?? 'kick');
-        const times = eventTimes(ctx, on === 'times' ? { source: 'times', times: p.times } : { source: on });
         let hits = 0;
-        for (const x of times) if (x >= ta && x < tb) hits++;
+        if (on === 'start') hits = cycleStarts(age, age + dt, win);
+        else for (const x of eventTimes(ctx, on === 'times' ? { source: 'times', times: p.times } : { source: on })) if (x >= ta && x < tb) hits++;
         born += hits * Math.max(0, Math.floor(num(p.count, 0)));
       }
     }

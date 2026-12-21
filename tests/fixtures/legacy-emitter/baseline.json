@@ -1,0 +1,77 @@
+{
+  "note": "Кадры частиц, снятые на коммите e93aa94 (до системы эмиттеров). Менять нельзя: тест проверяет, что старый проект даёт прежний кадр.",
+  "frames": [
+    {
+      "t": -0.25,
+      "count": 74,
+      "positions": "ce76c9",
+      "colors": "a6581ddf",
+      "sizes": "c2afc829",
+      "mode": "streak",
+      "blend": "add"
+    },
+    {
+      "t": 0.5,
+      "count": 299,
+      "positions": "1920c8d2",
+      "colors": "c2d4da37",
+      "sizes": "2e3cc170",
+      "mode": "streak",
+      "blend": "add"
+    },
+    {
+      "t": 1.02,
+      "count": 479,
+      "positions": "3b6a0656",
+      "colors": "fbc73573",
+      "sizes": "2e8ce40a",
+      "mode": "streak",
+      "blend": "add"
+    },
+    {
+      "t": 2,
+      "count": 474,
+      "positions": "8c1600d",
+      "colors": "ea299f35",
+      "sizes": "a7b79116",
+      "mode": "streak",
+      "blend": "add"
+    },
+    {
+      "t": 2.51,
+      "count": 353,
+      "positions": "4bad8ecf",
+      "colors": "4cb90f4b",
+      "sizes": "20525abb",
+      "mode": "streak",
+      "blend": "add"
+    },
+    {
+      "t": 3.3,
+      "count": 468,
+      "positions": "da43b2f2",
+      "colors": "ca6c146b",
+      "sizes": "9ae1da1f",
+      "mode": "streak",
+      "blend": "add"
+    },
+    {
+      "t": 4.2,
+      "count": 473,
+      "positions": "a2d24bcf",
+      "colors": "1bc3147f",
+      "sizes": "76b04ac2",
+      "mode": "streak",
+      "blend": "add"
+    },
+    {
+      "t": 5.9,
+      "count": 358,
+      "positions": "61ed827b",
+      "colors": "a40484ac",
+      "sizes": "1acefd56",
+      "mode": "streak",
+      "blend": "add"
+    }
+  ]
+}
