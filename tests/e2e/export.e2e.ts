@@ -114,8 +114,8 @@ describe('экспорт', () => {
     await page.keyboard.press('i');
     for (let i = 0; i < 24; i++) await page.keyboard.press('ArrowRight'); // 1.5 с
     await page.keyboard.press('o');
-    await page.getByLabel('Вход отрезка').waitFor();
-    await page.getByLabel('Выход отрезка').waitFor();
+    await page.locator('.range-edge.in').waitFor();
+    await page.locator('.range-edge.out').waitFor();
     await page.screenshot({ path: path.join(out, 'range-timeline.png') });
     await page.keyboard.press(`${mod}+E`);
     await page.getByRole('dialog', { name: 'Экспорт' }).waitFor();
