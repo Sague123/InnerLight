@@ -1,0 +1,1191 @@
+{
+  "renderer": {
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "vendor": "Google Inc. (Google)",
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "floatTargets": true
+  },
+  "note": "Синтетические сцены с известной истиной; реальный футаж не использовался.",
+  "chroma_green_default": {
+    "params": {
+      "keyColor": "#00B140"
+    },
+    "passes": {
+      "passes": 9,
+      "taps": 81
+    },
+    "parity": {
+      "max": 0.0000025033950805664062,
+      "psnr8": null
+    },
+    "alphaErr": {
+      "bg": 0.00014314836971208457,
+      "edge": 0.14411954900977614,
+      "core": 0.004720731027226141
+    },
+    "bgLeak": 0,
+    "coreLoss": 0.021002698670778926,
+    "composite": {
+      "dark": {
+        "edgeMae": 0.042824419536617635,
+        "edgeHalo": 0.04219067309710145,
+        "allMae": 0.0033059581784065126,
+        "coreMae": 0.008184072682631558
+      },
+      "light": {
+        "edgeMae": 0.09299742657025101,
+        "edgeHalo": 0.060969325697660656,
+        "allMae": 0.005649056857922466,
+        "coreMae": 0.013448035501463137
+      },
+      "orange": {
+        "edgeMae": 0.059583261517250415,
+        "edgeHalo": 0.05559487552547375,
+        "allMae": 0.004213431333327725,
+        "coreMae": 0.010829774673805513
+      },
+      "magenta": {
+        "edgeMae": 0.05462199763679348,
+        "edgeHalo": 0.048297347936617725,
+        "allMae": 0.0038756390018141436,
+        "coreMae": 0.009885061797193102
+      }
+    },
+    "coreColorMae": 0.009258118457962082,
+    "softAlphaErr": 0.1489459868519197,
+    "edge": {
+      "solid": {
+        "pixels": 1614,
+        "mae": 0.033195492014048845,
+        "halo": 0.027622837551767185,
+        "alphaMae": 0.06432129559438916,
+        "alphaBias": 0.025357449656182755
+      },
+      "hair": {
+        "pixels": 641,
+        "mae": 0.037272857723915524,
+        "halo": 0.03670167812915424,
+        "alphaMae": 0.061573919439139396,
+        "alphaBias": -0.03832075554388203
+      }
+    },
+    "elements": {
+      "closeHueA": {
+        "name": "closeHueA",
+        "pixels": 3504,
+        "meanAlpha": 0.999999790669304,
+        "minAlpha": 0.9996625185012817,
+        "recall": 1,
+        "colorMae": 0.008336939567757658
+      },
+      "closeHueB": {
+        "name": "closeHueB",
+        "pixels": 2708,
+        "meanAlpha": 0.9598589567041116,
+        "minAlpha": 0.8295477628707886,
+        "recall": 0.9084194977843427,
+        "colorMae": 0.012006509988915642
+      },
+      "whiteLogo": {
+        "name": "whiteLogo",
+        "pixels": 1052,
+        "meanAlpha": 0.9999013898377183,
+        "minAlpha": 0.995235025882721,
+        "recall": 1,
+        "colorMae": 0.0027651889725468968
+      },
+      "blackBar": {
+        "name": "blackBar",
+        "pixels": 192,
+        "meanAlpha": 0.9839810421690345,
+        "minAlpha": 0.9677823781967163,
+        "recall": 1,
+        "colorMae": 0.010880200602830983
+      },
+      "blackDot": {
+        "name": "blackDot",
+        "pixels": 16,
+        "meanAlpha": 0.9990802966058254,
+        "minAlpha": 0.9923720955848694,
+        "recall": 1,
+        "colorMae": 0.004800139265804096
+      },
+      "thinLine": {
+        "name": "thinLine",
+        "pixels": 104,
+        "meanAlpha": 0.9998381309784375,
+        "minAlpha": 0.9971386790275574,
+        "recall": 1,
+        "colorMae": 0.0035686711931935435
+      },
+      "head": {
+        "name": "head",
+        "pixels": 9480,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.005137140726154532
+      },
+      "hairDark": {
+        "name": "hairDark",
+        "pixels": 14,
+        "meanAlpha": 0.39917287549802233,
+        "minAlpha": 0.05633491277694702,
+        "recall": 0.14285714285714285,
+        "colorMae": 0.20232264107759196
+      },
+      "hairBlond": {
+        "name": "hairBlond",
+        "pixels": 25,
+        "meanAlpha": 0.9848755598068237,
+        "minAlpha": 0.8262645602226257,
+        "recall": 1,
+        "colorMae": 0.02749423320403484
+      }
+    }
+  },
+  "chroma_green_preset_green-screen": {
+    "params": {
+      "keyColor": "#00B140",
+      "tolerance": 0.22,
+      "softness": 0.3,
+      "shading": 0.15,
+      "clipBlack": 0.02,
+      "clipWhite": 0.98,
+      "edgeSolve": 1,
+      "solveRadius": 8,
+      "edgeClean": 1,
+      "despillAmount": 0.8,
+      "despillRange": 0.6,
+      "despillBias": 0,
+      "despillRestore": 0.3,
+      "shrinkGrow": 0,
+      "feather": 0,
+      "despotWhite": 0,
+      "despotBlack": 0,
+      "space": "linear",
+      "output": "composite"
+    },
+    "passes": {
+      "passes": 10,
+      "taps": 82
+    },
+    "parity": {
+      "max": 0.0000026226043701171875,
+      "psnr8": 106.5268403897128
+    },
+    "alphaErr": {
+      "bg": 0.0000066282484217896445,
+      "edge": 0.14901731805502247,
+      "core": 0.004043166578379495
+    },
+    "bgLeak": 0,
+    "coreLoss": 0.015219832715935567,
+    "composite": {
+      "dark": {
+        "edgeMae": 0.04226526467341974,
+        "edgeHalo": 0.034855629768831276,
+        "allMae": 0.0031310528078354037,
+        "coreMae": 0.00823838461364054
+      },
+      "light": {
+        "edgeMae": 0.09413734622023137,
+        "edgeHalo": 0.06100166091316957,
+        "allMae": 0.005341530608712007,
+        "coreMae": 0.012332554760706327
+      },
+      "orange": {
+        "edgeMae": 0.05943532781080547,
+        "edgeHalo": 0.05487317849918199,
+        "allMae": 0.0040523993760890765,
+        "coreMae": 0.010308871985946471
+      },
+      "magenta": {
+        "edgeMae": 0.05378085073259169,
+        "edgeHalo": 0.044812247488469,
+        "allMae": 0.0037419954159901925,
+        "coreMae": 0.009605691288462328
+      }
+    },
+    "coreColorMae": 0.009143834835895813,
+    "softAlphaErr": 0.1545332565733792,
+    "edge": {
+      "solid": {
+        "pixels": 1614,
+        "mae": 0.03392478319878226,
+        "halo": 0.027743244271100358,
+        "alphaMae": 0.06851249112990827,
+        "alphaBias": 0.020555361204701587
+      },
+      "hair": {
+        "pixels": 641,
+        "mae": 0.03694180299024746,
+        "halo": 0.035059637121910875,
+        "alphaMae": 0.06703686107396091,
+        "alphaBias": -0.03931881566372135
+      }
+    },
+    "elements": {
+      "closeHueA": {
+        "name": "closeHueA",
+        "pixels": 3504,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.008336939583879809
+      },
+      "closeHueB": {
+        "name": "closeHueB",
+        "pixels": 2708,
+        "meanAlpha": 0.9721672994523493,
+        "minAlpha": 0.8432788848876953,
+        "recall": 0.9523633677991138,
+        "colorMae": 0.012006510081031466
+      },
+      "whiteLogo": {
+        "name": "whiteLogo",
+        "pixels": 1052,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.002765189048908509
+      },
+      "blackBar": {
+        "name": "blackBar",
+        "pixels": 192,
+        "meanAlpha": 0.9990682704374194,
+        "minAlpha": 0.9872732758522034,
+        "recall": 1,
+        "colorMae": 0.010880200588194227
+      },
+      "blackDot": {
+        "name": "blackDot",
+        "pixels": 16,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.004800139150271813
+      },
+      "thinLine": {
+        "name": "thinLine",
+        "pixels": 104,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.0035686706885313378
+      },
+      "head": {
+        "name": "head",
+        "pixels": 9480,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.005137140726154532
+      },
+      "hairDark": {
+        "name": "hairDark",
+        "pixels": 14,
+        "meanAlpha": 0.39479235293609755,
+        "minAlpha": 0.03784886747598648,
+        "recall": 0.14285714285714285,
+        "colorMae": 0.18338603039949083
+      },
+      "hairBlond": {
+        "name": "hairBlond",
+        "pixels": 25,
+        "meanAlpha": 0.9874015498161316,
+        "minAlpha": 0.839858889579773,
+        "recall": 1,
+        "colorMae": 0.027494232874724266
+      }
+    }
+  },
+  "chroma_green_preset_hair-detail": {
+    "params": {
+      "keyColor": "#00B140",
+      "tolerance": 0.15,
+      "softness": 0.4,
+      "shading": 0.1,
+      "clipBlack": 0.01,
+      "clipWhite": 1,
+      "edgeSolve": 1,
+      "solveRadius": 8,
+      "edgeClean": 1,
+      "despillAmount": 1,
+      "despillRange": 0.6,
+      "despillBias": 0.1,
+      "despillRestore": 0,
+      "shrinkGrow": 0,
+      "feather": 0,
+      "despotWhite": 0,
+      "despotBlack": 0,
+      "space": "linear",
+      "output": "composite"
+    },
+    "passes": {
+      "passes": 10,
+      "taps": 82
+    },
+    "parity": {
+      "max": 0.0000017285346984863281,
+      "psnr8": 95.38740789803848
+    },
+    "alphaErr": {
+      "bg": 0.0000348676423615375,
+      "edge": 0.14198796838501768,
+      "core": 0.00745573418381047
+    },
+    "bgLeak": 0,
+    "coreLoss": 0.046346737290266345,
+    "composite": {
+      "dark": {
+        "edgeMae": 0.03876869033184366,
+        "edgeHalo": 0.0378357562857923,
+        "allMae": 0.003053910186556762,
+        "coreMae": 0.008151032681798365
+      },
+      "light": {
+        "edgeMae": 0.09298849652126921,
+        "edgeHalo": 0.058533519181200956,
+        "allMae": 0.006290108173585336,
+        "coreMae": 0.01591441535494721
+      },
+      "orange": {
+        "edgeMae": 0.05689576298053004,
+        "edgeHalo": 0.053031386240554756,
+        "allMae": 0.004535446792881126,
+        "coreMae": 0.01228997003665263
+      },
+      "magenta": {
+        "edgeMae": 0.05187089329805691,
+        "edgeHalo": 0.045144691350476024,
+        "allMae": 0.004041577494061337,
+        "coreMae": 0.010853156929476658
+      }
+    },
+    "coreColorMae": 0.009346491969604688,
+    "softAlphaErr": 0.14610860617764787,
+    "edge": {
+      "solid": {
+        "pixels": 1614,
+        "mae": 0.031801302735345593,
+        "halo": 0.02834058111032107,
+        "alphaMae": 0.06186250443020697,
+        "alphaBias": 0.025571780690483062
+      },
+      "hair": {
+        "pixels": 641,
+        "mae": 0.03431562894545549,
+        "halo": 0.03239329274547825,
+        "alphaMae": 0.06016757241566484,
+        "alphaBias": -0.036024444234919226
+      }
+    },
+    "elements": {
+      "closeHueA": {
+        "name": "closeHueA",
+        "pixels": 3504,
+        "meanAlpha": 0.9999999103208655,
+        "minAlpha": 0.9997850656509399,
+        "recall": 1,
+        "colorMae": 0.008336948894514197
+      },
+      "closeHueB": {
+        "name": "closeHueB",
+        "pixels": 2708,
+        "meanAlpha": 0.8988575816066438,
+        "minAlpha": 0.7951688170433044,
+        "recall": 0.5070162481536189,
+        "colorMae": 0.019479870372958837
+      },
+      "whiteLogo": {
+        "name": "whiteLogo",
+        "pixels": 1052,
+        "meanAlpha": 0.999900088790705,
+        "minAlpha": 0.9951572418212891,
+        "recall": 1,
+        "colorMae": 0.0027185337739459602
+      },
+      "blackBar": {
+        "name": "blackBar",
+        "pixels": 192,
+        "meanAlpha": 0.9838840778296193,
+        "minAlpha": 0.9681307077407837,
+        "recall": 1,
+        "colorMae": 0.010865073045979882
+      },
+      "blackDot": {
+        "name": "blackDot",
+        "pixels": 16,
+        "meanAlpha": 0.9989582486450672,
+        "minAlpha": 0.9916803240776062,
+        "recall": 1,
+        "colorMae": 0.00492838382683916
+      },
+      "thinLine": {
+        "name": "thinLine",
+        "pixels": 104,
+        "meanAlpha": 0.9998700091472039,
+        "minAlpha": 0.9974566698074341,
+        "recall": 1,
+        "colorMae": 0.003258270907025863
+      },
+      "head": {
+        "name": "head",
+        "pixels": 9480,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.005137140726154532
+      },
+      "hairDark": {
+        "name": "hairDark",
+        "pixels": 14,
+        "meanAlpha": 0.4114860700709479,
+        "minAlpha": 0.05268760770559311,
+        "recall": 0.14285714285714285,
+        "colorMae": 0.18646122023564385
+      },
+      "hairBlond": {
+        "name": "hairBlond",
+        "pixels": 25,
+        "meanAlpha": 0.984804162979126,
+        "minAlpha": 0.8261964917182922,
+        "recall": 1,
+        "colorMae": 0.02613526380505006
+      }
+    }
+  },
+  "chroma_green_preset_clean-edges": {
+    "params": {
+      "keyColor": "#00B140",
+      "tolerance": 0.25,
+      "softness": 0.3,
+      "shading": 0.15,
+      "clipBlack": 0.03,
+      "clipWhite": 0.97,
+      "edgeSolve": 1,
+      "solveRadius": 8,
+      "edgeClean": 1,
+      "despillAmount": 1,
+      "despillRange": 0.6,
+      "despillBias": 0,
+      "despillRestore": 0.2,
+      "shrinkGrow": -0.5,
+      "feather": 0.5,
+      "despotWhite": 0,
+      "despotBlack": 0,
+      "space": "linear",
+      "output": "composite"
+    },
+    "passes": {
+      "passes": 14,
+      "taps": 98
+    },
+    "parity": {
+      "max": 0.0000010132789611816406,
+      "psnr8": 87.33606049734611
+    },
+    "alphaErr": {
+      "bg": 0.00027893045002093603,
+      "edge": 0.30623476018510465,
+      "core": 0.01593650711086458
+    },
+    "bgLeak": 0.002269944909202204,
+    "coreLoss": 0.07123820379154863,
+    "composite": {
+      "dark": {
+        "edgeMae": 0.06838916582420385,
+        "edgeHalo": -0.03755246801921877,
+        "allMae": 0.004354867408085877,
+        "coreMae": 0.009322294327479755
+      },
+      "light": {
+        "edgeMae": 0.1741200573960155,
+        "edgeHalo": 0.17052030451080832,
+        "allMae": 0.009425069996008199,
+        "coreMae": 0.02093406025087746
+      },
+      "orange": {
+        "edgeMae": 0.086261419733,
+        "edgeHalo": 0.06433782092709185,
+        "allMae": 0.005725246525621441,
+        "coreMae": 0.014243904902891073
+      },
+      "magenta": {
+        "edgeMae": 0.07954990888226056,
+        "edgeHalo": 0.005583461443003144,
+        "allMae": 0.005175828777402396,
+        "coreMae": 0.012512171469996912
+      }
+    },
+    "coreColorMae": 0.009358090191002666,
+    "softAlphaErr": 0.3021115294586472,
+    "edge": {
+      "solid": {
+        "pixels": 1614,
+        "mae": 0.06739816094838307,
+        "halo": 0.031096476198407847,
+        "alphaMae": 0.2523773637412132,
+        "alphaBias": -0.247382834165956
+      },
+      "hair": {
+        "pixels": 641,
+        "mae": 0.0724682740700536,
+        "halo": 0.07386256541064863,
+        "alphaMae": 0.18082400619788982,
+        "alphaBias": -0.17964329203596563
+      }
+    },
+    "elements": {
+      "closeHueA": {
+        "name": "closeHueA",
+        "pixels": 3504,
+        "meanAlpha": 0.9827179511132986,
+        "minAlpha": 0.4632170796394348,
+        "recall": 0.949486301369863,
+        "colorMae": 0.0083369395386752
+      },
+      "closeHueB": {
+        "name": "closeHueB",
+        "pixels": 2708,
+        "meanAlpha": 0.8473746382041203,
+        "minAlpha": 0.2990392744541168,
+        "recall": 0.25775480059084194,
+        "colorMae": 0.02361201351082055
+      },
+      "whiteLogo": {
+        "name": "whiteLogo",
+        "pixels": 1052,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.002727569452710025
+      },
+      "blackBar": {
+        "name": "blackBar",
+        "pixels": 192,
+        "meanAlpha": 0.9999387475351492,
+        "minAlpha": 0.9981184601783752,
+        "recall": 1,
+        "colorMae": 0.010880200592545254
+      },
+      "blackDot": {
+        "name": "blackDot",
+        "pixels": 16,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.004800139150271813
+      },
+      "thinLine": {
+        "name": "thinLine",
+        "pixels": 104,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.0037821829319000244
+      },
+      "head": {
+        "name": "head",
+        "pixels": 9480,
+        "meanAlpha": 0.9954488464422869,
+        "minAlpha": 0.5733590126037598,
+        "recall": 0.9863924050632912,
+        "colorMae": 0.005137140742373939
+      },
+      "hairDark": {
+        "name": "hairDark",
+        "pixels": 14,
+        "meanAlpha": 0.23511692961411818,
+        "minAlpha": 0.010606331750750542,
+        "recall": 0,
+        "colorMae": 0.09143128195869477
+      },
+      "hairBlond": {
+        "name": "hairBlond",
+        "pixels": 25,
+        "meanAlpha": 0.5394887143373489,
+        "minAlpha": 0.19959275424480438,
+        "recall": 0.2,
+        "colorMae": 0.02724220852293275
+      }
+    }
+  },
+  "chroma_blue_default": {
+    "params": {
+      "keyColor": "#0047BB"
+    },
+    "passes": {
+      "passes": 9,
+      "taps": 81
+    },
+    "parity": {
+      "max": 0.0000013113021850585938,
+      "psnr8": null
+    },
+    "alphaErr": {
+      "bg": 0.000157871722940714,
+      "edge": 0.13928905256760246,
+      "core": 0.021414821921493257
+    },
+    "bgLeak": 0,
+    "coreLoss": 0.049883504584387936,
+    "composite": {
+      "dark": {
+        "edgeMae": 0.05042529224751106,
+        "edgeHalo": 0.015962242952365913,
+        "allMae": 0.004117535519004975,
+        "coreMae": 0.010485238944369276
+      },
+      "light": {
+        "edgeMae": 0.09229462644167562,
+        "edgeHalo": 0.03317550133698193,
+        "allMae": 0.0081248407056689,
+        "coreMae": 0.022674523374971393
+      },
+      "orange": {
+        "edgeMae": 0.0694839065902748,
+        "edgeHalo": 0.030158105491225617,
+        "allMae": 0.006462433405942648,
+        "coreMae": 0.01833775063040991
+      },
+      "magenta": {
+        "edgeMae": 0.0564584122101362,
+        "edgeHalo": 0.02205932600065587,
+        "allMae": 0.00506928751033116,
+        "coreMae": 0.014217419947920511
+      }
+    },
+    "coreColorMae": 0.013712068362421479,
+    "softAlphaErr": 0.14861787243780666,
+    "edge": {
+      "solid": {
+        "pixels": 1614,
+        "mae": 0.0593209925274226,
+        "halo": -0.0032545920980408542,
+        "alphaMae": 0.10576598097747243,
+        "alphaBias": 0.01370913475709898
+      },
+      "hair": {
+        "pixels": 641,
+        "mae": 0.040210423467063834,
+        "halo": 0.029140013860449676,
+        "alphaMae": 0.06359024231638846,
+        "alphaBias": -0.047533820398869615
+      }
+    },
+    "elements": {
+      "closeHueA": {
+        "name": "closeHueA",
+        "pixels": 3504,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.009054151580554165
+      },
+      "closeHueB": {
+        "name": "closeHueB",
+        "pixels": 2708,
+        "meanAlpha": 0.5775890602472966,
+        "minAlpha": 0.4645407497882843,
+        "recall": 0,
+        "colorMae": 0.11052383263936402
+      },
+      "whiteLogo": {
+        "name": "whiteLogo",
+        "pixels": 1052,
+        "meanAlpha": 0.9999115528829198,
+        "minAlpha": 0.9956086277961731,
+        "recall": 1,
+        "colorMae": 0.0028435750360343245
+      },
+      "blackBar": {
+        "name": "blackBar",
+        "pixels": 192,
+        "meanAlpha": 0.9894756736854712,
+        "minAlpha": 0.9772503972053528,
+        "recall": 1,
+        "colorMae": 0.010143846842570149
+      },
+      "blackDot": {
+        "name": "blackDot",
+        "pixels": 16,
+        "meanAlpha": 0.9997578337788582,
+        "minAlpha": 0.9967218637466431,
+        "recall": 1,
+        "colorMae": 0.003890117804852943
+      },
+      "thinLine": {
+        "name": "thinLine",
+        "pixels": 104,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.0032801182988362433
+      },
+      "head": {
+        "name": "head",
+        "pixels": 9480,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.006029774889915804
+      },
+      "hairDark": {
+        "name": "hairDark",
+        "pixels": 14,
+        "meanAlpha": 0.5375895883355822,
+        "minAlpha": 0.21610736846923828,
+        "recall": 0.14285714285714285,
+        "colorMae": 0.09365524922960125
+      },
+      "hairBlond": {
+        "name": "hairBlond",
+        "pixels": 25,
+        "meanAlpha": 0.9951318860054016,
+        "minAlpha": 0.9185934066772461,
+        "recall": 1,
+        "colorMae": 0.06795833744651532
+      }
+    }
+  },
+  "chroma_blue_preset_blue-screen": {
+    "params": {
+      "keyColor": "#0047BB",
+      "tolerance": 0.22,
+      "softness": 0.3,
+      "shading": 0.15,
+      "clipBlack": 0.02,
+      "clipWhite": 0.98,
+      "edgeSolve": 1,
+      "solveRadius": 8,
+      "edgeClean": 1,
+      "despillAmount": 0.8,
+      "despillRange": 0.6,
+      "despillBias": 0,
+      "despillRestore": 0.3,
+      "shrinkGrow": 0,
+      "feather": 0,
+      "despotWhite": 0,
+      "despotBlack": 0,
+      "space": "linear",
+      "output": "composite"
+    },
+    "passes": {
+      "passes": 10,
+      "taps": 82
+    },
+    "parity": {
+      "max": 0.0000013709068298339844,
+      "psnr8": 103.51654146446704
+    },
+    "alphaErr": {
+      "bg": 0.000005674844661847792,
+      "edge": 0.14293789167523457,
+      "core": 0.02107635464998013
+    },
+    "bgLeak": 0,
+    "coreLoss": 0.049430932466182805,
+    "composite": {
+      "dark": {
+        "edgeMae": 0.04980173536479046,
+        "edgeHalo": 0.011286640972271032,
+        "allMae": 0.0038870411739304195,
+        "coreMae": 0.010447171751035104
+      },
+      "light": {
+        "edgeMae": 0.09266389279883877,
+        "edgeHalo": 0.03280055358256423,
+        "allMae": 0.007912779820839669,
+        "coreMae": 0.02198491987536431
+      },
+      "orange": {
+        "edgeMae": 0.06917887027089079,
+        "edgeHalo": 0.029515887285929555,
+        "allMae": 0.006351711062263917,
+        "coreMae": 0.01806105677576576
+      },
+      "magenta": {
+        "edgeMae": 0.05621974535915585,
+        "edgeHalo": 0.02000107233212164,
+        "allMae": 0.004985537058834365,
+        "coreMae": 0.01402532139589942
+      }
+    },
+    "coreColorMae": 0.013712068353449049,
+    "softAlphaErr": 0.1532289360823181,
+    "edge": {
+      "solid": {
+        "pixels": 1614,
+        "mae": 0.06007453893726401,
+        "halo": -0.003210037304455457,
+        "alphaMae": 0.11062015436340225,
+        "alphaBias": 0.008518298383818188
+      },
+      "hair": {
+        "pixels": 641,
+        "mae": 0.03864444350388857,
+        "halo": 0.027153122850688837,
+        "alphaMae": 0.06557858694886336,
+        "alphaBias": -0.04834869288025401
+      }
+    },
+    "elements": {
+      "closeHueA": {
+        "name": "closeHueA",
+        "pixels": 3504,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.009054151580554165
+      },
+      "closeHueB": {
+        "name": "closeHueB",
+        "pixels": 2708,
+        "meanAlpha": 0.5808219320995065,
+        "minAlpha": 0.46306324005126953,
+        "recall": 0,
+        "colorMae": 0.11052383244407919
+      },
+      "whiteLogo": {
+        "name": "whiteLogo",
+        "pixels": 1052,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.002843575105920944
+      },
+      "blackBar": {
+        "name": "blackBar",
+        "pixels": 192,
+        "meanAlpha": 0.9999793423339725,
+        "minAlpha": 0.9971358180046082,
+        "recall": 1,
+        "colorMae": 0.010143846830525265
+      },
+      "blackDot": {
+        "name": "blackDot",
+        "pixels": 16,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.003890117824388047
+      },
+      "thinLine": {
+        "name": "thinLine",
+        "pixels": 104,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.0032801182988362433
+      },
+      "head": {
+        "name": "head",
+        "pixels": 9480,
+        "meanAlpha": 1,
+        "minAlpha": 1,
+        "recall": 1,
+        "colorMae": 0.006029774889915804
+      },
+      "hairDark": {
+        "name": "hairDark",
+        "pixels": 14,
+        "meanAlpha": 0.5391557961702347,
+        "minAlpha": 0.20427849888801575,
+        "recall": 0.14285714285714285,
+        "colorMae": 0.09365525017789988
+      },
+      "hairBlond": {
+        "name": "hairBlond",
+        "pixels": 25,
+        "meanAlpha": 0.9969742751121521,
+        "minAlpha": 0.9360347986221313,
+        "recall": 1,
+        "colorMae": 0.06795833778456549
+      }
+    }
+  },
+  "despill": {
+    "parity": {
+      "max": 7.599592208862305e-7,
+      "psnr8": null
+    }
+  },
+  "luma_remove-black": {
+    "params": {
+      "source": "channel",
+      "low": 0.0005,
+      "high": 1,
+      "softness": 1,
+      "ramp": "linear",
+      "invert": false,
+      "edgeClean": 1,
+      "space": "linear",
+      "output": "composite"
+    },
+    "parity": {
+      "max": 2.980232238769531e-7,
+      "psnr8": null
+    },
+    "composite": {
+      "dark": {
+        "edgeMae": 0.0031525669364620285,
+        "edgeHalo": -0.00027499778443907335,
+        "allMae": 0.0003300287073838919,
+        "coreMae": 0.002649955813343217
+      },
+      "light": {
+        "edgeMae": 0.003303217212948656,
+        "edgeHalo": 0.0012904020651706347,
+        "allMae": 0.00026502620058317097,
+        "coreMae": 0.005825253437810105
+      },
+      "orange": {
+        "edgeMae": 0.0028170380519678775,
+        "edgeHalo": 0.00036170486071824507,
+        "allMae": 0.00019478400418448765,
+        "coreMae": 0.0024930580235487687
+      },
+      "magenta": {
+        "edgeMae": 0.002711624734130516,
+        "edgeHalo": -0.000009536328138006172,
+        "allMae": 0.0001995667504883809,
+        "coreMae": 0.002656655678088088
+      }
+    },
+    "compositeNoClean": {
+      "dark": {
+        "edgeMae": 0.17057033730754476,
+        "edgeHalo": -0.16960562970552417,
+        "allMae": 0.007278213394321333,
+        "coreMae": 0.0033709522778118256
+      },
+      "light": {
+        "edgeMae": 0.0667686680797313,
+        "edgeHalo": -0.0648116904091495,
+        "allMae": 0.002953078191668976,
+        "coreMae": 0.006012571700076437
+      },
+      "orange": {
+        "edgeMae": 0.110480963656744,
+        "edgeHalo": -0.1025958095441629,
+        "allMae": 0.0047331512256221986,
+        "coreMae": 0.003006683110478631
+      },
+      "magenta": {
+        "edgeMae": 0.11964844256945502,
+        "edgeHalo": -0.13627718172646863,
+        "allMae": 0.0051241850201126276,
+        "coreMae": 0.00323703757151657
+      }
+    },
+    "roundtripOverSourceBg": {
+      "withClean": {
+        "max": 0.006460007280111313,
+        "mean": 0.0009434506790893028,
+        "rmse": 0.002045717961846032,
+        "count": 691200,
+        "worst": {
+          "x": 238,
+          "y": 45,
+          "c": 1
+        }
+      },
+      "withoutClean": {
+        "max": 0.26403720676898956,
+        "mean": 0.047435877100188914,
+        "rmse": 0.08906386900633982,
+        "count": 691200,
+        "worst": {
+          "x": 124,
+          "y": 56,
+          "c": 0
+        }
+      }
+    }
+  },
+  "luma_remove-white": {
+    "params": {
+      "source": "channel",
+      "low": 0,
+      "high": 0.9995,
+      "softness": 1,
+      "ramp": "linear",
+      "invert": false,
+      "edgeClean": 1,
+      "space": "linear",
+      "output": "composite"
+    },
+    "parity": {
+      "max": 0.0000014808028936386108,
+      "psnr8": null
+    },
+    "composite": {
+      "dark": {
+        "edgeMae": 0.04972726046969528,
+        "edgeHalo": -0.0203852017770351,
+        "allMae": 0.03615456415488411,
+        "coreMae": 0.1639373468616076
+      },
+      "light": {
+        "edgeMae": 0.0036794160040202343,
+        "edgeHalo": -0.0006120434584639787,
+        "allMae": 0.0022459884233220033,
+        "coreMae": 0.013031424750173829
+      },
+      "orange": {
+        "edgeMae": 0.0192977924565659,
+        "edgeHalo": -0.009266872579604441,
+        "allMae": 0.011614447473229069,
+        "coreMae": 0.09695897209132494
+      },
+      "magenta": {
+        "edgeMae": 0.022720213444817713,
+        "edgeHalo": -0.016269299153552387,
+        "allMae": 0.013863473052936432,
+        "coreMae": 0.11609992415466683
+      }
+    },
+    "compositeNoClean": {
+      "dark": {
+        "edgeMae": 0.29984331689955784,
+        "edgeHalo": 0.30260259250499966,
+        "allMae": 0.06233168096014876,
+        "coreMae": 0.015580553764874017
+      },
+      "light": {
+        "edgeMae": 0.11068568783246906,
+        "edgeHalo": 0.11028866862372168,
+        "allMae": 0.008892781162876137,
+        "coreMae": 0.05700699307391121
+      },
+      "orange": {
+        "edgeMae": 0.18830008237793458,
+        "edgeHalo": 0.1754653696202641,
+        "allMae": 0.02102316094458329,
+        "coreMae": 0.02152719748884077
+      },
+      "magenta": {
+        "edgeMae": 0.20401162814376386,
+        "edgeHalo": 0.23935942704363905,
+        "allMae": 0.023739940945395974,
+        "coreMae": 0.011533365715720254
+      }
+    },
+    "roundtripOverSourceBg": {
+      "withClean": {
+        "max": 0.006460551172494888,
+        "mean": 0.00015919123309450462,
+        "rmse": 0.0005689357064052122,
+        "count": 691200,
+        "worst": {
+          "x": 326,
+          "y": 70,
+          "c": 0
+        }
+      },
+      "withoutClean": {
+        "max": 0.15857642889022827,
+        "mean": 0.03401746769196877,
+        "rmse": 0.06235084272023088,
+        "count": 691200,
+        "worst": {
+          "x": 211,
+          "y": 39,
+          "c": 0
+        }
+      }
+    }
+  },
+  "colorKey": {
+    "screen_green": {
+      "max": 0.000006020069122314453,
+      "psnr8": 98.74532891727041
+    },
+    "shirt_red": {
+      "max": 0.000004798173904418945,
+      "psnr8": null
+    },
+    "invert_keep_shirt": {
+      "max": 0.00000476837158203125,
+      "psnr8": null
+    },
+    "white_logo": {
+      "max": 0.000001780688762664795,
+      "psnr8": null
+    }
+  },
+  "differenceMatte": {
+    "parity": {
+      "max": 0.00000667572021484375,
+      "psnr8": 106.52684142110685
+    },
+    "alphaErr": {
+      "bg": 4.312577316586295e-7,
+      "edge": 0.14163699208610905,
+      "core": 0.0027245046572551843
+    },
+    "bgLeak": 0,
+    "coreLoss": 0.02155584237080742,
+    "composite": {
+      "dark": {
+        "edgeMae": 0.07279077923004468,
+        "edgeHalo": 0.06306808924986394,
+        "allMae": 0.0037944378594992013,
+        "coreMae": 0.008292494581679062
+      },
+      "light": {
+        "edgeMae": 0.09538851342442001,
+        "edgeHalo": -0.017891548361378445,
+        "allMae": 0.005026766607213887,
+        "coreMae": 0.011072054280209447
+      },
+      "orange": {
+        "edgeMae": 0.07049708326955625,
+        "edgeHalo": 0.03889847138756807,
+        "allMae": 0.004235338714531741,
+        "coreMae": 0.010112150060326858
+      },
+      "magenta": {
+        "edgeMae": 0.07569350538503394,
+        "edgeHalo": 0.059602589913384546,
+        "allMae": 0.004102872090982091,
+        "coreMae": 0.00920817593943746
+      }
+    },
+    "note": "эталон — тот же экран без объекта (независимый шум), без каких-либо ограничений по цвету"
+  },
+  "matteRefine": {
+    "base": {
+      "max": 0,
+      "psnr8": null
+    },
+    "shrink_2px": {
+      "max": 0,
+      "psnr8": null
+    },
+    "grow_2px": {
+      "max": 2.384185791015625e-7,
+      "psnr8": null
+    },
+    "feather_3px": {
+      "max": 3.5762786865234375e-7,
+      "psnr8": 106.52684142110685
+    },
+    "despot_2px": {
+      "max": 2.2351741790771484e-8,
+      "psnr8": null
+    }
+  },
+  "sourceAlpha": {
+    "holePixels": 5013,
+    "holeStayedZero": 5013,
+    "halfPixels": 42840,
+    "halfEqualsHalfTimesMatte": 42840,
+    "parity": {
+      "max": 0.0000025033950805664062,
+      "psnr8": 76.23300364425477
+    }
+  }
+}
