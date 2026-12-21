@@ -44,6 +44,14 @@ describe('параметры', () => {
     expect(normalizeParams('lightStreaks', { directions: 3.6 }).directions).toBe(4);
     expect(normalizeParams('lightStreaks', { directions: 99 }).directions).toBe(6);
   });
+  it('Light Sweep: параметры и пресеты Metallic Sweep / Text Reveal; все числа и цвет анимируемы', () => {
+    for (const k of ['position', 'angle', 'width', 'softness', 'intensity', 'color', 'mode', 'maskByAlpha']) expect(GLOW_SPECS.lightSweep.params[k], k).toBeDefined();
+    for (const [k, sp] of Object.entries(GLOW_SPECS.lightSweep.params)) if (sp.type === 'number') expect(sp.animatable, k).toBe(true);
+    const ls = GLOW_PRESETS.filter((p) => p.type === 'lightSweep');
+    expect(ls.map((p) => p.name)).toEqual(['Metallic Sweep', 'Text Reveal']);
+    for (const p of ls) for (const [k, v] of Object.entries(p.params)) { expect(GLOW_SPECS.lightSweep.params[k], `${p.name}.${k}`).toBeDefined(); expect(normalizeParams('lightSweep', { [k]: v })[k], `${p.name}.${k}`).toEqual(v); }
+    expect(GLOW_PRESETS.find((p) => p.id === 'text-reveal')!.params.mode).toBe('reveal');
+  });
   it('applyPreset накладывает поверх текущих и не смешивает типы', () => {
     const r = applyPreset('deepGlow', { glowOnly: true, hue: 30 }, GLOW_PRESETS.find((p) => p.id === 'neon')!);
     expect(r.glowOnly).toBe(true); expect(r.radius).toBe(22);

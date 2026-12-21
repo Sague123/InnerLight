@@ -150,6 +150,19 @@ function runPass(ps: PassDesc, tex: Record<string, Tex>): Tex {
         return [0, 1, 2].map((i) => ac[i]! + wb * bb[i]! + g * (0.5 * c[i]! + 0.25 * (pl[i]! + mi[i]!))).concat([1]);
       });
     }
+    case 'gSweep': {
+      const dir = vec(u, 'uDir'), col = vec(u, 'uColor'), S = num(u, 'uS'), half = num(u, 'uHalf'), soft = num(u, 'uSoft'), mode = num(u, 'uMode'), mask = num(u, 'uMask'), sc = num(u, 'uScale');
+      const ss = (e0: number, e1: number, x: number) => { const t = Math.min(Math.max((x - e0) / (e1 - e0), 0), 1); return t * t * (3 - 2 * t); };
+      return perPixel(w, h, (x, y) => {
+        const s = fetchTexel(src, x, y);
+        const t = (((x + 0.5 - 0.5 * w) / sc) * dir[0]! + ((y + 0.5 - 0.5 * h) / sc) * dir[1]!) - S;
+        const inner = Math.min(half * (1 - soft), half - 1e-3), band = 1 - ss(inner, half, Math.abs(t)), k = band * (mask > 0.5 ? s[3]! : 1);
+        const add = [col[0]! * k, col[1]! * k, col[2]! * k];
+        if (mode < 0.5) return [s[0]! + add[0]!, s[1]! + add[1]!, s[2]! + add[2]!, s[3]!];
+        const rh = Math.max(half * soft, 0.5 / sc), v = 1 - ss(-rh, rh, t);
+        return [s[0]! * v + add[0]!, s[1]! * v + add[1]!, s[2]! * v + add[2]!, s[3]! * v];
+      });
+    }
     default:
       return runExtra(ps, tex);
   }

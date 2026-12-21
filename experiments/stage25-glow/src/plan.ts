@@ -304,9 +304,29 @@ export function planLightStreaks(input: Partial<ParamValues>, ctx: PlanContext, 
   return { passes: b.passes, base, reused, shape, widthPasses };
 }
 
+// ──────────────── Light Sweep: один проход ────────────────
+//   src (W×H) ─ gSweep ─► out (W×H).   Читает src один раз (NEAREST, точно по центру тексела), промежуточных текстур нет.
+/** Центр полосы вдоль движения (px@1080 от центра кадра): position 0 → полоса целиком за началом кадра, 1 → целиком за концом. */
+export function sweepCenter(position: number, angleDeg: number, width: number, ctx: PlanContext): number {
+  const a = (angleDeg * Math.PI) / 180, sc = scaleOf(ctx);
+  const E = (ctx.width * Math.abs(Math.cos(a)) + ctx.height * Math.abs(Math.sin(a))) / 2 / sc;   // полупротяжённость кадра вдоль движения
+  return (2 * position - 1) * (E + width / 2);
+}
+export function planLightSweep(input: Partial<ParamValues>, ctx: PlanContext, opts: { input?: string; output?: string; ns?: string } = {}): { passes: PassDesc[] } {
+  const p = normalizeParams('lightSweep', input);
+  const b = new Builder(opts.ns ?? '');
+  const a = ((p.angle as number) * Math.PI) / 180, col = lin(p.color as string), I = p.intensity as number;
+  b.add('gSweep', [ctx.width, ctx.height], { tex: opts.input ?? 'src' }, opts.output ?? 'out', {
+    uDir: [Math.cos(a), Math.sin(a)], uS: sweepCenter(p.position as number, p.angle as number, p.width as number, ctx), uHalf: (p.width as number) / 2,
+    uSoft: p.softness as number, uMode: p.mode === 'reveal' ? 1 : 0, uMask: p.maskByAlpha ? 1 : 0, uScale: scaleOf(ctx), uColor: [I * col[0]!, I * col[1]!, I * col[2]!],
+  });
+  return { passes: b.passes };
+}
+
 export const planFor = (type: EffectType, params: Partial<ParamValues>, ctx: PlanContext): { passes: PassDesc[] } => {
   if (type === 'deepGlow') return planDeepGlow(params, ctx);
   if (type === 'lightStreaks') return planLightStreaks(params, ctx);
+  if (type === 'lightSweep') return planLightSweep(params, ctx);
   throw new Error(`план для ${type} ещё не реализован`);
 };
 

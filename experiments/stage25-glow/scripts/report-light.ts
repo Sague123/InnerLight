@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { launchGpu, type GpuSession } from '../src/gpu-runner.js';
-import { analyzePlan, ctxOf, planLightStreaks, type PassDesc } from '../src/plan.js';
+import { analyzePlan, ctxOf, planLightStreaks, planLightSweep, type PassDesc } from '../src/plan.js';
 import { GLOW_PRESETS, type EffectType, type ParamValues } from '../src/params.js';
 import { compose, makeScene, SCENES, toDisplay } from '../src/scenes.js';
 import { boxDown, crop, encodePng, hstack, vstack, type Img } from '../src/image.js';
@@ -92,5 +92,49 @@ async function streaks() {
   console.log(JSON.stringify({ profile: Object.fromEntries(Object.entries(pm).map(([k, v]) => [k, { ...(v as object), v: undefined }])), cost }, null, 1));
 }
 
+async function sweep() {
+  const m: Record<string, unknown> = {};
+  const per: Record<string, unknown> = {};
+  for (const n of SCENES) {
+    const sc = makeScene(n, W), tiles = [show(sc.layer, sc.backdrop)], st: Record<string, unknown> = {};
+    for (const id of ['metallic-sweep', 'text-reveal']) {
+      const o = await render(planLightSweep(preset(id).params, ctxOf(W, H)).passes, sc.layer);
+      tiles.push(show(o, sc.backdrop));
+      let same = 0; for (let i = 0; i < W * H * 4; i += 4) if (o.data[i] === sc.layer.data[i] && o.data[i + 1] === sc.layer.data[i + 1] && o.data[i + 2] === sc.layer.data[i + 2]) same++;
+      st[id] = { ...colStats(o, sc.layer), pixelsIdenticalToInput: same / (W * H) };
+    }
+    per[n] = st; save(`sweep-${n}.png`, hstack(tiles, 4));
+  }
+  m.scenes = per;
+  // последовательность: Metallic Sweep по тексту и неону, Text Reveal по тексту и прозрачному объекту (позиции 0.15…0.85)
+  const positions = [0.15, 0.32, 0.5, 0.68, 0.85];
+  // dim: умножение излучения слоя (premultiplied rgb, альфа та же) — яркий белый текст (≈3) после тональной кривой уже на пределе, блик на нём не виден;
+  // для показа блика берём тот же текст с яркостью 0.25 (серебристый металл). Лист sweep-text.png — на исходном ярком тексте.
+  const dim = (l: Img, k: number): Img => { const o = { w: l.w, h: l.h, data: new Float32Array(l.data) }; for (let i = 0; i < o.w * o.h; i++) for (let c = 0; c < 3; c++) o.data[i * 4 + c] = o.data[i * 4 + c]! * k; return o; };
+  const rowOf = async (id: string, n: (typeof SCENES)[number], k = 1) => {
+    const sc0 = makeScene(n, W), sc = { ...sc0, layer: dim(sc0.layer, k) }, tiles: Img[] = [];
+    for (const position of positions) tiles.push(show(await render(planLightSweep({ ...preset(id).params, position }, ctxOf(W, H)).passes, sc.layer), sc.backdrop));
+    return hstack(tiles.map((t) => boxDown(t, 1)), 4);
+  };
+  const shrink = (img: Img) => boxDown(img, 1);
+  save('sweep-sequence-metallic.png', vstack([shrink(await rowOf('metallic-sweep', 'text', 0.25)), shrink(await rowOf('metallic-sweep', 'neon'))], 4));
+  save('sweep-sequence-reveal.png', vstack([shrink(await rowOf('text-reveal', 'text')), shrink(await rowOf('text-reveal', 'transparent'))], 4));
+  // поперечный профиль 1080p / 4K
+  const code = `const o = new Float32Array(w*h*4); for (let i = 0; i < w*h; i++) o[i*4+3] = 1; return o;`;
+  const ds = [-240, -180, -120, -80, -40, 0, 40, 80, 120, 180, 240];
+  const prof = async (Wd: number, Hd: number) => {
+    const s = Hd / 1080, pl = planLightSweep({ angle: 0, width: 400, softness: 0.7, intensity: 1, position: 0.5 }, ctxOf(Wd, Hd));
+    return (await g.runLarge(pl.passes, { w: Wd, h: Hd, code }, { probes: ds.map((d) => [Math.round(Wd / 2 + d * s), 10] as [number, number]) })).probes.map((p) => p[0]!);
+  };
+  const a = await prof(1920, 1080), b = await prof(3840, 2160);
+  m.crossSection = { offsetsPx1080: ds, v1080: a, v4k: b, maxDiff: Math.max(...a.map((x, i) => Math.abs(x - b[i]!))) };
+  const cost: Record<string, unknown> = {};
+  for (const [name, w, h] of [['1080p', 1920, 1080], ['4k', 3840, 2160]] as const) cost[name] = analyzePlan(planLightSweep({}, ctxOf(w, h)).passes);
+  m.cost = cost;
+  metricsFile('sweep', m);
+  console.log(JSON.stringify({ crossSection: (m.crossSection as { maxDiff: number }).maxDiff, cost, scenes: per }, null, 1));
+}
+
+if (which === 'sweep' || which === 'all') await sweep();
 if (which === 'streaks' || which === 'all') await streaks();
 await g.close();

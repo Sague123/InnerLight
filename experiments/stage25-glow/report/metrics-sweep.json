@@ -1,0 +1,158 @@
+{
+ "scenes": {
+  "text": {
+   "metallic-sweep": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 164895,
+    "peak": 4.400000095367432,
+    "pixelsIdenticalToInput": 0.9913570601851852
+   },
+   "text-reveal": {
+    "minDelta": -3,
+    "maxAlphaDelta": 1,
+    "pixelsAbove1": 84495,
+    "peak": 3.2802212238311768,
+    "pixelsIdenticalToInput": 0.9558868634259259
+   }
+  },
+  "neon": {
+   "metallic-sweep": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 72070,
+    "peak": 3.7814693450927734,
+    "pixelsIdenticalToInput": 0.997719425154321
+   },
+   "text-reveal": {
+    "minDelta": -2.5934133529663086,
+    "maxAlphaDelta": 1,
+    "pixelsAbove1": 42394,
+    "peak": 4.736238956451416,
+    "pixelsIdenticalToInput": 0.9830521797839507
+   }
+  },
+  "hdr": {
+   "metallic-sweep": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 135184,
+    "peak": 60,
+    "pixelsIdenticalToInput": 0.9802498070987654
+   },
+   "text-reveal": {
+    "minDelta": -60,
+    "maxAlphaDelta": 1,
+    "pixelsAbove1": 24976,
+    "peak": 25,
+    "pixelsIdenticalToInput": 0.9352874228395062
+   }
+  },
+  "particles": {
+   "metallic-sweep": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 3009,
+    "peak": 24.631248474121094,
+    "pixelsIdenticalToInput": 0.9997752700617284
+   },
+   "text-reveal": {
+    "minDelta": -24.631248474121094,
+    "maxAlphaDelta": 1,
+    "pixelsAbove1": 1815,
+    "peak": 21.72333335876465,
+    "pixelsIdenticalToInput": 0.9991792052469136
+   }
+  },
+  "lines": {
+   "metallic-sweep": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 13640,
+    "peak": 4.380378723144531,
+    "pixelsIdenticalToInput": 0.9985894097222222
+   },
+   "text-reveal": {
+    "minDelta": -2.9984021186828613,
+    "maxAlphaDelta": 0.9994673132896423,
+    "pixelsAbove1": 7686,
+    "peak": 5.211747646331787,
+    "pixelsIdenticalToInput": 0.9948008294753087
+   }
+  },
+  "transparent": {
+   "metallic-sweep": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 24771,
+    "peak": 5.0019707679748535,
+    "pixelsIdenticalToInput": 0.9602420910493827
+   },
+   "text-reveal": {
+    "minDelta": -4,
+    "maxAlphaDelta": 1,
+    "pixelsAbove1": 15214,
+    "peak": 5.367832660675049,
+    "pixelsIdenticalToInput": 0.9382908950617284
+   }
+  }
+ },
+ "crossSection": {
+  "offsetsPx1080": [
+   -240,
+   -180,
+   -120,
+   -80,
+   -40,
+   0,
+   40,
+   80,
+   120,
+   180,
+   240
+  ],
+  "v1080": [
+   0,
+   0.05804473161697388,
+   0.6116562485694885,
+   0.9472029209136963,
+   1,
+   1,
+   1,
+   0.9419552683830261,
+   0.6011608839035034,
+   0.05279707908630371,
+   0
+  ],
+  "v4k": [
+   0,
+   0.05671238899230957,
+   0.6090365648269653,
+   0.9459115266799927,
+   1,
+   1,
+   1,
+   0.9432876706123352,
+   0.6037887334823608,
+   0.054088473320007324,
+   0
+  ],
+  "maxDiff": 0.002627849578857422
+ },
+ "cost": {
+  "1080p": {
+   "passes": 1,
+   "fullResPasses": 1,
+   "textureReads": 2073600,
+   "pixelsWritten": 2073600,
+   "peakBytes": 0
+  },
+  "4k": {
+   "passes": 1,
+   "fullResPasses": 1,
+   "textureReads": 8294400,
+   "pixelsWritten": 8294400,
+   "peakBytes": 0
+  }
+ }
+}

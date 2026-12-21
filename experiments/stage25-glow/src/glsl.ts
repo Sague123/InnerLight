@@ -35,14 +35,14 @@ vec3 gTent(sampler2D t, vec2 uv, vec2 inv) {
 `;
 
 /** Сколько обращений к текстуре делает один пиксель прохода (для оценки стоимости; билинейная выборка считается за 1). */
-export const SHADER_TAPS = { gPrefilter: 16, gDown: 13, gUp: 5, gComposite: 5, gOldBright: 1, gOldBlur: 17, gOldMix: 2, gBlur3: 3, gStreak: 4, gStreakSum: 5 } as const;
+export const SHADER_TAPS = { gPrefilter: 16, gDown: 13, gUp: 5, gComposite: 5, gOldBright: 1, gOldBlur: 17, gOldMix: 2, gBlur3: 3, gStreak: 4, gStreakSum: 5, gSweep: 1 } as const;
 
 /**
  * Сэмплеры, которые шейдер читает строго по центрам текселей (целочисленные координаты). Их текстуру на время прохода
  * ставят в NEAREST: тогда чтение точное на любом GPU (у билинейной выборки веса подтекселя квантуются, на резком краю
  * это даёт 1e-5 ошибки в альфе, а Deep Glow/лучи обещают вернуть исходный цвет и альфу бит-в-бит).
  */
-export const NEAREST_SAMPLERS: Record<string, string[]> = { gPrefilter: ['tex'], gComposite: ['tex'] };
+export const NEAREST_SAMPLERS: Record<string, string[]> = { gPrefilter: ['tex'], gComposite: ['tex'], gSweep: ['tex'] };
 
 export const GLOW_PASSES = {
   /**
@@ -160,6 +160,32 @@ uniform sampler2D base, acc; uniform vec2 uOff; uniform float uWb, uG;
 void main() {
   vec3 t = 0.5 * texture2D(tex, vUv).rgb + 0.25 * (texture2D(tex, vUv + uOff).rgb + texture2D(tex, vUv - uOff).rgb);
   gl_FragColor = vec4(texture2D(acc, vUv).rgb + uWb * texture2D(base, vUv).rgb + uG * t, 1.0);
+}`,
+
+  // ───── Light Sweep ─────
+  /**
+   * Полоса света, один проход, без буферов. Координаты полосы — в px@1080 от центра кадра, ось y вверх (как gl_FragCoord);
+   * t = dot(p, uDir) − uS — расстояние до центра полосы вдоль направления движения. Анимации внутри шейдера нет: uS (позиция),
+   * угол, ширина, мягкость, яркость и цвет приходят из плана и задаются обычными ключами.
+   *   band(t) = 1 − smoothstep(uHalf·(1−uSoft), uHalf, |t|)           — профиль полосы, 1 в центре
+   *   mode 0 (highlight): rgb = src + цвет·band·(маска? src.a : 1),  a = src.a                       — блик поверх объекта
+   *   mode 1 (reveal):    v = 1 − smoothstep(−rh, rh, t),  rh = max(uHalf·uSoft, 0.5 px)            — всё позади полосы (t<0) открыто
+   *                       rgb = src.rgb·v + цвет·band·(маска? src.a : 1),  a = src.a·v               — «проявление» с яркой кромкой
+   * Цвет uColor уже умножен на яркость, линейный HDR (не обрезается). Исходник читается по точному центру тексела (NEAREST).
+   */
+  gSweep: /* glsl */ `
+uniform vec2 uDir; uniform vec3 uColor; uniform float uS, uHalf, uSoft, uMode, uMask, uScale;
+void main() {
+  vec2 fc = floor(gl_FragCoord.xy) + 0.5;
+  vec4 s = texture2D(tex, fc / res);
+  float t = dot((fc - 0.5 * res) / uScale, uDir) - uS;
+  float inner = min(uHalf * (1.0 - uSoft), uHalf - 1e-3);
+  float band = 1.0 - smoothstep(inner, uHalf, abs(t));
+  vec3 add = uColor * (band * (uMask > 0.5 ? s.a : 1.0));
+  if (uMode < 0.5) { gl_FragColor = vec4(s.rgb + add, s.a); return; }
+  float rh = max(uHalf * uSoft, 0.5 / uScale);
+  float v = 1.0 - smoothstep(-rh, rh, t);
+  gl_FragColor = vec4(s.rgb * v + add, s.a * v);
 }`,
 } as const;
 

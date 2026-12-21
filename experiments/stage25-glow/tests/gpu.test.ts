@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { ctxOf, planDeepGlow, planLightStreaks, planOldGlow, analyzePlan, type Quality } from '../src/plan.js';
+import { ctxOf, planDeepGlow, planLightStreaks, planLightSweep, planOldGlow, analyzePlan, type Quality } from '../src/plan.js';
 import { GLOW_PRESETS, type ParamValues } from '../src/params.js';
 import { makeScene } from '../src/scenes.js';
 import { closeGpu, gpu, parity, testFrame } from './helpers.js';
@@ -85,6 +85,41 @@ d('GLSL ≙ CPU: Light Streaks', () => {
     let m = 0; for (let i = 0; i < o.out.data.length; i++) m = Math.max(m, Math.abs(o.out.data[i]! - r.gpu.data[i]!));
     expect(m / r.peak).toBeLessThan(2e-4);
   });
+});
+
+d('GLSL ≙ CPU: Light Sweep', () => {
+  const cases: [string, Partial<ParamValues>, number, number][] = [
+    ['по умолчанию', {}, 256, 144],
+    ['нечётный размер, угол −70°', { angle: -70, position: 0.37 }, 211, 123],
+    ['жёсткий край, широкая', { softness: 0, width: 900, position: 0.6 }, 301, 169],
+    ['reveal, мягкая кромка', { mode: 'reveal', softness: 1, width: 300, angle: 15 }, 241, 135],
+    ['reveal, резкая кромка', { mode: 'reveal', softness: 0, width: 100 }, 241, 135],
+    ['без маски по альфе', { maskByAlpha: false, intensity: 6, color: '#33AAFF' }, 211, 123],
+    ...GLOW_PRESETS.filter((p) => p.type === 'lightSweep').map((p): [string, Partial<ParamValues>, number, number] => ['пресет ' + p.name, p.params, 241, 135]),
+  ];
+  for (const [name, params, w, h] of cases) {
+    it(name, async () => {
+      const r = await parity(planLightSweep(params, ctxOf(w, h)).passes, { src: testFrame(w, h) });
+      // один проход, без накопления ошибок: расхождение — только последние биты float32 и крайние значения smoothstep
+      expect(r.diff.max / Math.max(1, r.peak), `max ${r.diff.max} peak ${r.peak}`).toBeLessThan(2e-5);
+    });
+  }
+  it('альфа вне полосы возвращается бит-в-бит на GPU, вне полосы кадр идентичен входу', async () => {
+    const sc = makeScene('transparent', 480), o = (await g!.run(planLightSweep({ position: 0.5, width: 150, angle: 0 }, ctxOf(480, 270)).passes, { src: sc.layer })).out;
+    let same = 0;
+    for (let i = 0; i < 480 * 270; i++) { expect(o.data[i * 4 + 3]).toBe(sc.layer.data[i * 4 + 3]); if (o.data[i * 4] === sc.layer.data[i * 4]) same++; }
+    expect(same).toBeGreaterThan(480 * 270 * 0.5);
+  });
+  it('4K и 1080p: полоса в px@1080 одинакова (профиль поперёк, ±0.5 %)', async () => {
+    const code = `const o = new Float32Array(w*h*4); for (let i = 0; i < w*h; i++) o[i*4+3] = 1; return o;`;
+    const prof = async (W: number, H: number) => {
+      const pl = planLightSweep({ angle: 0, width: 400, softness: 0.7, intensity: 1, position: 0.5 }, ctxOf(W, H)), s = H / 1080;
+      const xs = [-180, -120, -60, 0, 60, 120, 180].map((d) => Math.round(W / 2 + d * s));
+      return (await g!.runLarge(pl.passes, { w: W, h: H, code }, { probes: xs.map((x) => [x, 10] as [number, number]) })).probes.map((p) => p[0]!);
+    };
+    const a = await prof(1920, 1080), b = await prof(3840, 2160);
+    for (let i = 0; i < a.length; i++) expect(Math.abs(a[i]! - b[i]!), `i=${i}`).toBeLessThan(5e-3);
+  }, 300000);
 });
 
 d('GLSL: полуточные (RGBA16F) цели ближе к реальному GPU', () => {

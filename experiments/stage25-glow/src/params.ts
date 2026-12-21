@@ -82,7 +82,19 @@ export const GLOW_SPECS: Record<EffectType, { label: string; params: Record<stri
       glowOnly: b('Только лучи', false, { hint: 'Вывести только лучи без исходного кадра.' }),
     },
   },
-  lightSweep: { label: 'Light Sweep', params: {} },
+  lightSweep: {
+    label: 'Light Sweep',
+    params: {
+      position: n('Позиция', 0.5, { ...main, min: -1, max: 2, work: [0, 1], hint: 'Положение центра полосы вдоль направления движения: 0 — полоса целиком за краем кадра в начале пути, 1 — целиком за противоположным краем (учитывает угол и ширину). Анимируется обычными ключами.' }),
+      angle: n('Угол', 25, { ...main, min: -180, max: 180, step: 1, unit: '°', work: [-90, 90], hint: 'Направление движения полосы: 0° — слева направо, 90° — снизу вверх (против часовой стрелки, как на экране). Сама полоса перпендикулярна движению.' }),
+      width: n('Ширина', 160, { ...main, min: 1, max: 2000, step: 1, unit: 'px @1080', work: [10, 600], hint: 'Полная ширина полосы по основанию (до нуля яркости); масштабируется высотой кадра.' }),
+      softness: n('Мягкость', 0.7, { ...main, work: [0, 1], hint: '0 — резкие края полосы (плоская вершина), 1 — гладкий колокол без плоской части.' }),
+      intensity: n('Яркость', 1.2, { ...main, min: 0, max: 20, work: [0, 5], hint: 'Множитель цвета полосы (HDR, не обрезается).' }),
+      color: c('Цвет', '#FFFFFF', { ...main, hint: 'Цвет света полосы.' }),
+      mode: e('Режим', 'highlight', ['highlight', 'reveal'], { tier: 'main', hint: 'highlight — блик, прибавляется к кадру; reveal — всё позади полосы открывается, впереди скрыто, на кромке яркая полоса (появление текста).' }),
+      maskByAlpha: b('По альфе слоя', true, { hint: 'Свет добавляется только там, где у слоя есть непрозрачность (блик лежит на объекте, а не в пустоте). Выключено — полоса светит и на прозрачном.' }),
+    },
+  },
   flash: { label: 'Flash', params: {} },
 };
 
@@ -113,6 +125,8 @@ export const GLOW_PRESETS: GlowPreset[] = [
   { id: 'cinematic-bloom', name: 'Cinematic Bloom', type: 'deepGlow', params: { intensity: 0.5, radius: 150, tail: 1, threshold: 1, softness: 1, saturation: 1.1, core: 0, tint: '#FFE9D2', gradient: 0 } },
   { id: 'anamorphic', name: 'Anamorphic', type: 'lightStreaks', params: { intensity: 2.5, length: 700, angle: 0, width: 5, directions: 1, falloff: 0.35, threshold: 1.2, softness: 0.6, color: '#6FB8FF' } },
   { id: 'starburst', name: 'Starburst', type: 'lightStreaks', params: { intensity: 1.8, length: 360, angle: 22.5, width: 4, directions: 4, falloff: 0.6, threshold: 1.5, softness: 0.5, color: '#FFF0D8' } },
+  { id: 'metallic-sweep', name: 'Metallic Sweep', type: 'lightSweep', params: { position: 0.5, angle: 25, width: 170, softness: 0.8, intensity: 1.4, color: '#FFF3DC', mode: 'highlight', maskByAlpha: true } },
+  { id: 'text-reveal', name: 'Text Reveal', type: 'lightSweep', params: { position: 0.5, angle: 0, width: 130, softness: 0.55, intensity: 2.4, color: '#FFE2B0', mode: 'reveal', maskByAlpha: true } },
 ];
 export function applyPreset(type: EffectType, current: Partial<ParamValues>, preset: GlowPreset): ParamValues {
   if (preset.type !== type) throw new Error(`Пресет «${preset.name}» для ${preset.type}, а не для ${type}`);
