@@ -35,7 +35,7 @@ export interface NodeSpec {
   label: string;
   params: Record<string, ParamSpec>;
   /** Метаданные текущего FX-пути; идентификатор type остаётся форматом документа. */
-  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid'; alpha: 'legacy-per-effect'; enabled: true; mix: false };
+  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect'; enabled: true; mix: false };
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
   stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
@@ -317,7 +317,7 @@ const effectCategories: Record<string, string> = {
 };
 for (const [type, label, params] of effects) register({ kind: 'effect', type, label, params, fx: {
   version: 1, category: effectCategories[type]!, targets: ['layer', 'shot-post'], pipeline: 'legacy-hybrid',
-  alpha: 'legacy-per-effect', enabled: true, mix: false,
+  requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' }, alpha: 'legacy-per-effect', enabled: true, mix: false,
 } });
 
 /* ───────────── Материал (свойство объекта) ───────────── */

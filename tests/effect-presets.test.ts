@@ -52,7 +52,7 @@ import { Store } from '../src/core/store.js';
 describe('контракт FX 25A', () => {
   it('метаданные относятся к существующим типам и не обещают общий mix', () => {
     for (const spec of listSpecs('effect')) {
-      expect(spec.fx, spec.type).toMatchObject({ version: 1, category: expect.any(String), targets: ['layer', 'shot-post'], enabled: true, mix: false, alpha: 'legacy-per-effect' });
+      expect(spec.fx, spec.type).toMatchObject({ version: 1, category: expect.any(String), targets: ['layer', 'shot-post'], enabled: true, mix: false, alpha: 'legacy-per-effect', requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' } });
     }
     expect(listBuiltInFxPresets().every((p) => p.version === 1)).toBe(true);
     expect(fxPresetCommands('missing', 'shots/a')).toBeNull();
