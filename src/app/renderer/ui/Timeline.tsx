@@ -648,11 +648,6 @@ export function Timeline({ model }: { model: AppModel }) {
           if (media.length) await model.importMedia(media, inside ? { t, ...(vtrackAtY(e.clientY) ? { track: vtrackAtY(e.clientY)! } : {}) } : undefined);
         })();
       }}>
-      <div className="toolbar">
-        {analyzedTrack && <button className="primary" disabled={model.analysis[analyzedTrack.id]?.status === 'running' || !analyzedTrack.file || !model.audio.has(analyzedTrack.file)} onClick={() => void model.analyze(analyzedTrack.id)}>{model.analysis[analyzedTrack.id]?.status === 'running' ? 'Анализ…' : 'Анализ аудио…'}</button>}
-        <div className="grow" />
-        <HeadTools><KeyOperations model={model} always /><ZoomMenu model={model} /><button className="ghost small" title="Показать весь клип" disabled={!focusClip} onClick={fitClip}>Показать весь клип</button><button className="ghost small" title="Вся композиция по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 20) / doc.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; }); }}>Вся композиция</button></HeadTools>
-      </div>
       {more && (() => {
         const vt = doc.videoTracks.find((t) => t.id === more.id);
         if (!vt) return null;
@@ -685,7 +680,6 @@ export function Timeline({ model }: { model: AppModel }) {
                   onFocus={(e) => e.currentTarget.select()}
                   onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = vt.name; e.currentTarget.blur(); } }}
                   onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== vt.name) model.dispatch([{ type: 'set_video_track', track: vt.id, name: v }], 'имя дорожки'); else e.target.value = vt.name; }} />
-                {!narrow && <span className="track-kind" aria-hidden>· Видео</span>}
                 <button className={`mini icon ${vt.hidden ? 'on' : ''}`} aria-label={`Скрыть ${vt.name}`} aria-pressed={!!vt.hidden} title={vt.hidden ? 'Показать дорожку' : 'Скрыть дорожку — не рисуется ни в превью, ни в экспорте'} onMouseDown={stop}
                   onClick={() => model.dispatch([{ type: 'set_video_track', track: vt.id, hidden: !vt.hidden }], vt.hidden ? 'показать дорожку' : 'скрыть дорожку')}><Icon name={vt.hidden ? 'eyeoff' : 'eye'} /></button>
                 {!narrow && <>

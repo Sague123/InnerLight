@@ -150,6 +150,9 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
         </Row>
         {tr && <Row label="Длина перехода"><NumField label="Длина перехода" value={tr.dur} step={0.05} min={0.05} suffix="с" onCommit={(v) => set({ type: tr.type, dur: v })} /></Row>}
       </div>
+      <div className="group params">
+        <Params model={model} kind="shot" type="shot" base={`shots/${id}`} params={shot.params} />
+      </div>
       <div className="group">
         <div className="label">Слои · {shot.layers.length}</div>
         {shot.layers.map((l) => <button key={l.id} className="ghost layer-link" onClick={() => model.select({ kind: 'layer', shot: id, id: l.id })}><span>{l.name}</span><span className="quiet">{getSpec('layer', l.type)?.label}</span></button>)}
