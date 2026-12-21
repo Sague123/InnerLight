@@ -2,7 +2,7 @@ import 'dockview-react/dist/styles/dockview.css';
 import { DockviewReact, themeDark, type DockviewApi, type DockviewReadyEvent, type IDockviewHeaderActionsProps, type IDockviewPanelProps } from 'dockview-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppModel, DockHandle } from '../model.js';
-import { activeWorkspace, DEFAULT_STEPS, freeId, kindOf, panelDef, panelTitle, type PanelKind } from '../panels.js';
+import { activeWorkspace, freeId, stepsFor, kindOf, panelDef, panelTitle, type PanelKind } from '../panels.js';
 import { ClaudePanel } from './ClaudePanel.js';
 import { EffectsPanel, Inspector } from './Inspector.js';
 import { Layers } from './Layers.js';
@@ -13,6 +13,8 @@ import { Timeline } from './Timeline.js';
 import { HeadSlot } from './TimelineHead.js';
 import { Viewport } from './Viewport.js';
 import { useModel } from './App.js';
+import { ParticleGroupActions, ParticleParamsPanel, ParticleTimelinePanel, ParticleTreePanel, ParticleViewPanel } from '../particles/panels.js';
+import { PARTICLE_NEAR } from '../particles/workspace.js';
 
 /** Куда ставить новую панель: рядом с первой найденной из списка (в её группу), иначе к краю окна. */
 const NEAR: Record<PanelKind, { near: PanelKind[]; edge: 'left' | 'right' | 'below' }> = {
@@ -26,10 +28,11 @@ const NEAR: Record<PanelKind, { near: PanelKind[]; edge: 'left' | 'right' | 'bel
   timeline: { near: ['timeline', 'sceneTimeline'], edge: 'below' },
   sceneTimeline: { near: ['sceneTimeline', 'timeline'], edge: 'below' },
   graph: { near: ['sceneTimeline', 'timeline'], edge: 'below' },
+  ...PARTICLE_NEAR,
 };
 
 /** Панели, чьё содержимое нельзя выкидывать из DOM, пока вкладка не видна (канвас, прокрутка). */
-const KEEP: PanelKind[] = ['viewport', 'timeline', 'sceneTimeline', 'graph'];
+const KEEP: PanelKind[] = ['viewport', 'timeline', 'sceneTimeline', 'graph', 'particleView', 'particleTimeline'];
 
 /** Тело панели: прокручиваемая область с отступом (для боковых панелей). */
 function Body({ kind, children }: { kind: PanelKind; children: React.ReactNode }) {
@@ -110,6 +113,10 @@ export function Dock({ model }: { model: AppModel }) {
       timeline: live(() => <CompositionTimeline model={model} />),
       sceneTimeline: live(() => <SceneTimeline model={model} />),
       graph: live(() => <SceneTimeline model={model} graph />),
+      particleTree: live((p) => <ParticleTreePanel model={model} dock={p.api} />),
+      particleView: live(() => <ParticleViewPanel model={model} />),
+      particleParams: live((p) => <ParticleParamsPanel model={model} dock={p.api} />),
+      particleTimeline: live(() => <ParticleTimelinePanel model={model} />),
     };
   }, [model]);
 
@@ -126,11 +133,12 @@ export function Dock({ model }: { model: AppModel }) {
     const buildDefault = () => {
       const a = api();
       a.clear();
-      for (const s of DEFAULT_STEPS[activeWorkspace(model.workspaces).mode]) {
+      const steps = stepsFor(activeWorkspace(model.workspaces));
+      for (const s of steps) {
         const position = s.ref ? { referencePanel: s.ref, direction: s.dir ?? 'within' } as const : s.dir ? { direction: s.dir } as const : undefined;
         add(s.kind, s.id, position as never, s.size);
       }
-      for (const s of DEFAULT_STEPS[activeWorkspace(model.workspaces).mode]) if (s.active) a.getPanel(s.id)?.api.setActive();
+      for (const s of steps) if (s.active) a.getPanel(s.id)?.api.setActive();
     };
     const h: DockHandle = {
       load() {
@@ -194,7 +202,7 @@ export function Dock({ model }: { model: AppModel }) {
 
   return (
     <div className="dock" data-testid="dock">
-      <DockviewReact components={components} onReady={onReady} theme={themeDark} leftHeaderActionsComponent={headerActions} watermarkComponent={() => <div className="dock-empty">Все панели закрыты — открой нужные в меню «Панели» в шапке.</div>} />
+      <DockviewReact components={components} onReady={onReady} theme={themeDark} leftHeaderActionsComponent={headerActions} rightHeaderActionsComponent={ParticleGroupActions} watermarkComponent={() => <div className="dock-empty">Все панели закрыты — открой нужные в меню «Панели» в шапке.</div>} />
     </div>
   );
 }

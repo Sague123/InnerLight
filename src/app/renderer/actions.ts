@@ -12,6 +12,7 @@ import { addLayerCommands } from './params.js';
 import { resolveTime, timeContext } from '../../core/time.js';
 import { clampZoom, shotSpans } from './timeline-math.js';
 import { PANELS } from './panels.js';
+import { isParticleLayer } from './particles/editor-state.js';
 
 /** Где показывают контекстное меню: по объекту под курсором или по пустому месту панели. */
 export type MenuTarget = 'shot' | 'audio' | 'marker' | 'audioTrack' | 'videoTrack' | 'layer' | 'key' | 'timeline' | 'sceneTimeline' | 'layers' | 'viewport';
@@ -141,7 +142,7 @@ function base(): Omit<Action, 'keys'>[] {
       { id: `panel.toggle.${p.kind}`, label: `Панель «${p.title}»: показать/скрыть`, group: 'Окно', run: (m) => m.dock?.toggle(p.kind) },
       ...(p.multi ? [{ id: `panel.add.${p.kind}`, label: `Ещё одна панель «${p.title}»`, group: 'Окно', run: (m: AppModel) => m.openPanel(p.kind, true) }] : []),
     ]),
-    { id: 'particles.open', label: 'Редактор частиц', group: 'Сцена', when: (m) => { const s = m.selection; return s?.kind === 'layer' && m.doc?.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id)?.type === 'emitter'; }, run: (m) => { const s = m.selection; if (s?.kind === 'layer') m.openParticles(s.shot, s.id); } },
+    { id: 'particles.open', label: 'Редактор частиц', group: 'Сцена', when: (m) => { const s = m.selection; return s?.kind === 'layer' && isParticleLayer(m.doc?.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id)?.type); }, run: (m) => { const s = m.selection; if (s?.kind === 'layer') m.openParticles(s.shot, s.id); } },
     { id: 'hotkeys.open', label: 'Горячие клавиши', group: 'Общее', run: (m) => { m.hotkeysOpen = true; m.changed(); } },
     { id: 'help.open', label: 'Справка: управление мышью и трекпадом', group: 'Общее', run: (m) => { m.helpOpen = true; m.changed(); } },
     { id: 'lyrics.open', label: 'Текст песни…', group: 'Монтаж', run: (m) => { m.lyricsOpen = true; m.changed(); } },

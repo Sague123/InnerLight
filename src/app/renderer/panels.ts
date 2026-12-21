@@ -2,8 +2,9 @@
  * Реестр панелей и рабочих пространств — чистая логика (без DOM и dockview), чтобы её проверять тестами.
  * Окно собирает из этого дерево dockview (ui/Dock.tsx); раскладка хранится в настройках пользователя, не в документе.
  */
+import { PARTICLE_PANELS, PARTICLE_STEPS, PARTICLES_WS, type ParticlePanelKind } from './particles/workspace.js';
 
-export type PanelKind = 'viewport' | 'projectMedia' | 'library' | 'layers' | 'inspector' | 'effects' | 'claude' | 'timeline' | 'sceneTimeline' | 'graph';
+export type PanelKind = 'viewport' | 'projectMedia' | 'library' | 'layers' | 'inspector' | 'effects' | 'claude' | 'timeline' | 'sceneTimeline' | 'graph' | ParticlePanelKind;
 export type WorkMode = 'montage' | 'scene';
 /** Где пользователь работал последним — от этого зависят «выделить всё» и инверсия. */
 export type PanelArea = 'layers' | 'clips' | 'keys' | 'viewport';
@@ -29,6 +30,7 @@ export const PANELS: readonly PanelDef[] = [
   { kind: 'timeline', title: 'Монтаж', multi: true, hint: 'Шоты, звук, дорожки, метки', area: 'clips' },
   { kind: 'sceneTimeline', title: 'Ключи сцены', multi: true, hint: 'Слои шота, ключи, поведения', area: 'keys' },
   { kind: 'graph', title: 'Graph editor', multi: false, hint: 'Кривая параметра: значения и ручки ключей', area: 'keys' },
+  ...PARTICLE_PANELS,
 ];
 
 export const panelDef = (kind: PanelKind): PanelDef => PANELS.find((p) => p.kind === kind)!;
@@ -87,7 +89,11 @@ export interface Workspace {
 }
 export interface WorkspaceState { active: string; items: Workspace[] }
 
-export const BUILTIN: { name: string; mode: WorkMode }[] = [{ name: 'Монтаж', mode: 'montage' }, { name: 'Сцена', mode: 'scene' }];
+/** «Частицы» — редактор систем частиц (particles/workspace.ts); по горячим клавишам это «Сцена». */
+export const BUILTIN: { name: string; mode: WorkMode }[] = [{ name: 'Монтаж', mode: 'montage' }, { name: 'Сцена', mode: 'scene' }, { name: PARTICLES_WS, mode: 'scene' }];
+
+/** Стандартная раскладка пространства: своя у «Частиц», у остальных — по режиму. */
+export const stepsFor = (w: Pick<Workspace, 'name' | 'mode'>): Step[] => (w.name === PARTICLES_WS ? PARTICLE_STEPS : DEFAULT_STEPS[w.mode]);
 
 export function defaultWorkspaces(): WorkspaceState {
   return { active: 'Монтаж', items: BUILTIN.map((b) => ({ ...b, builtin: true, layout: null })) };
@@ -118,6 +124,11 @@ export function normalizeWorkspaces(raw: unknown): WorkspaceState {
 
 export const activeWorkspace = (s: WorkspaceState): Workspace => s.items.find((w) => w.name === s.active)!;
 
+/** Вкладки пространств в шапке: «Частицы» — только пока система частиц открыта (или пространство активно). */
+export const visibleWorkspaces = (s: WorkspaceState, particlesOpen: boolean): Workspace[] => s.items.filter((w) => w.name !== PARTICLES_WS || particlesOpen || s.active === PARTICLES_WS);
+/** Панели в меню «Панели»: панели частиц — только в пространстве «Частицы». */
+export const menuPanels = (s: WorkspaceState): readonly PanelDef[] => (s.active === PARTICLES_WS ? PANELS : PANELS.filter((p) => !PARTICLE_PANELS.some((x) => x.kind === p.kind)));
+
 /** Запомнить раскладку активного пространства. */
 export const withLayout = (s: WorkspaceState, layout: unknown): WorkspaceState => ({ ...s, items: s.items.map((w) => (w.name === s.active ? { ...w, layout } : w)) });
 /** Вернуть активному пространству стандартную раскладку его режима. */
@@ -145,7 +156,7 @@ export function removeWorkspace(s: WorkspaceState, name: string): WorkspaceState
 }
 /** Какое пространство включить, когда просят режим: активное, если оно уже этого режима; иначе встроенное. */
 export function workspaceForMode(s: WorkspaceState, mode: WorkMode): string {
-  return activeWorkspace(s).mode === mode ? s.active : BUILTIN.find((b) => b.mode === mode)!.name;
+  return activeWorkspace(s).mode === mode && s.active !== PARTICLES_WS ? s.active : BUILTIN.find((b) => b.mode === mode)!.name;
 }
 
 /** Какие панели из раскладки dockview (toJSON) открыты — по их идентификаторам. */

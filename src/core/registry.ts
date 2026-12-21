@@ -49,7 +49,16 @@ export interface NodeSpec {
    * Слои этого типа в старых проектах открываются и сохраняются как были.
    */
   hidden?: boolean;
+  /**
+   * Для модулей частиц: стадия эмиттера, как в Niagara (spawn → init → update → render).
+   * Модули в стеке эмиттера идут группами по стадиям в этом порядке; внутри стадии — в порядке стека.
+   */
+  stage?: ParticleStage;
 }
+
+/** Стадии эмиттера частиц: сколько родится → какими родятся → что с ними каждый шаг → как рисуются. */
+export const PARTICLE_STAGES = ['spawn', 'init', 'update', 'render'] as const;
+export type ParticleStage = (typeof PARTICLE_STAGES)[number];
 
 const specs = new Map<string, NodeSpec>();
 const keyOf = (kind: NodeKind, type: string) => `${kind}:${type}`;
@@ -229,6 +238,23 @@ register({
     maxParticles: n('Максимум частиц', 20000, { min: 1, max: 500000, animatable: false }),
     prewarm: n('Прогрев', 0, { min: 0, unit: 'с', animatable: false }),
     opacity: n('Прозрачность', 1, { min: 0, max: 1, display: 'percent' }),
+    // окно жизни эмиттера (добавлено позже; в старых проектах их нет — значения по умолчанию дают прежнее поведение)
+    start: n('Начало (от начала шота)', 0, { min: 0, unit: 'с', animatable: false }),
+    duration: n('Длительность (0 — до конца шота)', 0, { min: 0, unit: 'с', animatable: false }),
+    loop: b('По кругу (цикл = длительность)', false, { animatable: false }),
+  },
+});
+
+/**
+ * Система частиц: несколько эмиттеров (слои 'emitter' с parent = id системы) под общим преобразованием.
+ * Своих частиц у системы нет; выключенная система выключает все свои эмиттеры.
+ */
+register({
+  kind: 'layer', type: 'particleSystem', label: 'Система частиц',
+  params: {
+    position: v3('Позиция', [0, 0, 0], main),
+    rotation: v3('Поворот', [0, 0, 0], { ...main, unit: '°' }),
+    scale: n('Масштаб', 1, { ...main, min: 0, display: 'percent' }),
   },
 });
 
@@ -397,19 +423,19 @@ register({
 
 /* ───────────── Модули частиц (порядок как в Niagara) ───────────── */
 
-const modules: [string, string, Record<string, ParamSpec>][] = [
-  ['spawnRate', 'Спавн: поток', { rate: n('Частиц в секунду', 100, { ...main, min: 0 }) }],
-  ['spawnBurst', 'Спавн: вспышки', { count: n('Частиц за вспышку', 200, { ...main, min: 0 }), on: e('По', ['beat', 'kick', 'snare', 'hat', 'bass', 'markers', 'times'], 'kick', { ...main, animatable: false }), times: { type: 'numlist', label: 'Моменты (с)', default: [], animatable: false } }],
-  ['shape', 'Форма', { kind: e('Форма', ['point', 'box', 'sphere', 'text', 'mesh'], 'point', { ...main, animatable: false }), size: v3('Размер', [1, 1, 1], { link: true }), source: txt('Слой-источник', '', { animatable: false }) }],
-  ['init', 'Начальные параметры', { life: n('Жизнь', 1.5, { ...main, min: 0.01, unit: 'с' }), lifeVar: n('Разброс жизни', 0.3, { min: 0, max: 1 }), size: n('Размер', 0.03, { ...main, min: 0 }), sizeVar: n('Разброс размера', 0.5, { min: 0, max: 1 }), speed: n('Скорость', 1, { min: 0 }), speedVar: n('Разброс скорости', 0.5, { min: 0, max: 1 }), direction: v3('Направление', [0, 1, 0]), spread: n('Конус', 30, { min: 0, max: 180, unit: '°' }), color: col('Цвет', '#FF9F43', main) }],
-  ['gravity', 'Гравитация', { strength: n('Сила', -1, main) }],
-  ['curl', 'Curl-шум', { strength: n('Сила', 0.5, main), scale: n('Масштаб', 1, { min: 0.01 }), speed: n('Скорость', 0.5) }],
-  ['attract', 'Притяжение', { target: v3('Точка', [0, 0, 0]), strength: n('Сила', 1, main) }],
-  ['drag', 'Сопротивление', { amount: n('Сила', 0.5, { ...main, min: 0 }) }],
-  ['overLife', 'За время жизни', { sizeEnd: n('Размер в конце (×)', 0, { ...main, min: 0 }), fadeIn: n('Появление (доля жизни)', 0.1, { min: 0, max: 1 }), fadeOut: n('Угасание (доля жизни)', 0.4, { min: 0, max: 1 }), colorEnd: col('Цвет в конце', '#FFFFFF'), colorShift: n('Сдвиг к цвету', 0, { min: 0, max: 1 }) }],
-  ['render', 'Отрисовка', { mode: e('Вид', ['sprite', 'streak', 'mesh'], 'sprite', { ...main, animatable: false }), blend: e('Смешивание', ['add', 'alpha'], 'add', { animatable: false }), softness: n('Мягкость', 0.5, { min: 0, max: 1 }), stretch: n('Растяжение по скорости', 0, { min: 0 }) }],
+const modules: [string, string, ParticleStage, Record<string, ParamSpec>][] = [
+  ['spawnRate', 'Спавн: поток', 'spawn', { rate: n('Частиц в секунду', 100, { ...main, min: 0 }) }],
+  ['spawnBurst', 'Спавн: вспышки', 'spawn', { count: n('Частиц за вспышку', 200, { ...main, min: 0 }), on: e('По', ['beat', 'kick', 'snare', 'hat', 'bass', 'markers', 'times', 'start'], 'kick', { ...main, animatable: false }), times: { type: 'numlist', label: 'Моменты (с)', default: [], animatable: false } }],
+  ['shape', 'Форма', 'init', { kind: e('Форма', ['point', 'box', 'sphere', 'text', 'mesh'], 'point', { ...main, animatable: false }), size: v3('Размер', [1, 1, 1], { link: true }), source: txt('Слой-источник', '', { animatable: false }) }],
+  ['init', 'Начальные параметры', 'init', { life: n('Жизнь', 1.5, { ...main, min: 0.01, unit: 'с' }), lifeVar: n('Разброс жизни', 0.3, { min: 0, max: 1 }), size: n('Размер', 0.03, { ...main, min: 0 }), sizeVar: n('Разброс размера', 0.5, { min: 0, max: 1 }), speed: n('Скорость', 1, { min: 0 }), speedVar: n('Разброс скорости', 0.5, { min: 0, max: 1 }), direction: v3('Направление', [0, 1, 0]), spread: n('Конус', 30, { min: 0, max: 180, unit: '°' }), color: col('Цвет', '#FF9F43', main) }],
+  ['gravity', 'Гравитация', 'update', { strength: n('Сила', -1, main) }],
+  ['curl', 'Curl-шум', 'update', { strength: n('Сила', 0.5, main), scale: n('Масштаб', 1, { min: 0.01 }), speed: n('Скорость', 0.5) }],
+  ['attract', 'Притяжение', 'update', { target: v3('Точка', [0, 0, 0]), strength: n('Сила', 1, main) }],
+  ['drag', 'Сопротивление', 'update', { amount: n('Сила', 0.5, { ...main, min: 0 }) }],
+  ['overLife', 'За время жизни', 'update', { sizeEnd: n('Размер в конце (×)', 0, { ...main, min: 0 }), fadeIn: n('Появление (доля жизни)', 0.1, { min: 0, max: 1 }), fadeOut: n('Угасание (доля жизни)', 0.4, { min: 0, max: 1 }), colorEnd: col('Цвет в конце', '#FFFFFF'), colorShift: n('Сдвиг к цвету', 0, { min: 0, max: 1 }) }],
+  ['render', 'Отрисовка', 'render', { mode: e('Вид', ['sprite', 'streak', 'mesh'], 'sprite', { ...main, animatable: false }), blend: e('Смешивание', ['add', 'alpha'], 'add', { animatable: false }), softness: n('Мягкость', 0.5, { min: 0, max: 1 }), stretch: n('Растяжение по скорости', 0, { min: 0 }) }],
 ];
-for (const [type, label, params] of modules) register({ kind: 'module', type, label, params });
+for (const [type, label, stage, params] of modules) register({ kind: 'module', type, label, stage, params });
 
 /* ───────────── Поведения (на параметре) ───────────── */
 

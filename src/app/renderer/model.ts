@@ -26,6 +26,7 @@ import { DEFAULT_SNAP, snapTo, type SnapConfig, type SnapExclude, type SnapTarge
 import type { MenuTarget } from './actions.js';
 import type { ObjectRef, PickMode, Ref, SelectionSet } from './selection.js';
 import { copyKeys, deleteKeysCommands, KEY_OPERATIONS, keyOperationCommands, type KeyOperation, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
+import { PARTICLES_WS } from './particles/workspace.js';
 import { activeWorkspace, addWorkspace, checkName, normalizeWorkspaces, removeWorkspace, resetActive, withLayout, workspaceForMode, type PanelKind, type WorkMode, type WorkspaceState } from './panels.js';
 
 /** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
@@ -303,10 +304,23 @@ export class AppModel {
   /** Идёт пререндер: кадры [from, to] и следующий. */
   prerender: { from: number; to: number; next: number } | null = null;
 
-  /** Открытое окно редактора частиц: какой слой. */
+  /** Какая система частиц открыта в пространстве «Частицы» (src/app/renderer/particles): слой системы или эмиттера. */
   particles: { shot: string; layer: string } | null = null;
-  openParticles(shot: string, layer: string) { this.particles = { shot, layer }; this.select({ kind: 'layer', shot, id: layer }); this.changed(); }
-  closeParticles() { this.particles = null; this.changed(); }
+  /** Откуда пришли в «Частицы» — туда же вернёт закрытие редактора. */
+  particleReturn: string | null = null;
+  /** Открыть систему частиц: выделить её и перейти в пространство «Частицы» (раскладка «Монтажа» и «Сцены» не трогается). */
+  openParticles(shot: string, layer: string) {
+    this.particles = { shot, layer };
+    this.select({ kind: 'layer', shot, id: layer });
+    this.setWorkspace(PARTICLES_WS);
+    this.changed();
+  }
+  /** Закрыть систему и вернуться туда, откуда открыли (по умолчанию — в «Сцену»). */
+  closeParticles() {
+    this.particles = null;
+    if (this.workspaces.active === PARTICLES_WS) this.setWorkspace(this.particleReturn ?? 'Сцена');
+    this.changed();
+  }
 
   /** Раскладка окна: размеры и видимость панелей. */
   /** Рабочие пространства и раскладка панелей — настройки пользователя, не документ. */
@@ -319,6 +333,9 @@ export class AppModel {
   setWorkspace(name: string) {
     if (this.activeComposition) this.switchComposition(null);
     if (name === this.workspaces.active || !this.workspaces.items.some((w) => w.name === name)) return;
+    if (name === PARTICLES_WS) this.particleReturn = this.workspaces.active;
+    // раскладку уходящего пространства — записать сейчас: отложенная запись докинга иначе достанется новому
+    if (this.dock?.ids().length) this.workspaces = withLayout(this.workspaces, this.dock.snapshot());
     this.workspaces = { ...this.workspaces, active: name };
     this.#saveWorkspaces();
     this.dock?.load();

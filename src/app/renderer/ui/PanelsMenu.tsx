@@ -1,7 +1,7 @@
 import { Icon as ControlIcon } from './Icons.js';
 import { useState } from 'react';
 import type { AppModel } from '../model.js';
-import { kindOf, PANELS, panelTitle } from '../panels.js';
+import { kindOf, menuPanels, panelTitle } from '../panels.js';
 import { useModel } from './App.js';
 
 /**
@@ -22,7 +22,7 @@ export function PanelsBody({ model, onDone }: { model: AppModel; onDone: () => v
   return (
     <div className="panels-body" role="dialog" aria-label="Панели и рабочие пространства">
       <div className="label">Панели</div>
-      {PANELS.map((p) => {
+      {menuPanels(model.workspaces).map((p) => {
         const mine = ids.filter((id) => kindOf(id) === p.kind);
         return (
           <div key={p.kind} className="panels-row">
