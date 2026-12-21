@@ -13,7 +13,7 @@
  * Единицы: в параметрах — px@1080 и градусы; план умножает px на `высота / 1080` и переводит углы в радианы.
  */
 import { SHADER_TAPS_PER_SAMPLE, type PassName } from './glsl.js';
-import { punchOverscan, punchPose, shakeOverscan, shakePose, type Pose } from './motion.js';
+import { impactEnvelope, punchOverscan, punchPose, shakeOverscan, shakePose, type Pose } from './motion.js';
 import { normalizeParams, type EffectType, type ParamValues } from './params.js';
 import { chooseSamples, shutterSamples, type Profile, type TemporalSamples } from './shutter.js';
 
@@ -120,9 +120,14 @@ export function planShake(input: Partial<ParamValues>, ctx: PlanContext, opts: {
   const path = posePath((t) => shakePose(p, t), p.time as number, p.shutter as number, ctx.fps);
   let S0 = 1;
   if (p.edge === 'overscan') {
-    const amt = (p.overscanLock as number) > 0 ? (p.overscanLock as number) : (p.amount as number);
+    const locked = (p.overscanLock as number) > 0;
+    const amt = locked ? (p.overscanLock as number) : (p.amount as number);
+    // авто-резерв следует огибающей: в impact — максимум огибающей по окну (на покое масштаб ровно 1, без «подпрыгивания» на ударе); в continuous — постоянный
+    const w = p.shutter as number > 0 ? (p.shutter as number) / 360 / ctx.fps : 0, time = p.time as number;
+    const pk = p.attack as number, lo = time - w / 2, hi = time + w / 2;
+    const env = locked || p.mode !== 'impact' ? 1 : lo <= pk && hi >= pk ? 1 : Math.max(...[lo, time, hi].map((x) => impactEnvelope(x, pk, p.decay as number)));
     const wx = Math.min(1, 1 - (p.balance as number)), wy = Math.min(1, 1 + (p.balance as number));
-    S0 = shakeOverscan(ctx.width, ctx.height, amt * wx * sc, amt * wy * sc, p.rotation as number);
+    S0 = env === 0 ? 1 : shakeOverscan(ctx.width, ctx.height, amt * wx * sc * env, amt * wy * sc * env, (p.rotation as number) * (locked ? 1 : env));
   }
   const ln = Math.log(S0);
   const a = lnAdd(path.a, ln), c = lnAdd(path.c, ln), b = lnAdd(path.b, ln);

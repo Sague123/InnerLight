@@ -107,6 +107,14 @@ describe('Shake: overscan и края', () => {
     expect(b.overscan).toBeGreaterThan(a.overscan);
     expect(planShake({ amount: 0, rotation: 0 }, ctxOf(W, H)).overscan).toBe(1);
   });
+  it('impact + overscan: масштаб следует огибающей — до удара и после затухания ровно 1 (нет постоянной обрезки), на ударе покрывает кадр', () => {
+    const p = { mode: 'impact', amount: 40, rotation: 3, attack: 0, decay: 0.2, edge: 'overscan', frequency: 9, seed: 4 } as const;
+    const c = ctxOf(W, H);
+    expect(planShake({ ...p, time: -0.5 }, c).overscan).toBe(1);
+    expect(planShake({ ...p, time: 0 }, c).overscan).toBeGreaterThan(1.05);
+    expect(planShake({ ...p, time: 2 }, c).overscan).toBeLessThan(1.001);
+    for (let i = 0; i < 80; i++) expect(alphaMin(planShake({ ...p, time: i * 0.013 - 0.02, shutter: 180, samples: 8 }, c))).toBeGreaterThan(1 - 1e-3);
+  });
   it('нулевая тряска возвращает вход бит-в-бит (нечётные размеры, HDR, прозрачность)', () => {
     const sc = makeScene('transparent', 203, 117), src = sc.layer;
     const out = runPlanCpu(planShake({ amount: 0, rotation: 0, edge: 'overscan' }, ctxOf(203, 117)).passes, { src });
