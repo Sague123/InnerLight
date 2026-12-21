@@ -52,9 +52,16 @@ describe('параметры', () => {
     for (const p of ls) for (const [k, v] of Object.entries(p.params)) { expect(GLOW_SPECS.lightSweep.params[k], `${p.name}.${k}`).toBeDefined(); expect(normalizeParams('lightSweep', { [k]: v })[k], `${p.name}.${k}`).toEqual(v); }
     expect(GLOW_PRESETS.find((p) => p.id === 'text-reveal')!.params.mode).toBe('reveal');
   });
+  it('Flash: параметры и пресеты White Hit / Red Impact; интенсивность и цвет анимируемы', () => {
+    for (const k of ['intensity', 'color', 'blend', 'maskByAlpha']) expect(GLOW_SPECS.flash.params[k], k).toBeDefined();
+    expect(GLOW_SPECS.flash.params.intensity!.animatable).toBe(true); expect(GLOW_SPECS.flash.params.color!.animatable).toBe(true);
+    const fl = GLOW_PRESETS.filter((p) => p.type === 'flash');
+    expect(fl.map((p) => p.name)).toEqual(['White Hit', 'Red Impact']);
+    for (const p of fl) for (const [k, v] of Object.entries(p.params)) { expect(GLOW_SPECS.flash.params[k], `${p.name}.${k}`).toBeDefined(); expect(normalizeParams('flash', { [k]: v })[k], `${p.name}.${k}`).toEqual(v); }
+  });
   it('applyPreset накладывает поверх текущих и не смешивает типы', () => {
     const r = applyPreset('deepGlow', { glowOnly: true, hue: 30 }, GLOW_PRESETS.find((p) => p.id === 'neon')!);
     expect(r.glowOnly).toBe(true); expect(r.radius).toBe(22);
-    expect(() => applyPreset('lightStreaks', {}, GLOW_PRESETS.find((p) => p.id === 'neon')!)).toThrow();
+    expect(() => applyPreset('flash', {}, GLOW_PRESETS.find((p) => p.id === 'neon')!)).toThrow();
   });
 });

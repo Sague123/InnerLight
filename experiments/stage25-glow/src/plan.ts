@@ -323,10 +323,23 @@ export function planLightSweep(input: Partial<ParamValues>, ctx: PlanContext, op
   return { passes: b.passes };
 }
 
+// ──────────────── Flash: один проход ────────────────
+//   src (W×H) ─ gFlash ─► out (W×H). Без времени: интенсивность по кадрам выдают ключи параметра (атака/спад), либо — позже — звук.
+export function planFlash(input: Partial<ParamValues>, ctx: PlanContext, opts: { input?: string; output?: string; ns?: string } = {}): { passes: PassDesc[] } {
+  const p = normalizeParams('flash', input), b = new Builder(opts.ns ?? '');
+  const col = lin(p.color as string), I = p.intensity as number, T = Math.max(I, 1);
+  b.add('gFlash', [ctx.width, ctx.height], { tex: opts.input ?? 'src' }, opts.output ?? 'out', {
+    uColor: [I * col[0]!, I * col[1]!, I * col[2]!], uTarget: [T * col[0]!, T * col[1]!, T * col[2]!], uI: I,
+    uMode: ['add', 'screen', 'mix'].indexOf(p.blend as string), uMask: p.maskByAlpha ? 1 : 0,
+  });
+  return { passes: b.passes };
+}
+
 export const planFor = (type: EffectType, params: Partial<ParamValues>, ctx: PlanContext): { passes: PassDesc[] } => {
   if (type === 'deepGlow') return planDeepGlow(params, ctx);
   if (type === 'lightStreaks') return planLightStreaks(params, ctx);
   if (type === 'lightSweep') return planLightSweep(params, ctx);
+  if (type === 'flash') return planFlash(params, ctx);
   throw new Error(`план для ${type} ещё не реализован`);
 };
 

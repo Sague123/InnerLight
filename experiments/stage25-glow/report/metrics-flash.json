@@ -1,0 +1,112 @@
+{
+ "scenes": {
+  "text": {
+   "white-hit": {
+    "minDelta": 1.499999761581421,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 4.5
+   },
+   "red-impact": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 3
+   }
+  },
+  "neon": {
+   "white-hit": {
+    "minDelta": 1.499999761581421,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 4.308032989501953
+   },
+   "red-impact": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 2.8080332279205322
+   }
+  },
+  "hdr": {
+   "white-hit": {
+    "minDelta": 1.4999990463256836,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 61.5
+   },
+   "red-impact": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 60
+   }
+  },
+  "particles": {
+   "white-hit": {
+    "minDelta": 1.4999990463256836,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 26.131248474121094
+   },
+   "red-impact": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 24.631248474121094
+   }
+  },
+  "lines": {
+   "white-hit": {
+    "minDelta": 1.499999761581421,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 4.499935626983643
+   },
+   "red-impact": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 2.9999356269836426
+   }
+  },
+  "transparent": {
+   "white-hit": {
+    "minDelta": 1.499999761581421,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 5.5
+   },
+   "red-impact": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 2073600,
+    "peak": 4
+   }
+  }
+ },
+ "envelopeKeys": [
+  0,
+  1.5,
+  1.05,
+  0.6,
+  0.3,
+  0.1
+ ],
+ "cost": {
+  "1080p": {
+   "passes": 1,
+   "fullResPasses": 1,
+   "textureReads": 2073600,
+   "pixelsWritten": 2073600,
+   "peakBytes": 0
+  },
+  "4k": {
+   "passes": 1,
+   "fullResPasses": 1,
+   "textureReads": 8294400,
+   "pixelsWritten": 8294400,
+   "peakBytes": 0
+  }
+ }
+}

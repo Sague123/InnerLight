@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { ctxOf, planDeepGlow, planLightStreaks, planLightSweep, planOldGlow, analyzePlan, type Quality } from '../src/plan.js';
+import { ctxOf, planDeepGlow, planFlash, planLightStreaks, planLightSweep, planOldGlow, analyzePlan, type Quality } from '../src/plan.js';
 import { GLOW_PRESETS, type ParamValues } from '../src/params.js';
 import { makeScene } from '../src/scenes.js';
 import { closeGpu, gpu, parity, testFrame } from './helpers.js';
@@ -120,6 +120,23 @@ d('GLSL ≙ CPU: Light Sweep', () => {
     const a = await prof(1920, 1080), b = await prof(3840, 2160);
     for (let i = 0; i < a.length; i++) expect(Math.abs(a[i]! - b[i]!), `i=${i}`).toBeLessThan(5e-3);
   }, 300000);
+});
+
+d('GLSL ≙ CPU: Flash', () => {
+  const cases: [string, Partial<ParamValues>, number, number][] = [
+    ['add по умолчанию', {}, 211, 123], ['screen, HDR-интенсивность 6', { blend: 'screen', intensity: 6, color: '#33AAFF' }, 211, 123],
+    ['mix 0.5 и 3', { blend: 'mix', intensity: 0.5 }, 241, 135], ['mix 3', { blend: 'mix', intensity: 3, color: '#FF8800' }, 241, 135],
+    ['без маски', { maskByAlpha: false, intensity: 2 }, 211, 123],
+    ...GLOW_PRESETS.filter((p) => p.type === 'flash').map((p): [string, Partial<ParamValues>, number, number] => ['пресет ' + p.name, p.params, 241, 135]),
+  ];
+  for (const [name, params, w, h] of cases) it(name, async () => {
+    const r = await parity(planFlash(params, ctxOf(w, h)).passes, { src: testFrame(w, h) });
+    expect(r.diff.max / Math.max(1, r.peak), `max ${r.diff.max} peak ${r.peak}`).toBeLessThan(2e-6);
+  });
+  it('альфа бит-в-бит на GPU; интенсивность 0 — кадр бит-в-бит', async () => {
+    const sc = makeScene('transparent', 320), o = (await g!.run(planFlash({ intensity: 0 }, ctxOf(320, 180)).passes, { src: sc.layer })).out;
+    for (let i = 0; i < o.data.length; i++) expect(o.data[i]).toBe(sc.layer.data[i]);
+  });
 });
 
 d('GLSL: полуточные (RGBA16F) цели ближе к реальному GPU', () => {

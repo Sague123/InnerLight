@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { launchGpu, type GpuSession } from '../src/gpu-runner.js';
-import { analyzePlan, ctxOf, planLightStreaks, planLightSweep, type PassDesc } from '../src/plan.js';
+import { analyzePlan, ctxOf, planLightStreaks, planLightSweep, planFlash, type PassDesc } from '../src/plan.js';
 import { GLOW_PRESETS, type EffectType, type ParamValues } from '../src/params.js';
 import { compose, makeScene, SCENES, toDisplay } from '../src/scenes.js';
 import { boxDown, crop, encodePng, hstack, vstack, type Img } from '../src/image.js';
@@ -135,6 +135,34 @@ async function sweep() {
   console.log(JSON.stringify({ crossSection: (m.crossSection as { maxDiff: number }).maxDiff, cost, scenes: per }, null, 1));
 }
 
+async function flash() {
+  const m: Record<string, unknown> = {}, per: Record<string, unknown> = {};
+  for (const n of SCENES) {
+    // вспышка — на готовом кадре (слой поверх видео, альфа = 1): так её и применяют ко всему шоту
+    const sc = makeScene(n, W), frame = compose(sc.layer, sc.backdrop), tiles = [boxDown(toDisplay(frame), 3)], st: Record<string, unknown> = {};
+    for (const id of ['white-hit', 'red-impact']) {
+      const o = await render(planFlash(preset(id).params, ctxOf(W, H)).passes, frame);
+      tiles.push(boxDown(toDisplay(o), 3)); st[id] = colStats(o, frame);
+    }
+    per[n] = st; save(`flash-${n}.png`, hstack(tiles, 4));
+  }
+  m.scenes = per;
+  // Огибающая задана КЛЮЧАМИ параметра intensity (атака 2 кадра, затем спад), шейдер времени не знает: каждая плитка — отдельный кадр renderFrame(doc, t)
+  const env = [0, 1.5, 1.05, 0.6, 0.3, 0.1];
+  const rowOf = async (id: string, n: (typeof SCENES)[number]) => {
+    const sc = makeScene(n, W), frame = compose(sc.layer, sc.backdrop), tiles: Img[] = [];
+    for (const i of env) tiles.push(boxDown(toDisplay(await render(planFlash({ ...preset(id).params, intensity: i }, ctxOf(W, H)).passes, frame)), 3));
+    return hstack(tiles, 4);
+  };
+  save('flash-envelope.png', vstack([await rowOf('white-hit', 'text'), await rowOf('red-impact', 'transparent')], 4));
+  m.envelopeKeys = env;
+  const cost: Record<string, unknown> = {};
+  for (const [name, w, h] of [['1080p', 1920, 1080], ['4k', 3840, 2160]] as const) cost[name] = analyzePlan(planFlash({}, ctxOf(w, h)).passes);
+  m.cost = cost; metricsFile('flash', m);
+  console.log(JSON.stringify({ cost, scenes: per }, null, 1));
+}
+
+if (which === 'flash' || which === 'all') await flash();
 if (which === 'sweep' || which === 'all') await sweep();
 if (which === 'streaks' || which === 'all') await streaks();
 await g.close();

@@ -35,14 +35,14 @@ vec3 gTent(sampler2D t, vec2 uv, vec2 inv) {
 `;
 
 /** Сколько обращений к текстуре делает один пиксель прохода (для оценки стоимости; билинейная выборка считается за 1). */
-export const SHADER_TAPS = { gPrefilter: 16, gDown: 13, gUp: 5, gComposite: 5, gOldBright: 1, gOldBlur: 17, gOldMix: 2, gBlur3: 3, gStreak: 4, gStreakSum: 5, gSweep: 1 } as const;
+export const SHADER_TAPS = { gPrefilter: 16, gDown: 13, gUp: 5, gComposite: 5, gOldBright: 1, gOldBlur: 17, gOldMix: 2, gBlur3: 3, gStreak: 4, gStreakSum: 5, gSweep: 1, gFlash: 1 } as const;
 
 /**
  * Сэмплеры, которые шейдер читает строго по центрам текселей (целочисленные координаты). Их текстуру на время прохода
  * ставят в NEAREST: тогда чтение точное на любом GPU (у билинейной выборки веса подтекселя квантуются, на резком краю
  * это даёт 1e-5 ошибки в альфе, а Deep Glow/лучи обещают вернуть исходный цвет и альфу бит-в-бит).
  */
-export const NEAREST_SAMPLERS: Record<string, string[]> = { gPrefilter: ['tex'], gComposite: ['tex'], gSweep: ['tex'] };
+export const NEAREST_SAMPLERS: Record<string, string[]> = { gPrefilter: ['tex'], gComposite: ['tex'], gSweep: ['tex'], gFlash: ['tex'] };
 
 export const GLOW_PASSES = {
   /**
@@ -186,6 +186,28 @@ void main() {
   float rh = max(uHalf * uSoft, 0.5 / uScale);
   float v = 1.0 - smoothstep(-rh, rh, t);
   gl_FragColor = vec4(s.rgb * v + add, s.a * v);
+}`,
+
+  // ───── Flash ─────
+  /**
+   * Вспышка: один проход, без буферов и без времени. uColor — линейный цвет, УЖЕ умноженный на интенсивность (HDR, не обрезается); uTarget = цвет·max(I, 1) — цель режима mix;
+   * сама интенсивность во времени (атака, затухание, реакция на звук) задаётся обычными ключами параметра `intensity`.
+   *   m = маска по альфе слоя? s.a : 1
+   *   mode 0 add:    rgb = s + C·I·m
+   *   mode 1 screen: rgb = s + C·I·m·(1 − clamp(s, 0, 1))                  — не пережигает уже яркое (HDR-безопасная форма screen)
+   *   mode 2 mix:    k = clamp(I, 0, 1)·m;  rgb = s + (C·max(I, 1) − s)·k   — перекрашивание: при I = 1 кадр целиком цвета C
+   * Альфа не меняется. Исходник читается по точному центру тексела (NEAREST).
+   */
+  gFlash: /* glsl */ `
+uniform vec3 uColor, uTarget; uniform float uI, uMode, uMask;
+void main() {
+  vec4 s = texture2D(tex, (floor(gl_FragCoord.xy) + 0.5) / res);
+  float m = uMask > 0.5 ? s.a : 1.0;
+  vec3 r;
+  if (uMode < 0.5) r = s.rgb + uColor * m;
+  else if (uMode < 1.5) r = s.rgb + uColor * m * (vec3(1.0) - clamp(s.rgb, 0.0, 1.0));
+  else { float k = clamp(uI, 0.0, 1.0) * m; r = s.rgb + (uTarget - s.rgb) * k; }
+  gl_FragColor = vec4(r, s.a);
 }`,
 } as const;
 

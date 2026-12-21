@@ -163,6 +163,15 @@ function runPass(ps: PassDesc, tex: Record<string, Tex>): Tex {
         return [s[0]! * v + add[0]!, s[1]! * v + add[1]!, s[2]! * v + add[2]!, s[3]! * v];
       });
     }
+    case 'gFlash': {
+      const C = vec(u, 'uColor'), T = vec(u, 'uTarget'), I = num(u, 'uI'), mode = num(u, 'uMode'), mask = num(u, 'uMask');
+      return perPixel(w, h, (x, y) => {
+        const s = fetchTexel(src, x, y), m = mask > 0.5 ? s[3]! : 1;
+        const cl = (v: number) => Math.min(Math.max(v, 0), 1), k = cl(I) * m;
+        const r = [0, 1, 2].map((i) => (mode < 0.5 ? s[i]! + C[i]! * m : mode < 1.5 ? s[i]! + C[i]! * m * (1 - cl(s[i]!)) : s[i]! + (T[i]! - s[i]!) * k));
+        return [r[0]!, r[1]!, r[2]!, s[3]!];
+      });
+    }
     default:
       return runExtra(ps, tex);
   }

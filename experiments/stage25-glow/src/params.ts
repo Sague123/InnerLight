@@ -95,7 +95,15 @@ export const GLOW_SPECS: Record<EffectType, { label: string; params: Record<stri
       maskByAlpha: b('По альфе слоя', true, { hint: 'Свет добавляется только там, где у слоя есть непрозрачность (блик лежит на объекте, а не в пустоте). Выключено — полоса светит и на прозрачном.' }),
     },
   },
-  flash: { label: 'Flash', params: {} },
+  flash: {
+    label: 'Flash',
+    params: {
+      intensity: n('Интенсивность', 1, { ...main, min: 0, max: 10, work: [0, 3], hint: 'Сила вспышки (HDR). Атаку и затухание задают ключами этого параметра (например 0 → 2 за 2 кадра, затем спад по кривой) — шейдер времени не знает; так же её сможет вести звук.' }),
+      color: c('Цвет', '#FFFFFF', { ...main, hint: 'Цвет вспышки (линейный свет после декодирования sRGB-значения).' }),
+      blend: e('Наложение', 'add', ['add', 'screen', 'mix'], { ...main, hint: 'add — прибавить свет (HDR, ничего не обрезается); screen — прибавить тем слабее, чем ярче кадр; mix — перекрасить кадр в цвет вспышки (при интенсивности 1 — целиком, выше 1 — ещё и ярче).' }),
+      maskByAlpha: b('По альфе слоя', true, { hint: 'Вспышка действует только там, где у слоя есть непрозрачность. Выключено — заливает и прозрачное (для вспышки поверх всего кадра).' }),
+    },
+  },
 };
 
 export const defaultsOf = (type: EffectType): ParamValues => Object.fromEntries(Object.entries(GLOW_SPECS[type].params).map(([k, s]) => [k, s.default]));
@@ -127,6 +135,8 @@ export const GLOW_PRESETS: GlowPreset[] = [
   { id: 'starburst', name: 'Starburst', type: 'lightStreaks', params: { intensity: 1.8, length: 360, angle: 22.5, width: 4, directions: 4, falloff: 0.6, threshold: 1.5, softness: 0.5, color: '#FFF0D8' } },
   { id: 'metallic-sweep', name: 'Metallic Sweep', type: 'lightSweep', params: { position: 0.5, angle: 25, width: 170, softness: 0.8, intensity: 1.4, color: '#FFF3DC', mode: 'highlight', maskByAlpha: true } },
   { id: 'text-reveal', name: 'Text Reveal', type: 'lightSweep', params: { position: 0.5, angle: 0, width: 130, softness: 0.55, intensity: 2.4, color: '#FFE2B0', mode: 'reveal', maskByAlpha: true } },
+  { id: 'white-hit', name: 'White Hit', type: 'flash', params: { intensity: 1.5, color: '#FFFFFF', blend: 'add', maskByAlpha: true } },
+  { id: 'red-impact', name: 'Red Impact', type: 'flash', params: { intensity: 2, color: '#FF2010', blend: 'screen', maskByAlpha: true } },
 ];
 export function applyPreset(type: EffectType, current: Partial<ParamValues>, preset: GlowPreset): ParamValues {
   if (preset.type !== type) throw new Error(`Пресет «${preset.name}» для ${preset.type}, а не для ${type}`);
