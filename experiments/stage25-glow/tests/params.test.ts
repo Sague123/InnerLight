@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { GLOW_PRESETS, GLOW_SPECS, applyPreset, defaultsOf, normalizeParams, type EffectType } from '../src/params.js';
+
+describe('параметры', () => {
+  it('у Deep Glow есть все нужные параметры с диапазонами и умолчаниями', () => {
+    const need = ['intensity', 'radius', 'tail', 'threshold', 'softness', 'saturation', 'core', 'hue', 'tint', 'coreColor', 'tailColor', 'gradient', 'blend', 'alphaMode', 'glowOnly', 'levels'];
+    for (const k of need) expect(GLOW_SPECS.deepGlow.params[k], k).toBeDefined();
+    for (const [k, s] of Object.entries(GLOW_SPECS.deepGlow.params)) {
+      expect(s.label, k).toBeTruthy();
+      if (s.type === 'number') { expect(s.min, k).toBeDefined(); expect(s.max, k).toBeDefined(); expect(s.default as number, k).toBeGreaterThanOrEqual(s.min!); expect(s.default as number, k).toBeLessThanOrEqual(s.max!); if (s.work) { expect(s.work[0], k).toBeGreaterThanOrEqual(s.min!); expect(s.work[1], k).toBeLessThanOrEqual(s.max!); } }
+    }
+  });
+  it('числа и цвета анимируемы, enum / bool / levels — нет', () => {
+    for (const [type, spec] of Object.entries(GLOW_SPECS)) for (const [k, s] of Object.entries(spec.params)) {
+      const anim = s.type === 'number' || s.type === 'color';
+      if (k === 'levels') expect(s.animatable, `${type}.${k}`).toBe(false);
+      else expect(!!s.animatable, `${type}.${k}`).toBe(anim);
+    }
+  });
+  it('normalizeParams прижимает к диапазонам и чинит мусор', () => {
+    const p = normalizeParams('deepGlow', { radius: 9999, intensity: -3, levels: 11.4, blend: 'nope', tint: 'red', threshold: NaN, glowOnly: 'x' as unknown as boolean });
+    expect(p.radius).toBe(200); expect(p.intensity).toBe(0); expect(p.levels).toBe(8);
+    expect(p.blend).toBe('add'); expect(p.tint).toBe('#FFFFFF'); expect(p.threshold).toBe(0.8); expect(p.glowOnly).toBe(false);
+  });
+  it('defaultsOf согласуется со схемой', () => {
+    for (const t of Object.keys(GLOW_SPECS) as EffectType[]) expect(normalizeParams(t, defaultsOf(t))).toEqual(defaultsOf(t));
+  });
+  it('пресеты Deep Glow: Soft Glow, Neon, Deep Glow, White Hot, Cinematic Bloom; значения внутри диапазонов', () => {
+    const dg = GLOW_PRESETS.filter((p) => p.type === 'deepGlow');
+    expect(dg.map((p) => p.name)).toEqual(['Soft Glow', 'Neon', 'Deep Glow', 'White Hot', 'Cinematic Bloom']);
+    for (const p of dg) for (const [k, v] of Object.entries(p.params)) {
+      const s = GLOW_SPECS.deepGlow.params[k]!;
+      expect(s, `${p.name}.${k}`).toBeDefined();
+      expect(normalizeParams('deepGlow', { [k]: v })[k], `${p.name}.${k}`).toEqual(v);
+    }
+  });
+  it('applyPreset накладывает поверх текущих и не смешивает типы', () => {
+    const r = applyPreset('deepGlow', { glowOnly: true, hue: 30 }, GLOW_PRESETS.find((p) => p.id === 'neon')!);
+    expect(r.glowOnly).toBe(true); expect(r.radius).toBe(22);
+    expect(() => applyPreset('flash', {}, GLOW_PRESETS.find((p) => p.id === 'neon')!)).toThrow();
+  });
+});

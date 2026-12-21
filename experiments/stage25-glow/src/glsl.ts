@@ -1,0 +1,129 @@
+/**
+ * GLSL ES 1.00 (WebGL1-синтаксис; проверено в WebGL2) — только шейдеры. Параметры и порядок проходов — в plan.ts,
+ * эталонная математика — в cpu.ts (написана независимо; тесты сравнивают попиксельно).
+ *
+ * Условности (общие для всех проходов):
+ *  • Цвет — ЛИНЕЙНЫЙ свет, HDR (значения > 1 не обрезаются нигде, кроме явных `clamp` в screen-смешивании и альфе-покрытии).
+ *  • Вход `tex` первого прохода — premultiplied RGBA; внутри пирамиды хранится только RGB (альфа не нужна: свечение — это
+ *    излучённый свет, а он в premultiplied-виде равен самому rgb).
+ *  • Координаты: vUv — центр пикселя цели, начало внизу слева (как в WebGL). Целочисленные тексели берутся из
+ *    gl_FragCoord; выборки по целым координатам тексель-центров точны и не зависят от фильтрации.
+ *  • Края: CLAMP_TO_EDGE — граничный пиксель продолжается за кадр (яркий объект у края обычно продолжается и за ним).
+ *  • Фильтрация: LINEAR (bilinear) там, где это сказано; цели RGBA16F или RGBA32F (для 32F нужен OES_texture_float_linear).
+ *  • `res` — размер ЦЕЛИ прохода; размер источника передаётся явно (uInv = 1/размер).
+ */
+export const GLOW_HEAD = /* glsl */ `
+uniform sampler2D tex; uniform vec2 res; varying vec2 vUv;
+`;
+
+export const GLOW_COMMON = /* glsl */ `
+float gMaxC(vec3 c) { return max(c.r, max(c.g, c.b)); }
+// Порог с мягким коленом (форма Unreal / Jimenez): ниже T−K — 0, дальше квадратичный переход, выше T+K — линейный b−T.
+vec3 gBright(vec3 c, float thr, float knee) {
+  float b = gMaxC(c);
+  float rq = clamp(b - thr + knee, 0.0, 2.0 * knee);
+  rq = rq * rq / (4.0 * knee + 1e-5);
+  float w = max(rq, b - thr) / max(b, 1e-5);
+  return c * w;
+}
+// Tent-подобная повышающая выборка: 4 билинейные выборки со сдвигом ±0.5 тексель грубой текстуры.
+vec3 gTent(sampler2D t, vec2 uv, vec2 inv) {
+  vec2 o = 0.5 * inv;
+  return 0.25 * (texture2D(t, uv + vec2(o.x, o.y)).rgb + texture2D(t, uv + vec2(-o.x, o.y)).rgb
+               + texture2D(t, uv + vec2(o.x, -o.y)).rgb + texture2D(t, uv + vec2(-o.x, -o.y)).rgb);
+}
+`;
+
+/** Сколько обращений к текстуре делает один пиксель прохода (для оценки стоимости; билинейная выборка считается за 1). */
+export const SHADER_TAPS = { gPrefilter: 16, gDown: 13, gUp: 5, gComposite: 5, gOldBright: 1, gOldBlur: 17, gOldMix: 2 } as const;
+
+export const GLOW_PASSES = {
+  /**
+   * Порог + первое сжатие вдвое, прямо с полного разрешения: 16 точных выборок (4×4 тексела вокруг пикселя цели, биномиальные
+   * веса [1 3 3 1]⊗[1 3 3 1]/64), порог применяется К КАЖДОМУ ТЕКСЕЛЮ — тонкая яркая линия не «съедается» усреднением.
+   * Никакого отдельного полноразмерного прохода порога нет.
+   */
+  gPrefilter: /* glsl */ `
+uniform vec2 uInv; uniform float uThr, uKnee;
+void main() {
+  vec2 o = floor(gl_FragCoord.xy) * 2.0;
+  vec3 acc = vec3(0.0);
+  for (int j = 0; j < 4; j++) {
+    float wy = (j == 0 || j == 3) ? 1.0 : 3.0;
+    for (int i = 0; i < 4; i++) {
+      float wx = (i == 0 || i == 3) ? 1.0 : 3.0;
+      vec2 tc = o + vec2(float(i) - 1.0, float(j) - 1.0) + 0.5;
+      acc += gBright(texture2D(tex, tc * uInv).rgb, uThr, uKnee) * (wx * wy);
+    }
+  }
+  gl_FragColor = vec4(acc / 64.0, 1.0);
+}`,
+
+  /** Сжатие вдвое, 13 билинейных выборок (схема Jimenez, CoD:AW): гладкое ядро, сохраняет энергию, не мерцает. */
+  gDown: /* glsl */ `
+uniform vec2 uInv;
+vec3 s(vec2 c) { return texture2D(tex, c * uInv).rgb; }
+void main() {
+  vec2 c = floor(gl_FragCoord.xy) * 2.0 + 1.0;
+  vec3 e = s(c);
+  vec3 a = s(c + vec2(-2.0, 2.0)), b = s(c + vec2(0.0, 2.0)), cc = s(c + vec2(2.0, 2.0));
+  vec3 d = s(c + vec2(-2.0, 0.0)), f = s(c + vec2(2.0, 0.0));
+  vec3 g = s(c + vec2(-2.0, -2.0)), h = s(c + vec2(0.0, -2.0)), i = s(c + vec2(2.0, -2.0));
+  vec3 j = s(c + vec2(-1.0, 1.0)), k = s(c + vec2(1.0, 1.0)), l = s(c + vec2(-1.0, -1.0)), m = s(c + vec2(1.0, -1.0));
+  gl_FragColor = vec4(e * 0.125 + (a + cc + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125, 1.0);
+}`,
+
+  /**
+   * Подъём с накоплением: A_k = C_k·L_k + W·tent(A_{k+1}). tex = L_k (того же размера, что цель), acc = A_{k+1} (вдвое меньше).
+   * C_k — цвет-вес уровня (энергия × градиент × оттенок), W — вес накопленного (1; у самого верхнего уровня — его собственный вес).
+   */
+  gUp: /* glsl */ `
+uniform sampler2D acc; uniform vec2 uAccInv; uniform vec3 uC, uAccW;
+void main() {
+  vec3 L = texture2D(tex, vUv).rgb;
+  gl_FragColor = vec4(uC * L + uAccW * gTent(acc, vUv, uAccInv), 1.0);
+}`,
+
+  /**
+   * Финал на полном разрешении: ядро (неразмытый свет выше порога) + подъём A_0, матрица насыщенность·оттенок,
+   * смешивание с исходным кадром, режим альфы, «только свечение». Читает исходник один раз.
+   */
+  gComposite: /* glsl */ `
+uniform sampler2D acc; uniform vec2 uAccInv; uniform vec3 uCoreW, uM0, uM1, uM2;
+uniform float uThr, uKnee, uMode, uAlphaMode, uGlowOnly;
+void main() {
+  vec4 s = texture2D(tex, vUv);
+  vec3 gp = gTent(acc, vUv, uAccInv) + uCoreW * gBright(s.rgb, uThr, uKnee);
+  vec3 g = max(vec3(dot(uM0, gp), dot(uM1, gp), dot(uM2, gp)), vec3(0.0));
+  vec3 r;
+  if (uMode < 0.5) r = s.rgb + g;
+  else if (uMode < 1.5) r = s.rgb + g * (vec3(1.0) - clamp(s.rgb, 0.0, 1.0));
+  else r = max(s.rgb, g);
+  float cov = clamp(gMaxC(g), 0.0, 1.0);
+  float a = uAlphaMode > 0.5 ? s.a + (1.0 - s.a) * cov : s.a;
+  if (uGlowOnly > 0.5) { r = g; a = uAlphaMode > 0.5 ? cov : 0.0; }
+  gl_FragColor = vec4(r, a);
+}`,
+
+  // ───── Старое свечение проекта (fx-chain.ts: bright / blur / glowMix), перенесено без изменений — только для сравнения кадров ─────
+  gOldBright: /* glsl */ `
+uniform float uThr; uniform vec3 uTint;
+float oldLuma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+void main() { vec4 c = texture2D(tex, vUv); float k = smoothstep(uThr, uThr + 0.25, oldLuma(c.rgb)); gl_FragColor = vec4(c.rgb * k * uTint, oldLuma(c.rgb * k)); }`,
+  gOldBlur: /* glsl */ `
+uniform vec2 uDir; uniform float uRadius;
+void main() {
+  vec4 c = vec4(0.0); float ws = 0.0;
+  for (int i = -8; i <= 8; i++) { float f = float(i) / 8.0; float w = exp(-f * f * 2.0); c += texture2D(tex, vUv + uDir * f * uRadius / res) * w; ws += w; }
+  gl_FragColor = c / ws;
+}`,
+  gOldMix: /* glsl */ `
+uniform sampler2D glow; uniform float uIntensity, uMode;
+void main() {
+  vec4 s = texture2D(tex, vUv); vec3 g = texture2D(glow, vUv).rgb * uIntensity;
+  vec3 c = uMode < 0.5 ? s.rgb + g : uMode < 1.5 ? s.rgb + g - s.rgb * clamp(g, 0.0, 1.0) : max(s.rgb, g);
+  gl_FragColor = vec4(c, s.a);
+}`,
+} as const;
+
+export type PassName = keyof typeof GLOW_PASSES;
