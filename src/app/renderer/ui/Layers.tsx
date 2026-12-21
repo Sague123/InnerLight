@@ -96,9 +96,9 @@ export function Layers({ model }: { model: AppModel }) {
               <button className={`ico ${model.claude.isMarked(`shots/${shot.id}/layers/${l.id}`) ? 'claude-mark' : ''}`} aria-label="Пометить для Claude" title="Claude можно менять этот слой" onClick={() => model.claude.toggleMark(`shots/${shot.id}/layers/${l.id}`)}>C</button>
               {touched.has(`shots/${shot.id}/layers/${l.id}`) && <button className="ico claude-mark" aria-label="Откатить правки Claude в слое" title="Откатить правки Claude в этом слое (твои правки останутся)" onClick={() => { const r = model.store!.revertAuthorOn('claude', `shots/${shot.id}/layers/${l.id}`); if (!r.ok) model.toast(r.error.message, 'error'); else if (r.kept.length) model.toast(`Оставил то, что ты менял после Claude: ${r.kept.length}`); }}>↺</button>}
               {sel && <>
-                {nSel < 2 && <button className="ico" aria-label="Выше" disabled={i === 0} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i - 1 }])}>↑</button>}
-                {nSel < 2 && <button className="ico" aria-label="Ниже" disabled={i === shot.layers.length - 1} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i + 1 }])}>↓</button>}
-                <button className="ico" aria-label="Дублировать" title={nSel > 1 ? `Дублировать выделенные (${nSel})` : 'Дублировать'} onClick={() => model.duplicateLayers(shot.id, targets(l).map((r) => r.id))}>⧉</button>
+                {nSel < 2 && <button className="ico" aria-label="Выше" disabled={i === 0} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i - 1 }])}><Icon name="up" /></button>}
+                {nSel < 2 && <button className="ico" aria-label="Ниже" disabled={i === shot.layers.length - 1} onClick={() => model.dispatch([{ type: 'move_layer', shot: shot.id, layer: l.id, index: i + 1 }])}><Icon name="down" /></button>}
+                <button className="ico" aria-label="Дублировать" title={nSel > 1 ? `Дублировать выделенные (${nSel})` : 'Дублировать'} onClick={() => model.duplicateLayers(shot.id, targets(l).map((r) => r.id))}><Icon name="duplicate" /></button>
                 <button className="ico" aria-label="Удалить слой" title={nSel > 1 ? `Удалить выделенные (${nSel})` : 'Удалить слой'} disabled={!canDelete(targets(l))} onClick={() => { model.deleteSelection(); if (nSel < 2) model.select({ kind: 'shot', id: shot.id }); }}><Icon name="close" /></button>
               </>}
             </span>

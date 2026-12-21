@@ -393,8 +393,8 @@ export function StackItem({ model, target, item, kind, layerType, index, total, 
       {menu && (
         <Popover anchor={menu} width={196} label={`Действия: ${label}`} onClose={() => setMenu(null)}>
           {(close) => <>
-            <button role="menuitem" disabled={upTo === null} onClick={() => { move(upTo); close(); }}>↑ Выше (работает раньше)</button>
-            <button role="menuitem" disabled={downTo === null} onClick={() => { move(downTo); close(); }}>↓ Ниже</button>
+            <button role="menuitem" disabled={upTo === null} onClick={() => { move(upTo); close(); }}><ControlIcon name="up" /> Выше (работает раньше)</button>
+            <button role="menuitem" disabled={downTo === null} onClick={() => { move(downTo); close(); }}><ControlIcon name="down" /> Ниже</button>
             {onPick && <button role="menuitem" onClick={() => { onPick(!picked); close(); }}>{picked ? '☆ Снять отметку для пресета' : '☆ Отметить для пресета'}</button>}
             <div className="menu-sep" />
             <button role="menuitem" onClick={() => { model.dispatch([{ type: 'remove_stack', target, item: item.id }], `убрать ${label.toLowerCase()}`); close(); }}>Удалить</button>
@@ -584,8 +584,8 @@ function TrackSection({ model, id }: { model: AppModel; id: string }) {
         <Row label="Solo"><input type="checkbox" aria-label="Solo дорожки" checked={model.audioSolo.has(id)} onChange={() => model.toggleAudioSolo(id)} /></Row>
         <p className="quiet small">Solo — только для прослушивания, в экспорт не влияет; «без звука» — и в экспорте.</p>
         <div className="row">
-          <button className="ghost" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index - 1 }], 'дорожка выше')}>↑ Выше</button>
-          <button className="ghost" disabled={index === doc.audioTracks.length - 1} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index + 1 }], 'дорожка ниже')}>↓ Ниже</button>
+          <button className="ghost" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index - 1 }], 'дорожка выше')}><ControlIcon name="up" /> Выше</button>
+          <button className="ghost" disabled={index === doc.audioTracks.length - 1} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index + 1 }], 'дорожка ниже')}><ControlIcon name="down" /> Ниже</button>
           <button className="ghost" onClick={() => { if (clips && !window.confirm('Удалить непустую дорожку вместе с её содержимым? Это действие можно отменить.')) return; if (model.dispatch([{ type: 'remove_audio_track', track: id, withClips: true }], 'удалить аудиодорожку')) model.select(null); }}>Удалить{clips ? ` с клипами (${clips})` : ''}</button>
         </div>
       </>}
@@ -724,8 +724,8 @@ function VideoTrackPanel({ model, id }: { model: AppModel; id: string }) {
       </div>
       <p className="quiet small">Шотов на дорожке: {shots}. Верхние дорожки ложатся поверх нижних с прозрачным фоном; прозрачность и режим наложения — у каждого шота. Solo — только для просмотра; «скрыть» — и в экспорте. Замок не даёт менять шоты дорожки ни тебе, ни Claude.</p>
       <div className="row">
-        <button className="ghost" disabled={index === doc.videoTracks.length - 1} onClick={() => model.dispatch([{ type: 'move_video_track', track: id, index: index + 1 }], 'дорожка выше')}>↑ Выше</button>
-        <button className="ghost" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_video_track', track: id, index: index - 1 }], 'дорожка ниже')}>↓ Ниже</button>
+        <button className="ghost" disabled={index === doc.videoTracks.length - 1} onClick={() => model.dispatch([{ type: 'move_video_track', track: id, index: index + 1 }], 'дорожка выше')}><ControlIcon name="up" /> Выше</button>
+        <button className="ghost" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_video_track', track: id, index: index - 1 }], 'дорожка ниже')}><ControlIcon name="down" /> Ниже</button>
         <button className="ghost" disabled={doc.videoTracks.length < 2} title={doc.videoTracks.length < 2 ? 'Последнюю видеодорожку удалить нельзя' : undefined}
           onClick={() => { if (shots && !window.confirm('Удалить непустую дорожку вместе с её содержимым? Это действие можно отменить.')) return; if (model.dispatch([{ type: 'remove_video_track', track: id, withShots: true }], 'удалить видеодорожку')) model.select(null); }}>Удалить{shots ? ` с шотами (${shots})` : ''}</button>
       </div>
@@ -749,8 +749,8 @@ function AudioTrackPanel({ model, id }: { model: AppModel; id: string }) {
       </div>
       <p className="quiet small">Клипов на дорожке: {clips}. Solo — только для прослушивания, в экспорт не влияет; «без звука» — и в экспорте.</p>
       <div className="row">
-        <button className="ghost" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index - 1 }], 'дорожка выше')}>↑ Выше</button>
-        <button className="ghost" disabled={index === doc.audioTracks.length - 1} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index + 1 }], 'дорожка ниже')}>↓ Ниже</button>
+        <button className="ghost" disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index - 1 }], 'дорожка выше')}><ControlIcon name="up" /> Выше</button>
+        <button className="ghost" disabled={index === doc.audioTracks.length - 1} onClick={() => model.dispatch([{ type: 'move_audio_track', track: id, index: index + 1 }], 'дорожка ниже')}><ControlIcon name="down" /> Ниже</button>
         <button className="ghost" onClick={() => { if (model.dispatch([{ type: 'remove_audio_track', track: id, withClips: true }], 'удалить аудиодорожку')) model.select(null); }}>Удалить{clips ? ` с клипами (${clips})` : ''}</button>
       </div>
     </Panel>
