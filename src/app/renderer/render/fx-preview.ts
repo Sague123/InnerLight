@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FxPresetItem } from '../../../core/effect-presets.js';
 import { FxChain } from './fx-chain.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 /**
  * Превью эффекта для плиток: та же цепочка, что в кадре, над маленькой картинкой-образцом
@@ -11,6 +12,48 @@ const W = 192, H = 108;
 let ctx: { renderer: THREE.WebGLRenderer; chain: FxChain; canvas: HTMLCanvasElement } | null = null;
 const cache = new Map<string, string>();
 const samples = new Map<number, THREE.Texture>();
+const LIGHT_FX = new Set(['deepGlow', 'lightStreaks', 'lightSweep', 'flashPro']);
+let hdr: { renderer: THREE.WebGLRenderer; chain: FxChain; output: OutputPass; canvas: HTMLCanvasElement; sample: THREE.DataTexture; background: THREE.DataTexture } | null = null;
+
+/** Аналитический линейный HDR-образец, premultiplied: полупрозрачные края и яркость до 4. */
+function hdrSample(): THREE.DataTexture {
+  const data = new Float32Array(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const distance = Math.hypot(x - 61, y - 54);
+    const circle = Math.max(0, Math.min(1, 21 - distance));
+    const bar = x >= 96 && x < 151 && y >= 40 && y < 68 ? 1 : 0;
+    const a = Math.max(circle, bar), i = (y * W + x) * 4;
+    const rgb = bar ? [0.35, 1.3, 3] : [4, 1.35, 0.25];
+    data[i] = rgb[0]! * a; data[i + 1] = rgb[1]! * a; data[i + 2] = rgb[2]! * a; data[i + 3] = a;
+  }
+  const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.FloatType);
+  t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true;
+  return t;
+}
+
+/** Тот же FX-путь и OutputPass ACES/sRGB, что и у кадра; непрозрачная подложка под premul. */
+function lightPreview(items: FxPresetItem[]): string | null {
+  try {
+    if (!hdr) {
+      const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
+      renderer.setSize(W, H, false); renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      const background = new THREE.DataTexture(new Float32Array([0.025, 0.03, 0.045, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+      background.needsUpdate = true;
+      const output = new OutputPass(); output.renderToScreen = true;
+      hdr = { renderer, chain: new FxChain(renderer), output, canvas, sample: hdrSample(), background };
+    }
+    const { renderer, chain, output, canvas, sample, background } = hdr;
+    try {
+      let img: THREE.Texture = sample;
+      for (const it of items) img = chain.run(img, W, H, [{ fx: { id: 'p', type: it.type, params: it.params as Record<string, never> }, w: 1 }], 0, false, H);
+      const composited = chain.rt(W, H);
+      chain.over(background, img, composited);
+      output.render(renderer, composited, composited, 0, false);
+      return canvas.toDataURL('image/png');
+    } finally { chain.release(); }
+  } catch { return null; }
+}
 
 function sample(dx: number): THREE.Texture {
   let t = samples.get(dx);
@@ -38,12 +81,13 @@ function sample(dx: number): THREE.Texture {
 
 /** Картинка превью для набора эффектов (null — нет WebGL). */
 export function fxPreview(items: FxPresetItem[]): string | null {
-  // Общий sRGB-образец не подходит keying и линейным HDR-эффектам; не выдаём
-  // неверную миниатюру и не запускаем десятки тяжёлых проходов на плитку.
-  if (items.some((it) => ['chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro'].includes(it.type))) return null;
+  if (items.some((it) => ['chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine'].includes(it.type))) return null;
   const key = JSON.stringify(items);
   const hit = cache.get(key);
   if (hit) return hit;
+  if (items.some((it) => LIGHT_FX.has(it.type))) {
+    const url = lightPreview(items); if (url) cache.set(key, url); return url;
+  }
   try {
     if (!ctx) {
       const canvas = document.createElement('canvas');
