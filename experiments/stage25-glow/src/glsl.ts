@@ -35,7 +35,14 @@ vec3 gTent(sampler2D t, vec2 uv, vec2 inv) {
 `;
 
 /** Сколько обращений к текстуре делает один пиксель прохода (для оценки стоимости; билинейная выборка считается за 1). */
-export const SHADER_TAPS = { gPrefilter: 16, gDown: 13, gUp: 5, gComposite: 5, gOldBright: 1, gOldBlur: 17, gOldMix: 2 } as const;
+export const SHADER_TAPS = { gPrefilter: 16, gDown: 13, gUp: 5, gComposite: 5, gOldBright: 1, gOldBlur: 17, gOldMix: 2, gBlur3: 3, gStreak: 4, gStreakSum: 5 } as const;
+
+/**
+ * Сэмплеры, которые шейдер читает строго по центрам текселей (целочисленные координаты). Их текстуру на время прохода
+ * ставят в NEAREST: тогда чтение точное на любом GPU (у билинейной выборки веса подтекселя квантуются, на резком краю
+ * это даёт 1e-5 ошибки в альфе, а Deep Glow/лучи обещают вернуть исходный цвет и альфу бит-в-бит).
+ */
+export const NEAREST_SAMPLERS: Record<string, string[]> = { gPrefilter: ['tex'], gComposite: ['tex'] };
 
 export const GLOW_PASSES = {
   /**
@@ -92,7 +99,9 @@ void main() {
 uniform sampler2D acc; uniform vec2 uAccInv; uniform vec3 uCoreW, uM0, uM1, uM2;
 uniform float uThr, uKnee, uMode, uAlphaMode, uGlowOnly;
 void main() {
-  vec4 s = texture2D(tex, vUv);
+  // исходник читаем по точному центру тексела из gl_FragCoord (а не по интерполированному vUv): альфа и цвет вне свечения
+  // возвращаются бит-в-бит; интерполяция varying в растеризаторе даёт ошибку порядка 1e-5 текселя, а на резком крае альфы это 3e-5.
+  vec4 s = texture2D(tex, (floor(gl_FragCoord.xy) + 0.5) / res);
   vec3 gp = gTent(acc, vUv, uAccInv) + uCoreW * gBright(s.rgb, uThr, uKnee);
   vec3 g = max(vec3(dot(uM0, gp), dot(uM1, gp), dot(uM2, gp)), vec3(0.0));
   vec3 r;
@@ -123,6 +132,34 @@ void main() {
   vec4 s = texture2D(tex, vUv); vec3 g = texture2D(glow, vUv).rgb * uIntensity;
   vec3 c = uMode < 0.5 ? s.rgb + g : uMode < 1.5 ? s.rgb + g - s.rgb * clamp(g, 0.0, 1.0) : max(s.rgb, g);
   gl_FragColor = vec4(c, s.a);
+}`,
+
+  // ───── Light Streaks ─────
+  /** Трёхточечный блюр [a, 1−2a, a] вдоль uOff (в uv). Применяется для ширины луча (оси x и y). Сумма весов = 1. */
+  gBlur3: /* glsl */ `
+uniform vec2 uOff; uniform float uA;
+void main() {
+  vec3 c = texture2D(tex, vUv).rgb, p = texture2D(tex, vUv + uOff).rgb, m = texture2D(tex, vUv - uOff).rgb;
+  gl_FragColor = vec4((1.0 - 2.0 * uA) * c + uA * (p + m), 1.0);
+}`,
+  /**
+   * Шаг вложенной схемы Горнера по масштабам луча: out = uWb·base + uG·T(tex), T = [¼ ½ ¼] вдоль uOff (stride 2^j).
+   * Результат цепочки (от крупного stride к мелкому) = Σ_k e_k·Δ_k(B) + e_core·B, где Δ_k — треугольное ядро полуширины 2^(k+1)−1
+   * (каскад T со strides 1…2^k). Сумма треугольников с весами e_k ∝ 2^(−k·falloff) даёт кусочно-линейную непрерывную плотность
+   * ≈ 1/r^(1+falloff) без пиков и гребёнки. Цель того же размера, что и tex/base.
+   */
+  gStreak: /* glsl */ `
+uniform sampler2D base; uniform vec2 uOff; uniform float uWb, uG;
+void main() {
+  vec3 t = 0.5 * texture2D(tex, vUv).rgb + 0.25 * (texture2D(tex, vUv + uOff).rgb + texture2D(tex, vUv - uOff).rgb);
+  gl_FragColor = vec4(uWb * texture2D(base, vUv).rgb + uG * t, 1.0);
+}`,
+  /** Последний шаг цепочки направления: тот же, плюс накопление предыдущих направлений. */
+  gStreakSum: /* glsl */ `
+uniform sampler2D base, acc; uniform vec2 uOff; uniform float uWb, uG;
+void main() {
+  vec3 t = 0.5 * texture2D(tex, vUv).rgb + 0.25 * (texture2D(tex, vUv + uOff).rgb + texture2D(tex, vUv - uOff).rgb);
+  gl_FragColor = vec4(texture2D(acc, vUv).rgb + uWb * texture2D(base, vUv).rgb + uG * t, 1.0);
 }`,
 } as const;
 

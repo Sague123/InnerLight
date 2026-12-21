@@ -1,0 +1,338 @@
+{
+ "scenes": {
+  "text": {
+   "anamorphic": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 209479,
+    "peak": 7.369190216064453
+   },
+   "starburst": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 246088,
+    "peak": 13.474264144897461
+   }
+  },
+  "neon": {
+   "anamorphic": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 77536,
+    "peak": 6.355942726135254
+   },
+   "starburst": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 108898,
+    "peak": 6.947853088378906
+   }
+  },
+  "hdr": {
+   "anamorphic": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 149910,
+    "peak": 143.14939880371094
+   },
+   "starburst": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 159104,
+    "peak": 438.3686218261719
+   }
+  },
+  "particles": {
+   "anamorphic": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 5035,
+    "peak": 25.191617965698242
+   },
+   "starburst": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 17144,
+    "peak": 41.72421646118164
+   }
+  },
+  "lines": {
+   "anamorphic": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 14391,
+    "peak": 3.385998249053955
+   },
+   "starburst": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 15613,
+    "peak": 3.7871761322021484
+   }
+  },
+  "transparent": {
+   "anamorphic": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 42788,
+    "peak": 9.996975898742676
+   },
+   "starburst": {
+    "minDelta": 0,
+    "maxAlphaDelta": 0,
+    "pixelsAbove1": 52880,
+    "peak": 13.557212829589844
+   }
+  }
+ },
+ "profileRadii": [
+  6,
+  7,
+  8,
+  10,
+  12,
+  14,
+  17,
+  20,
+  24,
+  29,
+  34,
+  40,
+  48,
+  57,
+  68,
+  81,
+  96,
+  114,
+  136,
+  161,
+  192,
+  228,
+  272,
+  323,
+  384,
+  457,
+  543,
+  646,
+  768,
+  913,
+  1086
+ ],
+ "profile": {
+  "falloff0": {
+   "monotone": true,
+   "maxStepRatioUpTo150px": 1.6294109444610494,
+   "slopeRange0_150px": [
+    0.9375258328688658,
+    2.7667937372699964
+   ],
+   "lastNonZeroPx": 457,
+   "v": [
+    4.04109001159668,
+    3.4973104000091553,
+    3.050665855407715,
+    2.351658344268799,
+    1.7531180381774902,
+    1.455956220626831,
+    1.1222087144851685,
+    0.9156813025474548,
+    0.7462999820709229,
+    0.5840280055999756,
+    0.46837317943573,
+    0.3938252925872803,
+    0.32411515712738037,
+    0.246410071849823,
+    0.17884047329425812,
+    0.15027391910552979,
+    0.11948457360267639,
+    0.08253471553325653,
+    0.05065310001373291,
+    0.04076831415295601,
+    0.028529517352581024,
+    0.014315920881927013,
+    0.003056874731555581,
+    0.002407228806987405,
+    0.0016302437288686633,
+    0.0007005045190453529,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  "falloff0.5": {
+   "monotone": true,
+   "maxStepRatioUpTo150px": 1.8406405046051182,
+   "slopeRange0_150px": [
+    1.0967872445599027,
+    3.4575877228890115
+   ],
+   "lastNonZeroPx": 457,
+   "v": [
+    5.34156608581543,
+    4.510682106018066,
+    3.8242790699005127,
+    2.7404544353485107,
+    1.820916771888733,
+    1.3942110538482666,
+    0.9413880705833435,
+    0.697888970375061,
+    0.5266433954238892,
+    0.37747251987457275,
+    0.2758324444293976,
+    0.21882115304470062,
+    0.17282603681087494,
+    0.12167349457740784,
+    0.07874708622694016,
+    0.06468746066093445,
+    0.05001767352223396,
+    0.0324128195643425,
+    0.017609532922506332,
+    0.014106826856732368,
+    0.009772710502147675,
+    0.004739264026284218,
+    0.0007727634510956705,
+    0.0006085358909331262,
+    0.0004121178644709289,
+    0.00017708420637063682,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  "falloff1": {
+   "monotone": true,
+   "maxStepRatioUpTo150px": 2.1380224351938737,
+   "slopeRange0_150px": [
+    1.2495936295297951,
+    4.306339386301008
+   ],
+   "lastNonZeroPx": 457,
+   "v": [
+    6.220476150512695,
+    5.130590438842773,
+    4.23615837097168,
+    2.8382253646850586,
+    1.666228175163269,
+    1.1720094680786133,
+    0.6748169660568237,
+    0.4459623694419861,
+    0.3085812032222748,
+    0.2021004855632782,
+    0.13213197886943817,
+    0.09749250113964081,
+    0.07410131394863129,
+    0.04816337302327156,
+    0.026981279253959656,
+    0.021637292578816414,
+    0.01630483940243721,
+    0.009905533865094185,
+    0.004633035510778427,
+    0.0036982158198952675,
+    0.0025425381027162075,
+    0.001200387254357338,
+    0.00014669192023575306,
+    0.00011551698844414204,
+    0.00007823140185791999,
+    0.000033615491702221334,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  "scale4kOver1080": {
+   "maxDeviationBelow500px": 0.0152221069831191
+  }
+ },
+ "cost": {
+  "1080p-anamorphic-final": {
+   "passes": 10,
+   "fullResPasses": 2,
+   "textureReads": 23976000,
+   "pixelsWritten": 3628800,
+   "peakBytes": 5184000
+  },
+  "1080p-anamorphic-preview": {
+   "passes": 10,
+   "fullResPasses": 2,
+   "textureReads": 21546000,
+   "pixelsWritten": 2948400,
+   "peakBytes": 5184000
+  },
+  "1080p-starburst-final": {
+   "passes": 27,
+   "fullResPasses": 2,
+   "textureReads": 33177600,
+   "pixelsWritten": 5832000,
+   "peakBytes": 5184000
+  },
+  "1080p-starburst-preview": {
+   "passes": 24,
+   "fullResPasses": 2,
+   "textureReads": 23457600,
+   "pixelsWritten": 3402000,
+   "peakBytes": 5184000
+  },
+  "1080p-6dir-long-final": {
+   "passes": 45,
+   "fullResPasses": 2,
+   "textureReads": 42768000,
+   "pixelsWritten": 8164800,
+   "peakBytes": 5184000
+  },
+  "1080p-6dir-long-preview": {
+   "passes": 40,
+   "fullResPasses": 2,
+   "textureReads": 25596000,
+   "pixelsWritten": 3920400,
+   "peakBytes": 5184000
+  },
+  "4k-anamorphic-final": {
+   "passes": 11,
+   "fullResPasses": 2,
+   "textureReads": 86702400,
+   "pixelsWritten": 11923200,
+   "peakBytes": 20736000
+  },
+  "4k-anamorphic-preview": {
+   "passes": 11,
+   "fullResPasses": 2,
+   "textureReads": 84272400,
+   "pixelsWritten": 11242800,
+   "peakBytes": 20736000
+  },
+  "4k-starburst-final": {
+   "passes": 28,
+   "fullResPasses": 2,
+   "textureReads": 95904000,
+   "pixelsWritten": 14126400,
+   "peakBytes": 20736000
+  },
+  "4k-starburst-preview": {
+   "passes": 25,
+   "fullResPasses": 2,
+   "textureReads": 86184000,
+   "pixelsWritten": 11696400,
+   "peakBytes": 20736000
+  },
+  "4k-6dir-long-final": {
+   "passes": 46,
+   "fullResPasses": 2,
+   "textureReads": 105494400,
+   "pixelsWritten": 16459200,
+   "peakBytes": 20736000
+  },
+  "4k-6dir-long-preview": {
+   "passes": 41,
+   "fullResPasses": 2,
+   "textureReads": 88322400,
+   "pixelsWritten": 12214800,
+   "peakBytes": 20736000
+  }
+ }
+}

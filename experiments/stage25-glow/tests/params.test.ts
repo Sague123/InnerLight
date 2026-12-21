@@ -13,7 +13,7 @@ describe('параметры', () => {
   it('числа и цвета анимируемы, enum / bool / levels — нет', () => {
     for (const [type, spec] of Object.entries(GLOW_SPECS)) for (const [k, s] of Object.entries(spec.params)) {
       const anim = s.type === 'number' || s.type === 'color';
-      if (k === 'levels') expect(s.animatable, `${type}.${k}`).toBe(false);
+      if (k === 'levels' || k === 'directions') expect(s.animatable, `${type}.${k}`).toBe(false);
       else expect(!!s.animatable, `${type}.${k}`).toBe(anim);
     }
   });
@@ -34,9 +34,19 @@ describe('параметры', () => {
       expect(normalizeParams('deepGlow', { [k]: v })[k], `${p.name}.${k}`).toEqual(v);
     }
   });
+  it('пресеты Light Streaks: Anamorphic, Starburst; значения внутри диапазонов', () => {
+    const ls = GLOW_PRESETS.filter((p) => p.type === 'lightStreaks');
+    expect(ls.map((p) => p.name)).toEqual(['Anamorphic', 'Starburst']);
+    for (const p of ls) for (const [k, v] of Object.entries(p.params)) { expect(GLOW_SPECS.lightStreaks.params[k], `${p.name}.${k}`).toBeDefined(); expect(normalizeParams('lightStreaks', { [k]: v })[k], `${p.name}.${k}`).toEqual(v); }
+  });
+  it('Light Streaks: нужные параметры есть, directions округляется до целого 1–6', () => {
+    for (const k of ['length', 'angle', 'width', 'intensity', 'directions', 'falloff', 'color']) expect(GLOW_SPECS.lightStreaks.params[k], k).toBeDefined();
+    expect(normalizeParams('lightStreaks', { directions: 3.6 }).directions).toBe(4);
+    expect(normalizeParams('lightStreaks', { directions: 99 }).directions).toBe(6);
+  });
   it('applyPreset накладывает поверх текущих и не смешивает типы', () => {
     const r = applyPreset('deepGlow', { glowOnly: true, hue: 30 }, GLOW_PRESETS.find((p) => p.id === 'neon')!);
     expect(r.glowOnly).toBe(true); expect(r.radius).toBe(22);
-    expect(() => applyPreset('flash', {}, GLOW_PRESETS.find((p) => p.id === 'neon')!)).toThrow();
+    expect(() => applyPreset('lightStreaks', {}, GLOW_PRESETS.find((p) => p.id === 'neon')!)).toThrow();
   });
 });

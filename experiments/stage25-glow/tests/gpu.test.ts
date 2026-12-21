@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { ctxOf, planDeepGlow, planOldGlow, analyzePlan, type Quality } from '../src/plan.js';
+import { ctxOf, planDeepGlow, planLightStreaks, planOldGlow, analyzePlan, type Quality } from '../src/plan.js';
 import { GLOW_PRESETS, type ParamValues } from '../src/params.js';
 import { makeScene } from '../src/scenes.js';
 import { closeGpu, gpu, parity, testFrame } from './helpers.js';
@@ -44,7 +44,47 @@ d('GLSL ≙ CPU: параметры и качество', () => {
     const r = await parity(plan, { src: testFrame(211, 123) });
     expect(r.diff.max / Math.max(1, r.peak)).toBeLessThan(2e-4);
   });
+  it('additive: альфа слоя на GPU возвращается бит-в-бит, rgb не меньше входа (резкие края альфы не плывут)', async () => {
+    for (const planOf of [(c: ReturnType<typeof ctxOf>) => planDeepGlow({}, c).passes, (c: ReturnType<typeof ctxOf>) => planLightStreaks({ threshold: 0.6 }, c).passes]) {
+      const sc = makeScene('transparent', 480), o = (await g!.run(planOf(ctxOf(480, 270)), { src: sc.layer })).out;
+      for (let i = 0; i < 480 * 270; i++) { expect(o.data[i * 4 + 3]).toBe(sc.layer.data[i * 4 + 3]); for (let c = 0; c < 3; c++) expect(o.data[i * 4 + c]!).toBeGreaterThanOrEqual(sc.layer.data[i * 4 + c]! - 1e-6); }
+    }
+  });
   it('все шейдеры компилируются без ошибок', async () => { expect(await g!.compileAll()).toEqual([]); });
+});
+
+d('GLSL ≙ CPU: Light Streaks', () => {
+  const cases: [string, Partial<ParamValues>, Quality, number, number][] = [
+    ['по умолчанию', {}, 'final', 256, 144],
+    ['нечётный размер, угол 33°, 3 направления', { angle: 33, directions: 3, length: 200 }, 'final', 211, 123],
+    ['6 направлений, длинные, широкие', { directions: 6, length: 900, width: 40, falloff: 1 }, 'final', 301, 169],
+    ['preview / draft', { directions: 2 }, 'preview', 301, 169],
+    ['draft', { directions: 2 }, 'draft', 301, 169],
+    ['screen + coverage + glowOnly', { blend: 'screen', alphaMode: 'coverage', glowOnly: true }, 'final', 211, 123],
+    ...GLOW_PRESETS.filter((p) => p.type === 'lightStreaks').map((p): [string, Partial<ParamValues>, Quality, number, number] => ['пресет ' + p.name, p.params, 'final', 241, 135]),
+  ];
+  for (const [name, params, q, w, h] of cases) {
+    it(name, async () => {
+      const r = await parity(planLightStreaks(params, ctxOf(w, h, q)).passes, { src: testFrame(w, h) });
+      expect(r.diff.max / Math.max(1, r.peak), `max ${r.diff.max} peak ${r.peak}`).toBeLessThan(2e-4);
+    });
+  }
+  it('все сцены с пресетом Anamorphic', async () => {
+    for (const n of ['text', 'neon', 'hdr', 'particles', 'lines', 'transparent'] as const) {
+      const sc = makeScene(n, 320), r = await parity(planLightStreaks(GLOW_PRESETS.find((p) => p.id === 'anamorphic')!.params, ctxOf(sc.layer.w, sc.layer.h)).passes, { src: sc.layer });
+      expect(r.diff.max / Math.max(1, r.peak), n).toBeLessThan(2e-4);
+    }
+  });
+  it('общая база с Deep Glow: склеенный план (Deep Glow + лучи на его уровне 1) совпадает с CPU и с независимым планом лучей', async () => {
+    const ctx = ctxOf(241, 135), glow = planDeepGlow({ threshold: 0.9, softness: 0.4 }, ctx), sp = { threshold: 0.9, softness: 0.4, length: 150 };
+    const shared = planLightStreaks(sp, ctx, { ns: 'S', reuse: glow.pyramid, output: 'out' }), own = planLightStreaks(sp, ctx);
+    const gp = glow.passes.map((p) => (p.output === 'out' ? { ...p, output: 'glowOut' } : p));
+    const r = await parity([...gp, ...shared.passes], { src: testFrame(241, 135) });
+    const o = await g!.run(own.passes, { src: testFrame(241, 135) });
+    expect(r.diff.max / Math.max(1, r.peak)).toBeLessThan(2e-4);
+    let m = 0; for (let i = 0; i < o.out.data.length; i++) m = Math.max(m, Math.abs(o.out.data[i]! - r.gpu.data[i]!));
+    expect(m / r.peak).toBeLessThan(2e-4);
+  });
 });
 
 d('GLSL: полуточные (RGBA16F) цели ближе к реальному GPU', () => {
@@ -73,6 +113,16 @@ d('GLSL: масштаб 1080p ↔ 4K и стоимость', () => {
     const a = await prof(1920, 1080, 'final'), b = await prof(3840, 2160, 'final');
     // источник в 4K ровно вдвое шире (радиус 8 против 4) — яркость в нормированных точках сопоставима; 1/ (дискретизация диска) даёт малую поправку
     for (let i = 1; i < radii.length; i++) expect(Math.abs(b[i]! / a[i]! - 1), `r=${radii[i]}`).toBeLessThan(0.03);
+  }, 300000);
+  it('лучи: 4K и 1080p дают один профиль (±3 % до 0.5 длины)', async () => {
+    const run = async (W: number, H: number) => {
+      const s = H / 1080, cx = W / 2, cy = H / 2, plan = planLightStreaks({ glowOnly: true, threshold: 0.5, length: 600, width: 8, intensity: 1 }, ctxOf(W, H));
+      const rr = [16, 32, 64, 128, 256];
+      const r = await g!.runLarge(plan.passes, { w: W, h: H, code: code(cx, cy, Math.round(4 * s)) }, { probes: rr.map((x) => [cx + Math.round(x * s), cy] as [number, number]) });
+      return r.probes.map((p) => p[0]!);
+    };
+    const a = await run(1920, 1080), b = await run(3840, 2160);
+    for (let i = 0; i < a.length; i++) expect(Math.abs(b[i]! / a[i]! - 1), `i=${i}`).toBeLessThan(0.03);
   }, 300000);
   it('число проходов и чтений текстур: 2N+p−1 проходов, ровно два полноразмерных; 4K ≈ 3.6× чтений Full HD', () => {
     const a = analyzePlan(planDeepGlow({ levels: 7 }, ctxOf(1920, 1080)).passes), b = analyzePlan(planDeepGlow({ levels: 7 }, ctxOf(3840, 2160)).passes);

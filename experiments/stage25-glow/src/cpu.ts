@@ -134,6 +134,22 @@ function runPass(ps: PassDesc, tex: Record<string, Tex>): Tex {
         return [c[0]!, c[1]!, c[2]!, s[3]!];
       });
     }
+    case 'gBlur3': {
+      const off = vec(u, 'uOff'), a = num(u, 'uA');
+      return perPixel(w, h, (_x, _y, uu, vv) => {
+        const c = sampleUv(src, uu, vv), pl = sampleUv(src, uu + off[0]!, vv + off[1]!), mi = sampleUv(src, uu - off[0]!, vv - off[1]!);
+        return [0, 1, 2].map((i) => (1 - 2 * a) * c[i]! + a * (pl[i]! + mi[i]!)).concat([1]);
+      });
+    }
+    case 'gStreak':
+    case 'gStreakSum': {
+      const off = vec(u, 'uOff'), wb = num(u, 'uWb'), g = num(u, 'uG'), base = tex[ps.inputs.base!]!, acc = ps.shader === 'gStreakSum' ? tex[ps.inputs.acc!]! : null;
+      return perPixel(w, h, (_x, _y, uu, vv) => {
+        const c = sampleUv(src, uu, vv), pl = sampleUv(src, uu + off[0]!, vv + off[1]!), mi = sampleUv(src, uu - off[0]!, vv - off[1]!), bb = sampleUv(base, uu, vv);
+        const ac = acc ? sampleUv(acc, uu, vv) : [0, 0, 0, 0];
+        return [0, 1, 2].map((i) => ac[i]! + wb * bb[i]! + g * (0.5 * c[i]! + 0.25 * (pl[i]! + mi[i]!))).concat([1]);
+      });
+    }
     default:
       return runExtra(ps, tex);
   }

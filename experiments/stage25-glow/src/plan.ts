@@ -50,7 +50,9 @@ export const scaleOf = (ctx: PlanContext): number => ctx.height / 1080;
 export class Builder {
   passes: PassDesc[] = [];
   #n = 0;
-  fresh(prefix: string): string { return `${prefix}${this.#n++}`; }
+  /** ns — пространство имён id (чтобы планы двух эффектов можно было склеить в один список без коллизий). */
+  constructor(readonly ns = '') {}
+  fresh(prefix: string): string { return `${this.ns}${prefix}${this.#n++}`; }
   add(shader: PassName, size: [number, number], inputs: Record<string, string>, output: string, uniforms: Record<string, Uniform> = {}): string {
     this.passes.push({ shader, uniforms, inputs, output, size });
     return output;
@@ -217,8 +219,94 @@ export function analyzePlan(passes: PassDesc[], bytesPerPixel = 8): PlanStats {
   return { passes: passes.length, fullResPasses: full, textureReads: reads, pixelsWritten: written, peakBytes: peak };
 }
 
-export const planFor = (type: EffectType, params: Partial<ParamValues>, ctx: PlanContext): GlowPlan => {
+// ──────────────── Light Streaks: схема ────────────────
+//   src ─ gPrefilter(порог, /2) ─ gDown ×p ─► B (база, размер ≈ W/2^(p+1) — ровно уровень 1 пирамиды Deep Glow; можно взять оттуда)
+//   ширина:    B ─ gBlur3(±x, stride 1,2,4,…) ─ gBlur3(±y, …) ─► B'   (изотропный биномиальный блюр, ≤ 4 шагов на ось)
+//   на каждое направление i (угол θ+i·180°/n): цепочка Горнера из K шагов gStreak (strides 2^(K−1) … 1), читает B' (и свой промежуточный);
+//                                                (последний шаг — gStreakSum: + результат предыдущих направлений)
+//   gComposite (W×H, тот же шейдер, что у Deep Glow): src + M·tent(R)  → out   (ядро = 0, матрица = intensity·цвет)
+// Проходов: 1 + p + 2m + (K_1+…+K_n) + 1; полноразмерных ровно два (prefilter читает, composite пишет); всё остальное — на 1/16 площади и меньше.
+// База не зависит от разрешения кадра (p растёт на 4K), поэтому стоимость цепочек на 4K та же, что на 1080p.
+// Форма луча: ядро = e_core·δ + Σ_k e_k·Δ_k, Δ_k — треугольник полуширины 2^(k+1)−1, e_k ∝ 2^(−k·falloff)·окно(длина), Σe = 1−e_core.
+
+export interface StreakShape { strides: number[]; e: number[]; eCore: number }
+export const STREAK_CORE = 0.08;
+export function streakShape(lengthBase: number, falloff: number): StreakShape {
+  const ss = (x0: number, x1: number, x: number) => { const t = Math.min(Math.max((x - x0) / (x1 - x0), 0), 1); return t * t * (3 - 2 * t); };
+  const strides: number[] = [];
+  for (let k = 0; Math.pow(2, k + 1) - 1 < Math.max(lengthBase, 1.0001) || k === 0; k++) strides.push(Math.pow(2, k));
+  const raw = strides.map((s, k) => Math.pow(2, -k * falloff) * (1 - ss(0.3 * lengthBase, lengthBase, 2 * s - 1)) + (k === 0 ? 1e-6 : 0));
+  const sum = raw.reduce((x, y) => x + y, 0) || 1;
+  return { strides, e: raw.map((x) => (x / sum) * (1 - STREAK_CORE)), eCore: STREAK_CORE };
+}
+
+export interface StreakOpts {
+  /** Пирамида Deep Glow с тем же порогом/мягкостью/размером/качеством: берём её уровень 1 как базу — без двух проходов. */
+  reuse?: Pyramid;
+  /** id входа (по умолчанию 'src') и выхода (по умолчанию 'out'); ns — пространство имён id при склейке планов. */
+  input?: string; output?: string; ns?: string;
+}
+export interface StreakPlan { passes: PassDesc[]; base: PyramidLevel; reused: boolean; shape: StreakShape; widthPasses: number }
+export const pyramidKeyPrefix = (thr: number, soft: number, ctx: PlanContext): string => `${thr}|${soft}|${ctx.width}x${ctx.height}|${ctx.quality}|`;
+
+export function planLightStreaks(input: Partial<ParamValues>, ctx: PlanContext, opts: StreakOpts = {}): StreakPlan {
+  const p = normalizeParams('lightStreaks', input);
+  const b = new Builder(opts.ns ?? '');
+  const srcId = opts.input ?? 'src', outId = opts.output ?? 'out';
+  const thr = p.threshold as number, soft = p.softness as number;
+  const { p: pp } = pyramidShape(ctx, 6);
+  // 1. база B
+  let base: PyramidLevel, reused = false;
+  if (opts.reuse && opts.reuse.key.startsWith(pyramidKeyPrefix(thr, soft, ctx)) && opts.reuse.p === pp && opts.reuse.levels.length >= 2) { base = opts.reuse.levels[1]!; reused = true; }
+  else {
+    let w = half(ctx.width), h = half(ctx.height);
+    let cur = b.add('gPrefilter', [w, h], { tex: srcId }, b.fresh('P'), { uInv: [1 / ctx.width, 1 / ctx.height], uThr: thr, uKnee: soft * thr });
+    for (let i = 0; i < pp; i++) { const w1 = half(w), h1 = half(h); cur = b.add('gDown', [w1, h1], { tex: cur }, b.fresh('P'), { uInv: [1 / w, 1 / h] }); w = w1; h = h1; }
+    base = { id: cur, w, h };
+  }
+  const texelPx = 1080 / base.h;          // px@1080 на тексель базы
+  // 2. ширина: изотропный биномиальный блюр до σ² = σ_target² − σ_base² (σ_base ≈ 0.9 текселя — собственная размытость базы)
+  const sigT = (p.width as number) / 2.355 / texelPx;
+  let v = Math.max(0, sigT * sigT - 0.8);
+  let cur = base.id, widthPasses = 0;
+  for (let j = 0; j < 4 && v > 1e-3; j++) {
+    const s = Math.pow(2, j), take = Math.min(v, 0.5 * s * s), a = take / (2 * s * s);
+    for (const dir of [[1, 0], [0, 1]]) { cur = b.add('gBlur3', [base.w, base.h], { tex: cur }, b.fresh('W'), { uOff: [(dir[0]! * s) / base.w, (dir[1]! * s) / base.h], uA: a }); widthPasses++; }
+    v -= take;
+  }
+  const widthTex = cur;
+  // 3. направления
+  const shape = streakShape((p.length as number) / texelPx, p.falloff as number);
+  const nDir = p.directions as number;
+  let acc: string | null = null;
+  for (let i = 0; i < nDir; i++) {
+    const ang = (((p.angle as number) + (i * 180) / nDir) * Math.PI) / 180, dx = Math.cos(ang), dy = Math.sin(ang);
+    // Горнер: Z_(K−1) = e_(K−1)·B;  Z_j = e_j·B + T_(j+1)(Z_(j+1));  результат = e_core·B + T_0(Z_0)
+    const K = shape.strides.length;
+    let t = widthTex;
+    for (let j = K - 1; j >= 0; j--) {
+      // шаг со stride 2^j: применяет T_j к Z_j; на первом шаге Z_(K−1) = e_(K−1)·B вносится множителем uG
+      const s = shape.strides[j]!, first = j === K - 1, last = j === 0;
+      const wB = last ? shape.eCore : shape.e[j - 1]!;
+      const uniforms = { uOff: [(dx * s) / base.w, (dy * s) / base.h] as [number, number], uWb: wB, uG: first ? shape.e[K - 1]! : 1 };
+      if (last && acc) t = b.add('gStreakSum', [base.w, base.h], { tex: t, base: widthTex, acc }, b.fresh('S'), uniforms);
+      else t = b.add('gStreak', [base.w, base.h], { tex: t, base: widthTex }, b.fresh('S'), uniforms);
+    }
+    acc = t;
+  }
+  // 4. композит (шейдер Deep Glow): ядро 0, матрица = intensity · цвет
+  const col = lin(p.color as string), I = p.intensity as number;
+  b.add('gComposite', [ctx.width, ctx.height], { tex: srcId, acc: acc! }, outId, {
+    uAccInv: [1 / base.w, 1 / base.h], uCoreW: [0, 0, 0],
+    uM0: [I * col[0]!, 0, 0], uM1: [0, I * col[1]!, 0], uM2: [0, 0, I * col[2]!], uThr: thr, uKnee: soft * thr,
+    uMode: ['add', 'screen', 'lighten'].indexOf(p.blend as string), uAlphaMode: p.alphaMode === 'coverage' ? 1 : 0, uGlowOnly: p.glowOnly ? 1 : 0,
+  });
+  return { passes: b.passes, base, reused, shape, widthPasses };
+}
+
+export const planFor = (type: EffectType, params: Partial<ParamValues>, ctx: PlanContext): { passes: PassDesc[] } => {
   if (type === 'deepGlow') return planDeepGlow(params, ctx);
+  if (type === 'lightStreaks') return planLightStreaks(params, ctx);
   throw new Error(`план для ${type} ещё не реализован`);
 };
 

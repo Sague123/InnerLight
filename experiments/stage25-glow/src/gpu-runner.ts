@@ -9,7 +9,7 @@
  */
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { GLOW_COMMON, GLOW_HEAD, GLOW_PASSES } from './glsl.js';
+import { GLOW_COMMON, GLOW_HEAD, GLOW_PASSES, NEAREST_SAMPLERS } from './glsl.js';
 import type { Img } from './image.js';
 import type { PassDesc } from './plan.js';
 
@@ -48,7 +48,7 @@ export async function launchGpu(opts: { half?: boolean } = {}): Promise<GpuSessi
         return { renderer: dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : 'unknown', vendor: dbg ? String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL)) : 'unknown', version: String(gl.getParameter(gl.VERSION)), floatTargets: !!gl.getExtension('EXT_color_buffer_float'), floatLinear: !!gl.getExtension('OES_texture_float_linear') };
       })()`)) as GpuInfo | null;
       if (!info || !info.floatTargets || (!opts.half && !info.floatLinear)) { await browser.close(); continue; }
-      await page.evaluate(`window.__shaders = ${JSON.stringify(shaders)}; ${HARNESS.replace('__INTERNAL__', opts.half ? 'gl.RGBA16F' : 'gl.RGBA32F')}`);
+      await page.evaluate(`window.__shaders = ${JSON.stringify(shaders)}; window.__nearest = ${JSON.stringify(NEAREST_SAMPLERS)}; ${HARNESS.replace('__INTERNAL__', opts.half ? 'gl.RGBA16F' : 'gl.RGBA32F')}`);
       return {
         info,
         async run(plan, inputs, keep = []) {
@@ -121,7 +121,7 @@ const HARNESS = /* js */ `
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, out.t, 0);
     gl.viewport(0, 0, w, h);
     let unit = 0;
-    for (const [name, id] of Object.entries(ps.inputs)) { const loc = gl.getUniformLocation(pr, name); if (!loc) continue; gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex[id].t); gl.uniform1i(loc, unit++); }
+    for (const [name, id] of Object.entries(ps.inputs)) { const loc = gl.getUniformLocation(pr, name); if (!loc) continue; gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex[id].t); const nn = ((window.__nearest[ps.shader] || []).indexOf(name) >= 0) ? gl.NEAREST : gl.LINEAR; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, nn); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, nn); gl.uniform1i(loc, unit++); }
     const r = gl.getUniformLocation(pr, 'res'); if (r) gl.uniform2f(r, w, h);
     for (const [k, v] of Object.entries(ps.uniforms)) {
       const loc = gl.getUniformLocation(pr, k); if (!loc) continue;

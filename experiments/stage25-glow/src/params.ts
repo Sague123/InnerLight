@@ -65,7 +65,23 @@ export const GLOW_SPECS: Record<EffectType, { label: string; params: Record<stri
       levels: n('Уровней размытия', 7, { min: 6, max: 8, step: 1, animatable: false, hint: 'Число уровней пирамиды в финальном качестве (6–8). Превью понижает качество само (контекст плана), документ не меняется.' }),
     },
   },
-  lightStreaks: { label: 'Light Streaks', params: {} },
+  lightStreaks: {
+    label: 'Light Streaks',
+    params: {
+      intensity: n('Интенсивность', 1.5, { ...main, min: 0, max: 30, work: [0, 8], hint: 'Яркость лучей (множитель, HDR). Каждый луч получает её целиком — сумма растёт с числом направлений.' }),
+      length: n('Длина', 300, { ...main, min: 4, max: 1000, step: 1, unit: 'px @1080', work: [20, 700], hint: 'Дальность луча в каждую сторону от источника (до практически нулевой яркости); масштабируется высотой кадра.' }),
+      angle: n('Угол', 0, { ...main, min: -180, max: 180, step: 1, unit: '°', work: [-90, 90], hint: '0° — горизонталь, положительный — против часовой стрелки (как на экране). Лучи симметричны: 180° = 0°.' }),
+      width: n('Ширина', 8, { ...main, min: 1, max: 60, step: 0.5, unit: 'px @1080', work: [2, 30], hint: 'Толщина луча (полная ширина на половине яркости). Ниже ≈4–6 px не уходит: луч считается на ¼ разрешения.' }),
+      directions: n('Направления', 1, { ...main, min: 1, max: 6, step: 1, animatable: false, hint: 'Число осей лучей; оси равномерно делят 180°, каждая даёт луч в обе стороны (1 → 2 луча, 4 → 8 лучей).' }),
+      falloff: n('Затухание', 0.5, { ...main, work: [0, 1], hint: '0 — медленный спад ~1/r (длинный «жгут»), 1 — быстрый ~1/r² (короткий яркий луч у источника).' }),
+      threshold: n('Порог', 1, { work: [0, 4], min: 0, max: 16, hint: 'Яркость, с которой пиксель даёт лучи (как у Deep Glow: максимум каналов, линейный свет).' }),
+      softness: n('Мягкость порога', 0.5, { work: [0, 1], hint: 'Ширина колена порога.' }),
+      color: c('Цвет', '#FFFFFF', { ...main, hint: 'Цвет лучей: множитель цвета источника (белый — цвет источника, как есть).' }),
+      blend: BLEND,
+      alphaMode: ALPHA_MODE,
+      glowOnly: b('Только лучи', false, { hint: 'Вывести только лучи без исходного кадра.' }),
+    },
+  },
   lightSweep: { label: 'Light Sweep', params: {} },
   flash: { label: 'Flash', params: {} },
 };
@@ -80,7 +96,7 @@ export function normalizeParams(type: EffectType, input: Partial<ParamValues> = 
     if (s.type === 'number') {
       const x = typeof v === 'number' && Number.isFinite(v) ? v : (s.default as number);
       const q = Math.min(Math.max(x, s.min ?? -Infinity), s.max ?? Infinity);
-      out[k] = s.step === 1 && k === 'levels' ? Math.round(q) : q;
+      out[k] = s.step === 1 && s.animatable === false ? Math.round(q) : q;   // целые неанимируемые (levels, directions)
     } else if (s.type === 'bool') out[k] = typeof v === 'boolean' ? v : (s.default as boolean);
     else if (s.type === 'enum') out[k] = typeof v === 'string' && s.options!.includes(v) ? v : (s.default as string);
     else out[k] = typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : (s.default as string);
@@ -95,6 +111,8 @@ export const GLOW_PRESETS: GlowPreset[] = [
   { id: 'deep-glow', name: 'Deep Glow', type: 'deepGlow', params: { intensity: 1, radius: 70, tail: 0.8, threshold: 0.8, softness: 0.6, saturation: 1, core: 0.4, hue: 0, gradient: 0 } },
   { id: 'white-hot', name: 'White Hot', type: 'deepGlow', params: { intensity: 1.1, radius: 45, tail: 0.6, threshold: 0.9, softness: 0.5, saturation: 1, core: 1.2, coreColor: '#FFFFFF', tailColor: '#FF6A1F', gradient: 1 } },
   { id: 'cinematic-bloom', name: 'Cinematic Bloom', type: 'deepGlow', params: { intensity: 0.5, radius: 150, tail: 1, threshold: 1, softness: 1, saturation: 1.1, core: 0, tint: '#FFE9D2', gradient: 0 } },
+  { id: 'anamorphic', name: 'Anamorphic', type: 'lightStreaks', params: { intensity: 2.5, length: 700, angle: 0, width: 5, directions: 1, falloff: 0.35, threshold: 1.2, softness: 0.6, color: '#6FB8FF' } },
+  { id: 'starburst', name: 'Starburst', type: 'lightStreaks', params: { intensity: 1.8, length: 360, angle: 22.5, width: 4, directions: 4, falloff: 0.6, threshold: 1.5, softness: 0.5, color: '#FFF0D8' } },
 ];
 export function applyPreset(type: EffectType, current: Partial<ParamValues>, preset: GlowPreset): ParamValues {
   if (preset.type !== type) throw new Error(`Пресет «${preset.name}» для ${preset.type}, а не для ${type}`);

@@ -139,3 +139,14 @@ export function vstack(imgs: Img[], gap = 4, bg: Vec3 = [0.1, 0.1, 0.1]): Img {
   for (const im of imgs) { for (let y = 0; y < im.h; y++) for (let x = 0; x < im.w; x++) o.data.set(im.data.subarray((y * im.w + x) * 4, (y * im.w + x) * 4 + 4), ((oy + y) * w + x) * 4); oy += im.h + gap; }
   return o;
 }
+
+/** Уменьшить в k раз усреднением коробкой (k — целое; для показа кадров 1080p в виде листа). */
+export function boxDown(img: Img, k: number): Img {
+  const w = Math.floor(img.w / k), h = Math.floor(img.h / k), o = newImg(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 4; c++) {
+    let s = 0;
+    for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) s += img.data[((y * k + j) * img.w + x * k + i) * 4 + c]!;
+    o.data[(y * w + x) * 4 + c] = s / (k * k);
+  }
+  return o;
+}
