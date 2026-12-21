@@ -1,0 +1,311 @@
+{
+ "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+ "rows": [
+  {
+   "effect": "deepGlow",
+   "case": "по умолчанию",
+   "size": "241×135",
+   "maxAbs": 0.00001049041748046875,
+   "peak": 38.326480865478516,
+   "rel": 2.7371199347231733e-7,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "нечётный размер",
+   "size": "211×123",
+   "maxAbs": 0.000019073486328125,
+   "peak": 39.21610641479492,
+   "rel": 4.863686906186386e-7,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "Soft Glow",
+   "size": "241×135",
+   "maxAbs": 0.0000057220458984375,
+   "peak": 28.30352020263672,
+   "rel": 2.0216728723038634e-7,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "Soft Glow (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 4.917383193969727e-7,
+   "peak": 2.9934287071228027,
+   "rel": 1.6427260092311245e-7,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "Neon",
+   "size": "241×135",
+   "maxAbs": 0.000026702880859375,
+   "peak": 55.40166473388672,
+   "rel": 4.819869761610619e-7,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "Neon (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 0.0000027418136596679688,
+   "peak": 4.677034378051758,
+   "rel": 5.862291011874249e-7,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "Deep Glow",
+   "size": "241×135",
+   "maxAbs": 0.000003814697265625,
+   "peak": 36.28459167480469,
+   "rel": 1.0513270480797092e-7,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "Deep Glow (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 3.0547380447387695e-7,
+   "peak": 3.7365691661834717,
+   "rel": 8.17524822605887e-8,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "White Hot",
+   "size": "241×135",
+   "maxAbs": 0.0000095367431640625,
+   "peak": 61.35895538330078,
+   "rel": 1.554254485671701e-7,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "White Hot (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 9.5367431640625e-7,
+   "peak": 5.475238800048828,
+   "rel": 1.7417949266390813e-7,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "Cinematic Bloom",
+   "size": "241×135",
+   "maxAbs": 9.5367431640625e-7,
+   "peak": 24.49254035949707,
+   "rel": 3.893733775298075e-8,
+   "passes": 14
+  },
+  {
+   "effect": "deepGlow",
+   "case": "Cinematic Bloom (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 2.384185791015625e-7,
+   "peak": 2.8104870319366455,
+   "rel": 8.483176630680748e-8,
+   "passes": 14
+  },
+  {
+   "effect": "lightStreaks",
+   "case": "по умолчанию",
+   "size": "241×135",
+   "maxAbs": 0.0000247955322265625,
+   "peak": 32.77888870239258,
+   "rel": 7.564482265304082e-7,
+   "passes": 6
+  },
+  {
+   "effect": "lightStreaks",
+   "case": "нечётный размер",
+   "size": "211×123",
+   "maxAbs": 0.0000152587890625,
+   "peak": 32.879783630371094,
+   "rel": 4.640781470473376e-7,
+   "passes": 6
+  },
+  {
+   "effect": "lightStreaks",
+   "case": "Anamorphic",
+   "size": "241×135",
+   "maxAbs": 0.00001430511474609375,
+   "peak": 26.10835075378418,
+   "rel": 5.479133814693503e-7,
+   "passes": 7
+  },
+  {
+   "effect": "lightStreaks",
+   "case": "Anamorphic (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 0.000005751848220825195,
+   "peak": 3.4450485706329346,
+   "rel": 0.0000016695985855922051,
+   "passes": 7
+  },
+  {
+   "effect": "lightStreaks",
+   "case": "Starburst",
+   "size": "241×135",
+   "maxAbs": 0.000148773193359375,
+   "peak": 61.60817337036133,
+   "rel": 0.0000024148288322884657,
+   "passes": 15
+  },
+  {
+   "effect": "lightStreaks",
+   "case": "Starburst (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 0.000007152557373046875,
+   "peak": 3.5409703254699707,
+   "rel": 0.00000201994276020869,
+   "passes": 15
+  },
+  {
+   "effect": "lightSweep",
+   "case": "по умолчанию",
+   "size": "241×135",
+   "maxAbs": 4.76837158203125e-7,
+   "peak": 24.19989013671875,
+   "rel": 1.9704104254573243e-8,
+   "passes": 1
+  },
+  {
+   "effect": "lightSweep",
+   "case": "нечётный размер",
+   "size": "211×123",
+   "maxAbs": 6.854534149169922e-7,
+   "peak": 24.332427978515625,
+   "rel": 2.817036653811181e-8,
+   "passes": 1
+  },
+  {
+   "effect": "lightSweep",
+   "case": "Metallic Sweep",
+   "size": "241×135",
+   "maxAbs": 5.364418029785156e-7,
+   "peak": 24.19989013671875,
+   "rel": 2.21671172863949e-8,
+   "passes": 1
+  },
+  {
+   "effect": "lightSweep",
+   "case": "Metallic Sweep (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 2.682209014892578e-7,
+   "peak": 3.780398368835449,
+   "rel": 7.095043308144353e-8,
+   "passes": 1
+  },
+  {
+   "effect": "lightSweep",
+   "case": "Text Reveal",
+   "size": "241×135",
+   "maxAbs": 1.1920928955078125e-7,
+   "peak": 24.19989013671875,
+   "rel": 4.926026063643311e-9,
+   "passes": 1
+  },
+  {
+   "effect": "lightSweep",
+   "case": "Text Reveal (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 4.76837158203125e-7,
+   "peak": 4.6271653175354,
+   "rel": 1.0305167969600578e-7,
+   "passes": 1
+  },
+  {
+   "effect": "flash",
+   "case": "по умолчанию",
+   "size": "241×135",
+   "maxAbs": 0,
+   "peak": 24.809019088745117,
+   "rel": 0,
+   "passes": 1
+  },
+  {
+   "effect": "flash",
+   "case": "нечётный размер",
+   "size": "211×123",
+   "maxAbs": 0,
+   "peak": 24.942853927612305,
+   "rel": 0,
+   "passes": 1
+  },
+  {
+   "effect": "flash",
+   "case": "White Hit",
+   "size": "241×135",
+   "maxAbs": 9.5367431640625e-7,
+   "peak": 25.113582611083984,
+   "rel": 3.797444319972658e-8,
+   "passes": 1
+  },
+  {
+   "effect": "flash",
+   "case": "White Hit (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 2.384185791015625e-7,
+   "peak": 4.289779186248779,
+   "rel": 5.557828707496922e-8,
+   "passes": 1
+  },
+  {
+   "effect": "flash",
+   "case": "Red Impact",
+   "size": "241×135",
+   "maxAbs": 1.1920928955078125e-7,
+   "peak": 24.19989013671875,
+   "rel": 4.926026063643311e-9,
+   "passes": 1
+  },
+  {
+   "effect": "flash",
+   "case": "Red Impact (сцена neon)",
+   "size": "320×180",
+   "maxAbs": 1.1920928955078125e-7,
+   "peak": 2.7897791862487793,
+   "rel": 4.2730725836073653e-8,
+   "passes": 1
+  },
+  {
+   "effect": "deepGlow",
+   "case": "по умолчанию",
+   "size": "301×169 preview",
+   "maxAbs": 0.00000762939453125,
+   "peak": 35.2609748840332,
+   "rel": 2.163693589397815e-7,
+   "passes": 13
+  },
+  {
+   "effect": "lightStreaks",
+   "case": "по умолчанию",
+   "size": "301×169 preview",
+   "maxAbs": 0.0000152587890625,
+   "peak": 31.619300842285156,
+   "rel": 4.825783194451314e-7,
+   "passes": 10
+  },
+  {
+   "effect": "deepGlow",
+   "case": "по умолчанию",
+   "size": "301×169 draft",
+   "maxAbs": 0.000003814697265625,
+   "peak": 33.028141021728516,
+   "rel": 1.1549839463006384e-7,
+   "passes": 14
+  },
+  {
+   "effect": "lightStreaks",
+   "case": "по умолчанию",
+   "size": "301×169 draft",
+   "maxAbs": 0.00000286102294921875,
+   "peak": 26.17180824279785,
+   "rel": 1.0931697659851482e-7,
+   "passes": 11
+  }
+ ]
+}
