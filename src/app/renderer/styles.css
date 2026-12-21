@@ -81,7 +81,7 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 .dockview-theme-dark {
   --dv-group-view-background-color: var(--panel);
   --dv-tabs-and-actions-container-background-color: var(--bg);
-  --dv-tabs-and-actions-container-height: 30px;
+  --dv-tabs-and-actions-container-height: 22px;
   --dv-tabs-and-actions-container-font-size: 12px;
   --dv-activegroup-visiblepanel-tab-background-color: var(--panel);
   --dv-activegroup-hiddenpanel-tab-background-color: var(--bg);
@@ -98,6 +98,13 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
   --dv-drag-over-background-color: rgba(245, 180, 72, 0.25);
 }
 .dock .dv-groupview { border: 1px solid var(--line); }
+/* Панели dockview: общая компактная полоса без изменения механики перетаскивания. */
+.dock .dv-tab { position: relative; border-radius: 4px; }
+.dock .dv-tab .dv-default-tab { padding: 0 8px; font-size: 12px; }
+.dock .dv-tab.dv-active-tab { background: #30343b; color: #f3f4f6; }
+.dock .dv-tab.dv-active-tab::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.dock .dv-tab.dv-inactive-tab:hover { background: #2a2d33; color: var(--text2); }
+.dock .dv-default-tab-action { width: 16px; height: 16px; }
 .dock-empty { padding: 24px; color: var(--quiet); text-align: center; }
 .panel-body { height: 100%; overflow: auto; padding: 12px; background: var(--panel); min-height: 0; }
 .panels-body .label { margin: 6px 0 4px; }
