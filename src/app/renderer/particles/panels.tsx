@@ -273,8 +273,7 @@ function EmptyEditor({ model }: { model: AppModel }) {
 
 /**
  * Кнопка в шапке группы с панелью частиц: открепить группу в плавающее окно поверх InnerLight или вернуть в раскладку.
- * Отдельное окно ОС (второй монитор) dockview открывает только для страниц по http(s), а окно InnerLight грузится
- * из файла — см. docs/particle-editor-plan.md, «Ограничения».
+ * Отдельное окно ОС (второй монитор) — общая кнопка ⧉ любой группы (ui/DockWindows.tsx, docs/panel-windows.md).
  */
 export function ParticleGroupActions(p: IDockviewHeaderActionsProps) {
   const kind = p.activePanel ? p.activePanel.id.split(':')[0]! : '';

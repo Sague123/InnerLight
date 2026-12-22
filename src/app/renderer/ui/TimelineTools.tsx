@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useHostDocument } from './DockWindows.js';
 import { Icon } from './Icons.js';
 import type { AppModel } from '../model.js';
+import { allWindows, allDocuments } from '../host-windows.js';
 
 /** Магнит: кнопка открывает меню привязки («Снап к долям»); горит, пока привязка включена. */
 function MagnetMenu({ model }: { model: AppModel }) {
+  const hostDoc = useHostDocument(); // панель может быть в окне на другом мониторе — всплывающее там же
   const [open, setOpen] = useState<{ top: number; left: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null), pop = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -12,8 +15,8 @@ function MagnetMenu({ model }: { model: AppModel }) {
     const down = (e: MouseEvent) => { const n = e.target as Node; if (!pop.current?.contains(n) && !button.current?.contains(n)) setOpen(null); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(null); button.current?.focus(); } };
     const close = () => setOpen(null);
-    document.addEventListener('mousedown', down); document.addEventListener('keydown', key, true); window.addEventListener('resize', close);
-    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true); window.removeEventListener('resize', close); };
+    allDocuments.addEventListener('mousedown', down); allDocuments.addEventListener('keydown', key, true); allWindows.addEventListener('resize', close);
+    return () => { allDocuments.removeEventListener('mousedown', down); allDocuments.removeEventListener('keydown', key, true); allWindows.removeEventListener('resize', close); };
   }, [open]);
   return <>
     <button ref={button} className={model.snap ? 'on' : 'ghost'} aria-label="Магнит" aria-haspopup="menu" aria-expanded={!!open}
@@ -23,7 +26,7 @@ function MagnetMenu({ model }: { model: AppModel }) {
         <span aria-hidden>{model.snap ? '✓' : ''}</span>Снап к долям
       </button>
       <p className="quiet small">Доли, метки и края клипов. Shift при перетаскивании — без снапа.</p>
-    </div>, document.body)}
+    </div>, hostDoc.body)}
   </>;
 }
 

@@ -1,19 +1,22 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useHostDocument } from './DockWindows.js';
 import type { SnapConfig } from '../snap.js';
 import type { AppModel } from '../model.js';
 import { Icon } from './Icons.js';
+import { allWindows } from '../host-windows.js';
 
 const GRIDS: [SnapConfig['grid'], string][] = [['frames', 'Кадры'], ['seconds', 'Секунды'], ['beats', 'Доли'], ['bars', 'Такты']];
 
 /** Настройки магнита (ПКМ): сетка, объекты и временное «только края клипов». */
 function SnapMenu({ model }: { model: AppModel }) {
+  const hostDoc = useHostDocument(); // панель может быть в окне на другом мониторе — всплывающее там же
   const at = model.snapMenu!, c = model.snapCfg;
   useEffect(() => {
     const close = (e: Event) => { if (!(e.target as Element | null)?.closest?.('.snap-menu')) { model.snapMenu = null; model.changed(); } };
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); model.snapMenu = null; model.changed(); } };
-    window.addEventListener('mousedown', close, true); window.addEventListener('keydown', esc, true);
-    return () => { window.removeEventListener('mousedown', close, true); window.removeEventListener('keydown', esc, true); };
+    allWindows.addEventListener('mousedown', close, true); allWindows.addEventListener('keydown', esc, true);
+    return () => { allWindows.removeEventListener('mousedown', close, true); allWindows.removeEventListener('keydown', esc, true); };
   }, [model]);
   const only = c.onlyEdges;
   const obj = (key: 'edges' | 'markers' | 'playhead', label: string) => (
@@ -35,7 +38,7 @@ function SnapMenu({ model }: { model: AppModel }) {
         <input type="checkbox" checked={only} onChange={(e) => model.setSnapCfg({ onlyEdges: e.target.checked })} /> Только края клипов
       </label>
       <div className="snap-hint quiet small">Shift при перетаскивании — без привязки</div>
-    </div>, document.body);
+    </div>, hostDoc.body);
 }
 
 /** Узкая вертикальная полоска инструментов «Монтажа»: Выбор, Лезвие, Метка, Магнит. */

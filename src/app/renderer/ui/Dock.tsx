@@ -15,6 +15,13 @@ import { Viewport } from './Viewport.js';
 import { useModel } from './App.js';
 import { ParticleGroupActions, ParticleParamsPanel, ParticleTimelinePanel, ParticleTreePanel, ParticleViewPanel } from '../particles/panels.js';
 import { PARTICLE_NEAR } from '../particles/workspace.js';
+import { PanelHost, PopoutButton, POPOUT_URL, popoutSupported } from './DockWindows.js';
+import { detachWindow, syncWindows } from '../host-windows.js';
+
+/** Кнопки справа в шапке группы: открепить панель частиц внутри окна, вынести любую группу в окно ОС. */
+function GroupActions(p: IDockviewHeaderActionsProps) {
+  return <div className="dock-group-actions"><ParticleGroupActions {...p} /><PopoutButton {...p} /></div>;
+}
 
 /** Куда ставить новую панель: рядом с первой найденной из списка (в её группу), иначе к краю окна. */
 const NEAR: Record<PanelKind, { near: PanelKind[]; edge: 'left' | 'right' | 'below' }> = {
@@ -98,10 +105,11 @@ export function Dock({ model }: { model: AppModel }) {
   const loading = useRef(false);
   const neighbors = useRef(new Map<string, string[]>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unload = useRef<(() => void) | null>(null);
 
   // панели рисуются порталами dockview, а не детьми App: каждая подписывается на модель сама
   const components = useMemo<Record<string, React.FunctionComponent<IDockviewPanelProps>>>(() => {
-    const live = (render: (p: IDockviewPanelProps) => React.ReactNode): React.FunctionComponent<IDockviewPanelProps> => function Panel(p) { useModel(model); return <>{render(p)}</>; };
+    const live = (render: (p: IDockviewPanelProps) => React.ReactNode): React.FunctionComponent<IDockviewPanelProps> => function Panel(p) { useModel(model); return <PanelHost api={p.api}>{render(p)}</PanelHost>; };
     return {
       viewport: live(() => <Viewport model={model} />),
       projectMedia: live(() => <Body kind="projectMedia"><Browser model={model} /></Body>),
@@ -109,7 +117,7 @@ export function Dock({ model }: { model: AppModel }) {
       layers: live(() => <Body kind="layers"><Layers model={model} /></Body>),
       inspector: live(() => <Body kind="inspector"><Inspector model={model} /></Body>),
       effects: live(() => <Body kind="effects"><EffectsPanel model={model} /></Body>),
-      claude: (p) => <ClaudeTab model={model} api={p.api} />,
+      claude: (p) => <PanelHost api={p.api}><ClaudeTab model={model} api={p.api} /></PanelHost>,
       timeline: live(() => <CompositionTimeline model={model} />),
       sceneTimeline: live(() => <SceneTimeline model={model} />),
       graph: live(() => <SceneTimeline model={model} graph />),
@@ -172,16 +180,34 @@ export function Dock({ model }: { model: AppModel }) {
       has: (kind) => !!apiRef.current && ids().some((id) => kindOf(id) === kind),
       ids: () => (apiRef.current ? ids() : []),
       snapshot: () => api().toJSON(),
+      async popout(id, url = POPOUT_URL) {
+        const panel = api().getPanel(id);
+        if (!panel || !popoutSupported()) return false;
+        if (panel.group.api.location.type === 'popout') return true;
+        return api().addPopoutGroup(panel.group, { popoutUrl: url });
+      },
+      dockBack(id) {
+        const g = api().getPanel(id)?.group;
+        if (g?.api.location.type === 'popout') g.api.getWindow().close();
+      },
+      poppedOut: () => (apiRef.current ? api().panels.filter((p) => p.group.api.location.type === 'popout').map((p) => p.id) : []),
       restore(layout) { loading.current = true; try { api().fromJSON(layout as never); } catch { buildDefault(); } finally { setTimeout(() => { loading.current = false; model.rememberLayout(api().toJSON()); }, 50); } },
     };
     return h;
   }, [model]);
 
-  useEffect(() => () => { model.dock = null; if (timer.current) clearTimeout(timer.current); }, [model]);
+  useEffect(() => () => { model.dock = null; if (timer.current) clearTimeout(timer.current); unload.current?.(); }, [model]);
 
   const onReady = (e: DockviewReadyEvent) => {
     apiRef.current = e.api;
     model.dock = handle;
+    // окна панелей: общие слушатели мыши и клавиатуры — и в них; закрылось окно — снять.
+    // Подписка — до загрузки раскладки: окна из сохранённой раскладки открываются при загрузке.
+    const syncPopouts = () => { if (syncWindows(e.api.getPopouts().map((p) => p.window).filter((w): w is Window => !!w))) model.changed(); };
+    e.api.onDidAddPopoutGroup(syncPopouts);
+    e.api.onDidRemovePopoutGroup(syncPopouts);
+    e.api.onWillClosePopoutWindow((ev) => { if (ev.window) detachWindow(ev.window); });
+    e.api.onDidOpenPopoutWindowFail(() => model.toast('Не получилось открыть отдельное окно — панель осталась на месте', 'error'));
     handle.load();
     // раскладку запоминаем, когда пользователь закончил её менять (тянуть границу — десятки событий)
     const rememberNeighbors = () => {
@@ -190,8 +216,19 @@ export function Dock({ model }: { model: AppModel }) {
         neighbors.current.set(panel.id, peers);
       }
     };
+    // главное окно закрывается: dockview вернёт группы из окон панелей в док — это не правка раскладки.
+    // Запоминаем раскладку как есть (с окнами панелей, их мониторами и размерами), чтобы при запуске они открылись снова.
+    let closing = false;
+    const onUnload = () => {
+      if (timer.current) clearTimeout(timer.current);
+      if (!loading.current) model.rememberLayout(e.api.toJSON());
+      closing = true;
+    };
+    window.addEventListener('beforeunload', onUnload);
+    unload.current = () => window.removeEventListener('beforeunload', onUnload);
     e.api.onDidLayoutChange(() => {
-      if (loading.current) return;
+      syncPopouts(); // страховка: набор окон панелей мог измениться без отдельного события (восстановление раскладки)
+      if (loading.current || closing) return;
       rememberNeighbors();
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => model.rememberLayout(e.api.toJSON()), 150);
@@ -202,7 +239,7 @@ export function Dock({ model }: { model: AppModel }) {
 
   return (
     <div className="dock" data-testid="dock">
-      <DockviewReact components={components} onReady={onReady} theme={themeDark} leftHeaderActionsComponent={headerActions} rightHeaderActionsComponent={ParticleGroupActions} watermarkComponent={() => <div className="dock-empty">Все панели закрыты — открой нужные в меню «Панели» в шапке.</div>} />
+      <DockviewReact components={components} onReady={onReady} theme={themeDark} leftHeaderActionsComponent={headerActions} rightHeaderActionsComponent={GroupActions} popoutUrl={POPOUT_URL} watermarkComponent={() => <div className="dock-empty">Все панели закрыты — открой нужные в меню «Панели» в шапке.</div>} />
     </div>
   );
 }

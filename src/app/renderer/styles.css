@@ -765,3 +765,8 @@ button.br-twist[aria-expanded="false"] .br-glyph, .br-chev.shut .br-glyph { tran
 .ctx-menu .br-swatch.reset { background: transparent; border-color: var(--line); }
 .br-settings { width: 340px; }
 .br-settings .kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 10px; align-items: center; }
+
+/* шапка группы дока: кнопки справа (открепить, в отдельное окно ОС) */
+.dock-group-actions { display: flex; align-items: center; height: 100%; padding-right: 2px; }
+.dock-group-actions:empty { display: none; }
+.dock-popout { padding: 0 6px; font-size: 13px; }

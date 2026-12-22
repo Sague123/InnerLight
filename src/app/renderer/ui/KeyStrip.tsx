@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useHostDocument } from './DockWindows.js';
 import type { KeyT } from '../../../core/schema.js';
 import { handleModeCommands, comps, easeCommands, editKeyCommands, type FoundKey, type KeyRef } from '../keys-edit.js';
 import { KEY_TYPES, parseTime } from '../graph-math.js';
 import { paramRef } from '../params.js';
 import { formatTime } from '../timeline-math.js';
 import type { AppModel } from '../model.js';
+import { allWindows } from '../host-windows.js';
 
 const EASE_LABEL: Record<KeyT['ease'], string> = { bezier: 'Безье', linear: 'Линейный', ease: 'Плавный', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом', hold: 'Ступенька' };
 /** Остальные пресеты изгиба — в том же меню, ниже основных четырёх. */
@@ -23,6 +25,7 @@ export function KeyStrip({ model, found, refs, origin = 0, originHint, compact =
   /** Тесная панель («Монтаж»): без «К ключу» и «Удалить», короче подписи. */
   compact?: boolean;
 }) {
+  const hostDoc = useHostDocument(); // панель может быть в окне на другом мониторе — всплывающее там же
   const doc = model.doc!;
   const primary = found.at(-1)!;
   const [open, setOpen] = useState(false);
@@ -50,15 +53,15 @@ export function KeyStrip({ model, found, refs, origin = 0, originHint, compact =
       e.stopPropagation(); e.preventDefault();
       setOpen(false);
       // за mousedown придёт click — тоже глушим, один раз
-      window.addEventListener('click', swallowClick, { capture: true, once: true });
-      setTimeout(() => window.removeEventListener('click', swallowClick, true), 400);
+      allWindows.addEventListener('click', swallowClick, { capture: true, once: true });
+      setTimeout(() => allWindows.removeEventListener('click', swallowClick, true), 400);
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); setOpen(false); btn.current?.focus(); } };
     // и mousedown («Сцена»), и pointerdown («Монтаж») — графы слушают разные события
-    window.addEventListener('mousedown', onDown, true);
-    window.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('keydown', onKey, true);
-    return () => { window.removeEventListener('mousedown', onDown, true); window.removeEventListener('pointerdown', onDown, true); window.removeEventListener('keydown', onKey, true); };
+    allWindows.addEventListener('mousedown', onDown, true);
+    allWindows.addEventListener('pointerdown', onDown, true);
+    allWindows.addEventListener('keydown', onKey, true);
+    return () => { allWindows.removeEventListener('mousedown', onDown, true); allWindows.removeEventListener('pointerdown', onDown, true); allWindows.removeEventListener('keydown', onKey, true); };
   }, [open]);
 
   const eases = new Set(found.map((f) => f.key.ease));
@@ -113,7 +116,7 @@ export function KeyStrip({ model, found, refs, origin = 0, originHint, compact =
                 <span className="tick">{common === k ? '✓' : ''}</span>{EASE_LABEL[k]}
               </button>
             ))}
-          </div>, document.body)}
+          </div>, hostDoc.body)}
       </span>
       <input className="strip-field mono" aria-label="Время ключа" title={`${found.length > 1 ? 'Время основного ключа; правка сдвигает всю группу' : 'Время ключа'}: мм:сс.хх${originHint ? ` · ${originHint}` : ''}`}
         value={draft?.field === 'time' ? draft.text : formatTime(primary.t - origin)}

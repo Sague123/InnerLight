@@ -16,6 +16,7 @@ import { MATERIAL_PRESETS } from '../../../core/material-presets.js';
 import { BUILTIN_HDRI } from '../render/assets.js';
 import { clipLine, dbLabel, dbToGain, DB_FLOOR, DB_MAX, extOf, gainToDb } from '../inspector-math.js';
 import { Num, NumField, Params, Popover, Text } from './ParamRows.js';
+import { queryAllWindows } from '../host-windows.js';
 
 export { Params, Num, ValueEditor } from './ParamRows.js';
 
@@ -26,7 +27,8 @@ export function Inspector({ model }: { model: AppModel }) {
   useEffect(() => {
     const p = model.focusPath;
     if (!p) return;
-    const el = document.querySelector(`[data-path="${CSS.escape(p)}"]`);
+    // инспектор может быть в окне вынесенной панели
+    const el = queryAllWindows(`[data-path="${CSS.escape(p)}"]`);
     if (!el) return;
     el.scrollIntoView({ block: 'center' });
     (el.querySelector('input, select') as HTMLElement | null)?.focus();

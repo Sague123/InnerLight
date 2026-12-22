@@ -14,6 +14,8 @@ import { HelpDialog } from './HelpDialog.js';
 import { HotkeysDialog } from './HotkeysDialog.js';
 import { ProjectSettings } from './ProjectSettings.js';
 import { EffectBrowser } from './EffectBrowser.js';
+import { allWindows, focusedDocument } from '../host-windows.js';
+import { createPortal } from 'react-dom';
 
 export const useModel = (m: AppModel) => useSyncExternalStore(m.subscribe, m.getVersion);
 
@@ -26,10 +28,11 @@ export function App({ model }: { model: AppModel }) {
     if (cmd === 'import') void model.importAudio();
     if (cmd === 'importMedia') void model.importMedia();
     if (cmd === 'collect') void model.collectFiles();
-    // в поле ввода Ctrl/Cmd+Z отменяет набор текста, а не правку проекта
-    const typing = !!(document.activeElement as HTMLElement | null)?.closest('input, textarea');
-    if (cmd === 'undo') typing ? document.execCommand('undo') : model.undo();
-    if (cmd === 'redo') typing ? document.execCommand('redo') : model.redo();
+    // в поле ввода Ctrl/Cmd+Z отменяет набор текста, а не правку проекта; поле может быть и в окне панели
+    const doc = focusedDocument();
+    const typing = !!(doc.activeElement as HTMLElement | null)?.closest('input, textarea');
+    if (cmd === 'undo') typing ? doc.execCommand('undo') : model.undo();
+    if (cmd === 'redo') typing ? doc.execCommand('redo') : model.redo();
     if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') {
       const handled = !typing && (cmd === 'selectAll' ? model.selectAll() : (model.mode === 'scene' || model.focusArea === 'keys') && (cmd === 'copy' ? model.copyKeys() : cmd === 'paste' ? model.pasteKeys() : model.copyKeys() && (model.deleteSelected(), true)));
       if (!handled) window.innerlight.editNative(cmd);
@@ -41,7 +44,10 @@ export function App({ model }: { model: AppModel }) {
       {model.project ? <Shell model={model} /> : <Welcome model={model} />}
       {model.project && model.paletteOpen && <Palette model={model} />}
       {model.keyOperation && <KeyOperationDialog model={model} operation={model.keyOperation} />}
-      {model.project && model.menu && <ContextMenu model={model} {...model.menu} />}
+      {model.project && model.menu && (model.menu.win && model.menu.win !== window
+        // щёлкнули в окне вынесенной панели — меню там же, а не в главном окне
+        ? createPortal(<ContextMenu model={model} {...model.menu} />, model.menu.win.document.body)
+        : <ContextMenu model={model} {...model.menu} />)}
       {model.project && model.lyricsOpen && <LyricsDialog model={model} />}
       {model.project && model.helpOpen && <HelpDialog model={model} />}
       {model.project && model.hotkeysOpen && <HotkeysDialog model={model} />}
@@ -116,7 +122,7 @@ function useKeys(model: AppModel) {
       e.preventDefault();
       a.run(model);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    allWindows.addEventListener('keydown', onKey);
+    return () => allWindows.removeEventListener('keydown', onKey);
   }, [model]);
 }
