@@ -16,6 +16,7 @@ import type { ProjectDoc } from '../../src/core/schema.js';
 import { Store } from '../../src/core/store.js';
 import { resolveFfmpeg } from '../../src/node/export.js';
 import { saveProject } from '../../src/node/project-file.js';
+import { seekVideo } from '../../src/app/renderer/render/video-seek.js';
 import { launch, out, webglOk } from './launch.js';
 
 type Cmd = Record<string, unknown>;
@@ -130,6 +131,26 @@ describe('один файл, независимое время', () => {
     expect(await withModel<number>('return m.media.videos.decoders;')).toBeLessThanOrEqual(6);
     for (const t of [4.75, 4.1, 4.5]) { mixed.set(t, await preview(t)); expect(steps(mixed.get(t)!), `GIF ${t}`).toEqual(gifSteps(t)); }
   });
+
+  it('декодер: сразу после чужой перемотки снимается свой кадр, а не прежний', async () => {
+    const r = await withModel<{ n: number; wrong: string[] }>(`const seekVideo = ${seekVideo.toString()};
+      const { url } = await window.innerlight.mediaPreview(m.project.dir, m.doc.media.find((x) => x.id === 'v').file, 'video', false);
+      const v = document.createElement('video'); v.crossOrigin = 'anonymous'; v.muted = true;
+      await new Promise((ok, bad) => { v.onloadeddata = ok; v.onerror = bad; v.src = url; });
+      const g = new OffscreenCanvas(320, 180).getContext('2d', { willReadFrequently: true });
+      const read = () => { g.drawImage(v, 0, 0, 320, 180); const d = g.getImageData(0, 90, 320, 1).data; let n = 0; for (let b = 0; b < 8; b++) if (d[(b * 40 + 20) * 4] > 128) n |= 1 << b; return n; };
+      const tick = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
+      const at = (i) => (i + 0.5) / ${SRC_FPS}, res = { n: 0, wrong: [] };
+      for (let k = 0; k < 150; k++) {
+        const a = (k * 37) % 140, i = (k * 53 + 20) % 140;
+        v.currentTime = at(a);
+        while (v.seeking) await tick(); // встал, а событие seeked ещё в очереди
+        await seekVideo(v, at(i), 1 / ${SRC_FPS}, () => { const f = new VideoFrame(v), x = f.timestamp / 1e6; f.close(); return x; });
+        res.n++; const got = read(); if (got !== i) res.wrong.push(a + ' → ' + i + ': ' + got);
+      }
+      return res;`);
+    expect(r).toEqual({ n: 150, wrong: [] });
+  }, 60000);
 
   it('пререндер и экспорт — те же кадры, что превью', async () => {
     if (!gl) return;

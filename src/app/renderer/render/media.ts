@@ -8,6 +8,7 @@ import { frameCountOf, mediaOf, mediaTime, videoFrameIndex } from '../../../core
 import type { MediaT, ProjectDoc } from '../../../core/schema.js';
 import { isData } from '../../../core/draw-order.js';
 import { scenesOf, type ShotFrame } from '../../../core/evaluate.js';
+import { seekVideo } from './video-seek.js';
 import { VideoPool, type Captured, type VideoPort, type VideoWant } from './video-pool.js';
 
 export interface MediaApi {
@@ -108,11 +109,9 @@ class VideoElementPort implements VideoPort<THREE.Texture> {
     });
   }
   open(url: string) { this.el.pause(); return this.#until('loadeddata', () => { this.el.src = url; }); }
-  seek(t: number) {
-    const el = this.el;
-    if (!el.paused) el.pause();
-    if (this.ready && Math.abs(el.currentTime - t) < 1e-3) return Promise.resolve();
-    return this.#until('seeked', () => { el.currentTime = t; });
+  seek(t: number, frame: number) {
+    if (!this.el.paused) this.el.pause();
+    return seekVideo(this.el, t, frame, () => { const f = new VideoFrame(this.el), at = f.timestamp / 1e6; f.close(); return at; });
   }
   play(t: number, rate: number) {
     const el = this.el;

@@ -20,7 +20,8 @@ export interface VideoPort<T> {
   /** Кадр момента time уже можно показывать. */
   readonly ready: boolean;
   open(url: string): Promise<void>;
-  seek(t: number): Promise<void>;
+  /** Встать на середину кадра t; готово — когда картинка в декодере именно этого кадра. frame — длина кадра, с. */
+  seek(t: number, frame: number): Promise<void>;
   play(t: number, rate: number): void;
   rate(rate: number): void;
   jump(t: number): void;
@@ -302,7 +303,7 @@ export class VideoPool<T> {
     s.served = ++this.#seq;
     try {
       if (d.file !== w.file) { d.file = ''; await this.#guard(d.port.open(w.url)); d.file = w.file; }
-      await this.#guard(d.port.seek((w.index + 0.5) / (w.fps || 30)));
+      await this.#guard(d.port.seek((w.index + 0.5) / (w.fps || 30), 1 / (w.fps || 30)));
       if (d.owner === s) d.shown = true;
       const frame = await this.#guard(d.port.capture());
       if (this.#closed) { frame.dispose(); return; }
