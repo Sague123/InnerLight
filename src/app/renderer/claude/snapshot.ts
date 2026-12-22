@@ -17,7 +17,8 @@ async function frameFor(doc: ProjectDoc, dir: string | null, t: number) {
   if (media?.dir !== dir) { media?.dispose(); media = new MediaTextures(window.innerlight, dir, true); }
   r.media = media;
   await media.prepare(doc);
-  await media.prepareFrame(doc, frame.tracks.flatMap((x) => x.shots));
+  const extra = r.temporalTimes(frame, doc).flatMap((ts) => evaluate(doc, ts).tracks.flatMap((x) => x.shots));
+  await media.prepareFrame(doc, frame.tracks.flatMap((x) => x.shots), extra);
   return frame;
 }
 
@@ -90,3 +91,6 @@ export async function measureLayer(doc: ProjectDoc, dir: string | null, t: numbe
     camera: pose ? { position: pose.position.map(r3), target: pose.target.map(r3), fov: r3(pose.fov) } : null,
   };
 }
+
+/** Для автотестов: сколько промежуточных целей выделил рендерер замеров (не растёт с числом выборок Motion Blur). */
+export const fxTargetCount = () => r?.fxTargetCount ?? 0;

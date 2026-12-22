@@ -387,6 +387,14 @@ for (const type of MOTION_TYPES) {
   } });
 }
 
+// Временной Motion Blur — ЛОКАЛЬНЫЙ эффект слоя: рендерер собирает сцену в моменты затвора и накапливает кадры слоя (см. core/motion/temporal.ts).
+// В пост шота его нет намеренно: размытие всей сцены по времени — это глобальный затвор экспорта, подменять им локальный эффект нельзя.
+register({ kind: 'effect', type: 'motionBlur', label: MOTION_SPECS.motionBlur.label, params: MOTION_SPECS.motionBlur.params, fx: {
+  version: 1, category: 'Размытие', targets: ['layer'], pipeline: 'motion-multipass',
+  requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+  alpha: 'premultiplied', enabled: true, mix: false,
+} });
+
 /* ───────────── Материал (свойство объекта) ───────────── */
 
 register({

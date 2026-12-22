@@ -38,7 +38,7 @@ describe('Motion FX 25C в общем FX-реестре', () => {
       for (const [k, p] of Object.entries(MOTION_SPECS[type].params)) expect(spec.params[k], `${type}.${k}`).toEqual(p);
     }
     for (const type of ['blur', 'zoomBlur']) expect(getSpec('effect', type)?.fx?.pipeline).toBe('legacy-hybrid');
-    expect(getSpec('effect', 'motionBlur')).toBeUndefined();
+    expect(getSpec('effect', 'motionBlur')).toBeDefined();   // временной — отдельный коммит, см. tests/motion-temporal.test.ts
     expect(getSpec('effect', 'shake')!.params.amount).toMatchObject({ min: 0, max: 600, work: [0, 120], unit: 'px @1080', hint: expect.any(String) });
   });
   it('значения параметров проверяются по реестру (в т.ч. vec2 и enum)', () => {

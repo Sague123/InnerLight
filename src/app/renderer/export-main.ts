@@ -22,9 +22,13 @@ async function main() {
     const media = new MediaTextures(api, job.dir, true);
     r.media = media;
     await media.prepare(job.doc);
+    // глобальный затвор (mb > 1) уже усредняет подкадры: локальный Motion Blur слоёв тогда не размывает второй раз
+    r.globalShutter = job.mb > 1;
     const frameAt = async (t: number): Promise<Frame> => {
       const f = evaluate(job.doc, t);
-      await media.prepareFrame(job.doc, f.tracks.flatMap((x) => x.shots));
+      // выборки затвора локального Motion Blur: кадры видео на эти моменты подгружаются заранее (рендер синхронный)
+      const extra = r.temporalTimes(f, job.doc).flatMap((ts) => evaluate(job.doc, ts).tracks.flatMap((x) => x.shots));
+      await media.prepareFrame(job.doc, f.tracks.flatMap((x) => x.shots), extra);
       return f;
     };
     const gl = r.renderer.getContext();

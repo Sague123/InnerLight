@@ -20,6 +20,8 @@ type Entry =
   | { state: 'gif'; tex: THREE.Texture; frames: ImageBitmap[]; ends: number[]; shown: number }
   | { state: 'video'; tex: THREE.VideoTexture; el: HTMLVideoElement };
 
+/** Сколько разных кадров видео на файл готовим сверх текущего под выборки затвора (память: кадр до 4K ≈ 33 МБ). */
+const MAX_EXTRA = 8;
 const key = (m: MediaT) => `${m.id}|${m.file}`;
 const mime = (file: string) => {
   const e = file.split('.').pop()!.toLowerCase();
@@ -80,6 +82,11 @@ export class MediaTextures {
   onFrame: () => void = () => {};
   /** Точные кадры видео для экспорта: «id|кадр» → текстура кадра. */
   #exact = new Map<string, THREE.DataTexture>();
+  /**
+   * Идёт сборка выборок затвора (временной Motion Blur): превью не перематывает <video> (оно показывает один кадр), экспорт берёт ближайший
+   * из подготовленных кадров, если точного на этот момент нет (см. `prepareFrame(..., extra)`).
+   */
+  sampling = false;
   /** Видео в превью ещё не встало на нужный кадр (такой кадр нельзя класть в пререндер). */
   stale = false;
 
@@ -158,8 +165,16 @@ export class MediaTextures {
 
   /** Текстура файла на момент t файла (null — не загружен или нечего показывать). clock — время трека (для скорости прокси). */
   texture(m: MediaT, t: number, clock?: number): THREE.Texture | null {
-    if (m.kind === 'video' && this.exact) return this.#exact.get(`${m.id}|${videoFrameIndex(m, t)}`) ?? null;
+    if (m.kind === 'video' && this.exact) {
+      const i = videoFrameIndex(m, t);
+      const hit = this.#exact.get(`${m.id}|${i}`);
+      if (hit || !this.sampling) return hit ?? null;
+      let best: THREE.DataTexture | null = null, bd = Infinity;
+      for (const [k, tex] of this.#exact) { const [id, idx] = k.split('|'); if (id !== m.id) continue; const d = Math.abs(Number(idx) - i); if (d < bd) { bd = d; best = tex; } }
+      return best;
+    }
     const e = this.#entries.get(key(m));
+    if (this.sampling && e?.state === 'video') return e.tex;
     if (!e || e.state === 'loading') { if (!e) void this.#load(m); this.stale = true; return null; }
     if (e.state === 'image') return e.tex;
     if (e.state === 'gif') {
@@ -199,8 +214,10 @@ export class MediaTextures {
   }
 
   /** Экспорт: загрузить точные кадры видео для всех медиа-слоёв, видимых в кадре (лишние из прошлых кадров — выбросить). */
-  async prepareFrame(doc: ProjectDoc, shots: ShotFrame[]) {
+  async prepareFrame(doc: ProjectDoc, current: ShotFrame[], extra: ShotFrame[] = []) {
     if (!this.exact || !this.api.mediaFrame) return;
+    // extra — шоты на моменты выборок затвора: их кадры нужны только как «ближайшие», берём не больше MAX_EXTRA различных на файл (память)
+    const shots = [...current, ...this.#limitExtra(doc, extra, current)];
     const want = new Set<string>();
     for (const shot of shots) for (const l of shot.layers) {
       if (l.type !== 'media') continue;
@@ -231,6 +248,27 @@ export class MediaTextures {
         this.#exact.set(k, tex);
       }
     }
+  }
+
+  /** Выборки затвора: оставить шоты, дающие не больше MAX_EXTRA новых кадров на файл (остальные возьмут ближайший подготовленный). */
+  #limitExtra(doc: ProjectDoc, extra: ShotFrame[], current: ShotFrame[]): ShotFrame[] {
+    const seen = new Map<string, Set<number>>();
+    const note = (shot: ShotFrame, commit: boolean): boolean => {
+      const add: [string, number][] = [];
+      for (const l of shot.layers) {
+        if (l.type !== 'media') continue;
+        const m = mediaOf(doc, l);
+        if (!m || m.kind !== 'video' || !m.fps) continue;
+        for (const index of frameIndices(m, l.params, l.time)) if (!seen.get(m.id)?.has(index)) add.push([m.id, index]);
+      }
+      const per = new Map<string, number>();
+      for (const [id] of add) per.set(id, (per.get(id) ?? 0) + 1);
+      if (!commit && [...per].some(([id, n]) => (seen.get(id)?.size ?? 0) + n > MAX_EXTRA + 2)) return false;
+      for (const [id, index] of add) { const set = seen.get(id) ?? new Set<number>(); set.add(index); seen.set(id, set); }
+      return true;
+    };
+    for (const shot of current) note(shot, true);
+    return extra.filter((shot) => note(shot, false));
   }
 
   dispose() {

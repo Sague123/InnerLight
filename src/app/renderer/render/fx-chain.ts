@@ -178,7 +178,7 @@ void main() {
 type ShaderName = keyof typeof SHADERS;
 
 /** Эффекты, которые цепочка умеет (эхо — вместе с FrameRenderer). */
-export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur']);
+export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur', 'motionBlur']);
 /** Эффекты поста, которых нет в финальном шейдере — их пост прогоняет через цепочку. */
 export const POST_CHAIN_ONLY = new Set(['goo', 'glitch', 'mirror', 'pixelate', 'echo', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur']);
 
@@ -233,6 +233,9 @@ export class FxChain {
     this.#used.push(t);
     return t;
   }
+
+  /** Сколько целей (в пуле и в работе) выделено — для проверки, что память не растёт с числом выборок затвора. */
+  get targetCount(): number { let n = this.#used.length; for (const l of this.#pool.values()) n += l.length; return n; }
 
   /** Вернуть все временные цели в пул (кроме keep). */
   release(keep: THREE.WebGLRenderTarget[] = []) {
@@ -333,6 +336,44 @@ export class FxChain {
     const plan = planMotion(type, p as Partial<MotionParams>, { width: w, height: h, quality: 'final', fps: this.context.fps });
     if (isIdentityPlan(plan.passes)) return null;
     return this.#multipass(input, w, h, plan.passes, MOTION_PASSES, MOTION_HEAD, (shader, sampler) => MOTION_NEAREST[shader]?.includes(sampler) ?? false, 'motion');
+  }
+
+  /** Один шаг накопления времени: out = tex·w (+ acc). Читает по центрам текселей. */
+  #accumulate(tex: THREE.Texture, acc: THREE.Texture | null, out: THREE.WebGLRenderTarget, w: number) {
+    const name = 'motion:' + (acc ? 'mAcc' : 'mAccFirst');
+    let mat = this.#keyMats.get(name);
+    if (!mat) {
+      mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: MOTION_HEAD + MOTION_PASSES[acc ? 'mAcc' : 'mAccFirst'], depthTest: false, depthWrite: false, transparent: false, blending: THREE.NoBlending, toneMapped: false, uniforms: { tex: { value: tex }, acc: { value: tex }, uW: { value: 1 }, res: { value: new THREE.Vector2(1, 1) } } });
+      this.#keyMats.set(name, mat);
+    }
+    const u = mat.uniforms;
+    u.tex!.value = tex; u.acc!.value = acc ?? tex; u.uW!.value = w; (u.res!.value as THREE.Vector2).set(out.width, out.height);
+    const nearest = [tex, ...(acc ? [acc] : [])], saved = nearest.map((x) => [x.minFilter, x.magFilter] as const);
+    for (const x of nearest) { x.minFilter = THREE.NearestFilter; x.magFilter = THREE.NearestFilter; x.needsUpdate = true; }
+    try {
+      this.#quad.material = mat;
+      this.renderer.setRenderTarget(out);
+      this.#quad.render(this.renderer);
+    } finally { nearest.forEach((x, i) => { x.minFilter = saved[i]![0]; x.magFilter = saved[i]![1]; x.needsUpdate = true; }); }
+  }
+
+  /**
+   * Временное накопление: out = Σ weights[k]·sample(k) (premultiplied, линейный свет, half-float — HDR не клипуется).
+   * Последовательно: в памяти только аккумулятор и текущая выборка; всё, что выборка создала в пуле, возвращается сразу после добавления.
+   */
+  accumulate(w: number, h: number, weights: readonly number[], sample: (k: number) => THREE.Texture): THREE.Texture {
+    let acc: THREE.WebGLRenderTarget | null = null;
+    for (let k = 0; k < weights.length; k++) {
+      const before = new Set(this.#used);
+      const tex = sample(k);
+      const out = this.rt(w, h);
+      this.#accumulate(tex, acc?.texture ?? null, out, weights[k]!);
+      for (const t of this.#used.slice()) if (!before.has(t) && t !== out) this.#retire(t);
+      if (acc) this.#retire(acc);
+      acc = out;
+    }
+    if (!acc) throw new Error('motionBlur: нет выборок');
+    return acc.texture;
   }
 
   /** Один проход: шейдер name над tex → out (null — экран/текущая цель не меняется). */

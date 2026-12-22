@@ -13,6 +13,7 @@ import { AssetStore, EnvCache } from './assets.js';
 import { buildText3D, glyphFontReady, glyphFontTried, loadGlyphFont } from './glyphs.js';
 import { defaultMaterial, syncMaterial, type AnyMaterial } from './materials.js';
 import { CHAIN_FX, FxChain, POST_CHAIN_ONLY, type ChainItem } from './fx-chain.js';
+import { temporalTaps, type TemporalTaps } from '../../../core/motion/temporal.js';
 import { cameraPose, type CameraPose } from '../../../core/camera.js';
 import { ParticleSim, type ParticleFrame } from '../../../core/particles.js';
 import type { Frame, InstanceFrame, LayerFrame, ShotFrame, TrackFrame } from '../../../core/evaluate.js';
@@ -188,6 +189,12 @@ export class FrameRenderer {
   #fxLayers: { l: LayerFrame; ch: number }[] = [];
   #postChain: ChainItem[] = [];
   #ctx: { doc: ProjectDoc; shot: ShotFrame; hidden?: ReadonlySet<string>; t: number; cam: THREE.Camera } | null = null;
+  /** Экспорт с глобальным затвором (`mb > 1`) ставит true: локальный Motion Blur тогда ничего не размывает (нет двойного размытия). */
+  globalShutter = false;
+  /** Выделено промежуточных целей цепочки эффектов (диагностика/тесты памяти). */
+  get fxTargetCount(): number { return this.#chain.targetCount; }
+  /** Идёт сборка выборок затвора: вложенный Motion Blur не запускается (рекурсии нет), видео не перематывается. */
+  #sampling = false;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -464,13 +471,73 @@ export class FrameRenderer {
       if (ch === undefined) { const e = this.#chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
       out.push(this.#isolate(ch, w, h));
     }
-    // вернуть сцену в текущий момент
+    this.#restoreScene();
+    return out;
+  }
+
+  /** Вернуть сцену в текущий момент кадра (после выборок эха или затвора). */
+  #restoreScene() {
+    const ctx = this.#ctx!;
     this.#t = ctx.t;
     this.#sceneT = ctx.shot.time;
     const scene = this.#build(ctx.shot, ctx.doc, ctx.hidden).scene;
     this.#lightText(ctx.shot, scene);
     this.#assignChannels(ctx.shot);
+  }
+
+  /** Качество выборок затвора: экспорт и замеры (точные кадры видео) — все выборки, живое превью — половина. */
+  get #temporalQuality(): 'final' | 'preview' { return this.media?.exact ? 'final' : 'preview'; }
+
+  #tapsFor(mb: InstanceFrame, doc: ProjectDoc, t: number): TemporalTaps {
+    return temporalTaps(mb.params, { fps: doc.comp.fps, duration: doc.comp.duration, quality: this.#temporalQuality, globalShutter: this.globalShutter }, t);
+  }
+
+  /**
+   * Моменты, в которые кадру нужны выборки затвора (временной Motion Blur слоёв). Экспорт заранее подгружает кадры видео на эти моменты
+   * (`MediaTextures.prepareFrame`): сам рендер синхронный и ждать декодер не может.
+   */
+  temporalTimes(frame: Frame, doc: ProjectDoc): number[] {
+    const out: number[] = [];
+    for (const tr of frame.tracks) for (const shot of tr.shots) for (const l of shot.layers) {
+      const mb = l.stack.find((i) => i.type === 'motionBlur');
+      if (mb && needsChain(l)) out.push(...this.#tapsFor(mb, doc, frame.t).times);
+    }
     return out;
+  }
+
+  /**
+   * Кадр слоя как среднее выборок затвора. Каждая выборка — `evaluate(doc, t_k)`: сцена шота пересобирается на этот момент
+   * (скорость, ремап, реверс и стоп-кадр шота и слоя берутся из документа), слой изолируется и проходит эффекты, стоящие ДО Motion Blur
+   * (Shake, Keying, Glow… двигаются вместе со слоем и тоже размываются); эффекты ПОСЛЕ него применяются к накопленному кадру один раз.
+   * Накопление последовательное — память ограничена аккумулятором и одной выборкой.
+   */
+  #temporalLayer(l: LayerFrame, mb: InstanceFrame, taps: TemporalTaps, w: number, h: number): THREE.Texture {
+    const ctx = this.#ctx!;
+    const empty = () => { const e = this.#chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); return e.texture; };
+    this.#sampling = true;
+    if (this.media) this.media.sampling = true;
+    try {
+      return this.#chain.accumulate(w, h, taps.weights, (k) => {
+        const tk = taps.times[k]!;
+        const past = Math.abs(tk - ctx.t) < 1e-9 ? ctx.shot : frameShot(evaluate(ctx.doc, tk), ctx.shot.id);
+        const pl = past?.layers.find((x) => x.id === l.id);
+        if (!past || !pl) return empty();       // слоя в этот момент нет — вклад прозрачный (слой появляется/исчезает внутри затвора)
+        this.#t = tk;
+        this.#sceneT = past.time;
+        const scene = this.#build(past, ctx.doc, ctx.hidden).scene;
+        this.#lightText(past, scene);
+        this.#assignChannels(past);
+        const ch = this.#fxLayers.find((x) => x.l.id === l.id)?.ch;
+        if (!ch) return empty();
+        const list = fxOf(pl), at = list.findIndex((i) => i.id === mb.id);
+        const before = (at < 0 ? list : list.slice(0, at)).filter((i) => i.type !== 'motionBlur');
+        return this.#chain.run(this.#isolate(ch, w, h), w, h, before.map((fx) => ({ fx, w: 1 })), tk);
+      });
+    } finally {
+      this.#sampling = false;
+      if (this.media) this.media.sampling = false;
+      this.#restoreScene();
+    }
   }
 
   #composeLayers(write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
@@ -481,10 +548,14 @@ export class FrameRenderer {
     layers.forEach(({ l }, i) => {
       const ch = this.#fxLayers.find((x) => x.l.id === l.id)?.ch;
       if (!ch) return;
-      let img = this.#isolate(ch, w, h);
+      // Временной Motion Blur: до него — внутри выборок, после — на накопленном кадре; вложенный запуск и тождественные настройки пропускаются
+      const list = fxOf(l), mbAt = this.#sampling ? -1 : list.findIndex((i) => i.type === 'motionBlur');
+      const taps = mbAt >= 0 ? this.#tapsFor(list[mbAt]!, this.#ctx!.doc, this.#ctx!.t) : null;
+      let img = taps && !taps.identity ? this.#temporalLayer(l, list[mbAt]!, taps, w, h) : this.#isolate(ch, w, h);
       const echo = l.stack.find((x) => x.type === 'echo');
       if (echo) img = this.#chain.composeEcho(img, this.#echoFrames(l.id, echo, w, h), w, h, echo);
-      img = this.#chain.run(img, w, h, fxOf(l).map((fx) => ({ fx, w: 1 })), this.#ctx!.t);
+      const rest = (taps && !taps.identity ? list.slice(mbAt + 1) : list).filter((i) => i.type !== 'motionBlur');
+      img = this.#chain.run(img, w, h, rest.map((fx) => ({ fx, w: 1 })), this.#ctx!.t);
       const out = i === layers.length - 1 ? write : this.#chain.rt(w, h);
       this.#chain.over(base, img, out);
       base = out.texture;
