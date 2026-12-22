@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { makeInstance, makeLayer, makeParam, makeShot } from './defaults.js';
 import { getAt, type Patch, type Path } from './patch.js';
 import { checkExpr } from './expr.js';
-import { evalContext, evaluateParam, shotSceneTime, timeWarp } from './evaluate.js';
+import { evalContext, evaluateParam, shotSceneTime, timeWarp, onTrackClock } from './evaluate.js';
 import { getSpec, isAnimatable, MEDIA_SPACES, TIME_MODES, type NodeKind, type ParamSpec } from './registry.js';
 import { remapToSpeed, speedToRemap, type PlainKey } from './timewarp.js';
 import {
@@ -670,7 +670,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       if (!comp || index < 0) throw new CommandError('not_found', 'объект композиции не найден');
       const source = comp.layers[index]!;
       const prefix = `compositions/${comp.id}/layers/${source.id}`;
-      if (source.parent || comp.layers.some((l) => l.parent === source.id) || [source.params, ...source.stack.map((i) => i.params)].flatMap((ps) => Object.values(ps)).some((p) => p.expr || p.behaviors.length || p.keys.some((k) => !('s' in k.time))) || doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'дублирование объектов со связями, привязанными ключами или выражениями пока не поддержано');
+      if (source.parent || comp.layers.some((l) => l.parent === source.id) || [source.params, ...source.stack.filter((i) => !onTrackClock(i)).map((i) => i.params)].flatMap((ps) => Object.values(ps)).some((p) => p.expr || p.behaviors.length || p.keys.some((k) => !('s' in k.time))) || doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'дублирование объектов со связями, привязанными ключами или выражениями пока не поддержано');
       const copy = structuredClone(source); copy.id = ctx.newId('l'); copy.name = `${source.name} копия`.slice(0, 200); delete copy.transition;
       for (const item of copy.stack) item.id = ctx.newId('fx');
       for (const ps of [copy.params, ...copy.stack.map((i) => i.params)]) for (const param of Object.values(ps)) for (const key of param.keys) key.id = ctx.newId('k');
@@ -684,7 +684,8 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const round = (n: number) => Math.round(n * 10000) / 10000;
       const start = round(range.start + cmd.delta), end = round(range.end + cmd.delta);
       if (start < 0 || end > comp.duration + 1e-6) throw new CommandError('invalid', 'интервал вне композиции');
-      const params = [...Object.entries(layer.params).map(([name, p]) => ({ p, path: P('compositions', comp.id, 'layers', layer.id, 'params', name) })), ...layer.stack.flatMap((item) => Object.entries(item.params).map(([name, p]) => ({ p, path: P('compositions', comp.id, 'layers', layer.id, 'stack', item.id, 'params', name) })))];
+      // удары эффектов с часами трека стоят на родительском таймлайне: слой внутри едет, они — нет
+      const params = [...Object.entries(layer.params).map(([name, p]) => ({ p, path: P('compositions', comp.id, 'layers', layer.id, 'params', name) })), ...layer.stack.filter((item) => !onTrackClock(item)).flatMap((item) => Object.entries(item.params).map(([name, p]) => ({ p, path: P('compositions', comp.id, 'layers', layer.id, 'stack', item.id, 'params', name) })))];
       if (params.some(({p}) => p.expr || p.behaviors.length)) throw new CommandError('conflict', 'перенос слоёв с выражениями или поведениями пока не поддержан');
       const tc = timeContext(doc);
       if (params.some(({p}) => p.keys.some((k) => 's' in k.time && k.time.s + cmd.delta < -1e-6))) throw new CommandError('conflict', 'скрытый ключ вышел бы раньше нуля');

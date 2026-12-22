@@ -78,14 +78,22 @@ export function evalContext(doc: ProjectDoc): EvalContext {
  * Откуда считать процедурное движение параметра: прежний путь (зерно шума) и сдвиг до времени клипа.
  * У обычных путей сдвига нет; у содержимого собранной композиции — из её origin и salt слоя.
  */
-function phaseOf(ctx: EvalContext, path: string): { path: string; dt: number; lead: number } {
-  if (!path.startsWith('compositions/')) return { path, dt: 0, lead: 0 };
+function phaseOf(ctx: EvalContext, path: string, track = false): { path: string; dt: number; lead: number; zero: number } {
+  if (!path.startsWith('compositions/')) return { path, dt: 0, lead: 0, zero: 0 };
   const segs = path.split('/');
   const comp = ctx.comps.get(segs[1]!), o = comp?.origin;
   const salt = segs[2] === 'layers' ? comp?.layers.find((l) => l.id === segs[3])?.salt : undefined;
   const at = salt ? [salt, ...segs.slice(4)].join('/') : o ? [o.path, ...segs.slice(2)].join('/') : path;
-  return { path: at, dt: o?.time ?? 0, lead: o?.lead ?? 0 };
+  // эффект с часами трека получает уже время трека: сдвигать его не надо, а начало исходного шота — там же, на треке
+  const dt = o?.time ?? 0, lead = o?.lead ?? 0;
+  return track ? { path: at, dt: 0, lead, zero: dt + lead } : { path: at, dt, lead, zero: lead };
 }
+
+/**
+ * «Часы: track» (контракт 25C): параметры эффекта идут по времени родительского таймлайна — там, где метки и плейхед, — а не
+ * по времени сцены. На любой глубине вложенности это один и тот же реальный момент, поэтому и ключи хранятся во времени трека.
+ */
+export const onTrackClock = (inst: { params: Record<string, ParamT> }): boolean => inst.params.clock?.value === 'track';
 
 /** Моменты событий для триггера: доли сетки, удары анализа, метки или заданные моменты. Отсортированы. */
 export function eventTimes(ctx: EvalContext, params: Record<string, ValueT | undefined>): number[] {
@@ -166,7 +174,7 @@ function applyBehavior(ctx: EvalContext, b: BehaviorT, v: ValueT, t: number, sal
  * Значение параметра в момент t. t — время сцены (ключи, wiggle, выражения); real — реальное время трека
  * (триггеры на доли, удары и метки). Вне замедленного шота они совпадают.
  */
-export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: string, realT?: number): ValueT {
+export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: string, realT?: number, track = false): ValueT {
   let v: ValueT = param.value;
   const macro = ctx.macroDrives.get(path);
   if (macro !== undefined && typeof v === 'number') v = macro;
@@ -188,19 +196,19 @@ export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: 
     }
   }
   if (!param.behaviors.length && !param.expr) return v;
-  const ph = phaseOf(ctx, path), real = realT ?? t + ph.dt;
+  const ph = phaseOf(ctx, path, track), real = realT ?? t + ph.dt;
   for (const b of param.behaviors) if (b.enabled) v = applyBehavior(ctx, b, v, t + ph.dt, ph.path, real);
-  if (param.expr) v = applyExpr(ctx, param.expr, v, t, path, real);
+  if (param.expr) v = applyExpr(ctx, param.expr, v, t, path, real, track);
   return v;
 }
 
 /** Выражение поверх значения. При ошибке — значение без выражения (кадр не падает). */
-function applyExpr(ctx: EvalContext, src: string, v: ValueT, t: number, path: string, real?: number): ValueT {
+function applyExpr(ctx: EvalContext, src: string, v: ValueT, t: number, path: string, real?: number, track = false): ValueT {
   const isColor = typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
   if (typeof v !== 'number' && !Array.isArray(v) && !isColor) return v;
   try {
     const value = isColor ? hexToRgb(v as string).map((x) => x / 255) : (v as number | number[]);
-    const r = evalExpr(src, exprScope(ctx, t, path, value, real));
+    const r = evalExpr(src, exprScope(ctx, t, path, value, real, track));
     return isColor ? rgbToHex((r as number[]).map((x) => x * 255)) : r;
   } catch {
     return v;
@@ -219,9 +227,9 @@ export function exprRuntimeError(ctx: EvalContext, src: string, v: ValueT, t: nu
   }
 }
 
-function exprScope(ctx: EvalContext, t: number, path: string, value: number | number[], realT?: number): ExprScope {
+function exprScope(ctx: EvalContext, t: number, path: string, value: number | number[], realT?: number, track = false): ExprScope {
   const { doc } = ctx;
-  const ph = phaseOf(ctx, path), real = realT ?? t + ph.dt;
+  const ph = phaseOf(ctx, path, track), real = realT ?? t + ph.dt;
   const shotId = /^(?:shots|compositions)\/([^/]+)/.exec(path)?.[1] ?? '';
   let span = ctx.shotSpan.get(shotId);
   if (!span) {
@@ -230,7 +238,7 @@ function exprScope(ctx: EvalContext, t: number, path: string, value: number | nu
     ctx.shotSpan.set(shotId, span);
   }
   return {
-    value, t: t + ph.dt, real, local: t - span[0] - ph.lead, dur: span[1] - span[0] - ph.lead,
+    value, t: t + ph.dt, real, local: t - span[0] - ph.zero, dur: span[1] - span[0] - ph.lead,
     bpm: doc.grid.bpm, downbeat: doc.grid.downbeat, beatsPerBar: doc.grid.beatsPerBar, fps: doc.comp.fps,
     seed: doc.comp.seed + (strHash(ph.path) % 100000),
     events: (kind, division) => eventTimes(ctx, { source: kind, division }),
@@ -495,9 +503,9 @@ export function* scenesOf(shot: ShotFrame): Generator<ShotFrame> {
 /** Дорожка кадра, на которой виден шот (для правки шота в «Сцене»). */
 export const trackOfShot = (frame: Frame, shotId: string): TrackFrame | undefined => frame.tracks.find((tr) => tr.shots.some((s) => s.id === shotId));
 
-function evalParams(ctx: EvalContext, kind: NodeKind, type: string, params: Record<string, ParamT>, t: number, base: string, real = t): Record<string, ValueT> {
+function evalParams(ctx: EvalContext, kind: NodeKind, type: string, params: Record<string, ParamT>, t: number, base: string, real = t, track = false): Record<string, ValueT> {
   const out = withDefaults(kind, type, {});
-  for (const [name, p] of Object.entries(params)) out[name] = evaluateParam(ctx, p, t, `${base}/params/${name}`, real);
+  for (const [name, p] of Object.entries(params)) out[name] = evaluateParam(ctx, p, t, `${base}/params/${name}`, real, track);
   return out;
 }
 
@@ -507,7 +515,8 @@ function stackKind(layerType: string, instType: string): NodeKind {
 }
 
 function evalInstance(ctx: EvalContext, kind: NodeKind, inst: InstanceT, t: number, base: string, real = t): InstanceFrame {
-  return { id: inst.id, type: inst.type, params: evalParams(ctx, kind, inst.type, inst.params, t, `${base}/${inst.id}`, real) };
+  const track = onTrackClock(inst);
+  return { id: inst.id, type: inst.type, params: evalParams(ctx, kind, inst.type, inst.params, track ? real : t, `${base}/${inst.id}`, real, track) };
 }
 
 /** Слои сцены в момент её времени sceneTime. id — путь экземпляров, base — путь содержимого, zero — начало слоёв. */

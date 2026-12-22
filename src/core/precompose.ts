@@ -10,7 +10,7 @@ import { cameraPose } from './camera.js';
 import { CommandError, compOf, layerOf, ownerCleanup, shotOf, type CommandT, type CompileCtx, type Compiled } from './commands.js';
 import { makeLayer, makeShot } from './defaults.js';
 import { drawOrder, inScene, VISUAL } from './draw-order.js';
-import { evalContext, evaluate, frameShot, type LayerFrame, type ShotFrame } from './evaluate.js';
+import { evalContext, evaluate, frameShot, type LayerFrame, type ShotFrame, onTrackClock } from './evaluate.js';
 import type { Patch, Path } from './patch.js';
 import type { AudioClipT, InstanceT, KeyT, LayerT, LocalAudioT, LocalCompositionT, ParamT, ProjectDoc, ShotT } from './schema.js';
 import { resolveTime, timeContext } from './time.js';
@@ -20,7 +20,9 @@ export type PrecomposeCommandT = Extract<CommandT, { type: 'precompose' }>;
 const P = (...segs: (string | number)[]): Path => segs.map(String);
 const EPS = 1e-6;
 const animated = (p: ParamT | undefined) => !!p && (p.keys.length > 0 || p.behaviors.length > 0 || !!p.expr);
-const paramsOf = (l: { params: Record<string, ParamT>; stack?: InstanceT[] }): ParamT[] => [...Object.values(l.params), ...(l.stack ?? []).flatMap((i) => Object.values(i.params))];
+/** Параметры на времени сцены. У эффекта с часами трека ключи стоят на треке: при сборке они остаются как есть, вместе с метками. */
+const fxParams = (stack: InstanceT[]): ParamT[] => stack.filter((i) => !onTrackClock(i)).flatMap((i) => Object.values(i.params));
+const paramsOf = (l: { params: Record<string, ParamT>; stack?: InstanceT[] }): ParamT[] => [...Object.values(l.params), ...fxParams(l.stack ?? [])];
 const quote = (names: string[]) => names.slice(0, 4).map((x) => `«${x}»`).join(', ') + (names.length > 4 ? ` и ещё ${names.length - 4}` : '');
 
 /* ───────────── Общее: перенос сцены во время композиции ───────────── */
@@ -70,7 +72,7 @@ function movePaths(doc: ProjectDoc, moves: [string, string][], copies: [string, 
 /** Содержимое шота — новой композицией; шот после этого — её экземпляр (или уходит, если его место займёт слой). */
 export function shotToComposition(doc: ProjectDoc, shot: ShotT, id: string, name: string, kind: '2d' | '3d'): { comp: LocalCompositionT; lead: number; moves: [string, string][] } {
   const tc = timeContext(doc), start = resolveTime(tc, shot.start), end = resolveTime(tc, shot.end);
-  const post = structuredClone(shot.post), own = post.flatMap((i) => Object.values(i.params));
+  const post = structuredClone(shot.post), own = fxParams(post);
   const zero = zeroOf(doc, [...shot.layers.flatMap(paramsOf), ...own], start);
   const layers = rebaseLayers(doc, shot.layers, start, zero);
   rebase(doc, own, zero);
