@@ -15,6 +15,7 @@ import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview
 import { isAudioPath, isMediaDrag } from '../timeline-math.js';
 import { useModel } from './App.js';
 import { Icon } from './Icons.js';
+import { frameFraction } from '../../../core/hlae/frame-rect.js';
 import { actualSize, clampFramePan, fitView, framePercent, wheelFactor, wheelIntent, zoomFrameAt, type FrameView } from '../frame-nav.js';
 import { iconPosition, iconSprite, lightGizmo } from '../render/scene-icons.js';
 
@@ -577,8 +578,9 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       // точка привязки записи HLAE: щелчок по кадру (только вид из камеры — там пиксель кадра = пиксель записи)
       if (model.hlaePick) {
         if (curView() !== 'camera') { model.toast('Точку ставят в виде из камеры', 'error'); return; }
-        const r = el.getBoundingClientRect();
-        void model.hlaeClick((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+        // доли кадра — по прямоугольнику канваса кадра на экране (зум, панорама, поля вокруг)
+        const f = frameFraction(e.clientX, e.clientY, el.getBoundingClientRect());
+        if (f) void model.hlaeClick(f.fx, f.fy);
         return;
       }
       // правка пути: ключ или ручка под мышью

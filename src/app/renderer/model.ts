@@ -26,7 +26,7 @@ import { anchorCommands, cameraScenePosition, objectSize, pickByDepth, pickByVie
 import type { AnchorNull } from '../../core/hlae/anchor.js';
 import { OCCLUSION_STATUS_TEXT, occlusionFrameStatus } from '../../core/hlae/occlusion.js';
 import { PAIR_STATUS_TEXT, pairFrameStatus } from '../../core/hlae/bw.js';
-import { frameToTake, frameFraction, takePlacement } from '../../core/hlae/frame-rect.js';
+import { frameToTake, takePlacement } from '../../core/hlae/frame-rect.js';
 import { sequenceFileName } from '../../core/take.js';
 import type { ImportOptions, ImportPlan } from '../../core/hlae/types.js';
 import { applyPatches } from '../../core/patch.js';
@@ -621,9 +621,6 @@ export class AppModel {
     if (!doc) return;
     const at = this.#takeShot();
     if (typeof at === 'string') return this.toast(at, 'error');
-    const comp = doc.compositions.find((c) => c.id === at.comp)!;
-    // кадр записи и кадр проекта разной формы — пиксель щелчка не перевести в пиксель записи без догадок
-    if (Math.abs(comp.w / comp.h - doc.comp.w / doc.comp.h) > 1e-3) return this.toast(`Кадр записи ${comp.w}×${comp.h} и кадр проекта ${doc.comp.w}×${doc.comp.h} разной формы — точку не поставить. Сделайте кадр проекта той же формы`, 'error');
     if (mode === 'depth') { const t = takeInComp(doc, at.comp); if (typeof t !== 'string' && !t.depth) return this.toast('В записи нет прохода глубины — поставьте точку триангуляцией', 'error'); }
     this.pause();
     this.hlaePick = { mode, ...at, views: [], frame: null, result: null, busy: false, message: null };
@@ -656,7 +653,10 @@ export class AppModel {
     }
     return null;
   }
-  /** Щелчок по кадру (доли кадра 0…1 от левого верхнего угла). */
+  /**
+   * Щелчок по кадру: доли кадра проекта (0…1 от левого верхнего угла, по настоящему прямоугольнику кадра на экране —
+   * с зумом и панорамой вьюпорта). Пиксель записи — через прямоугольник её картинки в кадре (вписывание, обрезка, сдвиг).
+   */
   async hlaeClick(nx: number, ny: number) {
     const p = this.hlaePick, doc = this.doc, dir = this.project?.dir;
     if (!p || !doc || !dir || p.busy) return;
@@ -666,7 +666,11 @@ export class AppModel {
     if (!sf) { this.hlaePick = { ...p, message: 'Экземпляр записи не на плейхеде' }; return this.changed(); }
     const f = pickFrame(t, sf.layers);
     if (typeof f === 'string') { this.hlaePick = { ...p, message: f }; return this.changed(); }
-    const px = nx * t.vp.w, py = ny * t.vp.h;
+    const pl = takePlacement(doc, sf);
+    if (!pl || typeof pl === 'string') { this.hlaePick = { ...p, message: pl ?? 'Запись не в кадре' }; return this.changed(); }
+    const at = frameToTake(pl, nx, ny);
+    if (typeof at === 'string') { this.hlaePick = { ...p, message: at }; return this.changed(); }
+    const { px, py } = at;
     if (p.mode === 'tri') {
       const views = [...p.views.filter((v) => v.f.display !== f.display || v.f.camera.index !== f.camera.index), { f, px, py, t: this.time }];
       const result = views.length >= 2 ? pickByViews(t, views.map(({ f, px, py }) => ({ f, px, py }))) : null;
