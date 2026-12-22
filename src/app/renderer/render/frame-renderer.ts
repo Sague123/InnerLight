@@ -440,14 +440,12 @@ export class FrameRenderer {
     return out.texture;
   }
 
-  /** Кадры из прошлого для эха: собрать сцену на момент t − k·delay и отрисовать слой (или всю сцену). */
+  /** Кадры из прошлого для эха: собрать сцену на момент t − k·delay и отрисовать слой (или всю сцену). Моменты — echoTimes. */
   #echoFrames(layerId: string | null, echo: InstanceFrame, w: number, h: number): THREE.Texture[] {
     const ctx = this.#ctx!;
-    const copies = Math.max(1, Math.min(8, Math.round(num(echo.params.copies, 4))));
-    const delay = Math.max(0.005, num(echo.params.delay, 0.05));
     const out: THREE.Texture[] = [];
-    for (let k = 1; k <= copies; k++) {
-      const t = ctx.t - k * delay;
+    if (this.media) this.media.sampling = true;
+    for (const t of echoTimes(echo, ctx.t)) {
       const past = t >= 0 ? frameShot(evaluate(ctx.doc, t), ctx.shot.id) : undefined;
       if (!past || (layerId && !past.layers.some((l) => l.id === layerId))) { const e = this.#st.chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
       this.#t = t;
@@ -461,6 +459,7 @@ export class FrameRenderer {
       if (ch === undefined) { const e = this.#st.chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
       out.push(this.#isolate(ch, w, h));
     }
+    if (this.media) this.media.sampling = false;
     // вернуть сцену в текущий момент
     this.#t = ctx.t;
     this.#sceneT = ctx.shot.time;
@@ -736,7 +735,7 @@ export class FrameRenderer {
     const p = l.params;
     const m = mediaOf(doc, l);
     const t = m ? mediaTime(m, p, l.time) : null;
-    const tex = m && t !== null && this.media ? this.media.texture(m, t, this.#t) : null;
+    const tex = m && t !== null && this.media ? this.media.texture(m, t, `${shot.id}/${l.id}`, this.#t) : null;
     if (!m || !tex) { group.visible = false; return; }
     const scene = p.space === 'scene', lit = scene && p.lit === true;
     let mesh = group.userData.mesh as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial | THREE.MeshStandardMaterial> | undefined;
@@ -752,9 +751,13 @@ export class FrameRenderer {
       group.userData.mesh = mesh;
     }
     const mat = mesh.material;
-    if (mat.map !== tex) { mat.map = tex; mat.needsUpdate = true; }
+    if (mat.map !== tex) {
+      // шейдер зависит только от того, есть ли карта и видео ли это: смена кадра пересборки не требует
+      if (!mat.map || (mat.map as THREE.VideoTexture).isVideoTexture !== (tex as THREE.VideoTexture).isVideoTexture) mat.needsUpdate = true;
+      mat.map = tex;
+    }
     // слоумо со смешиванием соседних кадров (точные кадры экспорта); иначе — ближайший кадр
-    const next = p.frameBlend === 'blend' && t !== null ? this.media!.nextFrame(m, t) : null;
+    const next = p.frameBlend === 'blend' && t !== null ? this.media!.nextFrame(m, t, `${shot.id}/${l.id}`) : null;
     const fb = frameBlendOf(mat);
     fb.uNext.value = next?.tex ?? tex;
     fb.uMix.value = next?.w ?? 0;
@@ -1103,6 +1106,38 @@ function postChainItems(shot: ShotFrame): ChainItem[] {
   const out: ChainItem[] = [];
   for (const fx of shot.post) if (POST_CHAIN_ONLY.has(fx.type)) out.push({ fx, w: 1 });
   for (const l of shot.layers) if (l.type === 'adjustment') for (const fx of l.stack) if (POST_CHAIN_ONLY.has(fx.type)) out.push({ fx, w: Math.max(0, Math.min(1, num(l.params.opacity, 1))) });
+  return out;
+}
+
+/** Моменты копий эха для кадра t (от ближней к дальней; отрицательные — пустые копии). */
+function echoTimes(echo: InstanceFrame, t: number): number[] {
+  const copies = Math.max(1, Math.min(8, Math.round(num(echo.params.copies, 4)))), delay = Math.max(0.005, num(echo.params.delay, 0.05));
+  return Array.from({ length: copies }, (_, k) => t - (k + 1) * delay);
+}
+
+/**
+ * Сцены других моментов, которые понадобятся кадру: копии эха у слоёв и у поста, на любой глубине вложенности.
+ * Экспорт и замеры заранее готовят по ним точные кадры видео: сам рендер синхронный и ждать декодер не может.
+ */
+export function echoSamples(doc: ProjectDoc, frame: Frame, limit = 64): ShotFrame[] {
+  const out: ShotFrame[] = [];
+  const visit = (sc: ShotFrame, t: number) => {
+    const past = (echo: InstanceFrame, layer: string | null) => {
+      for (const at of echoTimes(echo, t)) {
+        const p = at >= 0 && out.length < limit ? frameShot(evaluate(doc, at), sc.id) : undefined;
+        if (!p) continue;
+        const only = layer ? { ...p, layers: p.layers.filter((l) => l.id === layer) } : p;
+        out.push(only);
+        for (const l of only.layers) if (l.scene) visit(l.scene, at);
+      }
+    };
+    for (const i of sc.post) if (i.type === 'echo') past(i, null);
+    for (const l of sc.layers) {
+      for (const i of l.stack) if (i.type === 'echo') past(i, l.type === 'adjustment' ? null : l.id);
+      if (l.scene) visit(l.scene, t);
+    }
+  };
+  for (const tr of frame.tracks) for (const s of tr.shots) visit(s, frame.t);
   return out;
 }
 

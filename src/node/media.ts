@@ -216,11 +216,15 @@ export class VideoFrameReader {
 
   /** RGBA кадра index (сверху вниз). Кадры после конца файла — последний кадр. Запросы идут по очереди. */
   frame(index: number): Promise<Buffer> {
+    this.backwards = this.#asked < 0 || index < this.#asked;
+    this.#asked = index;
     const r = this.#queue.then(() => this.#frame(index));
     this.#queue = r.catch(() => {});
     return r;
   }
   #queue: Promise<unknown> = Promise.resolve();
+  /** Все запрошенные кадры отданы. */
+  async idle(): Promise<void> { await this.#queue; }
   #lastIndex = -1;
 
   async #frame(index: number): Promise<Buffer> {
@@ -241,9 +245,52 @@ export class VideoFrameReader {
   }
   #last: Buffer | null = null;
 
+  /** Сколько кадров до index от нынешнего места (0 — тот же или следующий); отрицательное — позади, нужен перезапуск. */
+  distance(index: number): number {
+    if (index === this.#asked) return 0;
+    return index > this.#asked ? index - this.#asked - 1 : index - this.#asked;
+  }
+  #asked = -1;
+  /** Последний запрос шёл назад (или он пока один): такого читателя можно вести дальше назад, не отнимая у того, кто идёт вперёд. */
+  backwards = true;
+
   close() {
     if (this.#proc) { const p = this.#proc; this.#proc = null; p.stdout.destroy(); p.kill('SIGKILL'); }
   }
+}
+
+/**
+ * Читатели кадров для экспорта: у одного файла их несколько, если он виден сразу в разных местах с разным временем
+ * (экземпляры композиции), — иначе FFmpeg перезапускался бы на каждом кадре. Процессов всего не больше max: закрывается давно не нужный,
+ * а если нужны все (мест больше, чем процессов) — самый свежий: места идут по кругу, и так перезапускается один, а не все. Номер кадра точный при любом числе читателей.
+ */
+export class FrameReaderPool {
+  #list: { key: string; reader: VideoFrameReader; used: number }[] = [];
+  #n = 0;
+  constructor(readonly max = 4, readonly make = (file: string, w: number, h: number, fps: number) => new VideoFrameReader(file, w, h, fps)) {}
+  get size() { return this.#list.length; }
+
+  frame(file: string, w: number, h: number, fps: number, index: number): Promise<Buffer> {
+    const key = `${file}|${w}|${h}|${fps}`;
+    const mine = this.#list.filter((x) => x.key === key).map((x) => ({ x, d: x.reader.distance(index) }));
+    // вперёд недалеко — дочитать; назад недалеко (реверс) — тот же читатель, а не чужой. Пока есть место, далёкий прыжок — новое место показа
+    const ahead = mine.filter((m) => m.d >= 0 && m.d <= (this.#list.length < this.max ? 12 : 90)).sort((a, b) => a.d - b.d)[0];
+    const back = mine.filter((m) => m.d < 0 && m.d >= -12 && m.x.reader.backwards).sort((a, b) => b.d - a.d)[0];
+    let it = (ahead && (!back || ahead.d <= -back.d) ? ahead : back ?? ahead)?.x;
+    if (!it) {
+      if (this.#list.length >= this.max) {
+        const idle = this.#list.filter((x) => x.used < this.#n - 4 * this.max);
+        const old = idle.length ? idle.reduce((a, b) => (b.used < a.used ? b : a)) : this.#list.reduce((a, b) => (b.used > a.used ? b : a));
+        this.#list = this.#list.filter((x) => x !== old);
+        void old.reader.idle().then(() => old.reader.close());
+      }
+      it = { key, reader: this.make(file, w, h, fps), used: 0 };
+      this.#list.push(it);
+    }
+    it.used = ++this.#n;
+    return it.reader.frame(index);
+  }
+  close() { for (const x of this.#list) x.reader.close(); this.#list = []; }
 }
 
 /** Звук видео для плеера: FLAC в cache/ (браузер не читает звук из любого контейнера, а FLAC — всегда). */

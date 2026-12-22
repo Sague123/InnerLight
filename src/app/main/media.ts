@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { isLinkedFile } from '../../core/media.js';
 import type { ProjectDoc } from '../../core/schema.js';
 import {
-  AUDIO_EXT, collectFiles, copyIntoProject, extractAudio, heicToPng, isHeic, kindOf, makeProxy, MEDIA_EXT, probeMedia, resolveFile, VideoFrameReader, type MediaInfo,
+  AUDIO_EXT, collectFiles, copyIntoProject, extractAudio, heicToPng, isHeic, kindOf, makeProxy, MEDIA_EXT, probeMedia, resolveFile, FrameReaderPool, type MediaInfo,
 } from '../../node/media.js';
 
 export type FileMode = 'link' | 'copy';
@@ -49,8 +49,8 @@ export function registerMediaScheme() {
 }
 const urlOf = (abs: string) => `${SCHEME}://f/${Buffer.from(abs, 'utf8').toString('base64url')}`;
 
-const readers = new Map<string, VideoFrameReader>();
-export function closeFrameReaders() { for (const r of readers.values()) r.close(); readers.clear(); }
+const readers = new FrameReaderPool();
+export function closeFrameReaders() { readers.close(); }
 
 export function registerMediaIpc(getWin: () => BrowserWindow | null) {
   protocol.handle(SCHEME, async (req) => {
@@ -142,11 +142,7 @@ export function registerMediaIpc(getWin: () => BrowserWindow | null) {
 
   /** Точный кадр видео для экспорта (RGBA сверху вниз, w×h). */
   ipcMain.handle('media:frame', async (_e, dir: string, file: string, w: number, h: number, fps: number, index: number) => {
-    const src = readable(dir, file);
-    const k = `${src}|${w}|${h}|${fps}`;
-    let r = readers.get(k);
-    if (!r) { r = new VideoFrameReader(src, w, h, fps); readers.set(k, r); }
-    const buf = await r.frame(index);
+    const buf = await readers.frame(readable(dir, file), w, h, fps, index);
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   });
 

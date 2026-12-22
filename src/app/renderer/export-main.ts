@@ -4,7 +4,7 @@
  */
 import { evaluate, type Frame } from '../../core/evaluate.js';
 import { fontsReady } from './fonts.js';
-import { FrameRenderer } from './render/frame-renderer.js';
+import { echoSamples, FrameRenderer } from './render/frame-renderer.js';
 import { MediaTextures } from './render/media.js';
 
 async function main() {
@@ -24,7 +24,7 @@ async function main() {
     await media.prepare(job.doc);
     const frameAt = async (t: number): Promise<Frame> => {
       const f = evaluate(job.doc, t);
-      await media.prepareFrame(job.doc, f.tracks.flatMap((x) => x.shots));
+      await media.prepareFrame(job.doc, f.tracks.flatMap((x) => x.shots), echoSamples(job.doc, f));
       return f;
     };
     const gl = r.renderer.getContext();

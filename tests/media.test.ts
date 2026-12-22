@@ -8,7 +8,7 @@ import { isLinkedFile, mediaFrameSize, mediaTime, videoFrameIndex } from '../src
 import { Project } from '../src/core/schema.js';
 import type { Store } from '../src/core/store.js';
 import { resolveFfmpeg } from '../src/node/export.js';
-import { collectFiles, heicToPng, makeProxy, parseProbe, probeMedia, resolveFile, VideoFrameReader } from '../src/node/media.js';
+import { collectFiles, heicToPng, makeProxy, parseProbe, probeMedia, resolveFile, FrameReaderPool, VideoFrameReader } from '../src/node/media.js';
 import { fixtureStore } from './helpers.js';
 import { freeAudioTrack, mediaPlacement } from '../src/app/renderer/timeline-math.js';
 
@@ -108,6 +108,24 @@ describe('файлы на диске', () => {
       expect(await lum(70)).toBe(59); // после конца — последний
     } finally { r.close(); }
   }, 30000);
+
+  it('один файл в четырёх местах сразу (вперёд, назад, стоп): кадры точные, вперёд — без перезапусков, процессов не больше предела', async () => {
+    const f = await frameVideo('пул.mp4');
+    for (const max of [4, 2]) {
+    let made = 0;
+    const pool = new FrameReaderPool(max, (file, w, h, fps) => { made++; return new VideoFrameReader(file, w, h, fps, ffmpeg); });
+    const lum = async (i: number) => { const b = await pool.frame(f, 64, 36, 30, i); let s = 0; for (let k = 0; k < b.length; k += 4) s += b[k]!; return Math.round(s / (b.length / 4) / 4); };
+    try {
+      for (let k = 0; k < 20; k++) for (const i of [k, 50 - k, 33, 5 + k]) {
+        expect(await lum(i)).toBe(i);
+        expect(pool.size).toBeLessThanOrEqual(max);
+      }
+      // хватает на всех — читатели живут весь прогон; не хватает — перезапускается часть, а кадры те же
+      expect(made).toBeLessThan(max === 4 ? 12 : 80);
+    } finally { pool.close(); }
+    expect(pool.size).toBe(0);
+    }
+  }, 60000);
 
   it('прокси: H.264 без альфы, VP9 WebM с альфой; повторный вызов берёт готовый', async () => {
     const f = await frameVideo('прокси.mp4');

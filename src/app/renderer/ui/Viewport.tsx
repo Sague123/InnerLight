@@ -113,12 +113,11 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     renderer.assets.read = (rel) => window.innerlight.readMedia(model.project!.dir, rel);
     renderer.assets.onReady = () => { model.cache.clear(); model.renderNow(); };
     /** Медиа превью: загрузка всего из документа, видео играет вместе с плеером. */
-    const syncMedia = (doc: ProjectDoc) => {
+    const syncMedia = (doc: ProjectDoc, playing = model.playing) => {
       const media = model.media;
       renderer.media = media;
       if (!media) return;
-      media.playing = model.playing;
-      media.stale = false;
+      media.begin(playing);
       media.load(doc);
     };
     const el = canvas.current!;
@@ -234,8 +233,12 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     /** Один кадр пререндера в память. */
     const prerenderStep = (doc: ProjectDoc, i: number): boolean => {
       const frame = evaluate(doc, i / doc.comp.fps);
-      syncMedia(doc);
-      if (renderer.media) renderer.media.playing = false;
+      syncMedia(doc, false);
+      // кадры видео этого и следующего кадра — заказать заранее; пока их нет, не рисуем
+      const ahead = i < (model.prerender?.to ?? i) ? evaluate(doc, (i + 1) / doc.comp.fps) : null;
+      const ready = renderer.media?.ensure(doc, frame.tracks.flatMap((x) => x.shots)) ?? true;
+      if (ahead) renderer.media?.ensure(doc, ahead.tracks.flatMap((x) => x.shots));
+      if (!ready) return false;
       renderer.poseCamera(frame, doc);
       renderer.render(frame, doc, {});
       // видео ещё перематывается — кадр не готов, повторим после перемотки

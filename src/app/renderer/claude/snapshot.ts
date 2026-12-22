@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { evaluate, visibleShots } from '../../../core/evaluate.js';
 import type { ProjectDoc } from '../../../core/schema.js';
-import { FrameRenderer } from '../render/frame-renderer.js';
+import { echoSamples, FrameRenderer } from '../render/frame-renderer.js';
 import { MediaTextures } from '../render/media.js';
 
 let r: FrameRenderer | null = null;
@@ -17,7 +17,7 @@ async function frameFor(doc: ProjectDoc, dir: string | null, t: number) {
   if (media?.dir !== dir) { media?.dispose(); media = new MediaTextures(window.innerlight, dir, true); }
   r.media = media;
   await media.prepare(doc);
-  await media.prepareFrame(doc, frame.tracks.flatMap((x) => x.shots));
+  await media.prepareFrame(doc, frame.tracks.flatMap((x) => x.shots), echoSamples(doc, frame));
   return frame;
 }
 

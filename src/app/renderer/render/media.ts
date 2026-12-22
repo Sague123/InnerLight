@@ -1,5 +1,6 @@
 /**
  * Текстуры медиа для рендера. Превью: фото и GIF — из файла (HEIC — PNG из cache/), видео — прокси <video> из cache/.
+ * Время у каждого места показа своё (экземпляры одной композиции): видео ведёт пул декодеров (video-pool.ts), у GIF — текстура на кадр.
  * Экспорт: видео — точный кадр оригинала через FFmpeg (prepareFrame перед кадром), остальное — как в превью.
  */
 import * as THREE from 'three';
@@ -7,6 +8,7 @@ import { frameCountOf, mediaOf, mediaTime, videoFrameIndex } from '../../../core
 import type { MediaT, ProjectDoc } from '../../../core/schema.js';
 import { isData } from '../../../core/draw-order.js';
 import { scenesOf, type ShotFrame } from '../../../core/evaluate.js';
+import { VideoPool, type Captured, type VideoPort, type VideoWant } from './video-pool.js';
 
 export interface MediaApi {
   readMedia(dir: string, file: string): Promise<Uint8Array>;
@@ -18,8 +20,8 @@ type Entry =
   | { state: 'loading' }
   | { state: 'error'; error: string }
   | { state: 'image'; tex: THREE.Texture }
-  | { state: 'gif'; tex: THREE.Texture; frames: ImageBitmap[]; ends: number[]; shown: number }
-  | { state: 'video'; tex: THREE.VideoTexture; el: HTMLVideoElement };
+  | { state: 'gif'; frames: ImageBitmap[]; ends: number[]; texs: (THREE.Texture | undefined)[] }
+  | { state: 'video'; url: string };
 
 const key = (m: MediaT) => `${m.id}|${m.file}`;
 const mime = (file: string) => {
@@ -71,20 +73,90 @@ function frameIndices(m: MediaT, params: Record<string, unknown>, time: number |
   return params.frameBlend === 'blend' && i < last && t * (m.fps ?? 0) - i > 1e-4 ? [i, i + 1] : [i];
 }
 
+/** Настройки текстуры кадра видео: одинаковые у снимка, играющего видео и точного кадра экспорта. */
+function videoTexture<T extends THREE.Texture>(tex: T): T {
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  return tex;
+}
+
+/** Декодер пула — элемент <video>. */
+class VideoElementPort implements VideoPort<THREE.Texture> {
+  readonly el = document.createElement('video');
+  readonly tex: THREE.VideoTexture;
+  constructor() {
+    const el = this.el;
+    el.crossOrigin = 'anonymous';
+    el.muted = true;
+    el.playsInline = true;
+    el.preload = 'auto';
+    this.tex = videoTexture(new THREE.VideoTexture(el));
+  }
+  get time() { return this.el.currentTime; }
+  get ready() { return this.el.readyState >= 2 && !this.el.seeking; }
+  /** Дождаться события, если оно ещё нужно; ошибка элемента — ошибка. */
+  #until(event: string, start: () => void): Promise<void> {
+    const el = this.el;
+    return new Promise((res, rej) => {
+      const off = () => { el.removeEventListener(event, ok); el.removeEventListener('error', bad); };
+      const ok = () => { off(); res(); };
+      const bad = () => { off(); rej(new Error('видео не открылось')); };
+      el.addEventListener(event, ok);
+      el.addEventListener('error', bad);
+      start();
+    });
+  }
+  open(url: string) { this.el.pause(); return this.#until('loadeddata', () => { this.el.src = url; }); }
+  seek(t: number) {
+    const el = this.el;
+    if (!el.paused) el.pause();
+    if (this.ready && Math.abs(el.currentTime - t) < 1e-3) return Promise.resolve();
+    return this.#until('seeked', () => { el.currentTime = t; });
+  }
+  play(t: number, rate: number) {
+    const el = this.el;
+    if (Math.abs(el.currentTime - t) > 0.04) el.currentTime = t;
+    el.playbackRate = Math.min(16, Math.max(1 / 16, rate));
+    void el.play().catch(() => {});
+  }
+  rate(rate: number) { this.el.playbackRate = rate; if (this.el.paused) void this.el.play().catch(() => {}); }
+  jump(t: number) { this.el.currentTime = t; }
+  pause() { this.el.pause(); }
+  async capture(): Promise<Captured<THREE.Texture>> {
+    const bmp = await createImageBitmap(this.el, { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
+    const tex = videoTexture(new THREE.Texture(bmp));
+    tex.flipY = false;
+    tex.needsUpdate = true;
+    // картинка в памяти и её копия на видеокарте
+    return { tex, bytes: bmp.width * bmp.height * 8, dispose: () => { tex.dispose(); bmp.close(); } };
+  }
+  dispose() { this.el.pause(); this.el.removeAttribute('src'); this.el.load(); this.tex.dispose(); }
+}
+
 export class MediaTextures {
   #entries = new Map<string, Entry>();
-  /** Играет ли превью (видео тогда идёт само, а не перематывается каждый кадр). */
-  playing = false;
   /** Новая текстура готова — перерисовать. */
   onReady: () => void = () => {};
   /** Видео встало на кадр после перемотки — перерисовать (пререндер не сбрасывать). */
   onFrame: () => void = () => {};
   /** Точные кадры видео для экспорта: «id|кадр» → текстура кадра. */
   #exact = new Map<string, THREE.DataTexture>();
-  /** Видео в превью ещё не встало на нужный кадр (такой кадр нельзя класть в пререндер). */
-  stale = false;
+  /** Декодеры и кадры видео превью. */
+  readonly videos = new VideoPool<THREE.Texture>(() => new VideoElementPort());
+  #waiting = false;
+  /** Рисуется не текущий момент, а выборка другого (эхо): при воспроизведении видео под неё не перематывается. */
+  sampling = false;
 
-  constructor(readonly api: MediaApi, readonly dir: string, readonly exact = false) {}
+  constructor(readonly api: MediaApi, readonly dir: string, readonly exact = false) {
+    this.videos.onFrame = () => this.onFrame();
+    this.videos.onError = (k, error) => { this.#entries.set(k, { state: 'error', error }); this.onReady(); };
+  }
+
+  /** Начало прохода рисования. playing — превью играет (видео вперёд тогда идёт само, а не перематывается каждый кадр). */
+  begin(playing: boolean) { this.#waiting = false; this.videos.begin(playing); }
+  /** В этом проходе показано не всё или не то: файл грузится, кадр видео ещё не встал. Такой кадр нельзя класть в пререндер. */
+  get stale() { return this.#waiting || this.videos.stale; }
 
   status(m: MediaT): 'loading' | 'ready' | 'error' {
     const e = this.#entries.get(key(m));
@@ -108,24 +180,10 @@ export class MediaTextures {
         if (m.kind === 'video' && this.exact) { this.#entries.set(k, { state: 'image', tex: new THREE.Texture() }); return; }
         const pv = await this.api.mediaPreview(this.dir, m.file, m.kind, m.alpha);
         if (m.kind === 'video') {
-          const el = document.createElement('video');
-          el.crossOrigin = 'anonymous';
-          el.muted = true;
-          el.playsInline = true;
-          el.preload = 'auto';
-          el.src = pv.url!;
-          await new Promise<void>((res, rej) => { el.onloadeddata = () => res(); el.onerror = () => rej(new Error('видео не открылось')); });
-          el.addEventListener('seeked', () => this.onFrame());
-          const tex = new THREE.VideoTexture(el);
-          tex.colorSpace = THREE.SRGBColorSpace;
-          this.#entries.set(k, { state: 'video', tex, el });
+          this.#entries.set(k, { state: 'video', url: pv.url! });
         } else if (m.kind === 'gif') {
           const g = await decodeGif(await this.api.readMedia(this.dir, pv.read!));
-          const tex = new THREE.Texture(g.frames[0]);
-          tex.flipY = false;
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.needsUpdate = true;
-          this.#entries.set(k, { state: 'gif', tex, frames: g.frames, ends: g.ends, shown: 0 });
+          this.#entries.set(k, { state: 'gif', frames: g.frames, ends: g.ends, texs: [] });
         } else {
           const img = await loadImage(await this.api.readMedia(this.dir, pv.read!), pv.read!);
           const tex = new THREE.Texture(img);
@@ -143,67 +201,80 @@ export class MediaTextures {
     return p;
   }
 
-  /** Последний запрошенный момент файла и время трека — по ним скорость проигрывания прокси (слоумо, ускорение). */
-  #last = new Map<string, { clock: number; t: number; rate: number }>();
-
   /**
-   * Смешивание соседних кадров при слоумо (только точные кадры — экспорт и замеры; в превью — ближайший кадр):
+   * Смешивание соседних кадров при слоумо (точные кадры: экспорт, замеры, превью на паузе и пререндер; при воспроизведении — ближайший кадр):
    * следующий кадр и его доля. null — смешивать нечего.
    */
-  nextFrame(m: MediaT, t: number): { tex: THREE.Texture; w: number } | null {
-    if (m.kind !== 'video' || !this.exact || !m.fps) return null;
+  nextFrame(m: MediaT, t: number, slot: string): { tex: THREE.Texture; w: number } | null {
+    if (m.kind !== 'video' || !m.fps) return null;
     const i = videoFrameIndex(m, t), w = t * m.fps - i;
-    const tex = this.#exact.get(`${m.id}|${i + 1}`);
-    return tex && w > 1e-4 ? { tex, w: Math.min(1, w) } : null;
+    if (w <= 1e-4 || i + 1 >= frameCountOf(m)) return null;
+    let tex: THREE.Texture | null | undefined;
+    if (this.exact) tex = this.#exact.get(`${m.id}|${i + 1}`);
+    else {
+      const e = this.#entries.get(key(m));
+      if (e?.state !== 'video' || this.videos.playing) return null;
+      if (!this.videos.ensure(this.#want(m, e.url, i + 1, t, `${slot}+`))) this.videos.stale = true;
+      tex = this.videos.peek(key(m), i + 1);
+    }
+    return tex ? { tex, w: Math.min(1, w) } : null;
   }
 
-  /** Текстура файла на момент t файла (null — не загружен или нечего показывать). clock — время трека (для скорости прокси). */
-  texture(m: MediaT, t: number, clock?: number): THREE.Texture | null {
+  #want(m: MediaT, url: string, index: number, time: number, slot: string, clock?: number): VideoWant {
+    return { slot, file: key(m), url, fps: m.fps ?? 30, index, time, clock, sampling: this.sampling };
+  }
+
+  /**
+   * Текстура файла на момент t файла (null — не загружен или нечего показывать). slot — место показа (путь экземпляра и слой):
+   * у двух экземпляров одного файла время разное, и кадр одного никогда не достаётся другому. clock — время трека (скорость прокси).
+   */
+  texture(m: MediaT, t: number, slot: string, clock?: number): THREE.Texture | null {
     if (m.kind === 'video' && this.exact) return this.#exact.get(`${m.id}|${videoFrameIndex(m, t)}`) ?? null;
     const e = this.#entries.get(key(m));
-    if (!e || e.state === 'loading') { if (!e) void this.#load(m); this.stale = true; return null; }
+    if (!e || e.state === 'loading') { if (!e) void this.#load(m); this.#waiting = true; return null; }
     if (e.state === 'image') return e.tex;
-    if (e.state === 'gif') {
-      const total = e.ends[e.ends.length - 1]!;
-      const tt = Math.min(t, total - 1e-6);
-      let i = e.ends.findIndex((x) => tt < x);
-      if (i < 0) i = e.ends.length - 1;
-      if (i !== e.shown) { e.tex.image = e.frames[i]!; e.tex.needsUpdate = true; e.shown = i; }
-      return e.tex;
-    }
-    if (e.state === 'video') {
-      const el = e.el;
-      // скорость картинки: сколько секунд файла за секунду трека (слоумо, ускорение; реверс и стоп — подмоткой)
-      const prev = this.#last.get(m.id);
-      let rate = prev?.rate ?? 1;
-      if (clock !== undefined) {
-        if (prev && clock > prev.clock && clock - prev.clock < 0.25) rate = (t - prev.t) / (clock - prev.clock);
-        this.#last.set(m.id, { clock, t, rate });
-      }
-      const forward = rate >= 1 / 16 && rate <= 16;
-      if (this.playing && forward) {
-        if (Math.abs(el.playbackRate - rate) > 0.01) el.playbackRate = rate;
-        if (el.paused) { el.currentTime = t; void el.play().catch(() => {}); }
-        else if (Math.abs(el.currentTime - t) > 0.25 * Math.max(1, rate)) el.currentTime = t;
-      } else if (this.playing) {
-        // назад или стоп-кадр: браузер не играет видео задом — ставим кадр подмоткой
-        if (!el.paused) el.pause();
-        if (!el.seeking && Math.abs(el.currentTime - t) > 0.5 / (m.fps ?? 30)) el.currentTime = t;
-      } else {
-        if (!el.paused) el.pause();
-        if (!el.seeking && Math.abs(el.currentTime - t) > 0.5 / (m.fps ?? 30)) el.currentTime = t;
-        if (el.seeking || Math.abs(el.currentTime - t) > 0.5 / (m.fps ?? 30)) this.stale = true;
-      }
-      return e.tex;
-    }
+    if (e.state === 'gif') return this.#gifFrame(e, t);
+    if (e.state === 'video') return this.videos.get(this.#want(m, e.url, videoFrameIndex(m, t), t, this.sampling && !this.videos.playing ? `${slot}~${videoFrameIndex(m, t)}` : slot, clock));
     return null;
   }
 
-  /** Экспорт: загрузить точные кадры видео для всех медиа-слоёв, видимых в кадре (лишние из прошлых кадров — выбросить). */
-  async prepareFrame(doc: ProjectDoc, top: ShotFrame[]) {
+  /** Кадр GIF: у каждого своя текстура — два экземпляра в одной сцене могут показывать разные кадры. */
+  #gifFrame(e: Extract<Entry, { state: 'gif' }>, t: number): THREE.Texture {
+    const total = e.ends[e.ends.length - 1]!, tt = Math.min(t, total - 1e-6);
+    let i = e.ends.findIndex((x) => tt < x);
+    if (i < 0) i = e.ends.length - 1;
+    let tex = e.texs[i];
+    if (!tex) {
+      tex = e.texs[i] = new THREE.Texture(e.frames[i]!);
+      tex.flipY = false;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+    }
+    return tex;
+  }
+
+  /** Пререндер: заказать кадры видео сцены. true — всё уже есть, можно рисовать. */
+  ensure(doc: ProjectDoc, top: ShotFrame[]): boolean {
+    let ok = true;
+    for (const sc of top.flatMap((x) => [...scenesOf(x)])) for (const l of sc.layers) {
+      if (l.type !== 'media' || isData(l)) continue;
+      const m = mediaOf(doc, l), e = m && this.#entries.get(key(m));
+      if (!m || e?.state !== 'video') continue;
+      const [i, next] = frameIndices(m, l.params, l.time), slot = `${sc.id}/${l.id}`;
+      if (i !== undefined && !this.videos.ensure(this.#want(m, e.url, i, l.time ?? 0, slot))) ok = false;
+      if (next !== undefined && !this.videos.ensure(this.#want(m, e.url, next, l.time ?? 0, `${slot}+`))) ok = false;
+    }
+    return ok;
+  }
+
+  /**
+   * Экспорт: загрузить точные кадры видео для всех медиа-слоёв, видимых в кадре (лишние из прошлых кадров — выбросить).
+   * extra — сцены других моментов, которые кадр тоже рисует (копии эха, см. echoSamples).
+   */
+  async prepareFrame(doc: ProjectDoc, current: ShotFrame[], extra: ShotFrame[] = []) {
     if (!this.exact || !this.api.mediaFrame) return;
     // вместе со всем, что лежит во вложенных композициях
-    const shots = top.flatMap((s) => [...scenesOf(s)]);
+    const shots = [...current, ...extra].flatMap((s) => [...scenesOf(s)]);
     const want = new Set<string>();
     for (const shot of shots) for (const l of shot.layers) {
       if (l.type !== 'media' || isData(l)) continue;
@@ -239,10 +310,10 @@ export class MediaTextures {
   dispose() {
     for (const e of this.#entries.values()) {
       if (e.state === 'image') e.tex.dispose();
-      if (e.state === 'gif') { e.tex.dispose(); for (const f of e.frames) f.close(); }
-      if (e.state === 'video') { e.el.pause(); e.el.removeAttribute('src'); e.el.load(); e.tex.dispose(); }
+      if (e.state === 'gif') { for (const x of e.texs) x?.dispose(); for (const f of e.frames) f.close(); }
     }
     for (const x of this.#exact.values()) x.dispose();
+    this.videos.dispose();
     this.#entries.clear();
     this.#exact.clear();
     this.#loading.clear();
