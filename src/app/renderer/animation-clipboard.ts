@@ -65,8 +65,9 @@ export function pasteParameters(doc: ProjectDoc, clip: AnimationClipboard, targe
 
 export function pasteStack(doc: ProjectDoc, clip: AnimationClipboard, target: string) {
   if (clip.kind !== 'stack') return [];
-  const [, shotId, , layerId] = target.split('/');
-  const shot = doc.shots.find((s) => s.id === shotId);
+  const [root, shotId, , layerId] = target.split('/');
+  const comp = root === 'compositions' ? doc.compositions.find((c) => c.id === shotId) : undefined;
+  const shot = comp ? { ...comp, start: { s: 0 } } : doc.shots.find((s) => s.id === shotId);
   const layer = layerId ? shot?.layers.find((l) => l.id === layerId) : undefined;
   if (!shot || (layerId && !layer)) return [];
   const kinds = layer ? getSpec('layer', layer.type)?.stack ?? [] : ['effect'] as const;

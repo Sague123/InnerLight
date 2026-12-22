@@ -23,6 +23,8 @@ import { layoutText, revealUnit, TEXT_PX, textPoints, type TextLayout } from './
 import { mediaFrameSize, mediaOf, mediaTime } from '../../../core/media.js';
 import { ACES_INVERSE_GLSL } from './aces.js';
 import type { MediaTextures } from './media.js';
+import { syncShape, worldPerPixel } from './shapes.js';
+import { SHAPE_PX_PER_M } from '../../../core/shape.js';
 
 /**
  * Рисует Frame из evaluate(doc, t). Сам ничего не анимирует: всё, что меняется во времени,
@@ -65,7 +67,12 @@ void main() {
 const BLACK = new THREE.Color(0x0b0b0e);
 
 /** Слои, у которых есть картинка — на них работают эффекты. */
-const VISUAL = new Set(['text3d', 'emitter', 'model', 'code', 'media']);
+const VISUAL = new Set(['text3d', 'emitter', 'model', 'code', 'media', 'solid', 'shape']);
+/** Плоские слои: лежат либо в кадре (пиксели, привязаны к камере), либо плоскостью в 3D-сцене. */
+export const PLANES: ReadonlySet<string> = new Set(['media', 'solid', 'shape']);
+export const inFrame = (l: LayerFrame) => PLANES.has(l.type) && l.params.space !== 'scene';
+/** Объекты 3D-сцены: слои кадра до них в списке — фон за сценой, после — поверх. */
+const inScene = (l: LayerFrame) => l.type === 'text3d' || l.type === 'emitter' || l.type === 'model' || (PLANES.has(l.type) && l.params.space === 'scene');
 const fxOf = (l: LayerFrame) => l.stack.filter((i) => CHAIN_FX.has(i.type));
 /** Слою нужна цепочка эффектов (рисуется отдельно и кладётся поверх кадра). Текст сам умеет свечение, размытие и вспышку. */
 export function needsChain(l: LayerFrame): boolean {
@@ -390,6 +397,9 @@ export class FrameRenderer {
     ray.setFromCamera(ndc, camera);
     ray.layers.enableAll();
     const hits = ray.intersectObjects([...entry.objects.values()], true).filter((h) => h.object.visible && h.object.userData.layer);
+    // слои «в кадре» лежат в одной плоскости: сверху тот, что рисуется позже; фоновые — под объектами сцены
+    const rank = (h: THREE.Intersection) => (Math.abs(h.object.renderOrder) >= 500 ? h.object.renderOrder : 0);
+    hits.sort((a, b) => rank(b) - rank(a) || a.distance - b.distance);
     return (hits[0]?.object.userData.layer as string | undefined) ?? null;
   }
 
@@ -553,7 +563,7 @@ export class FrameRenderer {
     for (const l of shot.layers) {
       const obj = objects.get(l.id)!;
       // медиа на весь кадр привязано к камере, а не к родителю
-      const parent = l.parent && !(l.type === 'media' && l.params.space !== 'scene') ? objects.get(l.parent) : undefined;
+      const parent = l.parent && !inFrame(l) ? objects.get(l.parent) : undefined;
       const want = parent ?? scene;
       if (obj.parent !== want) want.add(obj);
     }
@@ -638,7 +648,11 @@ export class FrameRenderer {
       this.#mediaLayer(obj as THREE.Group, l, shot, doc);
       return;
     }
-    // пока не рисуются: частицы (этап 7), модели, код-слои; корректирующий слой действует через пост
+    if (l.type === 'solid' || l.type === 'shape') {
+      this.#shapeLayer(obj as THREE.Group, l, shot, doc);
+      return;
+    }
+    // пока не рисуются: модели, код-слои; корректирующий слой действует через пост
     obj.visible = false;
   }
 
@@ -701,25 +715,64 @@ export class FrameRenderer {
       group.scale.setScalar(scale);
       return;
     }
-    // на весь кадр: пиксели кадра → мир на расстоянии d перед камерой шота
+    const size = mediaFrameSize(m, str(p.fit, 'none'), doc.comp);
+    this.#placeInFrame(group, mesh, l, shot, doc, size.w * scale, size.h * scale);
+    mesh.position.set((cl - cr) / 2, (cb - ct) / 2, 0);
+    mesh.scale.set(fw, fh, 1);
+  }
+
+  /**
+   * Плоский слой «в кадре»: пиксели кадра → мир на расстоянии d перед камерой шота. sx, sy — пикселей кадра в единице сетки.
+   * Раньше 3D-объектов в списке — фоном за ними, позже — поверх всего. Возвращает, сколько мира в пикселе кадра.
+   */
+  #placeInFrame(group: THREE.Group, mesh: THREE.Mesh, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc, sx: number, sy: number): number {
     const cam = this.camera;
+    const pos = v3(l.params.position), roll = deg(v3(l.params.rotation)[2]);
     const index = shot.layers.findIndex((x) => x.id === l.id);
-    const behind = !shot.layers.slice(0, index).some((x) => x.type === 'text3d' || x.type === 'emitter' || x.type === 'model' || (x.type === 'media' && x.params.space === 'scene'));
+    const behind = !shot.layers.slice(0, index).some(inScene);
     const d = behind ? cam.far * 0.8 : cam.near * 4;
     const k = (2 * d * Math.tan(deg(cam.fov) / 2)) / doc.comp.h;
-    const size = mediaFrameSize(m, str(p.fit, 'none'), doc.comp);
     cam.updateMatrixWorld();
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
     group.position.copy(cam.position).addScaledVector(fwd, d).addScaledVector(right, pos[0] * k).addScaledVector(up, pos[1] * k);
-    group.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rot[2]));
-    group.scale.set(size.w * k * scale, size.h * k * scale, 1);
-    mesh.position.set((cl - cr) / 2, (cb - ct) / 2, 0);
-    mesh.scale.set(fw, fh, 1);
+    group.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll));
+    group.scale.set(sx * k, sy * k, 1);
+    const mat = mesh.material as THREE.Material;
     mat.depthTest = behind;
     mat.depthWrite = false;
     mesh.renderOrder = behind ? -1000 + index : 1000 + index;
+    return k;
+  }
+
+  /** «Плашка» и «Фигура»: в кадре — пиксели композиции, в сцене — SHAPE_PX_PER_M пикселей на метр. */
+  #shapeLayer(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
+    const p = l.params;
+    const scene = p.space === 'scene', scale = Math.max(0, num(p.scale, 1));
+    const H = this.renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+    const wpp = worldPerPixel(this.#view ?? this.camera, H);
+    // пикселей экрана на пиксель фигуры: в сцене — на глубине слоя (для гладкости кривых хватает оценки)
+    const dist = Math.max(0.1, this.camera.position.distanceTo(new THREE.Vector3(...v3(p.position))));
+    const zoom = scene ? scale / SHAPE_PX_PER_M / (wpp * dist) : (scale * H) / doc.comp.h;
+    const mesh = scale > 0 ? syncShape(group, l, Math.max(0, Math.min(1, num(p.opacity, 1))), zoom) : null;
+    group.visible = !!mesh;
+    if (!mesh) return;
+    const u = mesh.material.uniforms;
+    u.uPx!.value = wpp;
+    if (!scene) { u.uUnit!.value = scale * this.#placeInFrame(group, mesh, l, shot, doc, scale, scale); return; }
+    const k = scale / SHAPE_PX_PER_M;
+    u.uUnit!.value = k;
+    group.position.set(...v3(p.position));
+    group.rotation.set(...(v3(p.rotation).map(deg) as [number, number, number]), 'YXZ');
+    group.scale.setScalar(k);
+    const mat = mesh.material;
+    mat.depthTest = true;
+    mat.depthWrite = (u.uOpacity!.value as number) >= 0.999;
+    // фигуры в одной плоскости: позже в списке — выше, без мерцания глубины
+    mat.polygonOffset = true;
+    mat.polygonOffsetUnits = -8 * shot.layers.findIndex((x) => x.id === l.id);
+    mesh.renderOrder = 0;
   }
 
   #text(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {

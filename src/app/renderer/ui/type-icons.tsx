@@ -5,10 +5,10 @@ import { Icon as AppIcon } from './Icons.js';
  */
 export const TYPE_COLOR: Record<string, string> = {
   camera: '#E6E7EA', light: '#FFD166', text3d: '#4C8DFF', emitter: '#FF9F43', particleSystem: '#FF9F43', environment: '#3DDC84',
-  model: '#B388FF', adjustment: '#FF6B9A', code: '#8A8F98', media: '#4FD1C5',
+  model: '#B388FF', adjustment: '#FF6B9A', code: '#8A8F98', media: '#4FD1C5', solid: '#9FB3C8', shape: '#F472B6',
 };
 export const TYPE_NAME: Record<string, string> = {
-  camera: 'Камера', light: 'Свет', text3d: 'Текст', emitter: 'Частицы', particleSystem: 'Система частиц', environment: 'Фон', model: 'Модель', adjustment: 'Корректирующий', code: 'Код', media: 'Медиа',
+  camera: 'Камера', light: 'Свет', text3d: 'Текст', emitter: 'Частицы', particleSystem: 'Система частиц', environment: 'Фон', model: 'Модель', adjustment: 'Корректирующий', code: 'Код', media: 'Медиа', solid: 'Плашка', shape: 'Фигура',
 };
 
 /** Линии значков (d атрибута path); для света — по типу источника. */
@@ -21,6 +21,8 @@ export const ICON_PATHS: Record<string, string> = {
   model: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5',
   adjustment: 'M12 4a8 8 0 1 0 .01 0 M12 4v16',
   code: 'M9 7l-5 5 5 5 M15 7l5 5-5 5',
+  solid: 'M4 6h16v12H4z M4 18L16 6 M9 18L20 7',
+  shape: 'M4 4h9v9H4z M15 11a5 5 0 1 0 .01 0',
   media: 'M4 5h16v14H4z M4 15l5-5 4 4 2-2 5 5 M15.5 8.5a1 1 0 1 0 .01 0',
   // свет
   point: 'M12 8a4 4 0 1 0 .01 0 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9l2.1 2.1 M17 17l2.1 2.1 M4.9 19.1L7 17 M17 7l2.1-2.1',

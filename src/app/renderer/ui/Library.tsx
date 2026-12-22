@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { loadPref, savePref, type AppModel } from '../model.js';
-import { targetShot } from '../actions.js';
+import { addLayerHere, targetShot } from '../actions.js';
+import { SHAPE_KINDS, SHAPE_LABELS } from '../../../core/shape.js';
 import { starterParams, uniqueLayerId } from '../params.js';
 import { newShotRange } from '../timeline-math.js';
 import { PARTICLE_PRESETS } from '../particle-presets.js';
 import { SPARKS_AND_DUST, systemPresetCommand } from '../../../core/particle-system.js';
 import { LIGHT_PRESETS } from '../light-presets.js';
 
-type Cat = 'Шоты' | 'Текст' | 'Свет и фон' | 'Реакции' | 'Частицы' | 'Переходы';
-const CATS: Cat[] = ['Шоты', 'Текст', 'Свет и фон', 'Реакции', 'Частицы', 'Переходы'];
+type Cat = 'Шоты' | 'Текст' | 'Фигуры' | 'Свет и фон' | 'Реакции' | 'Частицы' | 'Переходы';
+const CATS: Cat[] = ['Шоты', 'Текст', 'Фигуры', 'Свет и фон', 'Реакции', 'Частицы', 'Переходы'];
 /** words — слова для поиска (синонимы, по-английски). */
 interface Tile { name: string; mark: string; bg: string; cat: Cat; words?: string; run: (m: AppModel) => void }
 
@@ -62,6 +63,11 @@ const TILES: Tile[] = [
     if (!layer || layer.type !== 'text3d' || s?.kind !== 'layer') return m.toast('Выдели слой с текстом', 'error');
     m.dispatch([{ type: 'add_stack', target: `shots/${s.shot}/layers/${layer.id}`, item: { type: 'reveal' } }], 'появление');
   } },
+  { name: 'Плашка', mark: 'SOLID', bg: '#1E242C', cat: 'Фигуры', words: 'solid заливка цвет фон прямоугольник', run: (m) => { addLayerHere(m, 'solid'); } },
+  ...SHAPE_KINDS.map((kind): Tile => ({
+    name: SHAPE_LABELS[kind], mark: ({ rect: '▭', roundRect: '▢', ellipse: '◯', polygon: '⬠', star: '★', line: '╱' } as const)[kind], bg: '#2C1E2A', cat: 'Фигуры', words: `shape фигура ${kind}`,
+    run: (m) => { addLayerHere(m, 'shape', { kind, ...(kind === 'line' ? { stroke: true, strokeColor: '#FFFFFF' } : {}) }, SHAPE_LABELS[kind]); },
+  })),
   ...LIGHT_PRESETS.map((p): Tile => ({
     name: p.lights.length > 1 ? `Свет: ${p.name}` : p.id === 'key' ? 'Ключевой свет' : p.name, mark: p.id.toUpperCase(), bg: p.id === 'rim' ? '#2C1E2A' : '#2A2718', cat: 'Свет и фон', words: `light свет лампа ${p.words}`,
     run: (m) => withShot(m, (shot) => p.lights.map((l) => ({ type: 'add_layer', shot, layer: { type: 'light', name: l.name, params: l.params } })), `свет: ${p.name.toLowerCase()}`),

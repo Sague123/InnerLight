@@ -7,7 +7,7 @@ import type { ProjectDoc, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel, ViewKind } from '../model.js';
 import { paramRef } from '../params.js';
-import { FrameRenderer } from '../render/frame-renderer.js';
+import { FrameRenderer, inFrame, PLANES } from '../render/frame-renderer.js';
 import { Grid, type GridPlane } from '../render/grid.js';
 import { NavControls, OrthoNav } from '../render/nav-controls.js';
 import { handleCommand, handlePoint, keyMoveCommand, PathOverlay, sortedKeys } from '../render/path-edit.js';
@@ -42,7 +42,10 @@ function gizmoParam(model: AppModel, doc: ProjectDoc, view: ViewKind): { path: s
   if (!layer) return null;
   const base = model.activeComposition ? `compositions/${model.activeComposition}/layers/${s.id}/params` : `shots/${s.shot}/layers/${s.id}/params`;
   if (layer.type === 'environment' || layer.type === 'adjustment' || layer.type === 'code') return null;
-  if (model.gizmo === 'rotate' && (layer.type === 'text3d' || layer.type === 'model' || layer.type === 'emitter')) return { path: `${base}/rotation`, kind: 'rotation' };
+  // слой «в кадре» привязан к камере шота: двигается в её виде, по пикселям кадра
+  const plane = PLANES.has(layer.type), flat = plane && layer.params.space?.value !== 'scene';
+  if (flat && view !== 'camera') return null;
+  if (model.gizmo === 'rotate' && ((plane && !flat) || layer.type === 'text3d' || layer.type === 'model' || layer.type === 'emitter')) return { path: `${base}/rotation`, kind: 'rotation' };
   // камеру в виде из самой камеры двигать бессмысленно — двигаем её цель
   if (layer.type === 'camera' && view === 'camera') return { path: `${base}/target`, kind: 'position' };
   if (layer.type === 'light' && model.gizmo === 'rotate') return { path: `${base}/target`, kind: 'position' };
@@ -179,7 +182,12 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       model.previewParam(gizmoTarget.path, valueOfProxy());
     });
     const round = (x: number) => Math.round(x * 1000) / 1000;
-    const valueOfProxy = (): ValueT => gizmoTarget?.kind === 'rotation'
+    /** Гизмо слоя «в кадре»: точка в 5 м перед камерой шота; позиция слоя — в пикселях кадра. null — обычный слой сцены. */
+    let flatZ: number | null = null;
+    const flatScale = () => (2 * 5 * Math.tan(THREE.MathUtils.degToRad(renderer.camera.fov) / 2)) / (model.renderDoc?.comp.h ?? 1080);
+    const flatToWorld = (p: number[]) => new THREE.Vector3(p[0]! * flatScale(), p[1]! * flatScale(), -5).applyMatrix4(renderer.camera.matrixWorld);
+    const worldToFlat = (v: THREE.Vector3): number[] => { const q = v.clone().applyMatrix4(renderer.camera.matrixWorldInverse), k = flatScale(); return [Math.round((q.x / k) * 10) / 10, Math.round((q.y / k) * 10) / 10, flatZ ?? 0]; };
+    const valueOfProxy = (): ValueT => gizmoTarget?.kind === 'position' && flatZ !== null ? worldToFlat(proxy.position) : gizmoTarget?.kind === 'rotation'
       ? [proxy.rotation.x, proxy.rotation.y, proxy.rotation.z].map((r) => round(THREE.MathUtils.radToDeg(r)))
       : [proxy.position.x, proxy.position.y, proxy.position.z].map(round);
 
@@ -339,12 +347,17 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       // выделение и гизмо
       const target = gizmoParam(model, doc, curView());
       const obj = sel?.kind === 'layer' && shot ? renderer.objectOf(shot.id, sel.id) : undefined;
-      selBox.visible = !!obj && obj.visible && (obj.userData.kind === 'text' || obj.userData.kind === 'model');
+      selBox.visible = !!obj && obj.visible && ['text', 'model', 'solid', 'shape'].includes(obj.userData.kind as string);
       if (selBox.visible) selBox.setFromObject(obj!);
       if (target && shot && sel?.kind === 'layer' && sel.shot === shot.id && !(piloting() && target.path.includes(camLayer() ?? '\u0000'))) {
         if (!gizmo.dragging) {
           const v = model.paramValue(target.path, frame.t) ?? [0, 0, 0];
-          if (target.kind === 'rotation') {
+          const lf = shot.layers.find((l) => l.id === sel.id);
+          const flat = !!lf && inFrame(lf);
+          flatZ = flat ? v3(v)[2] : null;
+          gizmo.setSpace(flat ? 'local' : 'world');
+          if (flat) { proxy.position.copy(flatToWorld(v3(v))); proxy.quaternion.copy(renderer.camera.quaternion); }
+          else if (target.kind === 'rotation') {
             proxy.position.set(...v3(model.paramValue(target.path.replace(/rotation$/, 'position'), frame.t)));
             proxy.rotation.set(...(v3(v).map(THREE.MathUtils.degToRad) as [number, number, number]), 'YXZ');
           } else { proxy.position.set(...v3(v)); proxy.rotation.set(0, 0, 0); }

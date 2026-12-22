@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { getSpec } from '../../../core/registry.js';
-import type { LayerT } from '../../../core/schema.js';
+import type { LayerT, ShotT } from '../../../core/schema.js';
 import type { AppModel } from '../model.js';
-import { addLayerCommands, starterParams } from '../params.js';
+import { addLayerCommands, LOCAL_TYPES, starterParams } from '../params.js';
 import { itemsOf, Picker } from './Picker.js';
 import { Icon, iconKey, TYPE_COLOR, TYPE_NAME } from './type-icons.js';
+import { addLayerHere } from '../actions.js';
 import { tileMatches } from './Library.js';
 import { isParticleLayer } from '../particles/editor-state.js';
 
@@ -23,6 +24,33 @@ export function sceneShot(model: AppModel) {
   return doc.shots.find((x) => x.id === id);
 }
 
+/** Слои открытой композиции: порядок, имя, видимость, solo, дубль, удаление. */
+function CompLayers({ model, shot, rename, setRename }: { model: AppModel; shot: ShotT; rename: string | null; setRename: (id: string | null) => void }) {
+  const comp = model.doc!.compositions.find((c) => c.id === model.activeComposition)!;
+  const run = (cmd: Record<string, unknown>, reason: string) => model.dispatch([{ comp: comp.id, ...cmd }], reason);
+  const add = (type: string) => {
+    addLayerHere(model, type);
+  };
+  return <div className="layers" data-area="layers">
+    <h3>Объекты композиции</h3>
+    <Picker label="Добавить объект" text="+ Объект" items={itemsOf(['layer'], (type) => LOCAL_TYPES[comp.kind].includes(type))} onPick={add} />
+    {shot.layers.map((layer, index) => <div key={layer.id} className="row" data-layer={layer.id}>
+      {rename === layer.id
+        ? <input aria-label={`Новое имя ${layer.name}`} autoFocus defaultValue={layer.name}
+            onBlur={(e) => { const name = e.target.value.trim(); if (name && name !== layer.name) run({ type: 'set_local_layer', layer: layer.id, name }, 'имя объекта'); setRename(null); }}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRename(null); }} />
+        : <button className="ghost grow" style={{ textAlign: 'left' }} onClick={() => model.select({ kind: 'layer', shot: shot.id, id: layer.id })} onDoubleClick={() => setRename(layer.id)}>{layer.name}</button>}
+      <button className="ghost" aria-label={`Переименовать ${layer.name}`} onClick={() => setRename(layer.id)}>Aa</button>
+      <button className={layer.enabled ? 'ghost' : 'on'} aria-label={`Видимость ${layer.name}`} aria-pressed={layer.enabled} onClick={() => run({ type: 'set_local_layer', layer: layer.id, enabled: !layer.enabled }, 'видимость объекта')}><Icon name={layer.enabled ? 'eye' : 'eyeOff'} /></button>
+      <button className={model.solo.has(layer.id) ? 'on' : 'ghost'} aria-label={`Solo ${layer.name}`} aria-pressed={model.solo.has(layer.id)} title="Solo только во вьюпорте" onClick={() => model.toggleSolo(layer.id)}><Icon name="solo" /></button>
+      <button className="ghost" aria-label={`Дублировать ${layer.name}`} onClick={() => run({ type: 'duplicate_local_layer', layer: layer.id }, 'дублировать объект')}><Icon name="copy" /></button>
+      <button className="ghost" aria-label={`Выше ${layer.name}`} disabled={index === 0} onClick={() => run({ type: 'move_local_layer_order', layer: layer.id, index: index - 1 }, 'порядок объектов')}><Icon name="up" /></button>
+      <button className="ghost" aria-label={`Ниже ${layer.name}`} disabled={index === shot.layers.length - 1} onClick={() => run({ type: 'move_local_layer_order', layer: layer.id, index: index + 1 }, 'порядок объектов')}><Icon name="down" /></button>
+      <button className="ghost" aria-label={`Удалить объект ${layer.name}`} onClick={() => { if (run({ type: 'remove_local_layer', layer: layer.id }, 'удалить объект')) model.select({ kind: 'shot', id: shot.id }); }}><Icon name="close" /></button>
+    </div>)}
+  </div>;
+}
+
 /** Слои шота: видимость (в проекте), solo (только вид), порядок, переименование, дубль, удаление. */
 export function Layers({ model }: { model: AppModel }) {
   const shot = sceneShot(model);
@@ -30,21 +58,7 @@ export function Layers({ model }: { model: AppModel }) {
   const [q, setQ] = useState('');
   const [types, setTypes] = useState<Set<string>>(new Set());
   if (!shot) return <div><h3>Слои</h3><p className="quiet small">Поставь плейхед в шот или выдели шот на таймлайне.</p></div>;
-  if (model.activeComposition) return <div className="layers" data-area="layers">
-    <h3>Объекты композиции</h3>
-    {model.doc!.compositions.find((c) => c.id === model.activeComposition)?.kind === '3d' && <Picker label="Добавить объект" text="+ Объект" items={itemsOf(['layer'], (type) => ['text3d', 'light', 'camera'].includes(type))} onPick={(type) => {
-      const comp = model.activeComposition!;
-      if (model.dispatch([{ type: 'add_local_layer', comp, layer: { type, name: getSpec('layer', type)!.label, params: starterParams(type) } }], 'добавить объект')) {
-        const added = model.doc!.compositions.find((c) => c.id === comp)?.layers.at(-1);
-        if (added) model.select({ kind: 'layer', shot: shot.id, id: added.id });
-      }
-    }} />}
-    {shot.layers.map((layer, index) => <div key={layer.id} className="row">{rename === layer.id ? <input aria-label={`Новое имя ${layer.name}`} autoFocus defaultValue={layer.name} onBlur={(e) => { const name = e.target.value.trim(); if (name && name !== layer.name) model.dispatch([{ type: 'set_local_layer', comp: model.activeComposition, layer: layer.id, name }], 'имя объекта'); setRename(null); }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRename(null); }} /> : <button className="ghost grow" style={{ textAlign: 'left' }} onClick={() => model.select({ kind: 'layer', shot: shot.id, id: layer.id })} onDoubleClick={() => setRename(layer.id)}>{layer.name}</button>}
-      {model.doc!.compositions.find((c) => c.id === model.activeComposition)?.kind === '3d' && <><button className="ghost" aria-label={`Переименовать ${layer.name}`} onClick={() => setRename(layer.id)}>Aa</button><button className={layer.enabled ? 'ghost' : 'on'} aria-label={`Видимость ${layer.name}`} aria-pressed={layer.enabled} onClick={() => model.dispatch([{ type: 'set_local_layer', comp: model.activeComposition, layer: layer.id, enabled: !layer.enabled }], 'видимость объекта')}><Icon name={layer.enabled ? 'eye' : 'eyeOff'} /></button><button className={model.solo.has(layer.id) ? 'on' : 'ghost'} aria-label={`Solo ${layer.name}`} aria-pressed={model.solo.has(layer.id)} title="Solo только во вьюпорте" onClick={() => model.toggleSolo(layer.id)}><Icon name="solo" /></button><button className="ghost" aria-label={`Дублировать ${layer.name}`} onClick={() => model.dispatch([{ type: 'duplicate_local_layer', comp: model.activeComposition, layer: layer.id }], 'дублировать объект')}><Icon name="copy" /></button></>}
-      {model.doc!.compositions.find((c) => c.id === model.activeComposition)?.kind === '3d' && <><button className="ghost" aria-label={`Выше ${layer.name}`} disabled={index === 0} onClick={() => model.dispatch([{ type: 'move_local_layer_order', comp: model.activeComposition, layer: layer.id, index: index - 1 }], 'порядок объектов')}><Icon name="up" /></button><button className="ghost" aria-label={`Ниже ${layer.name}`} disabled={index === shot.layers.length - 1} onClick={() => model.dispatch([{ type: 'move_local_layer_order', comp: model.activeComposition, layer: layer.id, index: index + 1 }], 'порядок объектов')}><Icon name="down" /></button></>}
-      {model.doc!.compositions.find((c) => c.id === model.activeComposition)?.kind === '3d' && <button className="ghost" aria-label={`Удалить объект ${layer.name}`} onClick={() => { if (model.dispatch([{ type: 'remove_local_layer', comp: model.activeComposition, layer: layer.id }], 'удалить объект')) model.select({ kind: 'shot', id: shot.id }); }}><Icon name="close" /></button>}
-    </div>)}
-  </div>;
+  if (model.activeComposition) return <CompLayers model={model} shot={shot} rename={rename} setRename={setRename} />;
   const s = model.selection;
   const touched = model.store!.touchedBy('claude');
   /** Последнюю камеру шота удалять нельзя. */

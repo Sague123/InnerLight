@@ -11,16 +11,17 @@ const GROUPS: Record<string, Record<string, string>> = {
   effect: FX_CATEGORY,
   module: { spawnRate: 'Рождение', spawnBurst: 'Рождение', shape: 'Рождение', init: 'Рождение', gravity: 'Силы', curl: 'Силы', attract: 'Силы', drag: 'Силы', overLife: 'Вид', render: 'Вид' },
   animator: { reveal: 'Текст' },
-  layer: { camera: 'Основа', light: 'Основа', environment: 'Основа', text3d: 'Объекты', model: 'Объекты', emitter: 'Объекты', media: 'Объекты', adjustment: 'Обработка' },
+  layer: { camera: 'Основа', light: 'Основа', environment: 'Основа', text3d: 'Объекты', model: 'Объекты', emitter: 'Объекты', media: 'Объекты', solid: 'Объекты', shape: 'Объекты', adjustment: 'Обработка' },
 };
 export const FX_WORDS: Record<string, string> = {
   glow: 'glow свечение ореол', bloom: 'bloom блум сияние', flash: 'flash вспышка белый', blur: 'blur размытие расфокус', zoomBlur: 'zoom radial радиальное движение',
   chromatic: 'chromatic aberration rgb хроматическая', displace: 'displace distortion искажение волны', goo: 'goo liquid жидкость капли', grade: 'grade color цветокор цвет контраст',
   grain: 'grain noise зерно шум плёнка', vignette: 'vignette виньетка края', letterbox: 'letterbox cinema кашетирование полосы кино',
   glitch: 'glitch глитч сбой цифровой datamosh', echo: 'echo trails шлейф эхо копии призрак', mirror: 'mirror kaleidoscope зеркало калейдоскоп симметрия', pixelate: 'pixelate pixel пиксели 8bit мозаика',
-  spawnRate: 'rate emit поток спавн', spawnBurst: 'burst вспышки удар', shape: 'shape форма объём текст', init: 'init скорость размер цвет жизнь', gravity: 'gravity гравитация падение',
+  spawnRate: 'rate emit поток спавн', spawnBurst: 'burst вспышки удар', shape: 'shape фигура прямоугольник скруглённый эллипс круг многоугольник звезда линия форма объём текст', init: 'init скорость размер цвет жизнь', gravity: 'gravity гравитация падение',
   curl: 'curl noise турбулентность вихрь шум', attract: 'attract притяжение точка', drag: 'drag сопротивление торможение', overLife: 'life fade затухание размер цвет', render: 'render отрисовка вид точки штрихи',
   reveal: 'reveal появление буквы',
+  solid: 'solid плашка заливка цвет фон прямоугольник',
   camera: 'camera камера', light: 'light свет', environment: 'hdri environment окружение фон', text3d: 'text текст надпись', model: 'model модель gltf glb', media: 'media медиа фото видео gif картинка изображение', emitter: 'particles частицы эмиттер', adjustment: 'adjustment корректирующий',
 };
 

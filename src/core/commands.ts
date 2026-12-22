@@ -7,7 +7,7 @@ import { getSpec, isAnimatable, TIME_MODES, type NodeKind, type ParamSpec } from
 import { remapToSpeed, speedToRemap, type PlainKey } from './timewarp.js';
 import {
   Analysis, Ease, Handle, NumList, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
-  type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
+  type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type LocalCompositionT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
 } from './schema.js';
 import { resolveTime, shiftTime, timeContext } from './time.js';
 import { PARTICLE_COMMAND_SCHEMAS } from './particle-system.js';
@@ -31,8 +31,8 @@ const ParamTarget = z.string().regex(
   /^(?:shots\/[^/]+\/((layers\/[^/]+(\/stack\/[^/]+)?|post\/[^/]+)\/)?params\/[^/]+|compositions\/[^/]+\/(layers\/[^/]+(\/stack\/[^/]+)?|post\/[^/]+)\/params\/[^/]+)$/,
   'target: путь к параметру (shots/<шот>/layers/<слой>[/stack/<элемент>]/params/<имя>, shots/<шот>/post/<элемент>/params/<имя> или shots/<шот>/params/<имя>)',
 );
-/** Владелец стека: слой (shots/<шот>/layers/<слой>) или пост шота (shots/<шот>). */
-const StackTarget = z.string().regex(/^shots\/[^/]+(\/layers\/[^/]+)?$/, 'target: шот (пост) или слой');
+/** Владелец стека: слой (shots/<шот>/layers/<слой>) или пост шота (shots/<шот>); то же у композиции (compositions/<id>…). */
+const StackTarget = z.string().regex(/^(?:shots|compositions)\/[^/]+(\/layers\/[^/]+)?$/, 'target: шот или композиция (пост) или их слой');
 const Values = z.record(z.string(), Value);
 /** Ручки ключа: не указаны — остаются прежние, null — убрать. */
 const NewKey = z.object({
@@ -59,7 +59,7 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_local_comp'), comp: Id, duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
   z.object({ type: z.literal('set_local_layer_range'), comp: Id, layer: Id, start: z.number().min(0), end: z.number().positive() }).strict(),
   z.object({ type: z.literal('move_local_layer'), comp: Id, layer: Id, delta: z.number() }).strict(),
-  z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(['text3d', 'light', 'camera']), name: z.string().max(200), params: Values.optional() }).strict() }).strict(),
+  z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(['text3d', 'light', 'camera', 'solid', 'shape']), name: z.string().max(200), params: Values.optional() }).strict() }).strict(),
   z.object({ type: z.literal('add_local_media'), comp: Id, media: Id, start: z.number().min(0) }).strict(),
   z.object({ type: z.literal('remove_local_layer'), comp: Id, layer: Id }).strict(),
   z.object({ type: z.literal('move_local_layer_order'), comp: Id, layer: Id, index: z.number().int().min(0) }).strict(),
@@ -253,9 +253,16 @@ function unlockedTrack(doc: ProjectDoc, id: string) {
   return track;
 }
 
-export function layerOf(shot: ShotT, id: string): { layer: LayerT; index: number } {
+/** Локальная композиция по id. */
+export function compOf(doc: ProjectDoc, id: string): LocalCompositionT {
+  const comp = doc.compositions.find((c) => c.id === id);
+  if (!comp) throw new CommandError('not_found', `композиция «${id}» не найдена`);
+  return comp;
+}
+
+export function layerOf(shot: Pick<ShotT, 'id' | 'layers'>, id: string): { layer: LayerT; index: number } {
   const index = shot.layers.findIndex((l) => l.id === id);
-  if (index < 0) throw new CommandError('not_found', `слой «${id}» в шоте «${shot.id}» не найден`);
+  if (index < 0) throw new CommandError('not_found', `слой «${id}» в «${shot.id}» не найден`);
   return { layer: shot.layers[index]!, index };
 }
 
@@ -273,11 +280,11 @@ function stackKindFor(layer: LayerT | null, type: string): NodeKind {
 
 interface StackInfo { segs: Path; items: InstanceT[]; shot: string; layer: LayerT | null }
 function stackOf(doc: ProjectDoc, target: string): StackInfo {
-  const segs = target.split('/');
-  const { shot } = shotOf(doc, segs[1]!);
-  if (segs.length === 2) return { segs: P('shots', shot.id, 'post'), items: shot.post, shot: shot.id, layer: null };
-  const { layer } = layerOf(shot, segs[3]!);
-  return { segs: P('shots', shot.id, 'layers', layer.id, 'stack'), items: layer.stack, shot: shot.id, layer };
+  const segs = target.split('/'), root = segs[0]!;
+  const scene = root === 'compositions' ? compOf(doc, segs[1]!) : shotOf(doc, segs[1]!).shot;
+  if (segs.length === 2) return { segs: P(root, scene.id, 'post'), items: scene.post, shot: scene.id, layer: null };
+  const { layer } = layerOf(scene, segs[3]!);
+  return { segs: P(root, scene.id, 'layers', layer.id, 'stack'), items: layer.stack, shot: scene.id, layer };
 }
 
 interface ParamInfo { segs: Path; shot: string; layer?: string; spec?: ParamSpec; param?: ParamT }
@@ -570,8 +577,8 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     }
     /* ─── клип ─── */
     case 'add_local_layer': {
-      const comp = doc.compositions.find((c) => c.id === cmd.comp);
-      if (!comp || comp.kind !== '3d') throw new CommandError('not_found', '3D-композиция не найдена');
+      const comp = compOf(doc, cmd.comp);
+      if (comp.kind !== '3d' && !['solid', 'shape', 'text3d'].includes(cmd.layer.type)) throw new CommandError('invalid', 'свет и камеру можно добавить только в 3D-композицию');
       const spec = getSpec('layer', cmd.layer.type);
       if (!spec || spec.hidden) throw new CommandError('invalid', 'тип объекта недоступен');
       const id = cmd.layer.id ?? ctx.newId('l');
@@ -590,8 +597,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       return { patches: [...unparent, { op: 'remove', path: P('compositions', comp.id, 'layers'), index }, ...ownerCleanup(doc, prefix)], touched: [], where: { global: true } };
     }
     case 'move_local_layer_order': {
-      const comp = doc.compositions.find((c) => c.id === cmd.comp);
-      if (!comp || comp.kind !== '3d') throw new CommandError('not_found', '3D-композиция не найдена');
+      const comp = compOf(doc, cmd.comp);
       return { patches: moveIn(comp.layers, cmd.layer, cmd.index, P('compositions', comp.id, 'layers')), touched: [], where: { global: true } };
     }
     case 'set_local_layer': {
@@ -605,12 +611,13 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     case 'duplicate_local_layer': {
       const comp = doc.compositions.find((c) => c.id === cmd.comp);
       const index = comp?.layers.findIndex((l) => l.id === cmd.layer) ?? -1;
-      if (!comp || comp.kind !== '3d' || index < 0) throw new CommandError('not_found', 'объект композиции не найден');
+      if (!comp || index < 0) throw new CommandError('not_found', 'объект композиции не найден');
       const source = comp.layers[index]!;
       const prefix = `compositions/${comp.id}/layers/${source.id}`;
-      if (source.parent || comp.layers.some((l) => l.parent === source.id) || source.source || source.stack.length || Object.values(source.params).some((p) => p.expr || p.behaviors.length || p.keys.some((k) => !('s' in k.time))) || doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'дублирование объектов со связями, привязанными ключами, стеком или выражениями пока не поддержано');
+      if (source.parent || comp.layers.some((l) => l.parent === source.id) || [source.params, ...source.stack.map((i) => i.params)].flatMap((ps) => Object.values(ps)).some((p) => p.expr || p.behaviors.length || p.keys.some((k) => !('s' in k.time))) || doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'дублирование объектов со связями, привязанными ключами или выражениями пока не поддержано');
       const copy = structuredClone(source); copy.id = ctx.newId('l'); copy.name = `${source.name} копия`.slice(0, 200);
-      for (const param of Object.values(copy.params)) for (const key of param.keys) key.id = ctx.newId('k');
+      for (const item of copy.stack) item.id = ctx.newId('fx');
+      for (const ps of [copy.params, ...copy.stack.map((i) => i.params)]) for (const param of Object.values(ps)) for (const key of param.keys) key.id = ctx.newId('k');
       return { patches: [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: index + 1, value: copy }], touched: [], created: [`compositions/${comp.id}/layers/${copy.id}`], where: { global: true } };
     }
     case 'move_local_layer': {

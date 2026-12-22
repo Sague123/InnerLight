@@ -1,4 +1,5 @@
 import { GLOW_SPECS } from './glow/params.js';
+import { SHAPE_KINDS, SHAPE_LABELS, STROKE_ALIGNS, STROKE_CAPS, STROKE_JOINS } from './shape.js';
 import { KEYING_SPECS, type KeyerType } from './keying/params.js';
 /**
  * Реестр типов: слои, эффекты, модули частиц, аниматоры текста, поведения и переходы
@@ -19,6 +20,8 @@ export interface ParamSpec {
   step?: number;
   unit?: string;
   options?: readonly string[];
+  /** Подписи вариантов для человека (в документе — сами значения). Нет — общие подписи интерфейса. */
+  optionLabels?: Readonly<Record<string, string>>;
   /** Можно ли анимировать ключами и поведениями. По умолчанию — да для number/vec/color. */
   animatable?: boolean;
   /** 'main' — видно сразу в инспекторе; 'all' — в «Все параметры». */
@@ -265,6 +268,7 @@ register({
 
 /** Где лежит медиа: на весь кадр (как клип в монтажке) или плоскостью в 3D-сцене шота. */
 export const MEDIA_SPACES = ['frame', 'scene'] as const;
+const SPACE_LABELS = { frame: 'В кадре', scene: 'В 3D-сцене' };
 /** Размер в кадре: исходный (пиксель в пиксель), вписать целиком, заполнить кадр, растянуть. */
 export const MEDIA_FITS = ['none', 'fit', 'fill', 'stretch'] as const;
 /** Что после конца видео или GIF: стоп-кадр, по кругу, исчезнуть. */
@@ -275,7 +279,7 @@ export const MEDIA_FRAME_BLENDS = ['nearest', 'blend'] as const;
 register({
   kind: 'layer', type: 'media', label: 'Медиа', stack: ['effect'],
   params: {
-    space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false }),
+    space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false, optionLabels: SPACE_LABELS }),
     fit: e('Размер в кадре', MEDIA_FITS, 'none', { ...main, animatable: false }),
     // в кадре — пиксели от центра (x вправо, y вверх); в сцене — метры
     position: v3('Позиция', [0, 0, 0], main),
@@ -291,6 +295,53 @@ register({
     frameBlend: e('Слоумо', MEDIA_FRAME_BLENDS, 'nearest', { animatable: false }),
     end: e('После конца', MEDIA_ENDS, 'hold', { animatable: false }),
     lit: b('Освещение (в сцене)', false, { animatable: false }),
+  },
+});
+
+/** Место, размер и прозрачность плоских слоёв — как у «Медиа»: в кадре пиксели от центра, в сцене метры. */
+const plane = {
+  position: v3('Позиция', [0, 0, 0], main),
+  rotation: v3('Поворот', [0, 0, 0], { ...main, unit: '°' }),
+  scale: n('Масштаб', 1, { ...main, min: 0, display: 'percent' }),
+  opacity: n('Прозрачность', 1, { ...main, min: 0, max: 1, display: 'percent' }),
+};
+const sizeHint = 'Пиксели композиции; в 3D-сцене 100 px = 1 м';
+
+/** Плашка: сплошной цвет заданного размера. */
+register({
+  kind: 'layer', type: 'solid', label: 'Плашка', stack: ['effect'],
+  params: {
+    space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false, optionLabels: SPACE_LABELS }),
+    color: col('Цвет', '#FFFFFF', main),
+    size: v2('Размер', [1920, 1080], { ...main, min: 0, link: true, unit: 'px', hint: sizeHint }),
+    ...plane,
+  },
+});
+
+/**
+ * Фигура: контур с заливкой и обводкой. Все виды — один тип слоя: смена вида не теряет ключи и эффекты.
+ * Новый вид (путь пера, обрезка контура) — запись в SHAPE_KINDS и генератор пути в shape.ts, остальное общее.
+ */
+register({
+  kind: 'layer', type: 'shape', label: 'Фигура', stack: ['effect'],
+  params: {
+    kind: e('Фигура', SHAPE_KINDS, 'rect', { ...main, animatable: false, optionLabels: SHAPE_LABELS }),
+    space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false, optionLabels: SPACE_LABELS }),
+    size: v2('Размер', [400, 400], { ...main, min: 0, link: true, unit: 'px', hint: sizeHint }),
+    radius: n('Скругление', 40, { ...main, min: 0, unit: 'px' }),
+    sides: n('Углов / лучей', 5, { ...main, min: 3, max: 64, step: 1 }),
+    inner: n('Внутренний радиус', 0.5, { ...main, min: 0, max: 1, display: 'percent' }),
+    fill: b('Заливка', true, { ...main, animatable: false }),
+    fillColor: col('Цвет заливки', '#FFFFFF', main),
+    fillOpacity: n('Непрозрачность заливки', 1, { min: 0, max: 1, display: 'percent' }),
+    stroke: b('Обводка', false, { ...main, animatable: false }),
+    strokeColor: col('Цвет обводки', '#4C8DFF', main),
+    strokeWidth: n('Толщина обводки', 8, { ...main, min: 0, unit: 'px' }),
+    strokeOpacity: n('Непрозрачность обводки', 1, { min: 0, max: 1, display: 'percent' }),
+    strokeAlign: e('Обводка: где', STROKE_ALIGNS, 'center', { animatable: false, optionLabels: { center: 'По контуру', inside: 'Внутри', outside: 'Снаружи' } }),
+    strokeJoin: e('Обводка: углы', STROKE_JOINS, 'miter', { animatable: false, optionLabels: { miter: 'Острые', round: 'Круглые', bevel: 'Срезанные' } }),
+    strokeCap: e('Обводка: концы линии', STROKE_CAPS, 'butt', { animatable: false, optionLabels: { butt: 'Ровные', round: 'Круглые', square: 'С выступом' } }),
+    ...plane,
   },
 });
 

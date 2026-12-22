@@ -8,7 +8,7 @@ import { rangeOf } from '../../core/range.js';
 import { getSpec, listSpecs } from '../../core/registry.js';
 import binds from './keybindings.json';
 import type { AppModel } from './model.js';
-import { addLayerCommands } from './params.js';
+import { addLayerCommands, LOCAL_TYPES, starterParams } from './params.js';
 import { resolveTime, timeContext } from '../../core/time.js';
 import { clampZoom, shotSpans } from './timeline-math.js';
 import { PANELS } from './panels.js';
@@ -193,17 +193,33 @@ function base(): Omit<Action, 'keys'>[] {
   ];
 }
 
+/** Добавить слой туда, где работает человек: в открытую композицию или в шот под плейхедом. Новый слой выделяется. */
+export function addLayerHere(m: AppModel, type: string, params: Record<string, unknown> = {}, name = getSpec('layer', type)!.label): boolean {
+  const comp = m.composition;
+  if (comp) {
+    if (!m.dispatch([{ type: 'add_local_layer', comp: comp.id, layer: { type, name, params: { ...starterParams(type, comp), ...params } } }], 'слой')) return false;
+    const added = m.composition?.layers.at(-1), shot = m.compositionShot;
+    if (added && shot) m.select({ kind: 'layer', shot, id: added.id });
+    return true;
+  }
+  const shot = targetShot(m);
+  if (!shot) { m.toast('Поставь плейхед в шот или выдели его', 'error'); return false; }
+  const { id, commands } = addLayerCommands(m.doc!, shot, type, name);
+  const layer = (commands[0] as { layer: { params: Record<string, unknown> } }).layer;
+  Object.assign(layer.params, params);
+  if (!m.dispatch(commands, 'слой')) return false;
+  m.select({ kind: 'layer', shot, id });
+  return true;
+}
+
 /** Действия, собранные из реестра: добавить слой любого типа, эффект в пост. */
 function registryActions(): Omit<Action, 'keys'>[] {
   const out: Omit<Action, 'keys'>[] = [];
   for (const sp of listSpecs('layer')) {
     out.push({
-      id: `layer.add.${sp.type}`, label: `Добавить слой: ${sp.label}`, group: 'Слои', when: (m) => !!targetShot(m),
-      run: (m) => {
-        const shot = targetShot(m)!;
-        const { id, commands } = addLayerCommands(m.doc!, shot, sp.type, sp.label);
-        if (m.dispatch(commands, 'слой')) m.select({ kind: 'layer', shot, id });
-      },
+      id: `layer.add.${sp.type}`, label: `Добавить слой: ${sp.label}`, group: 'Слои',
+      when: (m) => { const c = m.composition; return c ? LOCAL_TYPES[c.kind].includes(sp.type) : !!targetShot(m); },
+      run: (m) => { addLayerHere(m, sp.type); },
     });
   }
   for (const sp of listSpecs('effect')) {

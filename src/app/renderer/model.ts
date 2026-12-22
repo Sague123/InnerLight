@@ -90,6 +90,10 @@ export class AppModel {
   private compositionViews = new Map<string, { time: number; zoom: number }>();
   private compositionSolo = new Map<string, Set<string>>();
   timelineScroll = new Map<string, { left: number; top: number }>();
+  /** Открытая композиция (вкладка) или null — главная. */
+  get composition() { return this.doc?.compositions.find((c) => c.id === this.activeComposition) ?? null; }
+  /** Шот, от имени которого выделяются слои открытой композиции. */
+  get compositionShot() { return this.doc?.shots.find((s) => s.comp === this.activeComposition)?.id ?? null; }
   get compositionViewKey() { return this.activeComposition ?? 'main'; }
   switchComposition(id: string | null) {
     const doc = this.doc;
@@ -252,9 +256,9 @@ export class AppModel {
     if (ok) for (const i of this.stackOf(target)) if (!before.has(i.id)) this.fxOpen.set(`${target}/${i.id}`, true);
     return ok;
   }
-  /** Стек слоя (`shots/s/layers/l`) или пост шота (`shots/s`). */
+  /** Стек слоя (`shots/s/layers/l`) или пост шота (`shots/s`); у композиции — то же от `compositions/<id>`. */
   stackOf(target: string): { id: string }[] {
-    const s = target.split('/'), shot = this.doc?.shots.find((x) => x.id === s[1]);
+    const s = target.split('/'), shot = (s[0] === 'compositions' ? this.doc?.compositions : this.doc?.shots)?.find((x) => x.id === s[1]);
     if (!shot) return [];
     return s[2] === 'layers' ? shot.layers.find((l) => l.id === s[3])?.stack ?? [] : shot.post;
   }
@@ -1046,9 +1050,9 @@ export class AppModel {
     return this.dispatch(cmds, 'вставка анимации');
   }
   copyStack(target: string, items: import('../../core/schema.js').InstanceT[]) {
-    const doc = this.doc, shot = doc?.shots.find((s) => s.id === target.split('/')[1]);
-    if (!doc || !shot || !items.length) return;
-    this.animationClip = { kind: 'stack', items: structuredClone(items), start: resolveTime(timeContext(doc), shot.start) };
+    const [root, id] = target.split('/'), doc = this.doc, shot = doc?.shots.find((s) => s.id === id);
+    if (!doc || !(root === 'compositions' ? doc.compositions.some((c) => c.id === id) : shot) || !items.length) return;
+    this.animationClip = { kind: 'stack', items: structuredClone(items), start: shot && root !== 'compositions' ? resolveTime(timeContext(doc), shot.start) : 0 };
     this.toast('Стек скопирован');
   }
   pasteStack(target: string) {

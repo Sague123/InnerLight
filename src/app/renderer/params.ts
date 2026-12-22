@@ -58,8 +58,13 @@ export function previewDoc(doc: ProjectDoc, path: string, value: ValueT): Projec
   return out;
 }
 
+/** Какие слои можно создать прямо в композиции: свет и камера есть только у 3D. */
+export const LOCAL_TYPES: Record<'2d' | '3d', readonly string[]> = { '2d': ['text3d', 'solid', 'shape'], '3d': ['text3d', 'solid', 'shape', 'light', 'camera'] };
+
 /** Стартовые значения нового слоя из интерфейса (по умолчанию реестра текст в кадре слишком крупный). */
-export function starterParams(type: string): Record<string, ValueT> {
+export function starterParams(type: string, comp?: { w: number; h: number }): Record<string, ValueT> {
+  if (type === 'solid') return { color: '#2B3040', size: [comp?.w ?? 1920, comp?.h ?? 1080] };
+  if (type === 'shape') { const s = Math.round((comp?.h ?? 1080) * 0.37); return { size: [s, s] }; }
   if (type === 'text3d') return { size: 0.4 };
   if (type === 'light') return { position: [2, 2, 4] };
   return {};
@@ -67,7 +72,7 @@ export function starterParams(type: string): Record<string, ValueT> {
 
 /** Свободный id слоя на основе base (детерминированно, без случайности). */
 export function uniqueLayerId(doc: ProjectDoc, base: string): string {
-  const taken = new Set(doc.shots.flatMap((s) => s.layers.map((l) => l.id)));
+  const taken = new Set([...doc.shots, ...doc.compositions].flatMap((s) => s.layers.map((l) => l.id)));
   if (!taken.has(base)) return base;
   let i = 2;
   while (taken.has(`${base}${i}`)) i++;
@@ -77,7 +82,7 @@ export function uniqueLayerId(doc: ProjectDoc, base: string): string {
 /** Команды «добавить слой из интерфейса»: стартовые значения и, у частиц, рабочий набор модулей. */
 export function addLayerCommands(doc: ProjectDoc, shot: string, type: string, name: string, index?: number): { id: string; commands: unknown[] } {
   const id = uniqueLayerId(doc, type === 'emitter' ? 'particles' : type === 'text3d' ? 'text' : type);
-  const commands: unknown[] = [{ type: 'add_layer', shot, ...(index !== undefined ? { index } : {}), layer: { id, type, name, params: starterParams(type) } }];
+  const commands: unknown[] = [{ type: 'add_layer', shot, ...(index !== undefined ? { index } : {}), layer: { id, type, name, params: starterParams(type, doc.comp) } }];
   if (type === 'emitter') {
     const stack: [string, Record<string, ValueT>][] = [
       ['spawnRate', { rate: 300 }], ['shape', { kind: 'sphere', size: [0.5, 0.5, 0.5] }],

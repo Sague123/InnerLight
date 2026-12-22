@@ -13,6 +13,7 @@ import { itemsOf, Picker, FX_CATEGORY, FX_WORDS } from './Picker.js';
 import { tileMatches } from './Library.js';
 import { isParticleLayer } from '../particles/editor-state.js';
 import { LIGHT_PRESETS } from '../light-presets.js';
+import { SHAPE_SKIP, type ShapeKind } from '../../../core/shape.js';
 import { MATERIAL_PRESETS } from '../../../core/material-presets.js';
 import { BUILTIN_HDRI } from '../render/assets.js';
 import { clipLine, dbLabel, dbToGain, DB_FLOOR, DB_MAX, extOf, gainToDb } from '../inspector-math.js';
@@ -39,7 +40,8 @@ export function Inspector({ model }: { model: AppModel }) {
     const composition = doc.compositions.find((c) => c.id === model.activeComposition);
     const layer = s?.kind === 'layer' ? composition?.layers.find((item) => item.id === s.id) : undefined;
     if (composition && layer) return <Panel model={model} crumbs={[{text: composition.name}, {text: layer.name}]} sub={getSpec('layer', layer.type)?.label}>
-      <Params model={model} kind="layer" type={layer.type} base={`compositions/${composition.id}/layers/${layer.id}`} params={layer.params} />
+      <div className="group params"><Params key={layer.id} model={model} kind="layer" type={layer.type} base={`compositions/${composition.id}/layers/${layer.id}`} params={layer.params} skip={layerSkip(layer)} /></div>
+      <LayerEffects model={model} base={`compositions/${composition.id}/layers/${layer.id}`} layer={layer} title="Эффекты" />
     </Panel>;
     if (composition) return <Panel model={model} crumbs={[{text: composition.name}]} sub={`${composition.kind.toUpperCase()}-композиция`}>
       <div className="section"><div className="label">Настройки композиции</div>
@@ -293,6 +295,29 @@ function MaterialSection({ model, base, layer }: { model: AppModel; base: string
   );
 }
 
+/** Параметры, которых у слоя сейчас нет по смыслу: инспектор их прячет, в документе они остаются. */
+function layerSkip(layer: LayerT): string[] {
+  const v = (name: string) => layer.params[name]?.value;
+  switch (layer.type) {
+    case 'text3d': return [...(layer.source?.startsWith('lyric:') ? ['text'] : []), ...(v('geometry') !== 'extruded' ? ['extrude', 'bevel', 'bevelShape'] : [])];
+    case 'light': return LIGHT_SKIP[String(v('kind') ?? 'point')] ?? [];
+    case 'environment': return ['hdri'];
+    case 'shape': return [
+      ...SHAPE_SKIP[(v('kind') as ShapeKind | undefined) ?? 'rect'] ?? [],
+      ...(v('fill') === false ? ['fillColor', 'fillOpacity'] : []),
+      ...(v('stroke') !== true ? ['strokeColor', 'strokeOpacity', ...(v('kind') === 'line' ? [] : ['strokeWidth', 'strokeAlign', 'strokeJoin'])] : []),
+    ];
+    default: return [];
+  }
+}
+
+/** Эффекты слоя шота или композиции (base — путь слоя). */
+function LayerEffects({ model, base, layer, title }: { model: AppModel; base: string; layer: LayerT; title: string }) {
+  if (!getSpec('layer', layer.type)?.stack?.includes('effect')) return null;
+  const items = layer.stack.filter((it) => getSpec('effect', it.type) && !getSpec('animator', it.type) && !getSpec('module', it.type));
+  return <EffectsSection model={model} target={base} items={items} all={layer.stack} title={title} where={layer.name} />;
+}
+
 function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; layer: LayerT }) {
   const base = `shots/${shot}/layers/${layer.id}`;
   const spec = getSpec('layer', layer.type);
@@ -337,12 +362,7 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
           </Row>
         </div>
       )}
-      <div className="group params"><Params key={layer.id} model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={[
-        ...(layer.type === 'text3d' && layer.source?.startsWith('lyric:') ? ['text'] : []),
-        ...(layer.type === 'text3d' && layer.params.geometry?.value !== 'extruded' ? ['extrude', 'bevel', 'bevelShape'] : []),
-        ...(layer.type === 'light' ? LIGHT_SKIP[String(layer.params.kind?.value ?? 'point')] ?? [] : []),
-        ...(layer.type === 'environment' ? ['hdri'] : []),
-      ]} before={layer.type === 'environment' ? <HdriRow model={model} base={base} value={String(layer.params.hdri?.value ?? '')} /> : null} /></div>
+      <div className="group params"><Params key={layer.id} model={model} kind="layer" type={layer.type} base={base} params={layer.params} skip={layerSkip(layer)} before={layer.type === 'environment' ? <HdriRow model={model} base={base} value={String(layer.params.hdri?.value ?? '')} /> : null} /></div>
       {kinds.includes('material') && <MaterialSection model={model} base={base} layer={layer} />}
       {kinds.some((k) => k !== 'effect' && k !== 'material') && (
         <div className="section">
@@ -355,7 +375,7 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
             onPick={(type) => model.dispatch([{ type: 'add_stack', target: base, item: { type } }], 'стек')} />
         </div>
       )}
-      {kinds.includes('effect') && <EffectsSection model={model} target={base} items={layer.stack.filter((it) => getSpec('effect', it.type) && !getSpec('animator', it.type) && !getSpec('module', it.type))} all={layer.stack} title="Эффекты" where={layer.name} />}
+      <LayerEffects model={model} base={base} layer={layer} title="Эффекты" />
     </Panel>
   );
 }
@@ -689,8 +709,9 @@ export function EffectsPanel({ model }: { model: AppModel }) {
   const doc = model.doc!;
   if (model.activeComposition) {
     const comp = doc.compositions.find((c) => c.id === model.activeComposition);
-    const items = selection?.kind === 'layer' ? comp?.layers.find((l) => l.id === selection.id)?.stack ?? [] : comp?.post ?? [];
-    return <div><h3>Эффекты композиции</h3>{items.filter((item) => getSpec('effect', item.type)).map((item) => <div key={item.id}>{getSpec('effect', item.type)?.label}</div>)}<p className="quiet small">Управление стеком локальной композиции ещё не подключено.</p></div>;
+    const layer = selection?.kind === 'layer' ? comp?.layers.find((l) => l.id === selection.id) : undefined;
+    if (comp && layer) return <LayerEffects model={model} base={`compositions/${comp.id}/layers/${layer.id}`} layer={layer} title="Стек эффектов" />;
+    if (comp) return <EffectsSection model={model} target={`compositions/${comp.id}`} items={comp.post} title="Стек эффектов" where={`пост «${comp.name}»`} />;
   }
   if (selection?.kind === 'shot') {
     const shot = doc.shots.find((item) => item.id === selection.id);
@@ -698,10 +719,7 @@ export function EffectsPanel({ model }: { model: AppModel }) {
   }
   if (selection?.kind === 'layer') {
     const layer = doc.shots.find((shot) => shot.id === selection.shot)?.layers.find((item) => item.id === selection.id);
-    if (layer && getSpec('layer', layer.type)?.stack?.includes('effect')) {
-      const items = layer.stack.filter((item) => getSpec('effect', item.type) && !getSpec('animator', item.type) && !getSpec('module', item.type));
-      return <EffectsSection model={model} target={`shots/${selection.shot}/layers/${layer.id}`} items={items} all={layer.stack} title="Стек эффектов" where={layer.name} />;
-    }
+    if (layer && getSpec('layer', layer.type)?.stack?.includes('effect')) return <LayerEffects model={model} base={`shots/${selection.shot}/layers/${layer.id}`} layer={layer} title="Стек эффектов" />;
   }
   return <p className="quiet">Выберите шот или слой с поддержкой эффектов.</p>;
 }

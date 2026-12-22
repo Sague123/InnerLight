@@ -232,6 +232,7 @@ export const LocalComposition = z.object({
   fps: z.number().positive().max(240), duration: z.number().positive().max(3600),
   background: z.string().max(100), layers: z.array(Layer), post: z.array(Instance),
 }).strict();
+export type LocalCompositionT = z.infer<typeof LocalComposition>;
 
 /** Настройки проекта (v4): как берутся новые файлы и формат экспорта по умолчанию. */
 export const Settings = z
