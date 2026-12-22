@@ -393,7 +393,10 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       if (!doc) return;
       const t = model.activeComposition ? Math.min(Math.max(0, Math.ceil(doc.comp.duration * doc.comp.fps) - 1), Math.floor(model.time * doc.comp.fps + 1e-6)) / doc.comp.fps : model.time;
       // готовый кадр из пререндера — только в «Монтаже» (в «Сцене» поверх рисуется гизмо)
-      if (primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
+      // точный кадр Motion Blur (как в экспорте) — поверх живого, пока время и документ те же
+      const exactBmp = primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' ? model.exactFor(t) : undefined;
+      if (exactBmp && showCached(exactBmp)) return;
+      if (primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) { if (model.temporalInfo) model.setTemporalInfo({ ...model.temporalInfo, cached: true }); return; }
       showCached(undefined);
       const frame = evaluate(doc, t);
       syncMedia(doc);
@@ -422,6 +425,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       }
       syncCube(model.mode === 'scene' ? free : undefined);
       renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers, focus: model.focusShotId, soloTracks: model.videoSolo });
+      if (primary) model.setTemporalInfo(renderer.temporalInfo);
     };
     model.renderHooks.add(draw);
 
@@ -664,6 +668,15 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   }, [primary]);
 
   const doc = model.renderDoc!;
+  // Motion Blur в превью приблизителен; на паузе в полном качестве точный кадр (как в экспорте) строится сам, в остальных случаях — кнопкой
+  const ti = primary ? model.temporalInfo : null;
+  const exactShown = !!ti && !!model.exactFor(model.time);
+  useEffect(() => {
+    if (!primary || !ti || exactShown || model.playing || model.prerender || model.exactBusy || model.previewQuality !== 'full' || model.mode === 'scene') return;
+    const h = setTimeout(() => void model.renderExact(), 700);
+    return () => clearTimeout(h);
+    // зависимости — только то, что меняет кадр: частые перерисовки (fps и т.п.) не должны сбрасывать таймер
+  }, [primary, !!ti, exactShown, model.time, model.store?.seq, model.playing, !!model.prerender, model.exactBusy, model.previewQuality, model.mode]);
   const commitText = () => {
     if (edit && paramRef(doc, edit.path)) model.commitParam(edit.path, edit.text, 'текст');
     setEdit(null);
@@ -689,6 +702,12 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       {primary && <canvas ref={cached} className="cached" aria-hidden style={{ visibility: 'hidden' }} />}
       {((scene && view !== 'camera') || multi) && <span className="hud">{[scene && (view !== 'camera' || multi) ? viewName : '', model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}
       <div className="view-actions">
+        {primary && ti && model.mode !== 'scene' && (
+          <button className={`mb-badge ${exactShown ? 'ok' : 'warn'}`} disabled={model.exactBusy || exactShown} onClick={() => void model.renderExact()}
+            title="Временной Motion Blur (β): живое превью и пререндер приблизительны — часть выборок, видео показывает один кадр. «Точный кадр» строит этот кадр как в экспорте: все выборки, точные кадры видео. Сбрасывается при смене времени или правке.">
+            {exactShown ? 'Motion Blur: точный кадр' : model.exactBusy ? 'Motion Blur: считаю точный кадр…' : `Motion Blur ≈ превью (${ti.cached ? 'пререндер, ' : ''}${ti.used} из ${ti.full} выборок) · Точный кадр`}
+          </button>
+        )}
         {primary && <>
           <select className="on-hover" aria-label="Качество превью" title="Качество превью" value={model.previewQuality} onChange={(e) => model.setPreviewQuality(e.target.value as PreviewQuality)}><option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option></select>
           {model.prerender

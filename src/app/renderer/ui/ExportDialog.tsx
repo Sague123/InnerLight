@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { clipFrames, exportFrames, rangeOf } from '../../../core/range.js';
+import { resolveShutter, type ShutterRule } from '../../../core/motion/shutter-rule.js';
 import { EXPORT_FORMATS } from '../../shared/project-setup.js';
 import type { AppModel } from '../model.js';
 import { formatTime } from '../timeline-math.js';
@@ -18,6 +19,8 @@ export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () 
   const [run, setRun] = useState<{ frame: number; frames: number; started: number } | null>(null);
   const [result, setResult] = useState<{ ok: boolean; out?: string; error?: string } | null>(null);
   const started = useRef(0);
+  // конфликт затворов (локальный Motion Blur слоёв + глобальный): выбор обязателен и не запоминается между экспортами
+  const [rule, setRule] = useState<ShutterRule | undefined>(undefined);
   const doc = model.doc!;
   useEffect(() => window.innerlight.onExportProgress((p) => setRun({ ...p, started: started.current })), []);
   const set = (p: Partial<Opts>) => { const n = { ...o, ...p }; setO(n); try { localStorage.setItem(KEY, JSON.stringify(n)); } catch { /* нет хранилища */ } };
@@ -27,13 +30,15 @@ export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () 
   const [useRange, setUseRange] = useState(false); // диапазон In/Out — только по явному выбору
   const span = exportFrames(doc, useRange && !!range);
   const frames = span.count;
+  const shutter = resolveShutter(doc, o.mb, rule);
   const start = async (out?: string) => {
+    if (shutter.error) { setResult({ ok: false, error: shutter.error }); return; }
     model.pause();
     await model.flush();
     started.current = performance.now();
     setResult(null);
     setRun({ frame: 0, frames, started: started.current });
-    const r = await window.innerlight.startExport({ dir: model.project!.dir, ...o, range: useRange && !!range, ...(out ? { out } : {}) });
+    const r = await window.innerlight.startExport({ dir: model.project!.dir, ...o, range: useRange && !!range, ...(rule ? { shutterRule: rule } : {}), ...(out ? { out } : {}) });
     setRun(null);
     if (r.cancelled && !r.error) return;
     setResult(r);
@@ -72,6 +77,14 @@ export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () 
           {o.mb > 1 && <><span className="quiet">Затвор, °</span>
             <input type="number" aria-label="Угол затвора" min={1} max={360} value={o.shutter} disabled={!!run} onChange={(e) => set({ shutter: Math.max(1, Math.min(360, Number(e.target.value) || 180)) })} /></>}
         </div>
+        {o.mb > 1 && shutter.layers.length > 0 && (
+          <fieldset className="shutter-conflict" role="radiogroup" aria-label="Конфликт затворов" disabled={!!run}>
+            <legend className="small">Конфликт затворов: в проекте есть локальный Motion Blur ({shutter.layers.length}), и включён глобальный</legend>
+            <label className="small"><input type="radio" name="shutter-rule" checked={rule === 'local'} onChange={() => setRule('local')} /> Использовать локальный Motion Blur слоёв (глобальный затвор выключается)</label>
+            <label className="small"><input type="radio" name="shutter-rule" checked={rule === 'global'} onChange={() => setRule('global')} /> Использовать глобальный затвор (локальный Motion Blur слоёв не применяется)</label>
+            {!rule && <span className="err small">Выберите один — иначе движение было бы размыто дважды.</span>}
+          </fieldset>
+        )}
         <p className="quiet small">{w}×{h}, {doc.comp.fps} к/с, {frames} кадров ({(frames / doc.comp.fps).toFixed(1)} с{span.first ? `, с ${formatTime(span.first / doc.comp.fps)}` : ''}){o.mb > 1 ? ` · рендер ×${o.mb}` : ''}. Звук сводится из дорожек проекта с их сдвигом и громкостью.</p>
         {run && (
           <div className="progress" aria-label="Прогресс экспорта">
@@ -88,7 +101,7 @@ export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () 
           {run ? <button onClick={() => void window.innerlight.cancelExport()}>Отменить</button> : <>
             {result?.ok && result.out && <button className="ghost" onClick={() => void window.innerlight.showFile(result.out!)}>Показать файл</button>}
             <button className="ghost" onClick={onClose}>Закрыть</button>
-            <button className="primary" onClick={() => void start()}>Экспортировать…</button>
+            <button className="primary" disabled={!!shutter.error} onClick={() => void start()}>Экспортировать…</button>
           </>}
         </div>
       </div>

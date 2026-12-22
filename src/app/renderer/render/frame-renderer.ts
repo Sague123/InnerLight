@@ -193,6 +193,11 @@ export class FrameRenderer {
   globalShutter = false;
   /** Выделено промежуточных целей цепочки эффектов (диагностика/тесты памяти). */
   get fxTargetCount(): number { return this.#chain.targetCount; }
+  /**
+   * Временной Motion Blur в последнем кадре: сколько слоёв, сколько выборок использовано из полного числа и взяты ли кадры видео по выборкам.
+   * null — в кадре нет локального Motion Blur. `exact` — кадр построен как в экспорте (все выборки, точные кадры видео).
+   */
+  temporalInfo: { layers: number; used: number; full: number; exact: boolean } | null = null;
   /** Идёт сборка выборок затвора: вложенный Motion Blur не запускается (рекурсии нет), видео не перематывается. */
   #sampling = false;
 
@@ -271,6 +276,7 @@ export class FrameRenderer {
    */
   render(frame: Frame, doc: ProjectDoc, o: RenderOptions = {}) {
     const r = this.renderer;
+    this.temporalInfo = null;
     this.#particleCounts.clear();
     const focus = FrameRenderer.focusShot(frame, o.focus);
     let tracks = frame.tracks;
@@ -514,6 +520,9 @@ export class FrameRenderer {
   #temporalLayer(l: LayerFrame, mb: InstanceFrame, taps: TemporalTaps, w: number, h: number): THREE.Texture {
     const ctx = this.#ctx!;
     const empty = () => { const e = this.#chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); return e.texture; };
+    const exact = !!this.media?.exact, full = temporalTaps(mb.params, { fps: ctx.doc.comp.fps, duration: ctx.doc.comp.duration, quality: 'final' }, ctx.t).times.length;
+    const prev = this.temporalInfo;
+    this.temporalInfo = { layers: (prev?.layers ?? 0) + 1, used: Math.min(prev?.used ?? Infinity, taps.times.length), full: Math.max(prev?.full ?? 0, full), exact: exact && (prev?.exact ?? true) };
     this.#sampling = true;
     if (this.media) this.media.sampling = true;
     try {

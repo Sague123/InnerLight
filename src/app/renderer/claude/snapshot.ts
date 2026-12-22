@@ -28,14 +28,14 @@ function renderer(w: number, h: number): FrameRenderer {
   return r;
 }
 
-const size = (doc: ProjectDoc, width: number) => {
-  const w = Math.max(160, Math.min(1280, Math.round(width / 2) * 2));
+const size = (doc: ProjectDoc, width: number, max = 1280) => {
+  const w = Math.max(160, Math.min(max, Math.round(width / 2) * 2));
   return [w, Math.round((w * doc.comp.h) / doc.comp.w / 2) * 2] as const;
 };
 
 /** PNG кадра в момент t (base64 без префикса). */
-export async function frameBase64(doc: ProjectDoc, dir: string | null, t: number, width = 768): Promise<string> {
-  const [w, h] = size(doc, width);
+export async function frameBase64(doc: ProjectDoc, dir: string | null, t: number, width = 768, max = 1280): Promise<string> {
+  const [w, h] = size(doc, width, max);
   const fr = renderer(w, h);
   fr.render(await frameFor(doc, dir, t), doc);
   return canvas!.toDataURL('image/png').split(',')[1]!;
@@ -94,3 +94,5 @@ export async function measureLayer(doc: ProjectDoc, dir: string | null, t: numbe
 
 /** Для автотестов: сколько промежуточных целей выделил рендерер замеров (не растёт с числом выборок Motion Blur). */
 export const fxTargetCount = () => r?.fxTargetCount ?? 0;
+/** Для автотестов: цели цепочки, GL-текстуры и точные кадры видео рендерера замеров. */
+export const fxStats = () => ({ targets: r?.fxTargetCount ?? 0, textures: r?.renderer.info.memory.textures ?? 0, exactFrames: media?.exactCount ?? 0 });

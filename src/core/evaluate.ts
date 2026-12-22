@@ -362,7 +362,9 @@ function stackKind(layerType: string, instType: string): NodeKind {
 }
 
 function evalInstance(ctx: EvalContext, kind: NodeKind, inst: InstanceT, t: number, base: string, real = t): InstanceFrame {
-  return { id: inst.id, type: inst.type, params: evalParams(ctx, kind, inst.type, inst.params, t, `${base}/${inst.id}`, real) };
+  // «Часы: track» (эффекты Motion): параметры идут по времени родительского таймлайна, а не сцены шота — удар на метке не зависит от скорости шота
+  const tt = inst.params.clock?.value === 'track' ? real : t;
+  return { id: inst.id, type: inst.type, params: evalParams(ctx, kind, inst.type, inst.params, tt, `${base}/${inst.id}`, real) };
 }
 
 function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {

@@ -73,7 +73,7 @@ export function launchMotionPreset(doc: ProjectDoc, presetId: string, target: st
     let n = 1, id = `${short}-${idx + 1}`;
     while (used.has(id)) id = `${short}-${idx + 1}-${++n}`;
     used.add(id); ids.push(id);
-    commands.push({ type: 'add_stack', target, item: { id, type: item.type, params: item.params as Record<string, number | string | boolean | number[]> } });
+    commands.push({ type: 'add_stack', target, item: { id, type: item.type, params: { ...(item.params as Record<string, number | string | boolean | number[]>), clock: 'track' } } });
     const path = (p: string) => (target.includes('/layers/') ? `${target}/stack/${id}/params/${p}` : `${target}/post/${id}/params/${p}`);
     for (const op of ops.filter((o) => o.item === idx)) {
       commands.push({ type: 'set_keys', target: path(op.param), keys: clampKeys(op.keys, abs).map((k) => ({ time: k.time, v: k.v, ease: 'linear' as const })) });

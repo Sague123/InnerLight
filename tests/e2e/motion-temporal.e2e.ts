@@ -136,43 +136,101 @@ it('временной Motion Blur: скорость, реверс, стоп-к�
     console.log('MB→Shake против одного Shake (неподвижный источник):', JSON.stringify(sameAsShake));
     expect(sameAsShake.mean).toBeLessThan(0.5);
 
-    // 6) память: число целей цепочки не зависит от числа выборок (накопление последовательное)
-    await dispatch([{ type: 'set_param', target: `${L}/stack/mb3/params/samples`, value: 4 }]);
-    await frame(0.7); const few = await page.evaluate('window.__fxTargets()') as number;
-    await dispatch([{ type: 'set_param', target: `${L}/stack/mb3/params/samples`, value: 64 }]);
-    await frame(0.7); const many = await page.evaluate('window.__fxTargets()') as number;
-    console.log('цели цепочки: 4 выборки →', few, ', 64 выборки →', many);
-    expect(many).toBeLessThanOrEqual(few);
-    report.targets = { samples4: few, samples64: many };
+    // 6) память: цели цепочки, GL-текстуры и точные кадры видео не растут с числом выборок (накопление последовательное, кадры ограничены)
+    expect(await dispatch([{ type: 'set_param', target: `${L}/params/speed`, value: 400 }, { type: 'set_param', target: `${L}/params/start`, value: 0 }])).toBe(true);
+    const stats = async (n: number) => { await dispatch([{ type: 'set_param', target: `${L}/stack/mb3/params/samples`, value: n }]); await frame(0.3); return await page.evaluate('window.__fxStats()') as { targets: number; textures: number; exactFrames: number }; };
+    const few = await stats(4), many = await stats(64);
+    console.log('память: 4 выборки →', JSON.stringify(few), ', 64 выборки →', JSON.stringify(many));
+    expect(few.exactFrames).toBeGreaterThan(1);                              // окно затвора на 400 % действительно охватывает несколько кадров файла
+    expect(many.targets).toBeLessThanOrEqual(few.targets);
+    expect(many.textures).toBeLessThanOrEqual(few.textures + 2);
+    expect(many.exactFrames).toBeLessThanOrEqual(1 + 8 + 2);                 // текущий + не больше MAX_EXTRA на файл (+ запас на округление окна)
+    report.memory = { samples4: few, samples64: many };
+    expect(await dispatch([{ type: 'set_param', target: `${L}/params/speed`, value: 100 }])).toBe(true);
 
-    // 7) глобальный затвор экспорта: локальный MB не размывает второй раз — кадр равен кадру экспорта только с глобальным затвором
-    await dispatch([{ type: 'remove_stack', target: L, item: 'sk2' }, { type: 'set_param', target: `${L}/stack/mb3/params/samples`, value: 8 }, { type: 'set_param', target: `${L}/params/speed`, value: 100 }, { type: 'set_param', target: `${L}/params/start`, value: 0 }]);
+    // 7) конфликт затворов: локальный Motion Blur слоя + глобальный затвор экспорта — выбор обязателен, молчаливых отключений нет
+    await dispatch([{ type: 'remove_stack', target: L, item: 'sk2' }, { type: 'set_param', target: `${L}/stack/mb3/params/samples`, value: 8 }, { type: 'set_param', target: `${L}/params/start`, value: 0 }]);
     await page.evaluate(`(m=>{m.setMode('montage');m.seek(1);m.renderNow()})(window.__innerlight)`);
     await page.getByRole('button', { name: 'Экспорт', exact: true }).click();
     await page.getByRole('combobox', { name: 'Формат', exact: true }).selectOption('png');
-    await page.getByRole('combobox', { name: 'Размер', exact: true }).selectOption('0.5');
+    await page.getByRole('combobox', { name: 'Размер', exact: true }).selectOption('1');
+    const exportMb = async (dst: string) => { await page.evaluate((p) => (window as unknown as { __exportStart: (o: string) => Promise<void> }).__exportStart(p), dst); };
+    const frame20 = async (dir2: string) => (await readFile(path.join(dir2, 'frame_00020.png'))).toString('base64');
+    const dlg = page.locator('.palette.export');
+    // 7a) без глобального затвора — конфликта нет, панели нет; экспорт локального MB = кадр __frame (все выборки, точные кадры)
+    expect(await dlg.getByRole('radiogroup', { name: 'Конфликт затворов' }).count()).toBe(0);
+    await exportMb(exportA);
+    const localOnly = await frame20(exportA);
+    const vsFrame = await meanDiff(page, localOnly, await frame(0.95));   // frame_00020 — 20-й кадр, 1-based: t = 19/20
+    console.log('экспорт (локальный MB) против __frame(0.95):', JSON.stringify(vsFrame));
+    expect(vsFrame.mean).toBeLessThan(0.05);
+    report.exportVsFrame = vsFrame;
+    // 7b) включаем глобальный затвор: появляется панель конфликта, «Экспортировать» заблокирован, прямой запуск отказывает и ничего не пишет
     await page.getByRole('combobox', { name: 'Motion blur', exact: true }).selectOption('8');
     await page.getByRole('spinbutton', { name: 'Угол затвора' }).fill('180');
-    const exportMb = async (dst: string) => { await page.evaluate((p) => (window as unknown as { __exportStart: (o: string) => Promise<void> }).__exportStart(p), dst); };
-    await exportMb(exportA);                                           // локальный MB включён + глобальный затвор
+    await expect.poll(() => dlg.getByRole('radiogroup', { name: 'Конфликт затворов' }).isVisible()).toBe(true);
+    await expect.poll(() => dlg.getByRole('button', { name: /Экспортировать/ }).isDisabled()).toBe(true);
+    const refused = await mkdtemp(path.join(os.tmpdir(), 'inner-mb-exp-refused-'));
+    await exportMb(refused);
+    expect(await dlg.locator('.err').allTextContents()).toEqual(expect.arrayContaining([expect.stringMatching(/Конфликт затворов/)]));
+    expect(existsSync(path.join(refused, 'frame_00020.png'))).toBe(false);
+    await rm(refused, { recursive: true, force: true });
+    // 7c) правило «глобальный»: кадр = экспорт только с глобальным затвором (локальный не применяется, двойного размытия нет)
+    await dlg.getByRole('radio', { name: /Использовать глобальный затвор/ }).check();
+    await exportMb(exportB);
+    const globalRule = await frame20(exportB);
     await setMb(false);
-    await exportMb(exportB);                                           // только глобальный затвор
-    const ga = (await readFile(path.join(exportA, 'frame_00020.png'))).toString('base64'), gb = (await readFile(path.join(exportB, 'frame_00020.png'))).toString('base64');
-    const dbl = await meanDiff(page, ga, gb);
-    console.log('экспорт: локальный+глобальный против глобального:', JSON.stringify(dbl));
+    await page.getByRole('combobox', { name: 'Motion blur', exact: true }).selectOption('8');
+    const exportG = await mkdtemp(path.join(os.tmpdir(), 'inner-mb-exp-g-'));
+    await exportMb(exportG);                                            // локального эффекта нет вовсе: только глобальный затвор
+    const dbl = await meanDiff(page, globalRule, await frame20(exportG));
+    console.log('правило global: против чистого глобального затвора:', JSON.stringify(dbl));
     expect(dbl.mean).toBeLessThan(0.05);
     report.doubleBlur = dbl;
-    // контроль: глобальный затвор действительно размывает (без него кадр резкий) — иначе равенство выше ничего не доказывало бы
+    // 7d) правило «локальный»: глобальный выключается — кадр = экспорт только с локальным MB
+    await setMb(true);
+    await expect.poll(() => dlg.getByRole('radiogroup', { name: 'Конфликт затворов' }).isVisible()).toBe(true);
+    await dlg.getByRole('radio', { name: /Использовать локальный Motion Blur/ }).check();
+    const exportL = await mkdtemp(path.join(os.tmpdir(), 'inner-mb-exp-l-'));
+    await exportMb(exportL);
+    const localRule = await meanDiff(page, await frame20(exportL), localOnly);
+    console.log('правило local: против экспорта только с локальным MB:', JSON.stringify(localRule));
+    expect(localRule.mean).toBeLessThan(0.05);
+    // правила действительно различаются: глобальный затвор ≠ локальный
+    const differ = await meanDiff(page, globalRule, localOnly);
+    console.log('глобальный против локального кадр:', JSON.stringify(differ));
+    expect(differ.mean).toBeGreaterThan(0.05);
+    report.shutterRule = { localRule, differ };
+    for (const d of [exportG, exportL]) await rm(d, { recursive: true, force: true });
     await page.getByRole('combobox', { name: 'Motion blur', exact: true }).selectOption('1');
-    const exportC = await mkdtemp(path.join(os.tmpdir(), 'inner-mb-exp-c-'));
-    await exportMb(exportC);
-    const gc = (await readFile(path.join(exportC, 'frame_00020.png'))).toString('base64');
-    const sharp = await meanDiff(page, gb, gc);
-    console.log('экспорт: глобальный затвор против резкого кадра:', JSON.stringify(sharp));
-    expect(sharp.mean).toBeGreaterThan(0.2);
-    report.globalVsSharp = sharp;
-    await rm(exportC, { recursive: true, force: true });
-    await writeFile(path.join(out, 'mb-export-global-only.png'), Buffer.from(gb, 'base64'));
+    await page.keyboard.press('Escape');
+
+    // 8) превью/пререндер/экспорт: бейдж «≈ превью», точный кадр во вьюпорте = кадр экспорта, различие превью и точного измерено
+    await dispatch([{ type: 'set_param', target: `${L}/params/speed`, value: 100 }]);
+    await page.evaluate(`(m=>{m.setMode('montage');m.setPreviewQuality('full');m.seek(1);m.renderNow()})(window.__innerlight)`);
+    const badge = page.locator('.mb-badge');
+    await expect.poll(() => badge.isVisible(), { timeout: 15000 }).toBe(true);
+    await expect.poll(async () => (await badge.textContent()) ?? '', { timeout: 60000 }).toMatch(/^Motion Blur: точный кадр/);   // на паузе в полном качестве строится сам
+    expect(await badge.textContent()).toMatch(/^Motion Blur: точный кадр/);
+    const exactView = await page.locator('canvas.cached').evaluate((c: HTMLCanvasElement) => c.style.visibility === 'visible' ? c.toDataURL('image/png') : null);
+    expect(exactView).not.toBeNull();
+    const exVsFrame = await meanDiff(page, exactView!.split(',')[1]!, await frame(1.0));
+    console.log('точный кадр во вьюпорте против __frame:', JSON.stringify(exVsFrame));
+    expect(exVsFrame.mean).toBeLessThan(0.05);
+    // живое превью (приблизительное): перемотка сбрасывает точный кадр, бейдж снова «≈ превью»; видео — один кадр, шлейфа от файла нет
+    await page.evaluate(`window.__innerlight.setPreviewQuality('half'); window.__innerlight.seek(1.0); window.__innerlight.renderNow()`);
+    await page.evaluate(`window.__innerlight.exactFrame = null; window.__innerlight.renderNow()`);
+    await expect.poll(async () => (await badge.textContent()) ?? '', { timeout: 15000 }).toMatch(/≈ превью \(\d+ из \d+ выборок\)/);
+    const approxText = (await badge.textContent())!;
+    const live = await page.locator('[data-testid=viewport]').evaluate((c: HTMLCanvasElement) => c.toDataURL('image/png'));
+    const approx = await meanDiff(page, live.split(',')[1]!, await frame(1.0));
+    console.log('живое превью (≈) против точного кадра:', approxText, JSON.stringify(approx));
+    report.preview = { badge: approxText, liveVsExact: approx, exactVsFrame: exVsFrame };
+    // пререндер: кадры из кэша помечены как приблизительные
+    await page.evaluate('window.__innerlight.startPrerender()');
+    await expect.poll(() => page.evaluate('window.__innerlight.prerender === null'), { timeout: 120000 }).toBe(true);
+    await page.evaluate(`window.__innerlight.seek(1.0); window.__innerlight.renderNow()`);
+    await expect.poll(async () => (await badge.textContent()) ?? '', { timeout: 15000 }).toMatch(/пререндер/);
     report.speeds = { n100: { off: n100.ba, on: n100.bc }, n400: { off: n400.ba, on: n400.bc }, reverse: { off: rev.ba, on: rev.bc }, freeze: frz };
     await writeFile(path.join(out, 'motion-temporal-measurements.json'), JSON.stringify(report, null, 2));
     expect(errors.filter((e) => /WebGL|GL_|shader|THREE/i.test(e))).toEqual([]);

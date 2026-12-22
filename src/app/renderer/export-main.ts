@@ -22,8 +22,8 @@ async function main() {
     const media = new MediaTextures(api, job.dir, true);
     r.media = media;
     await media.prepare(job.doc);
-    // глобальный затвор (mb > 1) уже усредняет подкадры: локальный Motion Blur слоёв тогда не размывает второй раз
-    r.globalShutter = job.mb > 1;
+    // явное правило экспорта (resolveShutter): при выбранном «глобальном» затворе локальный Motion Blur слоёв не применяется (двойного размытия нет)
+    r.globalShutter = job.localOff;
     const frameAt = async (t: number): Promise<Frame> => {
       const f = evaluate(job.doc, t);
       // выборки затвора локального Motion Blur: кадры видео на эти моменты подгружаются заранее (рендер синхронный)
