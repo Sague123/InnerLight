@@ -28,11 +28,11 @@ export const hasSecondInput = (type: string) => secondInputOf(type) !== null;
 /** Для человека: почему второй вход не работает. */
 export const SECOND_INPUT_STATUS_TEXT: Record<SecondInputStatus, string> = {
   ok: '',
-  empty: 'Слой-карта не выбран: эффект ничего не меняет.',
-  missing: 'Слоя-карты больше нет в этой сцене: эффект ничего не меняет. Выберите другой слой.',
-  inactive: 'Слой-карта выключен или не виден в этот момент: эффект ничего не меняет.',
-  self: 'Нельзя брать карту с того же слоя, на котором стоит эффект.',
-  cycle: 'Цикл: слой-карта сам зависит от этого слоя через свои эффекты. Эффект ничего не меняет.',
+  empty: 'Слой не выбран: эффект ничего не меняет.',
+  missing: 'Выбранного слоя больше нет в этой сцене: эффект ничего не меняет. Выберите другой слой.',
+  inactive: 'Выбранный слой выключен, не виден в этот момент или не имеет картинки: эффект ничего не меняет.',
+  self: 'Нельзя брать картинку с того же слоя, на котором стоит эффект: эффект ничего не меняет.',
+  cycle: 'Цикл: выбранный слой сам зависит от этого слоя через свои эффекты. Эффект ничего не меняет.',
 };
 
 /** Слои, на которые ссылаются эффекты слоя `id` (только включённые эффекты со вторым входом). */
@@ -117,4 +117,31 @@ export function secondInputStatusAt(doc: ProjectDoc, effectPath: string): Second
     : layers.find((l) => l.id === at.owner)?.stack.find((i) => i.id === at.effect);
   if (!inst || !hasSecondInput(inst.type)) return null;
   return secondInputStatus(scopeLayersOf(doc, at.scope), at.owner, refOfParam(inst.params.reference as { value?: unknown } | undefined));
+}
+
+/**
+ * Предупреждения о ВЫБРАННОМ эталоне Difference Matte (слой найден и работает, но сравнение, скорее всего, даст не то):
+ * тот же файл, другой формат кадра, другое вписывание, прозрачность эталона. Ничего не подменяют и не отключают — инспектор показывает текст.
+ * Совпадает ли сам кадр с плёнкой («чистый фон» против совсем другой сцены), документ не знает: это видно в режиме Alpha Matte.
+ */
+export function secondInputNotesAt(doc: ProjectDoc, effectPath: string): string[] {
+  const at = parseEffectPath(effectPath);
+  if (!at || at.owner === null) return [];
+  const layers = scopeDocLayers(doc, at.scope);
+  const owner = layers.find((l) => l.id === at.owner);
+  const inst = owner?.stack.find((i) => i.id === at.effect);
+  if (!owner || !inst || inst.type !== 'differenceMatte' || secondInputStatusAt(doc, effectPath) !== 'ok') return [];
+  const ref = layers.find((l) => l.id === refOfParam(inst.params.reference as { value?: unknown } | undefined));
+  if (!ref) return [];
+  const notes: string[] = [];
+  const mediaOf = (l: { type: string; source?: string | null }) => (l.type === 'media' && l.source?.startsWith('media:') ? doc.media.find((m) => m.id === l.source!.slice(6)) : undefined);
+  const om = mediaOf(owner), rm = mediaOf(ref);
+  if (om && rm) {
+    if (om.id === rm.id) notes.push('Эталон — тот же файл, что и слой: разницы нет, слой станет прозрачным. Выберите слой с чистым фоном.');
+    else if (Math.abs(om.w / om.h - rm.w / rm.h) > 0.02) notes.push(`Эталон другого формата (${rm.w}×${rm.h} против ${om.w}×${om.h}): картинки сравниваются в одних и тех же координатах кадра и не совпадут по границам.`);
+    if (rm.alpha) notes.push('У эталона есть прозрачность: прозрачные места сравниваются как чёрные.');
+  }
+  const fit = (l: typeof owner) => String((l.params.fit as { value?: unknown } | undefined)?.value ?? '');
+  if (om && rm && fit(owner) !== fit(ref)) notes.push('Режим вписывания у эталона отличается от слоя: объекты не совпадут по координатам.');
+  return notes;
 }

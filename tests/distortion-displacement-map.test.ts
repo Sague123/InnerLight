@@ -33,10 +33,9 @@ describe('Displacement Map: регистрация и общий контрак�
     expect(spec.params.reference).toMatchObject({ type: 'text', ref: 'layer', tier: 'main' });
     expect(spec.params.mapFit).toBeUndefined();
     expect(Object.keys(spec.params)).toEqual(Object.keys(DISTORTION_SPECS.displacementMap.params).filter((k) => k !== 'mapFit'));
-    expect(listSpecs('effect').filter((x) => x.fx?.secondInput).map((x) => x.type)).toEqual(['displacementMap']);
+    expect(listSpecs('effect').filter((x) => x.fx?.secondInput).map((x) => x.type).sort()).toEqual(['differenceMatte', 'displacementMap', 'trackMatte']);   // Track / Difference Matte — tests/matte-integration.test.ts
     expect(hasSecondInput('displacementMap')).toBe(true);
-    // зарегистрированы только готовые эффекты: Track Matte и Difference Matte появятся с готовностью своей части
-    for (const t of ['trackMatte', 'differenceMatte']) { expect(getSpec('effect', t), t).toBeUndefined(); expect(hasSecondInput(t)).toBe(false); }
+    expect(hasSecondInput('blur')).toBe(false);
   });
   it('слои с картинкой получили «Только как источник» (по умолчанию выключено); у камер и света параметра нет', () => {
     for (const t of ['media', 'text3d', 'emitter']) expect(getSpec('layer', t)!.params.guide, t).toMatchObject({ type: 'bool', default: false, animatable: false });

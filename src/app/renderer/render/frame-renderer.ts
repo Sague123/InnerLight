@@ -225,7 +225,7 @@ export class FrameRenderer {
     this.#bloom = new UnrealBloomPass(size, 0, 0.4, 0.8);
     this.#finish = new ShaderPass(FINISH_SHADER);
     this.#chain = new FxChain(this.renderer);
-    this.#chain.secondInputs = { get: (ref, w, h) => this.#secondInput(ref, w, h) };
+    this.#chain.secondInputs = { get: (ref, w, h, space) => this.#secondInput(ref, w, h, space) };
     this.#iso = new THREE.WebGLRenderTarget(16, 9, { type: THREE.HalfFloatType, samples: 4 });
     this.#layerPass = new FnPass((_r, write, read) => this.#composeLayers(write, read));
     this.#postChainPass = new FnPass((_r, write, read) => this.#runPostChain(write, read));
@@ -579,13 +579,13 @@ export class FrameRenderer {
    * Картинка слоя-карты: тот же момент сцены и размер кадра, слой читается вместе со своими эффектами, цвет — «как на экране».
    * Ссылка на пустой/отсутствующий/выключенный слой, на сам слой-владелец и цикл — карты нет (эффект тождествен).
    */
-  #secondInput(ref: string, w: number, h: number): { tex: THREE.Texture; w: number; h: number } | null {
+  #secondInput(ref: string, w: number, h: number, space: 'display' | 'linear'): { tex: THREE.Texture; w: number; h: number } | null {
     const ctx = this.#ctx;
     if (!ctx || this.#mapDepth > 8) return null;
     const shot = this.#scope ?? ctx.shot;
     const layers = shot.layers.map((l) => ({ id: l.id, visual: VISUAL.has(l.type), stack: l.stack.map((i) => ({ type: i.type, ref: String(i.params.reference ?? '') })) }));
     if (secondInputStatus(layers, this.#owner, ref) !== 'ok') return null;
-    const key = `${this.#t}|${ref}|${w}x${h}`;
+    const key = `${this.#t}|${ref}|${w}x${h}|${space}`;
     if (this.#maps.has(key)) return this.#maps.get(key)!;
     const layer = shot.layers.find((l) => l.id === ref)!;
     const obj = this.#scenes.get(shot.id)?.objects.get(ref);
@@ -600,7 +600,7 @@ export class FrameRenderer {
       this.#mapDepth++;
       try { img = this.#runChain(ref, img, w, h, list.map((fx) => ({ fx, w: 1 })), this.#t, false, this.#scope); } finally { this.#mapDepth--; }
     }
-    const out = { tex: this.#chain.toDisplay(img, w, h), w, h };
+    const out = { tex: space === 'display' ? this.#chain.toDisplay(img, w, h) : img, w, h };
     this.#maps.set(key, out);
     return out;
   }

@@ -18,6 +18,8 @@ export const FX_WORDS: Record<string, string> = {
   chromatic: 'chromatic aberration rgb хроматическая', displace: 'displace distortion искажение волны', goo: 'goo liquid жидкость капли', grade: 'grade color цветокор цвет контраст',
   grain: 'grain noise зерно шум плёнка', vignette: 'vignette виньетка края', letterbox: 'letterbox cinema кашетирование полосы кино',
   glitch: 'glitch глитч сбой цифровой datamosh', echo: 'echo trails шлейф эхо копии призрак', mirror: 'mirror kaleidoscope зеркало калейдоскоп симметрия', pixelate: 'pixelate pixel пиксели 8bit мозаика',
+  trackMatte: 'track matte матте по слою маска слоя альфа яркость luma alpha matte вырезать по слою',
+  differenceMatte: 'difference matte разностное матте чистый фон эталон убрать фон reference clean plate',
   displacementMap: 'displacement map карта смещения слой-карта искажение по картинке displace',
   turbulentDisplace: 'turbulent displace noise distortion турбулентность шум искажение марево heat haze', waveWarp: 'wave warp волна колыхание искажение флаг', ripple: 'ripple shockwave круги волна ударная рябь', bulgePinch: 'bulge pinch линза вздутие сжатие лупа', twirl: 'twirl swirl воронка закрутка вихрь',
   spawnRate: 'rate emit поток спавн', spawnBurst: 'burst вспышки удар', shape: 'shape форма объём текст', init: 'init скорость размер цвет жизнь', gravity: 'gravity гравитация падение',

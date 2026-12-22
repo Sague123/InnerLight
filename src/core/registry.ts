@@ -1,7 +1,7 @@
 import { GLOW_SPECS } from './glow/params.js';
 import { DISTORTION_SPECS, DISTORTION_TYPES, REGISTRY_HIDDEN_PARAMS, SECOND_INPUT_TYPES, type EffectType as DistortionType } from './distortion/params.js';
 import { MOTION_SPECS, type EffectType as MotionType } from './motion/params.js';
-import { KEYING_SPECS, type KeyerType } from './keying/params.js';
+import { KEYING_SPECS, SECOND_INPUT_KEYERS, type KeyerType } from './keying/params.js';
 /**
  * Реестр типов: слои, эффекты, модули частиц, аниматоры текста, поведения и переходы
  * описываются одинаково — набором параметров. Из описания строятся значения по умолчанию,
@@ -32,6 +32,8 @@ export interface ParamSpec {
   work?: [number, number];
   /** Текстовый параметр — ссылка на другой объект документа: 'layer' — id слоя той же сцены (инспектор рисует выбор слоя). */
   ref?: 'layer';
+  /** Цвет можно взять пипеткой из вьюпорта (цвет слоя до этого эффекта): Chroma / Color Key, Despill. */
+  pick?: 'viewport';
   hint?: string;
 }
 
@@ -367,6 +369,17 @@ for (const type of KEYING_TYPES) {
   const params = Object.fromEntries(Object.entries(def.params).map(([key, { work: _work, ...spec }]) => [key, spec]));
   register({ kind: 'effect', type, label: def.label, params, fx: {
     version: 1, category: 'Keying & Matte', targets: ['layer'], pipeline: 'keying-multipass',
+    requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+    alpha: 'premultiplied', enabled: true, mix: false,
+  } });
+}
+
+// Track Matte и Difference Matte: второй вход — слой этой же сцены (контракт — src/core/second-input.ts). Матте — по премультиплицированному кадру слоя.
+for (const type of SECOND_INPUT_KEYERS) {
+  const def = KEYING_SPECS[type as KeyerType];
+  const params = Object.fromEntries(Object.entries(def.params).map(([key, { work: _work, ...spec }]) => [key, spec]));
+  register({ kind: 'effect', type, label: def.label, params, fx: {
+    version: 1, category: 'Keying & Matte', targets: ['layer'], pipeline: 'keying-multipass', secondInput: { param: 'reference', role: 'matte' },
     requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
     alpha: 'premultiplied', enabled: true, mix: false,
   } });

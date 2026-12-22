@@ -185,6 +185,23 @@ void main() {
   gl_FragColor = kMatte(kSs(uThr, uThr + uSoft, d));
 }`,
 
+  /**
+   * Track Matte: вход × матте слоя ref (premultiplied, второй вход в тех же координатах, времени и размере).
+   * Матте: uMode 0 — альфа ref, 1 — яркость premultiplied RGB ref (= яркость ref поверх чёрного; ref уже «как на экране»).
+   * Вывод: 0 — вход × матте целиком (RGB и альфа, без ограничения яркости — HDR сохраняется), 1 — матте чёрно-белым, 2 — вход без изменений.
+   */
+  trackMatte: /* glsl */ `
+uniform sampler2D ref; uniform float uMode, uInvert, uOut;
+void main() {
+  vec4 s = texture2D(tex, vUv);
+  if (uOut > 1.5) { gl_FragColor = s; return; }
+  vec4 r = texture2D(ref, vUv);
+  float m = uMode > 0.5 ? dot(r.rgb, vec3(0.2126, 0.7152, 0.0722)) : r.a;
+  m = clamp(m, 0.0, 1.0);
+  if (uInvert > 0.5) m = 1.0 - m;
+  gl_FragColor = uOut > 0.5 ? kMatte(s.a * m) : s * m;
+}`,
+
   /** Матте = альфа входа (для отдельного Matte Refine). */
   extractAlpha: /* glsl */ `
 void main() { gl_FragColor = kMatte(texture2D(tex, vUv).a); }`,

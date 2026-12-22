@@ -150,6 +150,12 @@ export function planKeyer(type: KeyerType, input: Partial<ParamValues>, ctx: Pla
     return finish(b);
   }
 
+  if (type === 'trackMatte') {
+    // один проход: вход × матте второго входа `ref`; цвет не переводится в пространство расчёта (HDR и premultiplied сохраняются как есть)
+    b.add('trackMatte', 'src', 'out', { uMode: p.mode === 'luma' ? 1 : 0, uInvert: p.invert ? 1 : 0, uOut: mode }, { ref: 'ref' });
+    return b.passes;
+  }
+
   // Ключеры: матте → (уточнение) → resolve
   const noMatte: Record<string, string> = { matte: 'src', alphaS: 'src', bsum: 'src', fsum: 'src', ref: 'src' };
   if (mode === 2) {

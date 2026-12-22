@@ -1,5 +1,5 @@
 import { Icon as ControlIcon } from './Icons.js';
-import { IMAGE_LAYER_TYPES, SECOND_INPUT_STATUS_TEXT, parseEffectPath, scopeDocLayers, secondInputStatusAt } from '../../../core/second-input.js';
+import { IMAGE_LAYER_TYPES, SECOND_INPUT_STATUS_TEXT, parseEffectPath, scopeDocLayers, secondInputNotesAt, secondInputStatusAt } from '../../../core/second-input.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { evalContext, evaluateParam, exprRuntimeError } from '../../../core/evaluate.js';
 import { checkExpr } from '../../../core/expr.js';
@@ -195,7 +195,9 @@ function LayerPick({ model, path, spec, value }: { model: AppModel; path: string
   const doc = model.doc!;
   const at = parseEffectPath(path);
   const layers = at ? scopeDocLayers(doc, at.scope).filter((l) => l.id !== at.owner && IMAGE_LAYER_TYPES.has(l.type)) : [];
-  const status = secondInputStatusAt(doc, path.replace(/\/params\/reference$/, ''));
+  const fxPath = path.replace(/\/params\/reference$/, '');
+  const status = secondInputStatusAt(doc, fxPath);
+  const notes = secondInputNotesAt(doc, fxPath);
   return (
     <div className="layer-pick">
       <select aria-label={spec.label} title={spec.hint} value={value} onChange={(e) => model.commitParam(path, e.target.value, spec.label)}>
@@ -203,7 +205,8 @@ function LayerPick({ model, path, spec, value }: { model: AppModel; path: string
         {value && !layers.some((l) => l.id === value) && <option value={value}>{value} (слоя нет)</option>}
         {layers.map((l) => <option key={l.id} value={l.id}>{l.name}{l.enabled ? '' : ' (выключен)'}{(l.params.guide as { value?: unknown } | undefined)?.value === true ? ' · только источник' : ''}</option>)}
       </select>
-      {status && status !== 'ok' && <div className="quiet small" role="status" aria-label={`Слой-карта: ${status}`}>{SECOND_INPUT_STATUS_TEXT[status]}</div>}
+      {status && status !== 'ok' && <div className="quiet small" role="status" aria-label={`${spec.label}: ${status}`}>{SECOND_INPUT_STATUS_TEXT[status]}</div>}
+      {notes.map((n) => <div key={n} className="quiet small warn" role="status" aria-label={`${spec.label}: предупреждение`}>⚠ {n}</div>)}
     </div>
   );
 }

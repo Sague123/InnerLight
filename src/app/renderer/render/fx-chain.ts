@@ -197,7 +197,7 @@ void main() {
 type ShaderName = keyof typeof SHADERS;
 
 /** Эффекты, которые цепочка умеет (эхо — вместе с FrameRenderer). */
-export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur', 'motionBlur', ...DISTORTION_TYPES, ...SECOND_INPUT_TYPES]);
+export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'differenceMatte', 'trackMatte', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur', 'motionBlur', ...DISTORTION_TYPES, ...SECOND_INPUT_TYPES]);
 /** Эффекты поста, которых нет в финальном шейдере — их пост прогоняет через цепочку. */
 export const POST_CHAIN_ONLY = new Set(['goo', 'glitch', 'mirror', 'pixelate', 'echo', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur', ...DISTORTION_TYPES, ...SECOND_INPUT_TYPES]);
 
@@ -217,7 +217,7 @@ export class FxChain {
 
   /** Параметры проекта для эффектов движения: частота кадров (окно затвора) и сид композиции (случайность только из comp.seed). */
   /** Второй вход эффектов (слой-карта): рендерер отдаёт готовую текстуру слоя этой сцены; null — источника нет (эффект тождествен). */
-  secondInputs: { get(ref: string, w: number, h: number): { tex: THREE.Texture; w: number; h: number } | null } | null = null;
+  secondInputs: { get(ref: string, w: number, h: number, space: 'display' | 'linear'): { tex: THREE.Texture; w: number; h: number } | null } | null = null;
   context: { fps: number; seed: number; /** Время сцены шота (часы `scene`). */ sceneT: number; /** preview — живой просмотр и пререндер, final — экспорт и точный кадр. */ quality: DistortionQuality } = { fps: 30, seed: 0, sceneT: 0, quality: 'preview' };
 
   constructor(readonly renderer: THREE.WebGLRenderer) {}
@@ -335,9 +335,13 @@ export class FxChain {
     }
   }
 
-  #keying(input: THREE.Texture, w: number, h: number, type: KeyerType, params: Record<string, unknown>): THREE.Texture {
+  #keying(input: THREE.Texture, w: number, h: number, type: KeyerType, params: Record<string, unknown>): THREE.Texture | null {
+    // второй вход (эталон Difference Matte, слой-матте Track Matte): нет источника (пусто, удалён, выключен, цикл…) — эффект тождествен, причину показывает инспектор
+    // Difference Matte сравнивает в линейном свете, как кадр; Track Matte читает яркость «как на экране» (белое непрозрачно)
+    const second = type === 'differenceMatte' || type === 'trackMatte' ? this.secondInputs?.get(String(params.reference ?? ''), w, h, type === 'trackMatte' ? 'display' : 'linear') ?? null : null;
+    if ((type === 'differenceMatte' || type === 'trackMatte') && !second) return null;
     const plan = planKeyer(type, params as Partial<ParamValues>, { srcLinear: true, premulIn: true, premulOut: true, scale: h / 1080 });
-    return this.#multipass(input, w, h, plan, KEYING_PASSES, KEYING_HEAD + KEYING_COMMON, () => true, 'key');
+    return this.#multipass(input, w, h, plan, KEYING_PASSES, KEYING_HEAD + KEYING_COMMON, () => true, 'key', second ? { ref: second.tex } : {});
   }
 
   #glow(input: THREE.Texture, w: number, h: number, type: GlowType, params: Record<string, unknown>): THREE.Texture {
@@ -409,7 +413,7 @@ export class FxChain {
     const p = { ...params };
     p.time = effectTime(p.time, p.clock, t, this.context.sceneT);
     // второй вход (Displacement Map): картинка слоя-карты в размер кадра; нет карты (пусто, нет слоя, цикл…) — эффект тождествен
-    const map = type === 'displacementMap' ? this.secondInputs?.get(String(p.reference ?? ''), w, h) ?? null : null;
+    const map = type === 'displacementMap' ? this.secondInputs?.get(String(p.reference ?? ''), w, h, 'display') ?? null : null;
     if (type === 'displacementMap' && !map) return null;
     const plan = planDistortion(type, p as Parameters<typeof planDistortion>[1], { width: w, height: h, quality: this.context.quality, fps: this.context.fps }, { compSeed: this.context.seed, ...(map ? { mapSize: [map.w, map.h] as [number, number] } : {}) });
     if (plan.identity) return null;
@@ -473,7 +477,7 @@ export class FxChain {
     const p = fx.params;
     const out = () => this.rt(w, h);
     switch (fx.type) {
-      case 'chromaKey': case 'colorKey': case 'lumaKey': case 'despill': case 'matteRefine':
+      case 'chromaKey': case 'colorKey': case 'lumaKey': case 'despill': case 'matteRefine': case 'differenceMatte': case 'trackMatte':
         return this.#keying(tex, w, h, fx.type, p);
       case 'deepGlow': case 'lightStreaks': case 'lightSweep': case 'flashPro':
         return this.#glow(tex, w, h, fx.type, p);
