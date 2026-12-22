@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { useHostDocument } from './DockWindows.js';
 import type { AppModel } from '../model.js';
 import { clampZoom, zoomAt, ZOOM_MAX, ZOOM_MIN } from '../timeline-math.js';
+import { allWindows, allDocuments, winOf } from '../host-windows.js';
 
 /**
  * Масштаб таймлайна щипком на трекпаде (браузер шлёт wheel с ctrlKey) и Ctrl/Cmd+колесо.
@@ -39,6 +41,7 @@ export function ZoomSlider({ model }: { model: AppModel }) {
 
 /** «Масштаб ⌄» в шапке таймлайна: ползунок открывается под кнопкой, закрывается по клику снаружи и Esc. */
 export function ZoomMenu({ model }: { model: AppModel }) {
+  const hostDoc = useHostDocument(); // панель может быть в окне на другом мониторе — всплывающее там же
   const [open, setOpen] = useState<{ top: number; right: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null), pop = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -46,12 +49,12 @@ export function ZoomMenu({ model }: { model: AppModel }) {
     const down = (e: MouseEvent) => { const n = e.target as Node; if (!pop.current?.contains(n) && !button.current?.contains(n)) setOpen(null); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(null); button.current?.focus(); } };
     const close = () => setOpen(null);
-    document.addEventListener('mousedown', down); document.addEventListener('keydown', key, true); window.addEventListener('resize', close);
-    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true); window.removeEventListener('resize', close); };
+    allDocuments.addEventListener('mousedown', down); allDocuments.addEventListener('keydown', key, true); allWindows.addEventListener('resize', close);
+    return () => { allDocuments.removeEventListener('mousedown', down); allDocuments.removeEventListener('keydown', key, true); allWindows.removeEventListener('resize', close); };
   }, [open]);
   return <>
     <button ref={button} className="ghost small zoom-button" aria-haspopup="dialog" aria-expanded={!!open} title="Масштаб таймлайна: щипок на трекпаде или Ctrl/Cmd+колесо"
-      onClick={() => { const r = button.current!.getBoundingClientRect(); setOpen(open ? null : { top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) }); }}>Масштаб <span aria-hidden>⌄</span></button>
-    {open && createPortal(<div ref={pop} className="zoom-pop" role="dialog" aria-label="Масштаб" style={{ top: open.top, right: open.right }}><ZoomSlider model={model} /></div>, document.body)}
+      onClick={() => { const r = button.current!.getBoundingClientRect(); setOpen(open ? null : { top: r.bottom + 4, right: Math.max(8, winOf(button.current).innerWidth - r.right) }); }}>Масштаб <span aria-hidden>⌄</span></button>
+    {open && createPortal(<div ref={pop} className="zoom-pop" role="dialog" aria-label="Масштаб" style={{ top: open.top, right: open.right }}><ZoomSlider model={model} /></div>, hostDoc.body)}
   </>;
 }

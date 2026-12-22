@@ -8,6 +8,7 @@ import {
   type BrowserTab, type BrowserView, type Hit,
 } from '../browser.js';
 import { isAudioPath, retime } from '../timeline-math.js';
+import { allWindows, winOf } from '../host-windows.js';
 import { ClipThumbnail } from './ClipThumbnail.js';
 import { Icon } from './Icons.js';
 
@@ -445,8 +446,9 @@ function BrowserMenu({ menu, close }: { menu: MenuState; close: () => void }) {
     const el = ref.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    el.style.left = `${Math.max(4, Math.min(menu.x, window.innerWidth - r.width - 4))}px`;
-    el.style.top = `${Math.max(4, Math.min(menu.y, window.innerHeight - r.height - 4))}px`;
+    const w = winOf(el);
+    el.style.left = `${Math.max(4, Math.min(menu.x, w.innerWidth - r.width - 4))}px`;
+    el.style.top = `${Math.max(4, Math.min(menu.y, w.innerHeight - r.height - 4))}px`;
     el.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)')?.focus({ preventScroll: true });
   }, [menu]);
   useEffect(() => {
@@ -454,13 +456,13 @@ function BrowserMenu({ menu, close }: { menu: MenuState; close: () => void }) {
       const el = ref.current;
       if (!el) return;
       const btns = [...el.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)')];
-      const i = btns.indexOf(document.activeElement as HTMLElement);
+      const i = btns.indexOf(el.ownerDocument.activeElement as HTMLElement);
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); btns[(i + 1) % btns.length]?.focus({ preventScroll: true }); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); btns[(i - 1 + btns.length) % btns.length]?.focus({ preventScroll: true }); }
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    allWindows.addEventListener('keydown', onKey, true);
+    return () => allWindows.removeEventListener('keydown', onKey, true);
   }, [close]);
   return (
     <div className="ctx-menu br-menu" role="menu" aria-label={`Меню: ${menu.label}`} ref={ref} style={{ left: menu.x, top: menu.y }} onMouseDown={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
@@ -491,8 +493,8 @@ function ShotSettings({ model, id, onClose }: { model: AppModel; id: string; onC
   const dur = Math.round((span.end - span.start) * 10000) / 10000;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    allWindows.addEventListener('keydown', onKey, true);
+    return () => allWindows.removeEventListener('keydown', onKey, true);
   }, [onClose]);
   const num = (label: string, value: number, min: number, commit: (v: number) => void, step = 'any') => (
     <input type="number" aria-label={label} key={`${label}:${value}`} defaultValue={value} min={min} step={step}

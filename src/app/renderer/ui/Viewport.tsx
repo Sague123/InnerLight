@@ -17,6 +17,7 @@ import { useModel } from './App.js';
 import { Icon } from './Icons.js';
 import { actualSize, clampFramePan, fitView, framePercent, wheelFactor, wheelIntent, zoomFrameAt, type FrameView } from '../frame-nav.js';
 import { iconPosition, iconSprite, lightGizmo } from '../render/scene-icons.js';
+import { allWindows, winOf } from '../host-windows.js';
 
 export const VIEWS: [ViewKind, string, string][] = [['camera', 'Камера', '1'], ['free', 'Свободный', '2'], ['top', 'Сверху', '3'], ['side', 'Сбоку', '4'], ['front', 'Спереди', '5']];
 const v3 = (x: unknown): [number, number, number] => (Array.isArray(x) && x.length === 3 ? (x as [number, number, number]) : [0, 0, 0]);
@@ -118,6 +119,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       media.load(doc);
     };
     const el = canvas.current!;
+    // кадры — от окна, где сейчас панель (главное или окно панели на другом мониторе): свёрнутое главное окно не тормозит вынесенный вьюпорт
+    const hw = winOf(el);
     const curView = (): ViewKind => (model.mode === 'scene' ? model.panes[index]?.view ?? 'camera' : 'camera');
     // свободная перспектива и ортографические виды
     const persp = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 2000);
@@ -151,8 +154,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     let pathCmd: Record<string, unknown> | null = null;
     let alt = false;
     const onAlt = (e: KeyboardEvent) => { alt = e.altKey; };
-    window.addEventListener('keydown', onAlt);
-    window.addEventListener('keyup', onAlt);
+    allWindows.addEventListener('keydown', onAlt);
+    allWindows.addEventListener('keyup', onAlt);
     let pathKey = '';
 
     gizmo.addEventListener('dragging-changed', (e) => {
@@ -490,7 +493,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           if (pr.next > pr.to) { model.prerender = null; model.seek(pr.from / doc.comp.fps); }
           lastKey = '';
           if (!model.prerender || t0 - lastCacheNotify > 250) { lastCacheNotify = t0; model.changed(); }
-          raf = requestAnimationFrame(loop);
+          raf = hw.requestAnimationFrame(loop);
           return;
         }
         const navMoved = nav.update();
@@ -511,7 +514,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           }
         }
       }
-      raf = requestAnimationFrame(loop);
+      raf = hw.requestAnimationFrame(loop);
     };
 
     // выбор кликом (без перетаскивания)
@@ -600,7 +603,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     el.addEventListener('pointerup', onUp);
     const noMenu = (e: Event) => e.preventDefault();
     const onRKey = () => { if (rdown) rdown.keys = true; };
-    window.addEventListener('keydown', onRKey, true);
+    allWindows.addEventListener('keydown', onRKey, true);
     el.addEventListener('contextmenu', noMenu);
     el.addEventListener('dblclick', onDbl);
     // колесо: масштаб у курсора (мышь, щипок на трекпаде), два пальца — сдвиг; средняя кнопка — тащить. Только 2D-вид; 3D-виды ведут свои контроллеры
@@ -631,15 +634,15 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     ro.observe(box.current!);
     const unsub = model.subscribe(fit);
     fit();
-    raf = requestAnimationFrame(loop);
+    raf = hw.requestAnimationFrame(loop);
     return () => {
-      cancelAnimationFrame(raf); ro.disconnect(); unsub();
+      hw.cancelAnimationFrame(raf); ro.disconnect(); unsub();
       bx.removeEventListener('wheel', onWheel); bx.removeEventListener('pointerdown', onPanDown); bx.removeEventListener('pointermove', onPanMove);
       bx.removeEventListener('pointerup', onPanUp); bx.removeEventListener('pointercancel', onPanUp); bx.removeEventListener('mousedown', noAutoscroll);
       cubeEl?.removeEventListener('click', onCube);
-      el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl); el.removeEventListener('contextmenu', noMenu); window.removeEventListener('keydown', onRKey, true);
+      el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl); el.removeEventListener('contextmenu', noMenu); allWindows.removeEventListener('keydown', onRKey, true);
       gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose(); pathOv.dispose();
-      window.removeEventListener('keydown', onAlt); window.removeEventListener('keyup', onAlt);
+      allWindows.removeEventListener('keydown', onAlt); allWindows.removeEventListener('keyup', onAlt);
       model.renderHooks.delete(draw);
       if (model.paneApi.get(index) === api) model.paneApi.delete(index);
       renderer.dispose();

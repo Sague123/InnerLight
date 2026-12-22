@@ -10,6 +10,7 @@ import { axisTicks, clock, editVec, fmt, fromShown, linkedByDefault, norm, scrub
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
 import { shotSpans, snapTime, valueRange } from '../timeline-math.js';
+import { allWindows } from '../host-windows.js';
 
 /** Подписи значений списков (в документе остаются английские ключи). */
 export const OPTION_LABEL: Record<string, string> = {
@@ -56,27 +57,28 @@ export function NumField({ value, onCommit, label, step = 0.01, min, max, prefix
   };
   const down = (e: React.PointerEvent<HTMLInputElement>) => {
     const el = e.currentTarget;
-    if (e.button !== 0 || document.activeElement === el) return; // в поле уже печатают — обычный курсор
+    if (e.button !== 0 || el.ownerDocument.activeElement === el) return; // в поле уже печатают — обычный курсор
+    const body = el.ownerDocument.body; // поле может быть в окне вынесенной панели
     const x0 = e.clientX, start = value;
     let moved = false, cur = start;
     const move = (ev: PointerEvent) => {
       const dx = ev.clientX - x0;
       if (!moved && Math.abs(dx) < 3) return;
-      if (!moved) { moved = true; el.blur(); document.body.classList.add('resizing-x'); }
+      if (!moved) { moved = true; el.blur(); body.classList.add('resizing-x'); }
       cur = scrubValue(start, dx, step, { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), shift: ev.shiftKey, alt: ev.altKey });
       setScrub(cur);
       onPreview?.(cur);
     };
     const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      document.body.classList.remove('resizing-x');
+      allWindows.removeEventListener('pointermove', move);
+      allWindows.removeEventListener('pointerup', up);
+      body.classList.remove('resizing-x');
       if (!moved) return;
       setScrub(null);
       if (cur !== start) onCommit(cur); else onEnd?.();
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    allWindows.addEventListener('pointermove', move);
+    allWindows.addEventListener('pointerup', up);
   };
   return (
     <span className="nf">
@@ -173,9 +175,9 @@ export function Popover({ anchor, width = 232, label, onClose, children }: { anc
   useEffect(() => {
     const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) onClose(); };
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
-    window.addEventListener('mousedown', out);
-    window.addEventListener('keydown', esc, true);
-    return () => { window.removeEventListener('mousedown', out); window.removeEventListener('keydown', esc, true); };
+    allWindows.addEventListener('mousedown', out);
+    allWindows.addEventListener('keydown', esc, true);
+    return () => { allWindows.removeEventListener('mousedown', out); allWindows.removeEventListener('keydown', esc, true); };
   }, [onClose]);
   const left = Math.max(8, Math.min(anchor.x - width, innerWidth - width - 8));
   // открываем вниз, если там хватает места, иначе вверх; высота ограничена свободным местом, длинное меню прокручивается
@@ -415,12 +417,12 @@ function ParamCurve({ model, path, spec, param }: { model: AppModel; path: strin
     let last: Cmd[] | null = null;
     const move = (ev: PointerEvent) => { last = onMove(ev); setPending(last); };
     const up = () => {
-      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      allWindows.removeEventListener('pointermove', move); allWindows.removeEventListener('pointerup', up);
       setPending(null);
       if (last?.length) model.dispatch(last, label);
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    allWindows.addEventListener('pointermove', move);
+    allWindows.addEventListener('pointerup', up);
   };
   const select = (refs: KeyRef[]) => { model.selectedKeys = refs; model.changed(); };
   const startKey = (e: React.PointerEvent, key: ParamT['keys'][number], t0: number, ci: number) => {
@@ -444,9 +446,9 @@ function ParamCurve({ model, path, spec, param }: { model: AppModel; path: strin
     wrap.current?.focus();
     model.seek(atMouse(e).t);
     const move = (ev: PointerEvent) => model.seek(atMouse(ev).t);
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    const up = () => { allWindows.removeEventListener('pointermove', move); allWindows.removeEventListener('pointerup', up); };
+    allWindows.addEventListener('pointermove', move);
+    allWindows.addEventListener('pointerup', up);
   };
   const addKey = (e: React.MouseEvent) => {
     const t = snap(atMouse(e).t, e.shiftKey);

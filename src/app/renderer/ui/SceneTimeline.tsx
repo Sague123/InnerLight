@@ -20,6 +20,7 @@ import { Playhead, syncPlayhead } from './PlayheadTime.js';
 import { HeadTools } from './TimelineHead.js';
 import { useWheelZoom, ZoomMenu } from './Zoom.js';
 import { KeyStrip } from './KeyStrip.js';
+import { allWindows } from '../host-windows.js';
 
 interface Row { id: string; kind: 'ruler' | 'layer' | 'param' | 'hint'; h: number; label: string; layer?: LayerT; path?: string; param?: ParamT; spec?: ParamSpec }
 
@@ -116,11 +117,11 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
       setLayerPreview({ id: layer.id, ...next });
     };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setLayerPreview(null);
+      allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up); setLayerPreview(null);
       const start = Math.round(next.start * 10000) / 10000, end = Math.round(next.end * 10000) / 10000;
       if (Math.abs(start - original.start) > 0.0001 || Math.abs(end - original.end) > 0.0001) model.dispatch([edge === 'move' ? { type: 'move_local_layer', comp: local2d.id, layer: layer.id, delta: Math.round((start - original.start) * 10000) / 10000 } : { type: 'set_local_layer_range', comp: local2d.id, layer: layer.id, start, end }], edge === 'move' ? 'переместить слой' : 'подрезать слой');
     };
-    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    allWindows.addEventListener('mousemove', move); allWindows.addEventListener('mouseup', up);
   };
   const span = shot ? [resolveTime(tc, shot.start), resolveTime(tc, shot.end)] as const : null;
   const selected = new Set(model.selectedKeys.map((k) => kid(k.path, k.id)));
@@ -299,9 +300,9 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const scrub = (e: React.MouseEvent) => {
     model.seek(timeAt(e.clientX));
     const move = (ev: MouseEvent) => model.seek(timeAt(ev.clientX));
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    const up = () => { allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up); };
+    allWindows.addEventListener('mousemove', move);
+    allWindows.addEventListener('mouseup', up);
   };
   /** Куда прилипнет время: метки, края шотов и клипов, другие ключи шота, плейхед, отрезок — иначе шестнадцатые доли. */
   const snap = (t: number, free: boolean, o: { offsets?: number[]; exclude?: SnapExclude } = {}) => model.snapAt(t, { free, division: 4, keys: shot?.id ?? null, ...o });
@@ -313,14 +314,14 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     // пока тянут: кривая (pending) и превью во вьюпорте без записи в историю
     const move = (ev: MouseEvent) => { last = onMove(ev); setPending(last); if (last?.length) model.previewCommands(last); else model.endPreview(); };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up);
       model.endSnap();
       setPending(null);
       setDragRange(null);
       if (last?.length) { model.dragDoc = null; model.dispatch(last, label); } else model.endPreview();
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    allWindows.addEventListener('mousemove', move);
+    allWindows.addEventListener('mouseup', up);
   };
 
   /**
@@ -381,7 +382,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     let b = { x0: p0.px, y0: p0.py, x1: p0.px, y1: p0.py };
     const move = (ev: MouseEvent) => { const p = at(ev); b = { ...b, x1: p.px, y1: p.py }; setBox(b); };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up);
       setBox(null);
       const [xa, xb] = [Math.min(b.x0, b.x1), Math.max(b.x0, b.x1)], [ya, yb] = [Math.min(b.y0, b.y1), Math.max(b.y0, b.y1)];
       if (xb - xa < 3 && yb - ya < 3) { if (!add && model.selectedKeys.length) setSel([]); return; }
@@ -399,8 +400,8 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
       const cur = add ? model.selectedKeys : [];
       setSel([...cur, ...inside.filter((r) => !cur.some((c) => c.path === r.path && c.id === r.id))]);
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    allWindows.addEventListener('mousemove', move);
+    allWindows.addEventListener('mouseup', up);
   };
 
   /** Двойной клик по пустому месту: ключ на этой строке параметра (или на кривой graph editor) в этот момент. */

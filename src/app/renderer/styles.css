@@ -770,3 +770,8 @@ button.br-twist[aria-expanded="false"] .br-glyph, .br-chev.shut .br-glyph { tran
 
 /* Единая толщина контура иконок при размере 16–20 CSS px. */
 .il-icon > * { vector-effect: non-scaling-stroke; }
+
+/* шапка группы дока: кнопки справа (открепить, в отдельное окно ОС) */
+.dock-group-actions { display: flex; align-items: center; height: 100%; padding-right: 2px; }
+.dock-group-actions:empty { display: none; }
+.dock-popout { padding: 0 6px; font-size: 13px; }

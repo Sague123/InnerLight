@@ -12,5 +12,6 @@ await rm(out, { recursive: true, force: true });
 const common = { bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron', 'ffmpeg-static', 'heic-decode'], sourcemap: dev, logLevel: 'warning' };
 await build({ ...common, entryPoints: [path.join(root, 'src/app/main/main.ts')], outfile: path.join(out, 'main.cjs') });
 await build({ ...common, entryPoints: [path.join(root, 'src/app/preload/preload.ts')], outfile: path.join(out, 'preload.cjs') });
+await build({ ...common, entryPoints: [path.join(root, 'src/app/preload/popout-preload.ts')], outfile: path.join(out, 'popout-preload.cjs') });
 await vite({ configFile: path.join(root, 'vite.config.ts'), logLevel: 'warn', build: { sourcemap: dev } });
 console.log('собрано → dist/app');

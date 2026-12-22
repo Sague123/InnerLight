@@ -3,6 +3,7 @@ import { layoutByBeats, layoutByTaps, parseLyrics, plain } from '../../../core/l
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { barBeatLabel, formatTime } from '../timeline-math.js';
+import { allWindows } from '../host-windows.js';
 
 /** Текст из слов проекта: строки — по номеру строки (или по паузам), чтобы его можно было поправить и разложить заново. */
 function wordsToText(model: AppModel): string {
@@ -53,8 +54,8 @@ export function LyricsDialog({ model }: { model: AppModel }) {
       const taps = [...tap.taps, Math.round(model.time * 1000) / 1000];
       if (taps.length >= words.length) finishTap(taps); else setTap({ ...tap, taps });
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    allWindows.addEventListener('keydown', onKey, true);
+    return () => allWindows.removeEventListener('keydown', onKey, true);
   }); // eslint-disable-line react-hooks/exhaustive-deps
   if (tap) {
     const i = tap.taps.length, line = words[i]?.line;

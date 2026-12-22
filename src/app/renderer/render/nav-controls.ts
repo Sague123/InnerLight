@@ -5,6 +5,7 @@
  * ЛКМ без Alt не трогается — это выбор и гизмо.
  */
 import * as THREE from 'three';
+import { allWindows } from '../host-windows.js';
 
 type Mode = 'fly' | 'orbit' | 'dolly' | 'pan' | null;
 const FLY_KEYS: Record<string, [number, number, number]> = {
@@ -37,16 +38,16 @@ export class NavControls {
     el.addEventListener('pointerdown', this.#down);
     el.addEventListener('wheel', this.#wheel, { passive: false });
     el.addEventListener('contextmenu', this.#menu);
-    window.addEventListener('keydown', this.#key, true);
-    window.addEventListener('keyup', this.#keyUp, true);
+    allWindows.addEventListener('keydown', this.#key, true);
+    allWindows.addEventListener('keyup', this.#keyUp, true);
   }
 
   dispose() {
     this.el.removeEventListener('pointerdown', this.#down);
     this.el.removeEventListener('wheel', this.#wheel);
     this.el.removeEventListener('contextmenu', this.#menu);
-    window.removeEventListener('keydown', this.#key, true);
-    window.removeEventListener('keyup', this.#keyUp, true);
+    allWindows.removeEventListener('keydown', this.#key, true);
+    allWindows.removeEventListener('keyup', this.#keyUp, true);
   }
 
   /** Углы обзора — из текущего положения камеры (после lookAt или анимации). */

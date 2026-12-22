@@ -65,6 +65,12 @@ export interface DockHandle {
   snapshot(): unknown;
   /** Вернуть раскладку, снятую snapshot (не меняя сохранённую в пространстве). */
   restore(layout: unknown): void;
+  /** Вынести группу с панелью в отдельное окно ОС; false — окно не открылось (панель осталась в доке). url — только для тестов проверки адреса. */
+  popout(id: string, url?: string): Promise<boolean>;
+  /** Вернуть панель из отдельного окна в док (закрыть её окно). */
+  dockBack(id: string): void;
+  /** Панели, которые сейчас в отдельных окнах ОС. */
+  poppedOut(): string[];
 }
 declare global { interface Window { innerlight: InnerlightApi } }
 
@@ -675,18 +681,18 @@ export class AppModel {
     return true;
   }
 
-  /** Открытое контекстное меню: где и для чего. */
-  menu: { x: number; y: number; target: MenuTarget } | null = null;
+  /** Открытое контекстное меню: где и для чего; win — окно, где щёлкнули (главное или окно вынесенной панели). */
+  menu: { x: number; y: number; target: MenuTarget; win?: Window } | null = null;
   /** Время события, открывшего меню: «contextmenu» того же отпускания кнопки (Windows) не должно сразу закрыть меню. */
   menuStamp = 0;
   /**
    * Правый клик: если объект не выделен — выделить его (выделенное множество сохраняется, если клик по его части),
    * потом показать меню места. Действия меню работают с выделением.
    */
-  openMenu(e: { clientX: number; clientY: number; timeStamp?: number; preventDefault(): void; stopPropagation(): void }, target: MenuTarget, ref?: ObjectRef) {
+  openMenu(e: { clientX: number; clientY: number; timeStamp?: number; view?: unknown; preventDefault(): void; stopPropagation(): void }, target: MenuTarget, ref?: ObjectRef) {
     e.preventDefault(); e.stopPropagation();
     if (ref && !this.isSelected(ref)) this.select(ref);
-    this.menu = { x: e.clientX, y: e.clientY, target };
+    this.menu = { x: e.clientX, y: e.clientY, target, ...(e.view ? { win: e.view as Window } : {}) };
     this.menuStamp = e.timeStamp ?? 0;
     this.changed();
   }

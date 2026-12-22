@@ -7,6 +7,7 @@ import { visibleWorkspaces } from '../panels.js';
 import { PanelsBody } from './PanelsMenu.js';
 import { Icon } from './Icons.js';
 import { HeaderRanges } from './HeaderRanges.js';
+import { allWindows } from '../host-windows.js';
 
 /** Знак InnerLight: кольцо и луч света, как на иконке приложения. */
 function Logo() {
@@ -81,11 +82,11 @@ function Popup({ anchor, onClose, className, boxRef, children, ...rest }: { anch
     };
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(true); };
     const away = () => onClose(false);
-    window.addEventListener('mousedown', down, true);
-    window.addEventListener('keydown', esc);
-    window.addEventListener('blur', away);
-    window.addEventListener('resize', away);
-    return () => { window.removeEventListener('mousedown', down, true); window.removeEventListener('keydown', esc); window.removeEventListener('blur', away); window.removeEventListener('resize', away); };
+    allWindows.addEventListener('mousedown', down, true);
+    allWindows.addEventListener('keydown', esc);
+    allWindows.addEventListener('blur', away);
+    allWindows.addEventListener('resize', away);
+    return () => { allWindows.removeEventListener('mousedown', down, true); allWindows.removeEventListener('keydown', esc); allWindows.removeEventListener('blur', away); allWindows.removeEventListener('resize', away); };
   }, [anchor, onClose]);
 
   return (

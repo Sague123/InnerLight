@@ -114,8 +114,15 @@ export class MediaTextures {
           el.preload = 'auto';
           el.src = pv.url!;
           await new Promise<void>((res, rej) => { el.onloadeddata = () => res(); el.onerror = () => rej(new Error('видео не открылось')); });
-          el.addEventListener('seeked', () => this.onFrame());
           const tex = new THREE.VideoTexture(el);
+          // после перемотки кадр готов не сразу: перерисовать, когда он показан (иначе превью на паузе
+          // остаётся на прошлом кадре — особенно во вьюпорте, вынесенном в отдельное окно)
+          const shown = () => { tex.needsUpdate = true; this.onFrame(); };
+          el.addEventListener('seeked', () => {
+            shown();
+            if (typeof el.requestVideoFrameCallback === 'function') el.requestVideoFrameCallback(shown);
+            else setTimeout(shown, 50);
+          });
           tex.colorSpace = THREE.SRGBColorSpace;
           this.#entries.set(k, { state: 'video', tex, el });
         } else if (m.kind === 'gif') {
