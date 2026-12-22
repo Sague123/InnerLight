@@ -6,7 +6,7 @@ import { BrowserWindow, dialog, ipcMain } from 'electron';
 import path from 'node:path';
 import type { ImportOptions, ImportPlan } from '../../core/hlae/types.js';
 import { scanRecording } from '../../node/hlae/scan.js';
-import { readSequenceFrame } from '../../node/hlae/seqframe.js';
+import { readDepthFrame, readSequenceFrame } from '../../node/hlae/seqframe.js';
 import { allow, readable } from './media.js';
 
 /** Папки, которые человек выбрал (или перетащил) для импорта: пересканировать с другими настройками можно только их. */
@@ -36,5 +36,8 @@ export function registerHlaeIpc(getWin: () => BrowserWindow | null) {
   });
 
   /** Кадр последовательности: PNG — байты, TGA — RGBA сверху вниз. folder — путь документа (папка), name — имя кадра. */
+  /** Кадр глубины EXR — float как есть (данные для точки привязки, не картинка). */
+  ipcMain.handle('hlae:depthFrame', async (_e, dir: string, folder: string, name: string, channel: string) => readDepthFrame(readable(dir, folder), name, channel));
+
   ipcMain.handle('media:seqFrame', async (_e, dir: string, folder: string, name: string) => readSequenceFrame(readable(dir, folder), name));
 }

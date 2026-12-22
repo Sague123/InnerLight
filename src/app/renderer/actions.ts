@@ -98,6 +98,8 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'media.import', label: 'Добавить медиа (фото, GIF, видео)…', group: 'Монтаж', run: (m) => void m.importMedia() },
     // запись HLAE (CS2): проходы, глубина, трек камеры — одной 3D-композицией; файлы записи только читаются
     { id: 'hlae.import', label: 'Импорт → HLAE Take…', group: 'Монтаж', run: (m) => void m.openHlaeImport() },
+    { id: 'hlae.depthPick', label: 'HLAE: точка по глубине (Depth Pick)', group: 'Монтаж', run: (m) => m.startHlaePick('depth') },
+    { id: 'hlae.triangulate', label: 'HLAE: точка по нескольким кадрам (триангуляция)', group: 'Монтаж', run: (m) => m.startHlaePick('tri') },
     { id: 'media.collect', label: 'Собрать файлы в проект', group: 'Проект', run: (m) => void m.collectFiles() },
     { id: 'audio.analyze', label: 'Анализ выделенной дорожки', group: 'Монтаж', when: (m) => m.selection?.kind === 'audio', run: (m) => { if (m.selection?.kind === 'audio') void m.analyze(m.selection.id); } },
     { id: 'edit.delete', label: 'Удалить выделенное', group: 'Правка', run: (m) => m.deleteSelected() },

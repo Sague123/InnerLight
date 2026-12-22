@@ -5,6 +5,9 @@
  */
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { inflateSync } from 'node:zlib';
+import type { DepthFrame } from '../../core/hlae/depth.js';
+import { readExrChannel } from '../../core/hlae/exr.js';
 
 export type SeqFrame =
   | { kind: 'encoded'; bytes: Uint8Array }
@@ -70,4 +73,16 @@ export function decodeTga(b: Uint8Array): { w: number; h: number; data: Uint8Arr
     }
   }
   return { w, h, data: out };
+}
+
+/**
+ * Кадр глубины EXR — данными: значения канала как есть (float/half → Float32), без нормализации и тонмаппинга.
+ * Строки сверху вниз (как пиксели кадра записи).
+ */
+export async function readDepthFrame(folder: string, name: string, channel: string): Promise<DepthFrame> {
+  const file = frameFile(folder, name);
+  if (path.extname(name).toLowerCase() !== '.exr') throw new Error('глубина данными — только из EXR');
+  const buf = await fs.readFile(file);
+  const ch = readExrChannel(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), channel, (d) => new Uint8Array(inflateSync(d)));
+  return { width: ch.width, height: ch.height, data: ch.data };
 }

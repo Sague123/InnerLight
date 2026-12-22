@@ -21,6 +21,10 @@ import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
 import { decodeGif, loadImage, MediaTextures } from './render/media.js';
 import { Command, compile } from '../../core/commands.js';
 import { takeImportCommands } from '../../core/hlae/import.js';
+import { evaluate, frameShot } from '../../core/evaluate.js';
+import { anchorCommands, cameraScenePosition, objectSize, pickByDepth, pickByViews, pickFrame, takeInComp, type AttachKind, type PickFrame } from '../../core/hlae/pick.js';
+import type { AnchorNull } from '../../core/hlae/anchor.js';
+import { sequenceFileName } from '../../core/take.js';
 import type { ImportOptions, ImportPlan } from '../../core/hlae/types.js';
 import { applyPatches } from '../../core/patch.js';
 import * as sx from './selection.js';
@@ -582,6 +586,109 @@ export class AppModel {
     this.changed();
   }
   closeHlae() { this.hlae = null; this.changed(); }
+
+  /* ───────────── Точки привязки записи (P1) ───────────── */
+
+  /**
+   * Режим точки: depth — щелчок по кадру → Depth Pick; tri — та же неподвижная точка на 2+ кадрах → триангуляция.
+   * Щелчок — по виду из камеры; кадр — показанный кадр экземпляра записи на плейхеде.
+   */
+  hlaePick: {
+    mode: 'depth' | 'tri'; shot: string; comp: string;
+    views: { f: PickFrame; px: number; py: number; t: number }[];
+    /** Кадр последней отметки (камера — для разворота привязанного объекта). */
+    frame: PickFrame | null;
+    result: AnchorNull | null; busy: boolean; message: string | null;
+  } | null = null;
+
+  /** Экземпляр записи (композиция с треком камеры): выделенный или под плейхедом. */
+  #takeShot(): { shot: string; comp: string } | string {
+    const doc = this.doc;
+    if (!doc) return 'Нет проекта';
+    const isTake = (comp?: string) => !!comp && typeof takeInComp(doc, comp) !== 'string';
+    const sel = this.selection;
+    if (sel?.kind === 'shot') { const s = doc.shots.find((x) => x.id === sel.id); if (s?.comp && isTake(s.comp)) return { shot: s.id, comp: s.comp }; }
+    const here = doc.shots.filter((s) => s.comp && isTake(s.comp)).find((s) => !!frameShot(evaluate(doc, this.time), s.id));
+    return here ? { shot: here.id, comp: here.comp! } : 'Под плейхедом нет записи HLAE с треком камеры';
+  }
+  startHlaePick(mode: 'depth' | 'tri') {
+    const doc = this.doc;
+    if (!doc) return;
+    const at = this.#takeShot();
+    if (typeof at === 'string') return this.toast(at, 'error');
+    const comp = doc.compositions.find((c) => c.id === at.comp)!;
+    // кадр записи и кадр проекта разной формы — пиксель щелчка не перевести в пиксель записи без догадок
+    if (Math.abs(comp.w / comp.h - doc.comp.w / doc.comp.h) > 1e-3) return this.toast(`Кадр записи ${comp.w}×${comp.h} и кадр проекта ${doc.comp.w}×${doc.comp.h} разной формы — точку не поставить. Сделайте кадр проекта той же формы`, 'error');
+    if (mode === 'depth') { const t = takeInComp(doc, at.comp); if (typeof t !== 'string' && !t.depth) return this.toast('В записи нет прохода глубины — поставьте точку триангуляцией', 'error'); }
+    this.pause();
+    this.hlaePick = { mode, ...at, views: [], frame: null, result: null, busy: false, message: null };
+    this.changed();
+  }
+  cancelHlaePick() { this.hlaePick = null; this.changed(); }
+  /** Щелчок по кадру (доли кадра 0…1 от левого верхнего угла). */
+  async hlaeClick(nx: number, ny: number) {
+    const p = this.hlaePick, doc = this.doc, dir = this.project?.dir;
+    if (!p || !doc || !dir || p.busy) return;
+    const t = takeInComp(doc, p.comp);
+    if (typeof t === 'string') { this.hlaePick = { ...p, message: t }; return this.changed(); }
+    const sf = frameShot(evaluate(doc, this.time), p.shot);
+    if (!sf) { this.hlaePick = { ...p, message: 'Экземпляр записи не на плейхеде' }; return this.changed(); }
+    const f = pickFrame(t, sf.layers);
+    if (typeof f === 'string') { this.hlaePick = { ...p, message: f }; return this.changed(); }
+    const px = nx * t.vp.w, py = ny * t.vp.h;
+    if (p.mode === 'tri') {
+      const views = [...p.views.filter((v) => v.f.display !== f.display || v.f.camera.index !== f.camera.index), { f, px, py, t: this.time }];
+      const result = views.length >= 2 ? pickByViews(t, views.map(({ f, px, py }) => ({ f, px, py }))) : null;
+      this.hlaePick = { ...p, views, frame: f, result, message: views.length < 2 ? 'Отмечено на 1 кадре — отметьте ту же точку на другом кадре (камера должна сдвинуться)' : null };
+      return this.changed();
+    }
+    this.hlaePick = { ...p, busy: true, message: null };
+    this.changed();
+    let result: AnchorNull;
+    try {
+      const m = t.depth!.media;
+      // кадра глубины нет (пропуск) — отказ без чтения соседнего
+      const depth = f.depth && f.depth.heldFrom === null ? await this.api.hlaeDepthFrame(dir, m.file, sequenceFileName(m.seq!.pattern, m.seq!.first + f.depth.index), m.depth!.channel) : null;
+      result = pickByDepth(t, f, depth, px, py);
+    } catch (e) {
+      this.hlaePick = { ...p, busy: false, message: `Глубина не прочиталась: ${(e as Error).message}` };
+      return this.changed();
+    }
+    if (this.hlaePick) this.hlaePick = { ...p, views: [{ f, px, py, t: this.time }], frame: f, result, busy: false };
+    this.changed();
+  }
+  /** Создать опору (и привязанный к ней объект) — одна запись истории. */
+  createHlaeNull(attach?: AttachKind): boolean {
+    const p = this.hlaePick, doc = this.doc;
+    if (!p?.result || !p.frame || !doc) return false;
+    const t = takeInComp(doc, p.comp);
+    if (typeof t === 'string') return false;
+    const taken = collectIds(doc);
+    const fresh = (pre: string) => { let n = 1; while (taken.has(`${pre}${n}`)) n++; taken.add(`${pre}${n}`); return `${pre}${n}`; };
+    const id = fresh('pt');
+    const cmds = anchorCommands(doc, t, p.result, {
+      id, ...(attach ? { attach: { kind: attach, id: fresh(attach === 'text3d' ? 'txt' : attach === 'shape' ? 'shp' : 'em') } } : {}),
+      cameraAt: cameraScenePosition(t, p.frame), size: objectSize(t, p.frame, p.result.position),
+    });
+    if (!cmds.length) { this.toast('Точка отклонена — опора не создана', 'error'); return false; }
+    if (!this.dispatch(cmds, `HLAE: опора «${p.result.name}»`)) return false;
+    this.hlaePick = null;
+    this.toast(`Опора «${p.result.name}» — в композиции «${t.comp.name}»${attach ? ', объект привязан к ней' : ''}`);
+    this.changed();
+    return true;
+  }
+  /** Человек подтверждает режим и масштаб глубины как есть (в файлах их нет). */
+  confirmHlaeDepth() {
+    const p = this.hlaePick, doc = this.doc;
+    if (!p || !doc) return;
+    const t = takeInComp(doc, p.comp);
+    if (typeof t === 'string' || !t.depth?.media.depth) return;
+    const d = t.depth.media.depth;
+    if (this.dispatch([{ type: 'set_media_source', media: t.depth.media.id, depthMode: d.mode, depthScale: d.scale }], 'HLAE: кодировка глубины подтверждена')) {
+      this.hlaePick = { ...p, result: null, views: [], message: 'Кодировка подтверждена — щёлкните по точке ещё раз' };
+      this.changed();
+    }
+  }
   /**
    * Импортировать выбранный take: 3D-композиция, файлы записи, трек камеры и экземпляр на плейхеде — одной записью истории.
    * false — не получилось (причина — в отчёте).

@@ -289,6 +289,8 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .palette.export.hlae .hlae-table input[type=radio] { width: auto; }
 .hlae-issues ul li { margin: 1px 0; }
 .warn { color: #e0b45a; }
+.hlae-pick { position: fixed; bottom: 20px; left: 20px; z-index: 40; width: 460px; padding: 12px 14px; background: var(--panel); border: 1px solid #3a3e46; border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,0.45); }
+.hlae-pick .row { flex-wrap: wrap; gap: 6px; }
 .progress { margin-top: 10px; }
 .progress .bar { height: 8px; background: var(--raised); border-radius: 4px; overflow: hidden; margin-bottom: 6px; }
 .progress .bar div { height: 100%; background: var(--accent); transition: width 0.2s; }

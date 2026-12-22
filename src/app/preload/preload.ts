@@ -7,6 +7,7 @@ import type { MediaInfo } from '../../node/media.js';
 import type { JournalEntry } from '../../core/store.js';
 import type { ImportOptions, ImportPlan } from '../../core/hlae/types.js';
 import type { SeqFrame } from '../../node/hlae/seqframe.js';
+import type { DepthFrame } from '../../core/hlae/depth.js';
 
 export interface OpenedProject {
   dir: string;
@@ -42,6 +43,8 @@ const api = {
   mediaLocate: (dir: string, file: string, mode: 'link' | 'copy', folder?: boolean): Promise<string | null> => ipcRenderer.invoke('media:locate', dir, file, mode, folder),
   /** Кадр последовательности записи: PNG — байты, TGA — RGBA сверху вниз. */
   mediaSeqFrame: (dir: string, folder: string, name: string): Promise<SeqFrame> => ipcRenderer.invoke('media:seqFrame', dir, folder, name),
+  /** Кадр глубины записи (EXR) — float как есть: для Depth Pick. */
+  hlaeDepthFrame: (dir: string, folder: string, name: string, channel: string): Promise<DepthFrame> => ipcRenderer.invoke('hlae:depthFrame', dir, folder, name, channel),
   /** «Импорт → HLAE Take»: без root — диалог выбора папки; null — отменено. */
   hlaeScan: (opts?: ImportOptions, root?: string): Promise<ImportPlan | null> => ipcRenderer.invoke('hlae:scan', opts, root),
   mediaCollect: (dir: string, files: string[]): Promise<Record<string, string>> => ipcRenderer.invoke('media:collect', dir, files),

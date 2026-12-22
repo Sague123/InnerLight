@@ -574,6 +574,13 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       const moved = !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
       down = null;
       if (moved || e.button !== 0 || gizmo.dragging || (gizmo as unknown as { axis: string | null }).axis) return;
+      // точка привязки записи HLAE: щелчок по кадру (только вид из камеры — там пиксель кадра = пиксель записи)
+      if (model.hlaePick) {
+        if (curView() !== 'camera') { model.toast('Точку ставят в виде из камеры', 'error'); return; }
+        const r = el.getBoundingClientRect();
+        void model.hlaeClick((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+        return;
+      }
       // правка пути: ключ или ручка под мышью
       if (model.mode === 'scene' && model.pathEdit) {
         const ray = new THREE.Raycaster();
