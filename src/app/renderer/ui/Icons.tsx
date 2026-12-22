@@ -66,6 +66,9 @@ const shapes: Record<string, ReactNode> = {
   power: <path d="M10 2v8M6 4.5a7 7 0 1 0 8 0"/>, up: <path d="m4 13 6-6 6 6"/>,
   down: <path d="m4 7 6 6 6-6"/>, right: <path d="m7 4 6 6-6 6"/>,
   code: <path d="M8 5l-5 5 5 5m4-10 5 5-5 5"/>,
+  // окно панели ОС: вынести (стрелка из окна) и вернуть в окно InnerLight (стрелка в окно)
+  popout: <><path d="M9 3.5H4.5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V11"/><path d="M12 2.5h5.5V8M17.5 2.5l-8 8"/></>,
+  dockin: <><path d="M9 3.5H4.5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V11"/><path d="M10 4.5v6h6M10.5 10.5l7-8"/></>,
   note: <><path d="M7 14V4l7-2v10"/><circle cx="5" cy="14" r="2"/><circle cx="12" cy="12" r="2"/></>,
 };
 export function Icon({ name, className, size = 16, color = 'currentColor', title }: { name: keyof typeof shapes; className?: string; size?: number; color?: string; title?: string }) {

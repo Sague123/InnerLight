@@ -11,6 +11,7 @@ import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
 import { shotSpans, snapTime, valueRange } from '../timeline-math.js';
 import { allWindows } from '../host-windows.js';
+import { useHostWindow } from './DockWindows.js';
 
 /** Подписи значений списков (в документе остаются английские ключи). */
 export const OPTION_LABEL: Record<string, string> = {
@@ -172,6 +173,7 @@ export type Anchor = { x: number; top: number; bottom: number };
  */
 export function Popover({ anchor, width = 232, label, onClose, children }: { anchor: Anchor; width?: number; label: string; onClose: () => void; children: (close: () => void) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
+  const { innerWidth, innerHeight } = useHostWindow(); // меню — в окне панели, если панель вынесена
   useEffect(() => {
     const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) onClose(); };
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };

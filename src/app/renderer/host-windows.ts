@@ -95,3 +95,12 @@ export function queryAllWindows(selector: string): Element | null {
 
 /** Сколько общих слушателей висит (для тестов: не протекают ли). */
 export const sharedListenerCount = () => entries.length;
+
+/**
+ * Заголовок окна панели в ОС (панель задач, Mission Control, Alt+Tab): названия активных вкладок окна.
+ * Пусто — просто «InnerLight».
+ */
+export function popoutTitle(names: readonly (string | undefined)[]): string {
+  const list = [...new Set(names.map((n) => n?.trim()).filter((n): n is string => !!n))];
+  return list.length ? `${list.join(' · ')} — InnerLight` : 'InnerLight';
+}

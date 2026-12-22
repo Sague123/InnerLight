@@ -4,7 +4,7 @@ import { useHostDocument } from './DockWindows.js';
 import type { SnapConfig } from '../snap.js';
 import type { AppModel } from '../model.js';
 import { Icon } from './Icons.js';
-import { allWindows } from '../host-windows.js';
+import { allWindows, winOf } from '../host-windows.js';
 
 const GRIDS: [SnapConfig['grid'], string][] = [['frames', 'Кадры'], ['seconds', 'Секунды'], ['beats', 'Доли'], ['bars', 'Такты']];
 
@@ -51,7 +51,7 @@ export function ToolStrip({ model }: { model: AppModel }) {
           onClick={() => { model.timelineTool = id; model.changed(); }}><Icon name={id} /></button>))}
       <button className={model.snap ? 'on' : 'ghost'} aria-label="Магнит" aria-pressed={model.snap} title="Магнит: клик — включить или выключить, ПКМ — настройки"
         onClick={() => { model.snap = !model.snap; model.changed(); }}
-        onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); model.snapMenu = { x: r.right + 6, y: Math.max(8, Math.min(r.top, innerHeight - 300)) }; model.changed(); }}><Icon name="magnet" /></button>
+        onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); model.snapMenu = { x: r.right + 6, y: Math.max(8, Math.min(r.top, winOf(e.currentTarget).innerHeight - 300)) }; model.changed(); }}><Icon name="magnet" /></button>
       {model.snapMenu && <SnapMenu model={model} />}
     </div>
   );

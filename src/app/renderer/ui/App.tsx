@@ -39,6 +39,10 @@ export function App({ model }: { model: AppModel }) {
     }
   }), [model]);
   useKeys(model);
+  // диалоги (палитра, экспорт, эффекты, справка…) живут в главном окне: вызвали из окна панели — поднять главное,
+  // иначе диалог откроется за окном панели, а клавиши так и останутся в нём
+  const modal = !!model.projectSetup || !!(model.project && (model.paletteOpen || model.exportOpen || model.lyricsOpen || model.helpOpen || model.hotkeysOpen || model.fxBrowser || model.keyOperation));
+  useEffect(() => { if (modal && focusedDocument() !== document) window.innerlight.focusMain?.(); }, [modal]);
   return (
     <>
       {model.project ? <Shell model={model} /> : <Welcome model={model} />}

@@ -78,7 +78,8 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 /* рабочая область: панели dockview; раскладка — в настройках пользователя */
 .dock { min-height: 0; min-width: 0; position: relative; }
 .dock > .dv-dockview, .dock .dockview-theme-dark { height: 100%; width: 100%; }
-.dock .dockview-theme-dark {
+/* окно панели ОС: dockview кладёт группу в #dv-popout-window с той же темой — оформление то же, что в доке */
+.dock .dockview-theme-dark, .dv-popout-window.dockview-theme-dark {
   --dv-group-view-background-color: var(--panel);
   --dv-tabs-and-actions-container-background-color: var(--bg);
   --dv-tabs-and-actions-container-height: 22px;
@@ -97,14 +98,14 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
   --dv-active-sash-color: var(--accent);
   --dv-drag-over-background-color: rgba(245, 180, 72, 0.25);
 }
-.dock .dv-groupview { border: 1px solid var(--line); }
+:is(.dock, .dv-popout-window) .dv-groupview { border: 1px solid var(--line); }
 /* Панели dockview: общая компактная полоса без изменения механики перетаскивания. */
-.dock .dv-tab { position: relative; border-radius: 4px; }
-.dock .dv-tab .dv-default-tab { padding: 0 8px; font-size: 12px; }
-.dock .dv-tab.dv-active-tab { background: #30343b; color: #f3f4f6; }
-.dock .dv-tab.dv-active-tab::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
-.dock .dv-tab.dv-inactive-tab:hover { background: #2a2d33; color: var(--text2); }
-.dock .dv-default-tab-action { width: 16px; height: 16px; }
+:is(.dock, .dv-popout-window) .dv-tab { position: relative; border-radius: 4px; }
+:is(.dock, .dv-popout-window) .dv-tab .dv-default-tab { padding: 0 8px; font-size: 12px; }
+:is(.dock, .dv-popout-window) .dv-tab.dv-active-tab { background: #30343b; color: #f3f4f6; }
+:is(.dock, .dv-popout-window) .dv-tab.dv-active-tab::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+:is(.dock, .dv-popout-window) .dv-tab.dv-inactive-tab:hover { background: #2a2d33; color: var(--text2); }
+:is(.dock, .dv-popout-window) .dv-default-tab-action { width: 16px; height: 16px; }
 .dock-empty { padding: 24px; color: var(--quiet); text-align: center; }
 .panel-body { height: 100%; overflow: auto; padding: 12px; background: var(--panel); min-height: 0; }
 .panels-body .label { margin: 6px 0 4px; }
@@ -774,4 +775,5 @@ button.br-twist[aria-expanded="false"] .br-glyph, .br-chev.shut .br-glyph { tran
 /* шапка группы дока: кнопки справа (открепить, в отдельное окно ОС) */
 .dock-group-actions { display: flex; align-items: center; height: 100%; padding-right: 2px; }
 .dock-group-actions:empty { display: none; }
-.dock-popout { padding: 0 6px; font-size: 13px; }
+.dock-popout { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 20px; padding: 0; color: var(--text2); }
+.dock-popout:hover { color: var(--text); }

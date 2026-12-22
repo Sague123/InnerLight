@@ -278,7 +278,8 @@ function EmptyEditor({ model }: { model: AppModel }) {
  */
 export function ParticleGroupActions(p: IDockviewHeaderActionsProps) {
   const kind = p.activePanel ? p.activePanel.id.split(':')[0]! : '';
-  if (!isParticlePanel(kind)) return null;
+  // в окне ОС (popout) плавающая группа не нужна: окно и так двигается само
+  if (!isParticlePanel(kind) || p.group.api.location.type === 'popout') return null;
   const floating = p.group.api.location.type === 'floating';
   return (
     <div className="pe-group-actions">

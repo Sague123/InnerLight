@@ -77,6 +77,8 @@ const api = {
   reveal: (dir: string): Promise<string> => ipcRenderer.invoke('app:reveal', dir),
   /** Обычное «вырезать/копировать/вставить/выделить всё» браузера — когда дело в поле ввода, а не в ключах. */
   editNative: (cmd: 'cut' | 'copy' | 'paste' | 'selectAll'): void => ipcRenderer.send('edit:native', cmd),
+  /** Поднять главное окно (диалог вызвали из окна вынесенной панели). */
+  focusMain: (): void => ipcRenderer.send('window:focusMain'),
   onMenu: (fn: (cmd: string) => void) => {
     const h = (_e: unknown, cmd: string) => fn(cmd);
     ipcRenderer.on('menu', h);

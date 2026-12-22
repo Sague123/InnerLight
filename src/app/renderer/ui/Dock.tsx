@@ -16,7 +16,7 @@ import { useModel } from './App.js';
 import { ParticleGroupActions, ParticleParamsPanel, ParticleTimelinePanel, ParticleTreePanel, ParticleViewPanel } from '../particles/panels.js';
 import { PARTICLE_NEAR } from '../particles/workspace.js';
 import { PanelHost, PopoutButton, POPOUT_URL, popoutSupported } from './DockWindows.js';
-import { detachWindow, syncWindows } from '../host-windows.js';
+import { detachWindow, popoutTitle, syncWindows } from '../host-windows.js';
 
 /** Кнопки справа в шапке группы: открепить панель частиц внутри окна, вынести любую группу в окно ОС. */
 function GroupActions(p: IDockviewHeaderActionsProps) {
@@ -203,7 +203,17 @@ export function Dock({ model }: { model: AppModel }) {
     model.dock = handle;
     // окна панелей: общие слушатели мыши и клавиатуры — и в них; закрылось окно — снять.
     // Подписка — до загрузки раскладки: окна из сохранённой раскладки открываются при загрузке.
-    const syncPopouts = () => { if (syncWindows(e.api.getPopouts().map((p) => p.window).filter((w): w is Window => !!w))) model.changed(); };
+    const popouts = () => e.api.getPopouts().map((p) => p.window).filter((w): w is Window => !!w);
+    // заголовок окна панели в ОС — по активным вкладкам групп в этом окне
+    const titlePopouts = () => {
+      for (const w of popouts()) {
+        const t = popoutTitle(e.api.groups.filter((g) => g.api.location.type === 'popout' && g.api.getWindow() === w).map((g) => g.activePanel?.title));
+        if (w.document.title !== t) w.document.title = t;
+      }
+    };
+    const syncPopouts = () => { if (syncWindows(popouts())) model.changed(); titlePopouts(); };
+    e.api.onDidActivePanelChange(titlePopouts);
+    e.api.onDidAddPanel((p) => p.api.onDidTitleChange(titlePopouts)); // «Claude · 2» и т. п.
     e.api.onDidAddPopoutGroup(syncPopouts);
     e.api.onDidRemovePopoutGroup(syncPopouts);
     e.api.onWillClosePopoutWindow((ev) => { if (ev.window) detachWindow(ev.window); });

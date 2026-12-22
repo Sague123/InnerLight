@@ -8,7 +8,7 @@ import { KEY_TYPES, parseTime } from '../graph-math.js';
 import { paramRef } from '../params.js';
 import { formatTime } from '../timeline-math.js';
 import type { AppModel } from '../model.js';
-import { allWindows } from '../host-windows.js';
+import { allWindows, winOf } from '../host-windows.js';
 
 const EASE_LABEL: Record<KeyT['ease'], string> = { bezier: 'Безье', linear: 'Линейный', ease: 'Плавный', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом', hold: 'Ступенька' };
 /** Остальные пресеты изгиба — в том же меню, ниже основных четырёх. */
@@ -38,6 +38,7 @@ export function KeyStrip({ model, found, refs, origin = 0, originHint, compact =
   const toggle = () => {
     if (!open && btn.current) {
       // место снизу меньше меню (панель таймлайна у нижнего края окна) — открыть вверх
+      const { innerHeight } = winOf(btn.current); // окно, где кнопка (может быть окном панели)
       const r = btn.current.getBoundingClientRect(), below = innerHeight - r.bottom - 12, above = r.top - 12, up = below < 250 && above > below;
       setAt(up ? { left: r.left, bottom: innerHeight - r.top + 4, maxHeight: Math.min(280, above) } : { left: r.left, top: r.bottom + 4, maxHeight: Math.min(280, below) });
     }

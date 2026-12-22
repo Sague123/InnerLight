@@ -20,7 +20,7 @@ import { Playhead, syncPlayhead } from './PlayheadTime.js';
 import { HeadTools } from './TimelineHead.js';
 import { useWheelZoom, ZoomMenu } from './Zoom.js';
 import { KeyStrip } from './KeyStrip.js';
-import { allWindows } from '../host-windows.js';
+import { allWindows, winOf } from '../host-windows.js';
 
 interface Row { id: string; kind: 'ruler' | 'layer' | 'param' | 'hint'; h: number; label: string; layer?: LayerT; path?: string; param?: ParamT; spec?: ParamSpec }
 
@@ -70,7 +70,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   useEffect(() => {
     const sc = scroller.current; if (!sc || graph) return;
     const get = (): [number, number] => [sc.scrollLeft / model.zoom, (sc.scrollLeft + sc.clientWidth) / model.zoom];
-    model.views.scene = { get, set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); } };
+    model.views.scene = { get, set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); } };
     const emit = () => model.emitView();
     sc.addEventListener('scroll', emit);
     const ro = new ResizeObserver(emit); ro.observe(sc);
@@ -441,7 +441,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     setFit(valueRange(selFound.flatMap((f) => [...comps(f.key.v), ...comps(f.key.v).flatMap((_, ci) => handleGeoms(f, ci).map((h) => h.v))])));
     model.zoom = clampZoom((sc.clientWidth - 60) / Math.max(right - left, 1 / doc.comp.fps));
     model.changed();
-    requestAnimationFrame(() => { sc.scrollLeft = left * model.zoom - 30; });
+    winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = left * model.zoom - 30; });
   };
   const choices = graph ? (model.activeComposition && shot ? [shot] : doc.shots).flatMap((sh) => [
     ...sh.layers.flatMap((l) => paramRows(sh, l, model.graphPath, model.activeComposition).map((r) => ({ path: r.path!, label: `${l.name} · ${r.label}` }))),
@@ -462,12 +462,12 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
         <button className={model.snap ? 'on' : ''} title="Shift при перетаскивании — без снапа" onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап ¼ доли</button>
         {selFound.length === 0 && <div className="grow" />}
         {(bounds ?? (span && { start: span[0], end: span[1] })) && <button className="ghost" title="Весь клип (шот) в кадре: масштаб по времени и по значению. Ключи и кривые не меняются"
-          onClick={() => { const sc = scroller.current!, b = bounds ?? { start: span![0], end: span![1] }, f = fitSpan([b.start, b.end], sc.clientWidth); setFit(null); model.zoom = f.zoom; model.changed(); requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; sc.scrollTop = 0; }); }}>Показать весь клип</button>}
+          onClick={() => { const sc = scroller.current!, b = bounds ?? { start: span![0], end: span![1] }, f = fitSpan([b.start, b.end], sc.clientWidth); setFit(null); model.zoom = f.zoom; model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; sc.scrollTop = 0; }); }}>Показать весь клип</button>}
         {graph && selFound.length > 0 && <button onClick={fitSelection}>К выделению</button>}
         {graph && fit && <button onClick={() => setFit(null)}>Автомасштаб значений</button>}
         <HeadTools>
           <ZoomMenu model={model} />
-          {span && <button className="ghost small" title="Весь шот по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 60) / (span[1] - span[0])); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
+          {span && <button className="ghost small" title="Весь шот по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 60) / (span[1] - span[0])); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
         </HeadTools>
       </div>
       <div className="body">

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useHostDocument } from './DockWindows.js';
 import { listSpecs, type NodeKind } from '../../../core/registry.js';
 import { tileMatches } from './Library.js';
-import { allWindows } from '../host-windows.js';
+import { allWindows, winOf } from '../host-windows.js';
 
 export interface PickItem { value: string; label: string; group: string; note?: string; words?: string }
 
@@ -52,6 +52,7 @@ export function Picker({ label, text, items, onPick, className, align, footer }:
   /** Список — поверх всего окна (панели с прокруткой его бы обрезали): под кнопкой, а если внизу тесно — над ней. */
   const toggle = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const { innerWidth, innerHeight } = winOf(e.currentTarget as HTMLElement); // окно, где кнопка (может быть окном панели)
     const left = Math.max(8, Math.min(align === 'right' ? r.right - 250 : r.left, innerWidth - 258));
     setPos(innerHeight - r.bottom > 300 ? { left, top: r.bottom + 4 } : { left, bottom: innerHeight - r.top + 4 });
     setOpen(!open); setHi(0);

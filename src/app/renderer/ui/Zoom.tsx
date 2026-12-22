@@ -22,7 +22,7 @@ export function useWheelZoom(scroller: RefObject<HTMLDivElement | null>, model: 
       model.zoom = r.zoom;
       model.changed();
       // контент станет шире только после перерисовки
-      requestAnimationFrame(() => { sc.scrollLeft = r.scrollLeft; });
+      winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = r.scrollLeft; });
     };
     sc.addEventListener('wheel', onWheel, { passive: false });
     return () => sc.removeEventListener('wheel', onWheel);

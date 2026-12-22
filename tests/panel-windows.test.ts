@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { appUrl, isExternalUrl, isPopoutUrl, POPOUT_URL, resolveAppFile } from '../src/app/main/app-url.js';
-import { allDocuments, allWindows, attachWindow, detachWindow, openWindows, sharedListenerCount, syncWindows } from '../src/app/renderer/host-windows.js';
+import { allDocuments, allWindows, attachWindow, detachWindow, openWindows, popoutTitle, sharedListenerCount, syncWindows } from '../src/app/renderer/host-windows.js';
 
 const root = path.resolve('dist', 'app', 'renderer');
 
@@ -95,5 +95,14 @@ describe('проверка адреса popout в dockview (не отключе�
     // окно из file:// (как было до схемы app://) dockview не открыл бы вовсе
     const filePage = { href: 'file:///app/index.html', protocol: 'file:', host: '' } as Location;
     expect(getPopoutUrlError('file:///app/popout.html', filePage)).toBeInstanceOf(Error);
+  });
+});
+
+describe('заголовок окна панели', () => {
+  it('— названия активных вкладок окна; пусто — просто InnerLight', () => {
+    expect(popoutTitle(['Инспектор'])).toBe('Инспектор — InnerLight');
+    expect(popoutTitle(['Вьюпорт частиц', undefined, ' Параметры модуля ', 'Вьюпорт частиц'])).toBe('Вьюпорт частиц · Параметры модуля — InnerLight');
+    expect(popoutTitle([])).toBe('InnerLight');
+    expect(popoutTitle([undefined, '  '])).toBe('InnerLight');
   });
 });

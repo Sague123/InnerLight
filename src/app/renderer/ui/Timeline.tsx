@@ -23,7 +23,7 @@ import { SnapGuide } from './SnapGuide.js';
 import { Playhead, syncPlayhead } from './PlayheadTime.js';
 import { HeadTools } from './TimelineHead.js';
 import { useWheelZoom, ZoomMenu } from './Zoom.js';
-import { allWindows } from '../host-windows.js';
+import { allWindows, winOf } from '../host-windows.js';
 
 type Band = 'kick' | 'bass' | 'snare' | 'hat';
 interface Row { id: string; name: string; h: number; atrack?: AudioTrackT; band?: Band; vtrack?: VideoTrackT }
@@ -128,7 +128,7 @@ export function Timeline({ model }: { model: AppModel }) {
     if (!sc || !focusClip) return;
     const f = fitSpan([focusClip.start, focusClip.end], sc.clientWidth);
     model.zoom = f.zoom; model.changed();
-    requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; model.emitView(); });
+    winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; model.emitView(); });
   };
   fitClipRef.current = fitClip;
   // шапка показывает и меняет видимую область этого таймлайна; сам документ она не трогает
@@ -137,10 +137,10 @@ export function Timeline({ model }: { model: AppModel }) {
     const get = (): [number, number] => [sc.scrollLeft / model.zoom, (sc.scrollLeft + sc.clientWidth) / model.zoom];
     model.views.montage = {
       get,
-      set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); },
+      set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); },
       fitClip: () => fitClipRef.current(),
       canFitClip: () => !!focusClipRef.current,
-      fitAll: () => { model.zoom = clampZoom((sc.clientWidth - 20) / model.doc!.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; model.emitView(); }); },
+      fitAll: () => { model.zoom = clampZoom((sc.clientWidth - 20) / model.doc!.comp.duration); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = 0; model.emitView(); }); },
     };
     const emit = () => model.emitView();
     sc.addEventListener('scroll', emit);

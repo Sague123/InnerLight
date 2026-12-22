@@ -7,6 +7,7 @@
  */
 import type { IDockviewHeaderActionsProps } from 'dockview-react';
 import { createContext, Fragment, useContext, useEffect, useState } from 'react';
+import { Icon } from './Icons.js';
 
 /** Адрес окна панели: того же origin, что и главное окно (dockview проверяет это сам). */
 export const POPOUT_URL = new URL('./popout.html', globalThis.location?.href ?? 'app://innerlight/').toString();
@@ -53,6 +54,6 @@ export function PopoutButton(p: IDockviewHeaderActionsProps) {
       onClick={() => {
         if (out) p.group.api.getWindow().close();
         else void p.containerApi.addPopoutGroup(p.group, { popoutUrl: POPOUT_URL });
-      }}>{out ? '⧈' : '⧉'}</button>
+      }}><Icon name={out ? 'dockin' : 'popout'} /></button>
   );
 }

@@ -65,6 +65,13 @@ function registerIpc() {
     const target = focused && windows?.children().includes(focused) ? focused.webContents : e.sender;
     if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') target[cmd]();
   });
+  // диалог открыт из окна панели: поднять главное окно (диалоги живут в нём). Только по просьбе самого главного окна.
+  ipcMain.on('window:focusMain', (e) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents) return;
+    if (win.isMinimized()) win.restore();
+    if (!win.isVisible()) win.show();
+    win.focus();
+  });
   // настройки выбраны в окне «Новый проект»; dir — только для автотестов (без диалога сохранения)
   ipcMain.handle('project:new', async (_e, setup?: Partial<ProjectSetup>, given?: string) => {
     let dir = given;
