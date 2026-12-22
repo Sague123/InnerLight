@@ -1,0 +1,13 @@
+{
+ "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+ "note": "SwiftShader (программный рендерер), не физический GPU",
+ "motionBlur": {
+  "psnrVsReference": {
+   "temporal32": 82.69460111636869,
+   "temporal5": 52.24909887919247,
+   "vectorLinear": 38.42479326981792,
+   "sharp": 35.84927397240961
+  },
+  "note": "эталон — среднее по 160 подкадрам окна экспозиции; vectorLinear — приближение по скорости диска, окно 180°/24 fps"
+ }
+}
