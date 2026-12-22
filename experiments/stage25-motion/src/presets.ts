@@ -32,8 +32,8 @@ const DEFS: Def[] = [
   {
     id: 'bass-impact', name: 'Bass Impact', description: 'Тяжёлый удар по басу: рывок приближения с проскоком и низкочастотная тряска.', previewTime: 0.03, attack: 0.025, decay: 0.5,
     items: [
-      { type: 'zoomPunch', params: { strength: 0.14, attack: 0.025, decay: 0.5, overshoot: 0.3, rotation: 0, shutter: 180, samples: 16, edge: 'clamp', time: -1 }, scale: ['strength'], attackKey: 'attack', decayKey: 'decay' },
-      { type: 'shake', params: { mode: 'impact', amount: 26, rotation: 0.9, frequency: 6, smoothness: 0.75, balance: 0.25, decay: 0.55, attack: 0, shutter: 180, samples: 16, edge: 'overscan', time: -1, seed: 1 }, scale: ['amount', 'rotation'], decayKey: 'decay' },
+      { type: 'zoomPunch', params: { strength: 0.14, attack: 0.025, decay: 0.5, overshoot: 0.3, rotation: 0, shutter: 180, samples: 32, edge: 'clamp', time: -1 }, scale: ['strength'], attackKey: 'attack', decayKey: 'decay' },
+      { type: 'shake', params: { mode: 'impact', amount: 26, rotation: 0.9, frequency: 6, smoothness: 0.75, balance: 0.25, decay: 0.55, attack: 0, shutter: 180, samples: 32, edge: 'overscan', time: -1, seed: 1 }, scale: ['amount', 'rotation'], decayKey: 'decay' },
     ],
     bindings: [{ item: 0, param: 'time', kind: 'age' }, { item: 1, param: 'time', kind: 'age' }],
   },
@@ -53,8 +53,8 @@ const DEFS: Def[] = [
   {
     id: 'kill-impact', name: 'Kill Impact', description: 'Килл в CS2: сильный рывок с проскоком и поворотом, сильная тряска и радиальный смаз в момент удара.', previewTime: 0.02, attack: 0.012, decay: 0.3,
     items: [
-      { type: 'zoomPunch', params: { strength: 0.38, attack: 0.012, decay: 0.3, overshoot: 0.38, rotation: 2.4, shutter: 270, samples: 24, edge: 'clamp', time: -1 }, scale: ['strength', 'rotation'], attackKey: 'attack', decayKey: 'decay' },
-      { type: 'shake', params: { mode: 'impact', amount: 46, rotation: 2.2, frequency: 11, smoothness: 0.5, balance: 0, decay: 0.42, attack: 0, shutter: 270, samples: 24, edge: 'overscan', time: -1, seed: 3 }, scale: ['amount', 'rotation'], decayKey: 'decay' },
+      { type: 'zoomPunch', params: { strength: 0.38, attack: 0.012, decay: 0.3, overshoot: 0.38, rotation: 2.4, shutter: 270, samples: 48, edge: 'clamp', time: -1 }, scale: ['strength', 'rotation'], attackKey: 'attack', decayKey: 'decay' },
+      { type: 'shake', params: { mode: 'impact', amount: 46, rotation: 2.2, frequency: 11, smoothness: 0.5, balance: 0, decay: 0.42, attack: 0, shutter: 270, samples: 48, edge: 'overscan', time: -1, seed: 3 }, scale: ['amount', 'rotation'], decayKey: 'decay' },
       { type: 'radialBlur', params: { zoom: 0.35, spin: 0, samples: 48, edge: 'clamp', inner: 120, center: [0.5, 0.5] }, scale: ['zoom'] },
     ],
     bindings: [{ item: 0, param: 'time', kind: 'age' }, { item: 1, param: 'time', kind: 'age' }, { item: 2, param: 'zoom', kind: 'hit', release: 0.2 }],

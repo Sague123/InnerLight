@@ -23,6 +23,8 @@ export interface GpuSession {
    * уменьшенный в `downscale` раз усреднением коробкой (0 — не возвращать).
    */
   runLarge(plan: PassDesc[], gen: { w: number; h: number; code: string }, opts?: { probes?: [number, number][]; downscale?: number }): Promise<{ probes: number[][]; small?: Img }>;
+  /** Время выполнения плана в странице (мс на повтор, медиана), вход строится кодом `gen`; конец каждого повтора — синхронное чтение 1 пикселя. Измеряет SwiftShader, не физический GPU. */
+  bench(plan: PassDesc[], gen: { w: number; h: number; code: string }, reps?: number): Promise<{ medianMs: number; allMs: number[] }>;
   /** Скомпилировать все шейдеры; вернуть журнал ошибок (пусто — всё хорошо). */
   compileAll(): Promise<string[]>;
   close(): Promise<void>;
@@ -67,6 +69,11 @@ export async function launchGpu(opts: { half?: boolean } = {}): Promise<GpuSessi
           const res = (await page.evaluate(`window.__runLarge(${JSON.stringify(payload)})`)) as { probes: number[][]; small?: string; sw?: number; sh?: number; error?: string };
           if (res.error) throw new Error(res.error);
           return { probes: res.probes, small: res.small ? fromB64(res.small, res.sw!, res.sh!) : undefined };
+        },
+        async bench(plan, gen, reps = 5) {
+          const res = (await page.evaluate(`window.__bench(${JSON.stringify({ plan, gen, reps })})`)) as { medianMs: number; allMs: number[]; error?: string };
+          if (res.error) throw new Error(res.error);
+          return res;
         },
         async compileAll() { return (await page.evaluate('window.__compileAll()')) as string[]; },
         async close() { await browser.close(); },
@@ -151,6 +158,27 @@ const HARNESS = /* js */ `
       for (const o of Object.values(tex)) gl.deleteTexture(o.t);
       return { probes: pr, small, sw, sh };
     } catch (e) { return { probes: [], error: String(e && e.message || e) }; }
+  };
+  window.__bench = ({ plan, gen, reps }) => {
+    try {
+      const src = new Function('w', 'h', gen.code)(gen.w, gen.h);
+      const base = { src: makeTex(gen.w, gen.h, flip(src, gen.w, gen.h)) };
+      const once = () => {
+        const tex = { ...base };
+        for (const ps of plan) tex[ps.output] = pass(ps, tex);
+        const o = tex.out, fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, o.t, 0);
+        const px = new Float32Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, px);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb);
+        for (const [k, v] of Object.entries(tex)) if (k !== 'src') gl.deleteTexture(v.t);
+      };
+      once();
+      const all = [];
+      for (let i = 0; i < reps; i++) { const t0 = performance.now(); once(); all.push(performance.now() - t0); }
+      gl.deleteTexture(base.src.t);
+      const sorted = [...all].sort((a, b) => a - b);
+      return { medianMs: sorted[sorted.length >> 1], allMs: all };
+    } catch (e) { return { medianMs: 0, allMs: [], error: String(e && e.message || e) }; }
   };
   window.__run = ({ plan, keep, inputs }) => {
     try {
