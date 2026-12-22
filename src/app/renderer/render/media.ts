@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { frameCountOf, mediaOf, mediaTime, videoFrameIndex } from '../../../core/media.js';
 import type { MediaT, ProjectDoc } from '../../../core/schema.js';
-import type { ShotFrame } from '../../../core/evaluate.js';
+import { isData } from '../../../core/draw-order.js';
+import { scenesOf, type ShotFrame } from '../../../core/evaluate.js';
 
 export interface MediaApi {
   readMedia(dir: string, file: string): Promise<Uint8Array>;
@@ -199,18 +200,20 @@ export class MediaTextures {
   }
 
   /** Экспорт: загрузить точные кадры видео для всех медиа-слоёв, видимых в кадре (лишние из прошлых кадров — выбросить). */
-  async prepareFrame(doc: ProjectDoc, shots: ShotFrame[]) {
+  async prepareFrame(doc: ProjectDoc, top: ShotFrame[]) {
     if (!this.exact || !this.api.mediaFrame) return;
+    // вместе со всем, что лежит во вложенных композициях
+    const shots = top.flatMap((s) => [...scenesOf(s)]);
     const want = new Set<string>();
     for (const shot of shots) for (const l of shot.layers) {
-      if (l.type !== 'media') continue;
+      if (l.type !== 'media' || isData(l)) continue;
       const m = mediaOf(doc, l);
       if (!m || m.kind !== 'video' || !m.fps) continue;
       for (const index of frameIndices(m, l.params, l.time)) want.add(`${m.id}|${index}`);
     }
     for (const [k, tex] of this.#exact) if (!want.has(k)) { tex.dispose(); this.#exact.delete(k); }
     for (const shot of shots) for (const l of shot.layers) {
-      if (l.type !== 'media') continue;
+      if (l.type !== 'media' || isData(l)) continue;
       const m = mediaOf(doc, l);
       if (!m || m.kind !== 'video' || !m.fps) continue;
       for (const index of frameIndices(m, l.params, l.time)) {

@@ -19,6 +19,7 @@ import { actualSize, clampFramePan, fitView, framePercent, wheelFactor, wheelInt
 import { iconPosition, iconSprite, lightGizmo } from '../render/scene-icons.js';
 
 export const VIEWS: [ViewKind, string, string][] = [['camera', 'Камера', '1'], ['free', 'Свободный', '2'], ['top', 'Сверху', '3'], ['side', 'Сбоку', '4'], ['front', 'Спереди', '5']];
+const NO_SOLO: ReadonlySet<string> = new Set();
 const v3 = (x: unknown): [number, number, number] => (Array.isArray(x) && x.length === 3 ? (x as [number, number, number]) : [0, 0, 0]);
 const AXES: { id: string; dir: [number, number, number]; color: string; label: string }[] = [
   { id: 'x', dir: [1, 0, 0], color: '#FF5C5C', label: 'X' }, { id: 'y', dir: [0, 1, 0], color: '#6BD66B', label: 'Y' }, { id: 'z', dir: [0, 0, 1], color: '#4C8DFF', label: 'Z' },
@@ -40,12 +41,12 @@ function gizmoParam(model: AppModel, doc: ProjectDoc, view: ViewKind): { path: s
   if (s?.kind !== 'layer') return null;
   const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id);
   if (!layer) return null;
-  const base = model.activeComposition ? `compositions/${model.activeComposition}/layers/${s.id}/params` : `shots/${s.shot}/layers/${s.id}/params`;
+  const base = `${model.layerPath(s.shot, s.id)}/params`;
   if (layer.type === 'environment' || layer.type === 'adjustment' || layer.type === 'code') return null;
   // слой «в кадре» привязан к камере шота: двигается в её виде, по пикселям кадра
   const plane = PLANES.has(layer.type), flat = plane && layer.params.space?.value !== 'scene';
   if (flat && view !== 'camera') return null;
-  if (model.gizmo === 'rotate' && ((plane && !flat) || layer.type === 'text3d' || layer.type === 'model' || layer.type === 'emitter')) return { path: `${base}/rotation`, kind: 'rotation' };
+  if (model.gizmo === 'rotate' && ((plane && !flat) || layer.type === 'text3d' || layer.type === 'model' || layer.type === 'emitter' || layer.type === 'null')) return { path: `${base}/rotation`, kind: 'rotation' };
   // камеру в виде из самой камеры двигать бессмысленно — двигаем её цель
   if (layer.type === 'camera' && view === 'camera') return { path: `${base}/target`, kind: 'position' };
   if (layer.type === 'light' && model.gizmo === 'rotate') return { path: `${base}/target`, kind: 'position' };
@@ -194,9 +195,9 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     /* ─── пилот камеры ─── */
     const camLayer = () => {
       const doc = model.renderDoc;
-      const s = doc ? model.shotHere() : undefined;
-      const l = s?.shot.layers.find((x) => x.type === 'camera');
-      return s && l ? `shots/${s.shot.id}/layers/${l.id}/params` : null;
+      const s = !doc ? undefined : model.activeComposition ? doc.shots[0] : model.shotHere()?.shot;
+      const l = s?.layers.find((x) => x.type === 'camera');
+      return s && l ? `${model.layerPath(s.id, l.id)}/params` : null;
     };
     let pilotDist = 5;
     const pilotEntries = () => {
@@ -320,7 +321,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       }
       // траектория выделенного объекта; в правке пути — ключи и ручки
       const selLayer = sel?.kind === 'layer' && shot && sel.shot === shot.id ? doc.shots.find((x) => x.id === shot.id)?.layers.find((l) => l.id === sel.id) : undefined;
-      const posPath = selLayer ? `shots/${shot!.id}/layers/${selLayer.id}/params/position` : null;
+      const posPath = selLayer ? `${model.layerPath(shot!.id, selLayer.id)}/params/position` : null;
       const posParam = posPath ? paramRef(doc, posPath)?.param : undefined;
       const animated = !!posParam && (posParam.keys.length > 0 || posParam.behaviors.some((b) => b.enabled) || !!posParam.expr);
       const sdoc = doc.shots.find((x) => x.id === shot?.id);
@@ -347,7 +348,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       // выделение и гизмо
       const target = gizmoParam(model, doc, curView());
       const obj = sel?.kind === 'layer' && shot ? renderer.objectOf(shot.id, sel.id) : undefined;
-      selBox.visible = !!obj && obj.visible && ['text', 'model', 'solid', 'shape'].includes(obj.userData.kind as string);
+      selBox.visible = !!obj && obj.visible && ['text', 'model', 'solid', 'shape', 'comp'].includes(obj.userData.kind as string);
       if (selBox.visible) selBox.setFromObject(obj!);
       if (target && shot && sel?.kind === 'layer' && sel.shot === shot.id && !(piloting() && target.path.includes(camLayer() ?? '\u0000'))) {
         if (!gizmo.dragging) {
@@ -434,7 +435,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         helpers.push(grid.mesh);
       }
       syncCube(model.mode === 'scene' ? free : undefined);
-      renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers, focus: model.focusShotId, soloTracks: model.videoSolo });
+      renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers, focus: model.focusShotId, soloTracks: model.activeComposition ? NO_SOLO : model.videoSolo });
     };
     model.renderHooks.add(draw);
 
@@ -588,6 +589,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       const hit = pickAt(e);
       const doc = model.renderDoc;
       if (!doc) return;
+      const nested = hit && model.nestedOf(model.layerOf(hit));
+      if (nested) return model.switchComposition(nested);
       if (model.mode === 'scene' && curView() !== 'camera') {
         if (hit) { model.select({ kind: 'layer', shot: hit.shot, id: hit.id }); focusLayer(hit.shot, hit.id); } else frameAll();
         return;
@@ -596,7 +599,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       const layer = doc.shots.find((s) => s.id === hit.shot)?.layers.find((l) => l.id === hit.id);
       if (layer?.type !== 'text3d') return;
       const r = box.current!.getBoundingClientRect();
-      setEdit({ path: `shots/${hit.shot}/layers/${hit.id}/params/text`, text: String(layer.params.text?.value ?? 'ТЕКСТ'), x: e.clientX - r.left, y: e.clientY - r.top });
+      setEdit({ path: `${model.layerPath(hit.shot, hit.id)}/params/text`, text: String(layer.params.text?.value ?? 'ТЕКСТ'), x: e.clientX - r.left, y: e.clientY - r.top });
     };
     /** Клик по оси куба: свободный вид смотрит вдоль неё, ортографический переключается на вид с этой стороны. */
     const onCube = (e: MouseEvent) => {

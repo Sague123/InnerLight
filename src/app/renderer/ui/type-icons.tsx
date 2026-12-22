@@ -5,10 +5,10 @@ import { Icon as AppIcon } from './Icons.js';
  */
 export const TYPE_COLOR: Record<string, string> = {
   camera: '#E6E7EA', light: '#FFD166', text3d: '#4C8DFF', emitter: '#FF9F43', particleSystem: '#FF9F43', environment: '#3DDC84',
-  model: '#B388FF', adjustment: '#FF6B9A', code: '#8A8F98', media: '#4FD1C5', solid: '#9FB3C8', shape: '#F472B6',
+  model: '#B388FF', adjustment: '#FF6B9A', code: '#8A8F98', media: '#4FD1C5', solid: '#9FB3C8', shape: '#F472B6', comp: '#C4A7FF', null: '#A3A9B3',
 };
 export const TYPE_NAME: Record<string, string> = {
-  camera: 'Камера', light: 'Свет', text3d: 'Текст', emitter: 'Частицы', particleSystem: 'Система частиц', environment: 'Фон', model: 'Модель', adjustment: 'Корректирующий', code: 'Код', media: 'Медиа', solid: 'Плашка', shape: 'Фигура',
+  camera: 'Камера', light: 'Свет', text3d: 'Текст', emitter: 'Частицы', particleSystem: 'Система частиц', environment: 'Фон', model: 'Модель', adjustment: 'Корректирующий', code: 'Код', media: 'Медиа', solid: 'Плашка', shape: 'Фигура', comp: 'Композиция', null: 'Опора',
 };
 
 /** Линии значков (d атрибута path); для света — по типу источника. */
@@ -22,6 +22,8 @@ export const ICON_PATHS: Record<string, string> = {
   adjustment: 'M12 4a8 8 0 1 0 .01 0 M12 4v16',
   code: 'M9 7l-5 5 5 5 M15 7l5 5-5 5',
   solid: 'M4 6h16v12H4z M4 18L16 6 M9 18L20 7',
+  comp: 'M3 5h13v10H3z M8 15v4h13V9h-5',
+  null: 'M12 4v16 M4 12h16 M8 8h8v8H8z',
   shape: 'M4 4h9v9H4z M15 11a5 5 0 1 0 .01 0',
   media: 'M4 5h16v14H4z M4 15l5-5 4 4 2-2 5 5 M15.5 8.5a1 1 0 1 0 .01 0',
   // свет

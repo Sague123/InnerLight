@@ -54,7 +54,7 @@ describe('этап 19.3: контекстное меню', () => {
     await menu().waitFor();
     expect(await selected()).toEqual(['shot:s2']); // правый клик выделил клип
     const a = await actions();
-    expect(a).toEqual(['shot.open', 'shot.split', 'range.shot', 'claude.mark', 'edit.delete']);
+    expect(a).toEqual(['shot.open', 'shot.split', 'range.shot', 'comp.precompose', 'claude.mark', 'edit.delete']);
     for (const foreign of ['marker.add', 'layer.duplicate', 'keys.copy', 'select.all', 'audio.mute']) expect(a).not.toContain(foreign);
     await page.screenshot({ path: path.join(out, 'menu-clip.png') });
     await page.keyboard.press('Escape');
@@ -109,7 +109,7 @@ describe('этап 19.3: контекстное меню', () => {
     await menu().waitFor();
     expect((await selected()).sort()).toEqual(['a', 'b', 'c', 'd']); // клик внутри выделения — оно осталось
     const a = await actions();
-    expect(a).toEqual(['layer.duplicate', 'layer.enable', 'layer.hide', 'layer.solo', 'claude.mark', 'edit.delete']);
+    expect(a).toEqual(['comp.precompose', 'layer.duplicate', 'layer.enable', 'layer.hide', 'layer.solo', 'claude.mark', 'edit.delete']);
     await page.screenshot({ path: path.join(out, 'menu-layer.png') });
     const depth = await withModel<number>('let n = 0; while (m.store.canUndo) { m.undo(); n++; } for (let i = 0; i < n; i++) m.redo(); return n;');
     await menu().getByRole('menuitem', { name: /Удалить выделенное/ }).click();

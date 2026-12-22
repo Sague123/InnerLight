@@ -14,9 +14,9 @@ export function Palette({ model }: { model: AppModel }) {
   const close = () => { model.paletteOpen = false; model.changed(); };
   const shot = targetShot(model);
   const selected = model.selection;
-  const layer = selected?.kind === 'layer' && model.doc?.shots.find((s) => s.id === selected.shot)?.layers.find((l) => l.id === selected.id);
+  const layer = selected?.kind === 'layer' && model.layerOf(selected);
   const effectTarget = layer && selected?.kind === 'layer' && getSpec('layer', layer.type)?.stack?.includes('effect')
-    ? `shots/${selected.shot}/layers/${selected.id}` : shot ? `shots/${shot}` : null;
+    ? model.layerPath(selected.shot, selected.id) : model.activeComposition ? `compositions/${model.activeComposition}` : shot ? `shots/${shot}` : null;
   const items: Item[] = [
     ...allActions().filter((a) => a.id !== 'palette.open' && (!a.when || a.when(model))).map((a) => ({ id: a.id, label: a.label, hint: a.keys[0] ? keyLabel(a.keys[0], mac) : a.group, run: () => a.run(model) })),
     ...paramEntries(model).map((p) => ({

@@ -295,6 +295,8 @@ register({
     frameBlend: e('Слоумо', MEDIA_FRAME_BLENDS, 'nearest', { animatable: false }),
     end: e('После конца', MEDIA_ENDS, 'hold', { animatable: false }),
     lit: b('Освещение (в сцене)', false, { animatable: false }),
+    // глубина и маска — данные потока (камера, видео и глубина лежат в одной композиции и идут по одному времени), сами не рисуются
+    role: e('Что в файле', ['image', 'depth', 'matte'], 'image', { animatable: false, optionLabels: { image: 'Картинка', depth: 'Глубина (не рисуется)', matte: 'Маска (не рисуется)' } }),
   },
 });
 
@@ -343,6 +345,29 @@ register({
     strokeCap: e('Обводка: концы линии', STROKE_CAPS, 'butt', { animatable: false, optionLabels: { butt: 'Ровные', round: 'Круглые', square: 'С выступом' } }),
     ...plane,
   },
+});
+
+/**
+ * Вложенная композиция: source 'comp:<id>'. Экземпляров одной композиции может быть сколько угодно, вложенность — любая без циклов.
+ * Внутри своё время с нуля; «Время» экземпляра (скорость, ремап, стоп-кадр, реверс) двигает всё содержимое сразу.
+ */
+register({
+  kind: 'layer', type: 'comp', label: 'Композиция', stack: ['effect'],
+  params: {
+    space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false, optionLabels: SPACE_LABELS }),
+    ...plane,
+    blend: e('Наложение', BLEND_MODES, 'normal', main),
+    mix: e('Сведение', ['scene', 'track'], 'scene', { animatable: false, optionLabels: { scene: 'Как слой сцены', track: 'Как видеодорожка' }, hint: '«Как видеодорожка» — смешивание готовой картинки, так же, как у клипов на монтаже' }),
+    start: n('С какого момента', 0, { unit: 'с', animatable: false }),
+    ...timeParams('Момент композиции'),
+    end: e('За краями', ['run', 'hold', 'loop', 'stop'], 'run', { animatable: false, optionLabels: { run: 'Идёт дальше', hold: 'Стоп-кадр', loop: 'По кругу', stop: 'Исчезает' } }),
+  },
+});
+
+/** Опора: невидимый узел с положением, поворотом и масштабом. Слои с parent = id опоры едут вместе с ней. */
+register({
+  kind: 'layer', type: 'null', label: 'Опора',
+  params: { position: plane.position, rotation: plane.rotation, scale: plane.scale },
 });
 
 register({

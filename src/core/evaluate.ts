@@ -8,7 +8,7 @@
 import { clipOnsets } from './audio.js';
 import { evalExpr, type ExprScope } from './expr.js';
 import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
-import type { BehaviorT, InstanceT, KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
+import type { BehaviorT, InstanceT, KeyT, LayerT, LocalCompositionT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
 import { lyricText } from './lyrics.js';
 import { pathPoint, segmentProgress } from './curves.js';
 import { beatLength, resolveTime, timeContext, type TimeContext } from './time.js';
@@ -65,12 +65,26 @@ export interface EvalContext {
   events: Map<string, number[]>;
   /** Кэш границ шотов (для local/dur в выражениях). */
   shotSpan: Map<string, [number, number]>;
+  comps: Map<string, LocalCompositionT>;
 }
 
 export function evalContext(doc: ProjectDoc): EvalContext {
   const macroDrives = new Map<string, number>();
   for (const m of doc.macros) for (const d of m.drives) macroDrives.set(d.path, d.min + (d.max - d.min) * m.value);
-  return { doc, time: timeContext(doc), macroDrives, events: new Map(), shotSpan: new Map() };
+  return { doc, time: timeContext(doc), macroDrives, events: new Map(), shotSpan: new Map(), comps: new Map(doc.compositions.map((c) => [c.id, c])) };
+}
+
+/**
+ * Откуда считать процедурное движение параметра: прежний путь (зерно шума) и сдвиг до времени клипа.
+ * У обычных путей сдвига нет; у содержимого собранной композиции — из её origin и salt слоя.
+ */
+function phaseOf(ctx: EvalContext, path: string): { path: string; dt: number; lead: number } {
+  if (!path.startsWith('compositions/')) return { path, dt: 0, lead: 0 };
+  const segs = path.split('/');
+  const comp = ctx.comps.get(segs[1]!), o = comp?.origin;
+  const salt = segs[2] === 'layers' ? comp?.layers.find((l) => l.id === segs[3])?.salt : undefined;
+  const at = salt ? [salt, ...segs.slice(4)].join('/') : o ? [o.path, ...segs.slice(2)].join('/') : path;
+  return { path: at, dt: o?.time ?? 0, lead: o?.lead ?? 0 };
 }
 
 /** Моменты событий для триггера: доли сетки, удары анализа, метки или заданные моменты. Отсортированы. */
@@ -152,7 +166,7 @@ function applyBehavior(ctx: EvalContext, b: BehaviorT, v: ValueT, t: number, sal
  * Значение параметра в момент t. t — время сцены (ключи, wiggle, выражения); real — реальное время трека
  * (триггеры на доли, удары и метки). Вне замедленного шота они совпадают.
  */
-export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: string, real = t): ValueT {
+export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: string, realT?: number): ValueT {
   let v: ValueT = param.value;
   const macro = ctx.macroDrives.get(path);
   if (macro !== undefined && typeof v === 'number') v = macro;
@@ -173,13 +187,15 @@ export function evaluateParam(ctx: EvalContext, param: ParamT, t: number, path: 
         : lerpValue(a.k.v, b.k.v, p);
     }
   }
-  for (const b of param.behaviors) if (b.enabled) v = applyBehavior(ctx, b, v, t, path, real);
+  if (!param.behaviors.length && !param.expr) return v;
+  const ph = phaseOf(ctx, path), real = realT ?? t + ph.dt;
+  for (const b of param.behaviors) if (b.enabled) v = applyBehavior(ctx, b, v, t + ph.dt, ph.path, real);
   if (param.expr) v = applyExpr(ctx, param.expr, v, t, path, real);
   return v;
 }
 
 /** Выражение поверх значения. При ошибке — значение без выражения (кадр не падает). */
-function applyExpr(ctx: EvalContext, src: string, v: ValueT, t: number, path: string, real = t): ValueT {
+function applyExpr(ctx: EvalContext, src: string, v: ValueT, t: number, path: string, real?: number): ValueT {
   const isColor = typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
   if (typeof v !== 'number' && !Array.isArray(v) && !isColor) return v;
   try {
@@ -203,19 +219,20 @@ export function exprRuntimeError(ctx: EvalContext, src: string, v: ValueT, t: nu
   }
 }
 
-function exprScope(ctx: EvalContext, t: number, path: string, value: number | number[], real = t): ExprScope {
+function exprScope(ctx: EvalContext, t: number, path: string, value: number | number[], realT?: number): ExprScope {
   const { doc } = ctx;
-  const shotId = /^shots\/([^/]+)/.exec(path)?.[1] ?? '';
+  const ph = phaseOf(ctx, path), real = realT ?? t + ph.dt;
+  const shotId = /^(?:shots|compositions)\/([^/]+)/.exec(path)?.[1] ?? '';
   let span = ctx.shotSpan.get(shotId);
   if (!span) {
     const shot = doc.shots.find((s) => s.id === shotId);
-    span = shot ? [resolveTime(ctx.time, shot.start), resolveTime(ctx.time, shot.end)] : [0, doc.comp.duration];
+    span = shot ? [resolveTime(ctx.time, shot.start), resolveTime(ctx.time, shot.end)] : [0, ctx.comps.get(shotId)?.duration ?? doc.comp.duration];
     ctx.shotSpan.set(shotId, span);
   }
   return {
-    value, t, real, local: t - span[0], dur: span[1] - span[0],
+    value, t: t + ph.dt, real, local: t - span[0] - ph.lead, dur: span[1] - span[0] - ph.lead,
     bpm: doc.grid.bpm, downbeat: doc.grid.downbeat, beatsPerBar: doc.grid.beatsPerBar, fps: doc.comp.fps,
-    seed: doc.comp.seed + (strHash(path) % 100000),
+    seed: doc.comp.seed + (strHash(ph.path) % 100000),
     events: (kind, division) => eventTimes(ctx, { source: kind, division }),
     marker: (name) => {
       const m = doc.markers.find((x) => x.id === name) ?? doc.markers.find((x) => x.name === name);
@@ -233,7 +250,7 @@ const num = (v: ValueT | undefined, d: number) => (typeof v === 'number' && Numb
 function warpSig(ctx: EvalContext, param: ParamT, path: string, base: number): string {
   const { doc } = ctx;
   const deps = param.behaviors.length || param.expr
-    ? [doc.comp.seed, doc.comp.duration, doc.audio.map((a) => [a.id, a.offset, a.in, a.dur, a.analysis?.onsets.kick.length, a.analysis?.onsets.snare.length, a.analysis?.onsets.hat.length, a.analysis?.onsets.bass?.length]), doc.shots.map((s) => [s.id, s.start, s.end])]
+    ? [doc.comp.seed, doc.comp.duration, doc.audio.map((a) => [a.id, a.offset, a.in, a.dur, a.analysis?.onsets.kick.length, a.analysis?.onsets.snare.length, a.analysis?.onsets.hat.length, a.analysis?.onsets.bass?.length]), doc.shots.map((s) => [s.id, s.start, s.end]), phaseOf(ctx, path), ctx.comps.get(path.split('/')[1]!)?.duration]
     : 0;
   return JSON.stringify([path, base, param, doc.grid, doc.markers, doc.macros, deps]);
 }
@@ -274,13 +291,118 @@ export function shotSceneTime(ctx: EvalContext, shot: ShotT, t: number): number 
 }
 
 /**
- * Момент файла медиа-слоя при времени сцены шота ts: «Начало в файле» + интеграл скорости слоя от начала шота,
- * или ремап (момент файла напрямую). До правила «после конца» (см. mediaTime).
+ * Момент файла медиа-слоя при времени сцены ts: «Начало в файле» + интеграл скорости слоя от начала base,
+ * или ремап (момент файла напрямую). До правила «после конца» (см. mediaTime). path — путь слоя, base — его начало во времени сцены.
  */
-export function mediaFileTime(ctx: EvalContext, shot: ShotT, l: LayerT, ts: number, start = resolveTime(ctx.time, shot.start)): number {
-  const w = timeWarp(ctx, l.params, `shots/${shot.id}/layers/${l.id}`, start);
-  if (l.params.timeMode?.value === 'remap') return w ? w(ts - start) : 0;
-  return num(l.params.start?.value, 0) + (w ? w(ts - start) : ts - start);
+export function mediaFileTime(ctx: EvalContext, path: string, l: LayerT, ts: number, base: number): number {
+  const w = timeWarp(ctx, l.params, path, base);
+  if (l.params.timeMode?.value === 'remap') return w ? w(ts - base) : 0;
+  return num(l.params.start?.value, 0) + (w ? w(ts - base) : ts - base);
+}
+
+/**
+ * Время внутри вложенной композиции при времени сцены ts: «С какого момента» + интеграл скорости (или ремап) от начала слоя.
+ * raw — без правила «За краями»; t — с ним (null — композиции в этот момент не видно).
+ */
+export function compLayerTime(ctx: EvalContext, path: string, l: LayerT, ts: number, base: number): { raw: number; t: number | null } {
+  const w = timeWarp(ctx, l.params, path, base);
+  const raw = (w ? w(ts - base) : ts - base) + num(l.params.start?.value, 0);
+  const dur = compOfLayer(ctx, l)?.duration ?? 0;
+  switch (l.params.end?.value) {
+    case 'hold': return { raw, t: Math.min(dur, Math.max(0, raw)) };
+    case 'loop': return { raw, t: dur > 0 ? ((raw % dur) + dur) % dur : 0 };
+    case 'stop': return { raw, t: raw >= 0 && raw < dur ? raw : null };
+    default: return { raw, t: raw };
+  }
+}
+
+/** Композиция слоя «Композиция» (source 'comp:<id>'). */
+export const compOfLayer = (ctx: Pick<EvalContext, 'comps'>, l: Pick<LayerT, 'type' | 'source'>): LocalCompositionT | undefined =>
+  l.type === 'comp' && l.source?.startsWith('comp:') ? ctx.comps.get(l.source.slice(5)) : undefined;
+
+/* ───────────── Сцена в цепочке экземпляров ───────────── */
+
+/** Глубже не считаем: циклы запрещает схема, это только страховка. */
+const MAX_DEPTH = 32;
+
+/**
+ * Одна сцена — шот или вложенная композиция — со временем от реального времени трека.
+ * id — путь экземпляров: 'шот' или 'шот/слой/слой'. По нему рендер, частицы и звук находят одно и то же место.
+ */
+export interface SceneRef {
+  id: string;
+  /** Путь содержимого в документе: shots/<id> или compositions/<id>. */
+  base: string;
+  comp: LocalCompositionT | null;
+  layers: LayerT[];
+  /** Реальное время, когда сцена видна: от начала до конца (без учёта дырок). */
+  start: number;
+  end: number;
+  /** Время сцены, от которого идут слои без своего начала: у шота — его начало, у композиции — 0. */
+  zero: number;
+  /** Сцена идёт 1:1 со временем трека, только со сдвигом: время сцены = t + shift. null — скорость, ремап, края. */
+  shift: number | null;
+  /** Время сцены в момент t — всегда число, даже когда её не видно (для разгона частиц). */
+  clock(t: number): number;
+  /** То же, но null, если сцены в этот момент нет. */
+  visible(t: number): number | null;
+}
+
+const plainParam = (p: ParamT | undefined, v: number) => !p || (p.value === v && !p.keys.length && !p.behaviors.length && !p.expr);
+/** «Время» не тронуто: 100 %, без ремапа. */
+export const plainTime = (params: Record<string, ParamT>) => params.timeMode?.value !== 'remap' && plainParam(params.speed, 100);
+
+export function sceneRef(ctx: EvalContext, id: string): SceneRef | null {
+  const [shotId, ...path] = id.split('/');
+  const shot = ctx.doc.shots.find((s) => s.id === shotId);
+  if (!shot) return null;
+  const start = resolveTime(ctx.time, shot.start), end = resolveTime(ctx.time, shot.end);
+  const comp = (shot.comp ? ctx.comps.get(shot.comp) : undefined) ?? null;
+  const off = comp ? start : 0;
+  const shotClock = (t: number) => shotSceneTime(ctx, shot, t) - off;
+  let ref: SceneRef = {
+    id: shot.id, base: comp ? `compositions/${comp.id}` : `shots/${shot.id}`, comp, layers: comp?.layers ?? shot.layers,
+    start, end, zero: comp ? 0 : start,
+    shift: plainTime(shot.params) && !ctx.macroDrives.has(`shots/${shot.id}/params/speed`) ? num(shot.params.timeOffset?.value, 0) - off : null,
+    clock: shotClock, visible: (t) => (t >= start && t < end ? shotClock(t) : null),
+  };
+  for (const lid of path) { const next = childScene(ctx, ref, lid); if (!next) return null; ref = next; }
+  return ref;
+}
+
+/** Вложенная сцена слоя «Композиция» внутри up. */
+export function childScene(ctx: EvalContext, up: SceneRef, layerId: string): SceneRef | null {
+  const l = up.layers.find((x) => x.id === layerId), comp = l && compOfLayer(ctx, l);
+  if (!l || !comp || up.id.split('/').length > MAX_DEPTH) return null;
+  const lp = `${up.base}/layers/${l.id}`, base = up.zero + (l.localOrigin ?? 0), r = l.localRange;
+  const clock = (t: number) => compLayerTime(ctx, lp, l, up.clock(t), base).raw;
+  const end = l.params.end?.value ?? 'run';
+  let a = up.start, b = up.end;
+  if (r) {
+    const inside = (t: number) => { const x = up.clock(t); return x >= r.start - 1e-9 && x < r.end - 1e-9; };
+    if (up.shift !== null) { a = Math.max(a, r.start - up.shift); b = Math.min(b, r.end - up.shift); }
+    else {
+      // время родителя идёт не 1:1 — момент появления ищем шагами и уточняем делением пополам
+      const STEP = 1 / 60;
+      let first = NaN, last = NaN;
+      for (let t = up.start; t <= up.end + 1e-9; t += STEP) if (inside(t)) { if (Number.isNaN(first)) first = t; last = t; }
+      if (Number.isNaN(first)) { a = up.end; b = up.end; }
+      else {
+        const edge = (out: number, inn: number) => { for (let i = 0; i < 40; i++) { const m = (out + inn) / 2; if (inside(m)) inn = m; else out = m; } return Math.round(inn * 1e6) / 1e6; };
+        if (first > up.start) a = edge(first - STEP, first);
+        if (last + STEP <= up.end) b = edge(last + STEP, last);
+      }
+    }
+  }
+  return {
+    id: `${up.id}/${l.id}`, base: `compositions/${comp.id}`, comp, layers: comp.layers, start: a, end: Math.max(a, b), zero: 0,
+    shift: up.shift !== null && plainTime(l.params) && end === 'run' && !ctx.macroDrives.has(`${lp}/params/speed`) ? up.shift - base + num(l.params.start?.value, 0) : null,
+    clock,
+    visible: (t) => {
+      const x = l.enabled ? up.visible(t) : null;
+      return x === null || (r && (x < r.start || x >= r.end)) ? null : compLayerTime(ctx, lp, l, x, base).t;
+    },
+  };
 }
 
 /* ───────────── Кадр ───────────── */
@@ -296,7 +418,12 @@ export interface LayerFrame {
   stack: InstanceFrame[];
   /** Только у медиа: момент файла, с (до правила «после конца»; может быть меньше 0 при реверсе). */
   time?: number;
+  /** Только у «Композиции»: её сцена в этот момент (null — за краями, показывать нечего). */
+  scene?: ShotFrame | null;
+  /** Прежний путь слоя (зерно шума), если он отличается от нынешнего. */
+  salt?: string;
 }
+/** Сцена в кадре: шот или вложенная композиция (тогда id — путь экземпляров 'шот/слой/…', comp и size заданы). */
 export interface ShotFrame {
   id: string;
   name: string;
@@ -313,6 +440,14 @@ export interface ShotFrame {
   local: number;
   layers: LayerFrame[];
   post: InstanceFrame[];
+  /** Композиция, чьё содержимое в сцене. */
+  comp?: string;
+  /** Размер кадра вложенной композиции, px (у шота — размер клипа). */
+  size?: { w: number; h: number };
+  /** Композиция собрана из клипов монтажа: где клипов нет — тот же фон, что у пустого места на монтаже. */
+  montage?: boolean;
+  /** Переход на склейке клипов внутри композиции. */
+  transition?: TransitionFrame | null;
 }
 export interface TransitionFrame {
   type: string;
@@ -342,11 +477,21 @@ export function visibleShot(track: TrackFrame): ShotFrame | undefined {
 }
 /** Видимые шоты кадра снизу вверх. */
 export const visibleShots = (frame: Frame): ShotFrame[] => frame.tracks.map(visibleShot).filter((x): x is ShotFrame => !!x);
-/** Шот кадра по id на любой дорожке (в том числе уходящий или входящий в переходе). */
+/** Шот кадра по id (или вложенная сцена по пути экземпляров) на любой дорожке (в том числе уходящий или входящий в переходе). */
 export const frameShot = (frame: Frame, shotId: string): ShotFrame | undefined => {
-  for (const tr of frame.tracks) for (const s of tr.shots) if (s.id === shotId) return s;
+  const [root, ...path] = shotId.split('/');
+  for (const tr of frame.tracks) for (const s of tr.shots) if (s.id === root) {
+    let cur: ShotFrame | undefined = s;
+    for (const id of path) cur = cur?.layers.find((l) => l.id === id)?.scene ?? undefined;
+    return cur;
+  }
   return undefined;
 };
+/** Сцена и все вложенные в неё (сначала она сама). */
+export function* scenesOf(shot: ShotFrame): Generator<ShotFrame> {
+  yield shot;
+  for (const l of shot.layers) if (l.scene) yield* scenesOf(l.scene);
+}
 /** Дорожка кадра, на которой виден шот (для правки шота в «Сцене»). */
 export const trackOfShot = (frame: Frame, shotId: string): TrackFrame | undefined => frame.tracks.find((tr) => tr.shots.some((s) => s.id === shotId));
 
@@ -365,16 +510,11 @@ function evalInstance(ctx: EvalContext, kind: NodeKind, inst: InstanceT, t: numb
   return { id: inst.id, type: inst.type, params: evalParams(ctx, kind, inst.type, inst.params, t, `${base}/${inst.id}`, real) };
 }
 
-function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
-  const start = resolveTime(ctx.time, shot.start), end = resolveTime(ctx.time, shot.end);
-  const base = `shots/${shot.id}`;
-  // время сцены: ключи, камера, частицы, текст идут по нему; реакции на звук и слова песни — по реальному t
-  const ts = shotSceneTime(ctx, shot, t);
-  const comp = shot.comp ? ctx.doc.compositions.find((c) => c.id === shot.comp) : undefined;
-  const sceneTime = comp ? ts - start : ts;
-  const sceneBase = comp ? `compositions/${comp.id}` : base;
-  const layer = (l: LayerT): LayerFrame => {
-    const lb = `${sceneBase}/layers/${l.id}`;
+/** Слои сцены в момент её времени sceneTime. id — путь экземпляров, base — путь содержимого, zero — начало слоёв. */
+function evalLayers(ctx: EvalContext, sc: { id: string; base: string; zero: number; layers: LayerT[]; depth: number }, sceneTime: number, t: number): LayerFrame[] {
+  const shown = (l: LayerT) => l.enabled && (!l.localRange || (sceneTime >= l.localRange.start && sceneTime < l.localRange.end));
+  return sc.layers.filter(shown).map((l) => {
+    const lb = `${sc.base}/layers/${l.id}`;
     const params = evalParams(ctx, 'layer', l.type, l.params, sceneTime, lb, t);
     // текст из слов песни (одно слово, строка или строка по мере пения)
     const lyric = l.type === 'text3d' ? lyricText(ctx.doc, ctx.time, l.source, t) : null;
@@ -383,16 +523,68 @@ function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
       id: l.id, type: l.type, name: l.name, parent: l.parent, source: l.source,
       params,
       stack: l.stack.filter((i) => i.enabled).map((i) => evalInstance(ctx, stackKind(l.type, i.type), i, sceneTime, `${lb}/stack`, t)),
+      ...(l.salt ? { salt: l.salt } : {}),
     };
-    if (l.type === 'media') out.time = mediaFileTime(ctx, shot, l, sceneTime, (comp ? 0 : start) + (l.localOrigin ?? 0));
+    const from = sc.zero + (l.localOrigin ?? 0);
+    if (l.type === 'media') out.time = mediaFileTime(ctx, lb, l, sceneTime, from);
+    if (l.type === 'comp') {
+      const comp = compOfLayer(ctx, l), at = comp && sc.depth < MAX_DEPTH ? compLayerTime(ctx, lb, l, sceneTime, from).t : null;
+      out.scene = !comp || at === null ? null : {
+        ...evalComp(ctx, comp, `${sc.id}/${l.id}`, l.name, at, t, sc.depth + 1),
+        transition: layerTransition(sc, l, sceneTime),
+      };
+    }
     return out;
+  });
+}
+
+/** Переход на склейке двух клипов внутри композиции: те же границы, что на дорожке — [край − dur/2, край + dur/2). */
+function layerTransition(sc: { id: string; layers: LayerT[] }, l: LayerT, x: number): TransitionFrame | null {
+  const frame = (from: LayerT, to: LayerT): TransitionFrame | null => {
+    const tr = from.transition!, cut = from.localRange?.end;
+    if (cut === undefined || Math.abs((to.localRange?.start ?? NaN) - cut) > 1e-6) return null;
+    const a = cut - tr.dur / 2;
+    return x >= a && x < cut + tr.dur / 2
+      ? { type: tr.type, params: withDefaults('transition', tr.type, tr.params), from: `${sc.id}/${from.id}`, to: `${sc.id}/${to.id}`, progress: (x - a) / tr.dur }
+      : null;
   };
-  const own = evalParams(ctx, 'shot', 'shot', shot.params, t, base);
+  const prev = sc.layers.find((o) => o.transition?.to === l.id && o.enabled);
+  const next = l.transition ? sc.layers.find((o) => o.id === l.transition!.to && o.enabled) : undefined;
+  return (prev ? frame(prev, l) : null) ?? (next ? frame(l, next) : null);
+}
+
+/** Композиция в момент своего времени at. */
+function evalComp(ctx: EvalContext, comp: LocalCompositionT, id: string, name: string, at: number, t: number, depth: number): ShotFrame {
+  const base = `compositions/${comp.id}`;
   return {
-    id: shot.id, name: shot.name, track: shot.track, start, end, time: ts, local: ts - start,
+    id, name, track: '', start: 0, end: comp.duration, comp: comp.id, size: { w: comp.w, h: comp.h },
+    ...(comp.layers.some((l) => l.type === 'comp' && l.params.mix?.value === 'track') ? { montage: true } : {}),
+    time: at + (comp.origin?.time ?? 0), local: at - (comp.origin?.lead ?? 0), opacity: 1, blend: 'normal',
+    layers: evalLayers(ctx, { id, base, zero: 0, layers: comp.layers, depth }, at, t),
+    post: comp.post.filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, at, `${base}/post`, t)),
+  };
+}
+
+function evalShot(ctx: EvalContext, shot: ShotT, t: number): ShotFrame {
+  const start = resolveTime(ctx.time, shot.start), end = resolveTime(ctx.time, shot.end);
+  const base = `shots/${shot.id}`;
+  // время сцены: ключи, камера, частицы, текст идут по нему; реакции на звук и слова песни — по реальному t
+  const ts = shotSceneTime(ctx, shot, t);
+  const own = evalParams(ctx, 'shot', 'shot', shot.params, t, base);
+  const head = {
+    id: shot.id, name: shot.name, track: shot.track, start, end,
     opacity: Math.min(1, Math.max(0, Number(own.opacity ?? 1))), blend: String(own.blend ?? 'normal'),
-    layers: (comp?.layers ?? shot.layers).filter((l) => l.enabled && (!l.localRange || (sceneTime >= l.localRange.start && sceneTime < l.localRange.end))).map(layer),
-    post: (comp?.post ?? shot.post).filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, sceneTime, `${sceneBase}/post`, t)),
+  };
+  const comp = shot.comp ? ctx.comps.get(shot.comp) : undefined;
+  if (comp) {
+    // шот-экземпляр: кадр — размером с клип, время сцены — как у шота (для материалов и тряски камеры)
+    const { size: _size, ...inner } = evalComp(ctx, comp, shot.id, shot.name, ts - start, t, 0);
+    return { ...inner, ...head, time: comp.origin ? inner.time : ts };
+  }
+  return {
+    ...head, time: ts, local: ts - start,
+    layers: evalLayers(ctx, { id: shot.id, base, zero: start, layers: shot.layers, depth: 0 }, ts, t),
+    post: shot.post.filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, ts, `${base}/post`, t)),
   };
 }
 

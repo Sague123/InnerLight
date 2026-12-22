@@ -45,7 +45,7 @@ export function cameraPose(layer: LayerFrame | undefined, t: number, seed: numbe
   const amp = num(p.handheldAmp, 0), freq = num(p.handheldFreq, 0.8), drift = num(p.handheldDrift, 0);
   let roll = num(p.roll, 0);
   if (amp || drift) {
-    const s = seed + strHash(layer?.id ?? 'cam');
+    const s = seed + strHash(layer?.salt?.split('/').pop() ?? layer?.id ?? 'cam');
     const shake = (axis: number) => amp * 0.1 * noise1(t * freq * 4, s + axis * 101) + drift * 0.3 * noise1(t * 0.15, s + axis * 977);
     const off: Vec3 = [shake(0), shake(1), shake(2) * 0.5];
     position = add(position, off);

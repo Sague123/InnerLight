@@ -8,7 +8,7 @@ import { rangeOf } from '../../core/range.js';
 import { getSpec, listSpecs } from '../../core/registry.js';
 import binds from './keybindings.json';
 import type { AppModel } from './model.js';
-import { addLayerCommands, LOCAL_TYPES, starterParams } from './params.js';
+import { addLayerCommands, LOCAL_TYPES, newComposition, starterParams } from './params.js';
 import { resolveTime, timeContext } from '../../core/time.js';
 import { clampZoom, shotSpans } from './timeline-math.js';
 import { PANELS } from './panels.js';
@@ -22,15 +22,15 @@ export type MenuTarget = 'shot' | 'audio' | 'marker' | 'audioTrack' | 'videoTrac
  * Показывается только то, что сейчас доступно (`when`), поэтому у клипа — действия клипа, а не весь список.
  */
 export const MENUS: Record<MenuTarget, string[]> = {
-  shot: ['shot.open', 'shot.split', 'range.shot', '-', 'claude.mark', '-', 'edit.delete'],
-  audio: ['shot.split', 'audio.analyze', 'audio.mute', '-', 'edit.delete'],
+  shot: ['shot.open', 'comp.open', 'shot.split', 'range.shot', '-', 'comp.precompose', '-', 'claude.mark', '-', 'edit.delete'],
+  audio: ['shot.split', 'audio.analyze', 'audio.mute', '-', 'comp.precompose', '-', 'edit.delete'],
   marker: ['marker.seek', '-', 'edit.delete'],
   audioTrack: ['audio.analyze', '-', 'track.addVideo', 'track.addAudio', '-', 'edit.delete'],
   videoTrack: ['shot.add', 'shot.add2', '-', 'track.addVideo', 'track.addAudio', '-', 'track.deleteVideo'],
-  layer: ['layer.duplicate', 'layer.enable', 'layer.hide', 'layer.solo', 'particles.open', '-', 'claude.mark', '-', 'edit.delete'],
+  layer: ['comp.open', 'comp.precompose', '-', 'layer.duplicate', 'layer.enable', 'layer.hide', 'layer.solo', 'particles.open', '-', 'claude.mark', '-', 'edit.delete'],
   key: ['keys.copy', 'keys.cut', 'keys.paste', '-', 'keys.selectAll', '-', 'edit.delete'],
-  timeline: ['marker.add', 'shot.add', 'shot.add2', '-', 'track.addVideo', 'track.addAudio', '-', 'select.all', 'select.invert', '-', 'audio.import', 'media.import'],
-  sceneTimeline: ['keys.paste', 'key.add', '-', 'select.all', 'select.invert'],
+  timeline: ['marker.add', 'shot.add', 'shot.add2', '-', 'comp.precompose', '-', 'track.addVideo', 'track.addAudio', '-', 'select.all', 'select.invert', '-', 'audio.import', 'media.import'],
+  sceneTimeline: ['comp.precompose', '-', 'keys.paste', 'key.add', '-', 'select.all', 'select.invert'],
   layers: ['select.all', 'select.invert', '-', 'media.import'],
   viewport: ['select.all', 'select.invert', '-', 'view.grid', 'view.safe', 'gizmo.translate', 'gizmo.rotate'],
 };
@@ -42,8 +42,15 @@ const scene = (m: AppModel) => m.mode === 'scene';
 function timePresetTarget(m: AppModel): string | null {
   const s = m.selection;
   if (s?.kind === 'shot') return `shots/${s.id}`;
-  if (s?.kind === 'layer' && m.doc?.shots.find((sh) => sh.id === s.shot)?.layers.find((l) => l.id === s.id)?.type === 'media') return `shots/${s.shot}/layers/${s.id}`;
+  if (s?.kind === 'layer' && ['media', 'comp'].includes(m.layerOf(s)?.type ?? '')) return m.layerPath(s.shot, s.id);
   return null;
+}
+/** Композиция под выделением: клип-экземпляр на монтаже или слой «Композиция». */
+function selectedComp(m: AppModel): string | null {
+  const s = m.selection;
+  if (s?.kind === 'layer') return m.nestedOf(m.layerOf(s));
+  const id = s?.kind === 'shot' && !m.activeComposition ? m.doc?.shots.find((x) => x.id === s.id)?.comp : null;
+  return id && m.doc?.compositions.some((c) => c.id === id) ? id : null;
 }
 const hasShot = (m: AppModel) => !!m.doc?.shots.length;
 
@@ -98,7 +105,9 @@ function base(): Omit<Action, 'keys'>[] {
       if (span && !(m.time >= span.start && m.time < span.end)) m.seek(span.start);
       m.setMode('scene');
     } },
-    { id: 'claude.mark', label: 'Пометить для Claude / снять пометку', group: 'Claude', when: (m) => m.selection?.kind === 'shot' || m.selection?.kind === 'layer', run: (m) => {
+    { id: 'comp.precompose', label: 'Создать прекомпозицию', group: 'Композиции', when: (m) => m.precomposeTarget() !== null, run: (m) => { m.precompose(); } },
+    { id: 'comp.open', label: 'Открыть композицию во вкладке', group: 'Композиции', when: (m) => selectedComp(m) !== null, run: (m) => m.switchComposition(selectedComp(m)) },
+    { id: 'claude.mark', label: 'Пометить для Claude / снять пометку', group: 'Claude', when: (m) => !m.activeComposition && (m.selection?.kind === 'shot' || m.selection?.kind === 'layer'), run: (m) => {
       for (const r of m.selectedObjects) {
         if (r.kind === 'shot') m.claude.toggleMark(`shots/${r.id}`);
         else if (r.kind === 'layer') m.claude.toggleMark(`shots/${r.shot}/layers/${r.id}`);
@@ -119,9 +128,9 @@ function base(): Omit<Action, 'keys'>[] {
     } },
     { id: 'layer.enable', label: 'Включить / выключить слой (из кадра и экспорта)', group: 'Слои', when: (m) => m.selectedLayers.length > 0, run: (m) => {
       const doc = m.doc, ls = m.selectedLayers;
-      const first = doc?.shots.find((x) => x.id === ls[0]?.shot)?.layers.find((l) => l.id === ls[0]?.id);
+      const first = doc && ls[0] ? m.layerOf(ls[0]) : undefined;
       if (!first) return;
-      m.dispatch(ls.map((l) => ({ type: 'set_layer', shot: l.shot, layer: l.id, enabled: !first.enabled })), ls.length > 1 ? `слои: ${first.enabled ? 'выключить' : 'включить'} (${ls.length})` : undefined);
+      m.dispatch(ls.map((l) => m.layerCommand(l.shot, l.id, { enabled: !first.enabled })), ls.length > 1 ? `слои: ${first.enabled ? 'выключить' : 'включить'} (${ls.length})` : undefined);
     } },
     { id: 'layer.hide', label: 'Скрыть / показать во вьюпорте', group: 'Слои', when: (m) => m.selectedLayers.length > 0, run: (m) => {
       const on = !m.hiddenLayers.has(m.selectedLayers[0]!.id);
@@ -142,7 +151,7 @@ function base(): Omit<Action, 'keys'>[] {
       { id: `panel.toggle.${p.kind}`, label: `Панель «${p.title}»: показать/скрыть`, group: 'Окно', run: (m) => m.dock?.toggle(p.kind) },
       ...(p.multi ? [{ id: `panel.add.${p.kind}`, label: `Ещё одна панель «${p.title}»`, group: 'Окно', run: (m: AppModel) => m.openPanel(p.kind, true) }] : []),
     ]),
-    { id: 'particles.open', label: 'Редактор частиц', group: 'Сцена', when: (m) => { const s = m.selection; return s?.kind === 'layer' && isParticleLayer(m.doc?.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id)?.type); }, run: (m) => { const s = m.selection; if (s?.kind === 'layer') m.openParticles(s.shot, s.id); } },
+    { id: 'particles.open', label: 'Редактор частиц', group: 'Сцена', when: (m) => { const s = m.selection; return s?.kind === 'layer' && !m.activeComposition && isParticleLayer(m.doc?.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id)?.type); }, run: (m) => { const s = m.selection; if (s?.kind === 'layer') m.openParticles(s.shot, s.id); } },
     { id: 'hotkeys.open', label: 'Горячие клавиши', group: 'Общее', run: (m) => { m.hotkeysOpen = true; m.changed(); } },
     { id: 'help.open', label: 'Справка: управление мышью и трекпадом', group: 'Общее', run: (m) => { m.helpOpen = true; m.changed(); } },
     { id: 'lyrics.open', label: 'Текст песни…', group: 'Монтаж', run: (m) => { m.lyricsOpen = true; m.changed(); } },
@@ -197,7 +206,8 @@ function base(): Omit<Action, 'keys'>[] {
 export function addLayerHere(m: AppModel, type: string, params: Record<string, unknown> = {}, name = getSpec('layer', type)!.label): boolean {
   const comp = m.composition;
   if (comp) {
-    if (!m.dispatch([{ type: 'add_local_layer', comp: comp.id, layer: { type, name, params: { ...starterParams(type, comp), ...params } } }], 'слой')) return false;
+    const fresh = type === 'comp' ? newComposition(m.doc!, comp) : null;
+    if (!m.dispatch([...(fresh ? [fresh.command] : []), { type: 'add_local_layer', comp: comp.id, layer: { type, name: fresh?.name ?? name, ...(fresh ? { source: `comp:${fresh.id}` } : {}), params: { ...starterParams(type, comp), ...params } } }], 'слой')) return false;
     const added = m.composition?.layers.at(-1), shot = m.compositionShot;
     if (added && shot) m.select({ kind: 'layer', shot, id: added.id });
     return true;
@@ -205,7 +215,7 @@ export function addLayerHere(m: AppModel, type: string, params: Record<string, u
   const shot = targetShot(m);
   if (!shot) { m.toast('Поставь плейхед в шот или выдели его', 'error'); return false; }
   const { id, commands } = addLayerCommands(m.doc!, shot, type, name);
-  const layer = (commands[0] as { layer: { params: Record<string, unknown> } }).layer;
+  const layer = (commands.at(type === 'comp' ? 1 : 0) as { layer: { params: Record<string, unknown> } }).layer;
   Object.assign(layer.params, params);
   if (!m.dispatch(commands, 'слой')) return false;
   m.select({ kind: 'layer', shot, id });
@@ -224,8 +234,10 @@ function registryActions(): Omit<Action, 'keys'>[] {
   }
   for (const sp of listSpecs('effect')) {
     out.push({
-      id: `post.add.${sp.type}`, label: `Пост шота: ${sp.label}`, group: 'Пост', when: (m) => !!targetShot(m),
-      run: (m) => { const shot = targetShot(m)!; if (m.dispatch([{ type: 'add_stack', target: `shots/${shot}`, item: { type: sp.type } }], 'пост')) m.select({ kind: 'shot', id: shot }); },
+      id: `post.add.${sp.type}`, label: `Пост шота: ${sp.label}`, group: 'Пост', when: (m) => !!m.activeComposition || !!targetShot(m),
+      run: (m) => {
+        if (m.activeComposition) { m.dispatch([{ type: 'add_stack', target: `compositions/${m.activeComposition}`, item: { type: sp.type } }], 'пост'); return; }
+        const shot = targetShot(m)!; if (m.dispatch([{ type: 'add_stack', target: `shots/${shot}`, item: { type: sp.type } }], 'пост')) m.select({ kind: 'shot', id: shot }); },
     });
   }
   return out;

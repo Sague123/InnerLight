@@ -93,6 +93,13 @@ export const Layer = z
     source: z.string().max(500).nullable(),
     params: z.record(z.string(), Param),
     stack: z.array(Instance),
+    /**
+     * Прежний полный путь слоя (`shots/s1/layers/cam1`), если при сборке композиции он стал другим: от пути зависит шум
+     * (wiggle, тряска камеры, noise в выражениях) — с ним движение остаётся тем же.
+     */
+    salt: z.string().max(500).optional(),
+    /** Переход к слою `to` той же композиции — остаётся у клипов, собранных в прекомпозицию. Центр — конец интервала слоя. */
+    transition: z.object({ to: Id, type: z.string().min(1), dur: z.number().positive(), params: z.record(z.string(), Value) }).strict().optional(),
   })
   .strict();
 
@@ -225,14 +232,24 @@ export const Comp = z
   })
   .strict();
 
-/** Самостоятельная сцена: время её ключей отсчитывается от начала композиции. */
+/** Звук внутри композиции: как аудиоклип, но без дорожки и анализа; время — от начала композиции, link — слой «Медиа» с тем же файлом. */
+export const LocalAudio = AudioClip.omit({ track: true, analysis: true }).strict();
+
+/**
+ * Самостоятельная сцена: время её ключей отсчитывается от начала композиции.
+ * origin — откуда взято содержимое: прежний путь и момент клипа, который стал нулём, lead — сколько секунд идёт до начала
+ * исходного шота. По ним считаются шум, `t` и `local`, поэтому сборка в композицию не сдвигает процедурное движение.
+ */
 export const LocalComposition = z.object({
   id: Id, name: z.string().max(200), kind: z.enum(['2d', '3d']),
   w: z.number().int().min(16).max(8192), h: z.number().int().min(16).max(8192),
   fps: z.number().positive().max(240), duration: z.number().positive().max(3600),
   background: z.string().max(100), layers: z.array(Layer), post: z.array(Instance),
+  audio: z.array(LocalAudio).optional(),
+  origin: z.object({ path: z.string().max(500), time: z.number(), lead: z.number().min(0) }).strict().optional(),
 }).strict();
 export type LocalCompositionT = z.infer<typeof LocalComposition>;
+export type LocalAudioT = z.infer<typeof LocalAudio>;
 
 /** Настройки проекта (v4): как берутся новые файлы и формат экспорта по умолчанию. */
 export const Settings = z
@@ -347,6 +364,22 @@ export const Project = z
     const media = new Set(doc.media.map((m) => m.id));
     const compIds = new Set(doc.compositions.map((c) => c.id));
     checkBrowser(doc, claim, issue);
+    /** Источник слоя-композиции и циклы родителей — одинаково для шотов и композиций. */
+    const checkLinks = (layers: z.infer<typeof Layer>[], where: string) => {
+      const byId = new Map(layers.map((l) => [l.id, l]));
+      for (const l of layers) {
+        if (l.type === 'comp' && (!l.source?.startsWith('comp:') || !compIds.has(l.source.slice(5)))) issue(`${where}: слою «Композиция» ${l.id} нужен source 'comp:<id>' существующей композиции`);
+        if (l.transition && (!byId.has(l.transition.to) || l.transition.to === l.id || !getSpec('transition', l.transition.type))) issue(`${where}: неверный переход у слоя ${l.id}`);
+        const visited = new Set<string>();
+        for (let cur: string | null = l.id; cur;) {
+          if (visited.has(cur)) { issue(`${where}: цикл родителей у слоя ${l.id}`); break; }
+          visited.add(cur);
+          cur = byId.get(cur)?.parent ?? null;
+        }
+      }
+    };
+    const loop = compositionLoop(doc.compositions);
+    if (loop) issue(`цикл композиций: ${loop.map((id) => doc.compositions.find((c) => c.id === id)?.name ?? id).join(' → ')}`);
     for (const c of doc.compositions) {
       claim(c.id, 'composition');
       const layerIds = new Set(c.layers.map((l) => l.id));
@@ -365,6 +398,12 @@ export const Project = z
         }
       }
       for (const inst of c.post) { claim(inst.id, `post в ${c.id}`); checkInstance('effect', inst, `compositions/${c.id}/post`, issue); }
+      checkLinks(c.layers, `compositions/${c.id}`);
+      for (const a of c.audio ?? []) {
+        claim(a.id, `звук в ${c.id}`);
+        if (a.link !== null && !layerIds.has(a.link)) issue(`compositions/${c.id}: звук ${a.id} связан с несуществующим слоем`);
+        if (a.fadeIn + a.fadeOut > (a.dur ?? Infinity) + 1e-9) issue(`compositions/${c.id}: звук ${a.id}: появление и затухание длиннее клипа`);
+      }
     }
     const shotIds = new Set(doc.shots.map((s) => s.id));
     for (const a of doc.audio) if (a.link !== null && !shotIds.has(a.link)) issue(`аудиоклип ${a.id}: связан с несуществующим шотом «${a.link}»`);
@@ -430,16 +469,7 @@ export const Project = z
           checkInstance(kind, inst, `${where}/stack`, issue);
         }
       }
-      // родители без циклов
-      for (const l of s.layers) {
-        const visited = new Set<string>();
-        let cur: string | null = l.id;
-        while (cur) {
-          if (visited.has(cur)) { issue(`цикл родителей у слоя ${l.id}`); break; }
-          visited.add(cur);
-          cur = s.layers.find((x) => x.id === cur)?.parent ?? null;
-        }
-      }
+      checkLinks(s.layers, `shots/${s.id}`);
       for (const inst of s.post) { claim(inst.id, `post в ${s.id}`); checkInstance('effect', inst, `shots/${s.id}/post`, issue); }
       for (const l of s.layers) for (const p of Object.values(l.params)) for (const k of p.keys) sec(k.time);
     }
@@ -449,6 +479,28 @@ export const Project = z
         if (list[i]!.a < list[i - 1]!.b - 1e-9) issue(`шоты ${list[i - 1]!.id} и ${list[i]!.id} пересекаются на одной дорожке`);
     }
   });
+
+/** Какие композиции лежат в композиции (слои «Композиция», в том числе выключенные: их могут включить). */
+export const nestedIds = (layers: readonly { type: string; source: string | null }[]): string[] =>
+  layers.flatMap((l) => (l.type === 'comp' && l.source?.startsWith('comp:') ? [l.source.slice(5)] : []));
+
+/** Цикл вложенности (композиция внутри самой себя, напрямую или через другие) — цепочка id или null. */
+export function compositionLoop(compositions: readonly { id: string; layers: readonly { type: string; source: string | null }[] }[]): string[] | null {
+  const kids = new Map(compositions.map((c) => [c.id, nestedIds(c.layers)]));
+  const done = new Set<string>(), stack: string[] = [];
+  const walk = (id: string): string[] | null => {
+    const at = stack.indexOf(id);
+    if (at >= 0) return [...stack.slice(at), id];
+    if (done.has(id)) return null;
+    stack.push(id);
+    for (const k of kids.get(id) ?? []) { const r = walk(k); if (r) return r; }
+    stack.pop();
+    done.add(id);
+    return null;
+  };
+  for (const id of kids.keys()) { const r = walk(id); if (r) return r; }
+  return null;
+}
 
 /** Папки и вложение: ссылки живые, папки без циклов, у элемента одна папка. Папка не знает, что внутри шоты и медиа — только их id. */
 function checkBrowser(doc: { browser: z.infer<typeof Browser>; media: { id: string }[]; shots: { id: string }[] }, claim: (id: string, where: string) => void, issue: Issue) {

@@ -14,10 +14,9 @@
  * (прогрев идёт скрыто). Значения по умолчанию (0, 0, нет) дают прежнее поведение — старые проекты не меняются.
  * Эмиттер внутри выключенной системы частиц (родитель типа particleSystem) не даёт кадра.
  */
-import { eventTimes, evalContext, evaluateParam, shotSceneTime, strHash, type EvalContext } from './evaluate.js';
+import { eventTimes, evalContext, evaluateParam, sceneRef, strHash, type EvalContext, type SceneRef } from './evaluate.js';
 import { getSpec } from './registry.js';
-import type { InstanceT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
-import { resolveTime, timeContext } from './time.js';
+import type { InstanceT, LayerT, ParamT, ProjectDoc, ValueT } from './schema.js';
 
 export const DT = 1 / 60;
 const SNAP = 15;
@@ -46,7 +45,11 @@ export interface ParticleFrame {
 export type TextPoints = (layer: LayerT) => Float32Array | null;
 
 /** Окно эмиттера во времени сцены: начало E, прогрев, длительность (0 — без конца), цикл. */
-interface Window { E: number; pre: number; dur: number; loop: boolean }
+interface Window {
+  E: number; pre: number; dur: number; loop: boolean;
+  /** Композиция: сдвиг её времени до времени исходного клипа (фаза завихрений) и идёт ли она 1:1 (шаг — ровно DT, без ошибок округления). */
+  phase: number; even: boolean;
+}
 
 interface Entry { sig: string; t0: number; snaps: ParticleState[]; work: ParticleState | null; out: ParticleFrame | null; bytes: number }
 
@@ -99,9 +102,9 @@ function paramsAt(ctx: EvalContext, kind: 'layer' | 'module', type: string, para
  * Время сцены шота для частиц: в шоте — по его «Времени» (слоумо, стоп-кадр); до начала (разгон) — обычным ходом.
  * Симуляция идёт шагами реального времени, а шаг сцены = разница времени сцены (назад частицы не летят — стоят).
  */
-function sceneClock(ctx: EvalContext, shot: ShotT, start: number): (t: number) => number {
-  const s0 = shotSceneTime(ctx, shot, start);
-  return (t) => (t < start ? s0 + (t - start) : shotSceneTime(ctx, shot, t));
+function sceneClock(scene: SceneRef): (t: number) => number {
+  const { start } = scene, s0 = scene.clock(start);
+  return (t) => (t < start ? s0 + (t - start) : scene.clock(t));
 }
 
 /** Сколько начал эмиттера (или его циклов) попало в возраст [a, b): без цикла — только 0, с циклом — k · duration. */
@@ -113,27 +116,41 @@ export function cycleStarts(a: number, b: number, win: Pick<Window, 'dur' | 'loo
   return Math.max(0, Math.ceil((b - eps) / win.dur) - Math.ceil((a - eps) / win.dur));
 }
 
+/** Всё, от чего зависит время сцены: шот и слои-композиции по пути экземпляров. */
+function chainSig(doc: ProjectDoc, sceneId: string): unknown[] {
+  const [shotId, ...path] = sceneId.split('/');
+  const shot = doc.shots.find((s) => s.id === shotId);
+  const out: unknown[] = [shot?.params, shot?.comp ?? 0];
+  let layers = shot?.comp ? doc.compositions.find((c) => c.id === shot.comp)?.layers : shot?.layers;
+  for (const id of path) {
+    const l = layers?.find((x) => x.id === id), comp = doc.compositions.find((c) => `comp:${c.id}` === l?.source);
+    out.push([l?.params, l?.localRange, l?.localOrigin, l?.source, comp?.duration, comp?.origin]);
+    layers = comp?.layers;
+  }
+  return out;
+}
+
 export class ParticleSim {
   #entries = new Map<string, Entry>();
 
   /** Сбросить кэш (например, при закрытии проекта). */
   clear() { this.#entries.clear(); }
 
-  /** Кадр частиц слоя в момент t или null, если слоя нет или t раньше старта. */
-  frame(doc: ProjectDoc, shotId: string, layerId: string, t: number, textPoints?: TextPoints): ParticleFrame | null {
-    const shot = doc.shots.find((s) => s.id === shotId);
-    const layer = shot?.layers.find((l) => l.id === layerId);
-    if (!shot || !layer || layer.type !== 'emitter') return null;
-    const system = layer.parent ? shot.layers.find((l) => l.id === layer.parent) : undefined;
+  /** Кадр частиц слоя в момент t или null, если слоя нет или t раньше старта. sceneId — шот или путь экземпляров 'шот/слой/…'. */
+  frame(doc: ProjectDoc, sceneId: string, layerId: string, t: number, textPoints?: TextPoints): ParticleFrame | null {
+    const ctx = evalContext(doc);
+    const scene = sceneRef(ctx, sceneId);
+    const layer = scene?.layers.find((l) => l.id === layerId);
+    if (!scene || !layer || layer.type !== 'emitter') return null;
+    const system = layer.parent ? scene.layers.find((l) => l.id === layer.parent) : undefined;
     if (system?.type === 'particleSystem' && !system.enabled) return null;
-    const tc = timeContext(doc);
-    const start = resolveTime(tc, shot.start), end = resolveTime(tc, shot.end);
+    const { start, end } = scene;
     const prewarm = num(layer.params.prewarm?.value, 0);
     const emStart = Math.max(0, num(layer.params.start?.value, 0));
     const t0 = start - prewarm;
-    const src = this.#source(shot.layers, layer);
-    const key = `${shotId}/${layerId}`;
-    const sig = JSON.stringify([layer, src, start, end, shot.params, doc.grid, doc.comp.seed, doc.markers, doc.audio.map((a) => [a.id, a.offset, a.in, a.dur, a.analysis?.onsets.kick.length, a.analysis?.onsets.snare.length, a.analysis?.onsets.hat.length, a.analysis?.onsets.bass?.length])]);
+    const src = this.#source(scene.layers, layer);
+    const key = `${sceneId}/${layerId}`;
+    const sig = JSON.stringify([layer, src, start, end, chainSig(doc, sceneId), doc.grid, doc.comp.seed, doc.markers, doc.audio.map((a) => [a.id, a.offset, a.in, a.dur, a.analysis?.onsets.kick.length, a.analysis?.onsets.snare.length, a.analysis?.onsets.hat.length, a.analysis?.onsets.bass?.length])]);
     let e = this.#entries.get(key);
     if (!e || e.sig !== sig) {
       e = { sig, t0, snaps: [], work: null, out: null, bytes: 0 };
@@ -142,12 +159,11 @@ export class ParticleSim {
     }
     if (t < t0) return null;
     const k = Math.floor((t - t0) / DT + 1e-7);
-    const ctx = evalContext(doc);
-    const clock = sceneClock(ctx, shot, start);
-    const win: Window = { E: clock(start) + emStart, pre: prewarm, dur: Math.max(0, num(layer.params.duration?.value, 0)), loop: layer.params.loop?.value === true };
+    const clock = sceneClock(scene);
+    const win: Window = { E: clock(start) + emStart, pre: prewarm, dur: Math.max(0, num(layer.params.duration?.value, 0)), loop: layer.params.loop?.value === true, phase: scene.comp?.origin?.time ?? 0, even: scene.comp !== null && scene.shift !== null };
     // эмиттер с отложенным началом не виден до своего начала (а прогрев идёт скрыто)
     if (emStart > 0 && clock(t) < win.E) return null;
-    const base = `shots/${shotId}/layers/${layerId}`;
+    const base = `${scene.base}/layers/${layerId}`;
     const maxN = Math.max(1, Math.min(500000, Math.floor(num(layer.params.maxParticles?.value, 20000))));
     // откуда продолжать: рабочее состояние (проигрывание) или ближайший снимок не позже k (скраб)
     let st = e.work && e.work.step <= k ? e.work : null;
@@ -155,7 +171,7 @@ export class ParticleSim {
     if (!st || (snap && snap.step > st.step)) st = snap ? clone(snap) : this.#initial(doc, layer, maxN);
     if (st.data.length < maxN * S) { const d = new Float32Array(maxN * S); d.set(st.data.subarray(0, st.n * S)); st.data = d; }
     while (st.step < k) {
-      this.#step(ctx, doc, shot.layers, layer, base, st, t0, maxN, textPoints, src, clock, win);
+      this.#step(ctx, doc, scene.layers, layer, base, st, t0, maxN, textPoints, src, clock, win);
       if (st.step % SNAP === 0 && !e.snaps.some((s) => s.step === st!.step)) {
         const c = clone(st);
         e.snaps.push(c);
@@ -197,7 +213,7 @@ export class ParticleSim {
   #step(ctx: EvalContext, doc: ProjectDoc, layers: LayerT[], layer: LayerT, base: string, st: ParticleState, t0: number, maxN: number, textPoints: TextPoints | undefined, src: LayerT | undefined, clock: (t: number) => number, win: Window) {
     // ta, tb — реальное время трека (залпы на удары); za — время сцены, dt — шаг сцены (0 в стоп-кадре)
     const ta = t0 + st.step * DT, tb = ta + DT;
-    const za = clock(ta), dt = Math.max(0, clock(tb) - za);
+    const za = clock(ta), dt = win.even ? tb - ta : Math.max(0, clock(tb) - za);
     // возраст эмиттера: рождение только в его окне
     const age = za - win.E;
     const active = age >= -win.pre - 1e-9 && (win.loop || win.dur <= 0 || age < win.dur);
@@ -306,7 +322,7 @@ export class ParticleSim {
         }
       } else {
         // curl синусного векторного потенциала: поле без дивергенции, дёшево для 50 000 частиц
-        const s = num(p.scale, 1), f = num(p.strength, 0.5) * dt, ph = za * num(p.speed, 0.5);
+        const s = num(p.scale, 1), f = num(p.strength, 0.5) * dt, ph = (za + win.phase) * num(p.speed, 0.5);
         const p1 = ph + 1.3, q1 = ph * 0.7 + 4.1, p2 = ph * 1.1 + 2.7, q2 = ph * 0.9 + 0.4, p3 = ph * 0.8 + 5.2, q3 = ph * 1.2 + 3.3;
         for (let i = 0; i < n; i++) {
           const o = i * S, x = d[o]! * s, y = d[o + 1]! * s, z = d[o + 2]! * s;

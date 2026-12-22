@@ -1,6 +1,5 @@
-import { clipGain } from '../../core/audio.js';
-import type { AudioClipT, ProjectDoc } from '../../core/schema.js';
-import { clipWarp, linkedMediaLayer, renderVarispeed } from '../../core/varispeed.js';
+import type { ProjectDoc } from '../../core/schema.js';
+import { playClips, renderVarispeed, type PlayClip } from '../../core/varispeed.js';
 import { sniffAudio, type Sniffed } from './audio-sniff.js';
 
 /**
@@ -81,14 +80,12 @@ export class AudioEngine {
     this.#startCtx = this.ctx.currentTime + 0.03;
     this.#startT = t;
     this.#playing = true;
-    for (const c0 of doc.audio) {
-      const raw = c0.file ? this.#buffers.get(c0.file) : undefined;
-      const g = clipGain(doc, c0);
-      if (!raw || g <= 0 || (solo.size && !solo.has(c0.track))) continue;
+    for (const c0 of playClips(doc)) {
+      const raw = this.#buffers.get(c0.file), g = c0.gain;
+      if (!raw || (solo.size && !(c0.track && solo.has(c0.track)))) continue;
       // картинка идёт не 1:1 — звучит посчитанный буфер на отрезке клипа (окно файла = весь буфер)
-      const w = this.#warpedBuffer(doc, c0, raw);
-      const buf = w ? w.buf : raw;
-      const c = w ? { ...c0, offset: w.start, in: 0, dur: w.buf.duration } : c0;
+      const buf = this.#warpedBuffer(c0, raw) ?? raw;
+      const c = c0.warp ? { ...c0, offset: c0.warp.start, in: 0, dur: buf.duration } : c0;
       const end = Math.min(buf.duration, c.dur === null ? Infinity : c.in + c.dur); // конец окна во времени файла
       const from = Math.max(c.in, t - c.offset); // откуда в файле начинать
       if (from >= end) continue;
@@ -117,22 +114,20 @@ export class AudioEngine {
     }
   }
 
-  #warpedBuffer(doc: ProjectDoc, c: AudioClipT, raw: AudioBuffer): { buf: AudioBuffer; start: number } | null {
-    const warp = clipWarp(doc, c);
-    if (!warp || warp.end <= warp.start) return null;
-    const ml = linkedMediaLayer(doc, c)!;
-    const sig = JSON.stringify([c.id, c.file, c.offset, c.in, c.dur, ml.shot.start, ml.shot.end, ml.shot.params, ml.layer.params, doc.grid, doc.markers, raw.sampleRate]);
+  #warpedBuffer(c: PlayClip, raw: AudioBuffer): AudioBuffer | null {
+    if (!c.warp) return null;
+    const sig = JSON.stringify([c.key, c.file, c.sig, raw.sampleRate]);
     let buf = this.#warped.get(sig);
     if (!buf) {
       const chans = Array.from({ length: raw.numberOfChannels }, (_, i) => raw.getChannelData(i));
-      const out = renderVarispeed(chans, raw.sampleRate, warp, raw.sampleRate);
+      const out = renderVarispeed(chans, raw.sampleRate, c.warp, raw.sampleRate);
       buf = this.ctx.createBuffer(out.length, Math.max(1, out[0]!.length), raw.sampleRate);
       out.forEach((ch, i) => buf!.copyToChannel(ch as Float32Array<ArrayBuffer>, i));
       // старые версии этого клипа больше не нужны
-      for (const k of this.#warped.keys()) if (k.startsWith(`["${c.id}",`)) this.#warped.delete(k);
+      for (const k of this.#warped.keys()) if (k.startsWith(`["${c.key}",`)) this.#warped.delete(k);
       this.#warped.set(sig, buf);
     }
-    return { buf, start: warp.start };
+    return buf;
   }
 
   stop(): number {

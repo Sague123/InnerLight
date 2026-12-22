@@ -4,6 +4,7 @@ import { fxPresetCommands, listBuiltInFxPresets } from '../../../core/effect-pre
  * Claude меняет проект только через Store.dispatch с author: 'claude' — права проверяет ядро.
  */
 import { getSpec, isAnimatable, listSpecs, type NodeKind } from '../../../core/registry.js';
+import type { LayerT } from '../../../core/schema.js';
 import type { AccessRequest } from '../../../core/store.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { ClaudeEvent } from '../../../node/claude-cli.js';
@@ -22,6 +23,14 @@ const short = (name: string) => name.replace(/^mcp__innerlight__/, '');
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError } : {}) });
 const json = (v: unknown): ToolResult => text(JSON.stringify(v, null, 1));
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
+
+/** Слой в обзоре проекта: что это и что у него анимировано. */
+const layerInfo = (l: LayerT) => ({
+  id: l.id, type: l.type, name: l.name, enabled: l.enabled, parent: l.parent, ...(l.source ? { source: l.source } : {}),
+  ...(l.localRange ? { start: r3(l.localRange.start), end: r3(l.localRange.end) } : {}),
+  animated: Object.entries(l.params).filter(([, p]) => p.keys.length || p.behaviors.length || p.expr).map(([k]) => k),
+  stack: l.stack.map((i) => ({ id: i.id, type: i.type, enabled: i.enabled })),
+});
 
 export class ClaudeSession {
   status: { found: boolean; version?: string; path?: string; error?: string } | null = null;
@@ -65,7 +74,8 @@ export class ClaudeSession {
     const doc = this.m.doc;
     if (!doc) return path;
     const s = path.split('/');
-    const shot = doc.shots.find((x) => x.id === s[1]);
+    if (path === 'compositions') return 'Композиции';
+    const shot = s[0] === 'compositions' ? doc.compositions.find((x) => x.id === s[1]) : doc.shots.find((x) => x.id === s[1]);
     const parts = [shot?.name ?? s[1]];
     if (s[2] === 'layers') {
       const l = shot?.layers.find((x) => x.id === s[3]);
@@ -81,7 +91,8 @@ export class ClaudeSession {
     if (!doc) return;
     this.marks = this.marks.filter((p) => {
       const s = p.split('/');
-      const shot = doc.shots.find((x) => x.id === s[1]);
+      if (s.length === 1) return true;
+      const shot = s[0] === 'compositions' ? doc.compositions.find((x) => x.id === s[1]) : doc.shots.find((x) => x.id === s[1]);
       if (!shot) return false;
       return s[2] !== 'layers' || shot.layers.some((l) => l.id === s[3]);
     });
@@ -109,7 +120,7 @@ export class ClaudeSession {
     // задача закрывается сама, если Claude не позвал finish_task; созданное им остаётся помеченным для продолжения
     const task = store.task;
     if (task) {
-      for (const g of task.grants) if (!before.has(g) && /^shots\/[^/]+(\/layers\/[^/]+)?$/.test(g)) this.marks.push(g);
+      for (const g of task.grants) if (!before.has(g) && /^(shots|compositions)\/[^/]+(\/layers\/[^/]+)?$/.test(g)) this.marks.push(g);
       store.endTask();
     }
     this.#pruneMarks();
@@ -192,25 +203,27 @@ export class ClaudeSession {
             opacity: s.params.opacity?.value ?? 1, blend: s.params.blend?.value ?? 'normal',
             ...(Object.values(s.params).some((p) => p.keys.length || p.behaviors.length || p.expr) ? { mixAnimated: Object.entries(s.params).filter(([, p]) => p.keys.length || p.behaviors.length || p.expr).map(([k]) => k) } : {}),
             post: s.post.map((p) => ({ id: p.id, type: p.type, enabled: p.enabled })),
-            layers: s.layers.map((l) => ({
-              id: l.id, type: l.type, name: l.name, enabled: l.enabled, parent: l.parent,
-              animated: Object.entries(l.params).filter(([, p]) => p.keys.length || p.behaviors.length || p.expr).map(([k]) => k),
-              stack: l.stack.map((i) => ({ id: i.id, type: i.type, enabled: i.enabled })),
-            })),
+            ...(s.comp ? { comp: s.comp } : {}),
+            layers: s.layers.map(layerInfo),
+          })),
+          compositions: doc.compositions.map((c) => ({
+            id: c.id, name: c.name, kind: c.kind, w: c.w, h: c.h, fps: c.fps, duration: r3(c.duration),
+            post: c.post.map((p) => ({ id: p.id, type: p.type, enabled: p.enabled })), layers: c.layers.map(layerInfo),
+            ...(c.audio?.length ? { audio: c.audio.map((x) => ({ id: x.id, name: x.name, gain: x.gain, muted: x.muted })) } : {}),
           })),
           task: task ? { id: task.id, prompt: task.prompt, grants: task.grants, requests: task.requests } : null,
-          editing: sel?.kind === 'layer' ? [`shots/${sel.shot}/layers/${sel.id}`] : [],
+          editing: sel?.kind === 'layer' ? [this.m.layerPath(sel.shot, sel.id)] : [],
           playhead: r3(this.m.time),
         });
       }
       case 'get_layer': {
-        const shot = doc.shots.find((s) => s.id === a.shot);
-        const layer = shot?.layers.find((l) => l.id === a.layer);
-        if (!layer) return text(`нет слоя ${String(a.shot)}/${String(a.layer)}`, true);
+        const scene = a.comp ? doc.compositions.find((c) => c.id === a.comp) : doc.shots.find((s) => s.id === a.shot);
+        const layer = scene?.layers.find((l) => l.id === a.layer);
+        if (!layer) return text(`нет слоя ${String(a.comp ?? a.shot)}/${String(a.layer)}`, true);
         const spec = getSpec('layer', layer.type);
         const kinds = spec?.stack ?? [];
         return json({
-          path: `shots/${shot!.id}/layers/${layer.id}`, ...layer,
+          path: `${a.comp ? 'compositions' : 'shots'}/${scene!.id}/layers/${layer.id}`, ...layer,
           spec: spec?.params,
           stackSpecs: Object.fromEntries(layer.stack.map((i) => [i.id, getSpec(kinds.find((k) => getSpec(k, i.type)) ?? 'effect', i.type)?.params])),
           canAddToStack: kinds.map((k) => ({ kind: k, types: listSpecs(k).map((x) => x.type) })),
@@ -270,7 +283,7 @@ export class ClaudeSession {
       case 'finish_task': {
         if (!store.task) return text('задача уже закончена');
         const before = new Set(this.marks);
-        for (const g of store.task.grants) if (!before.has(g) && /^shots\/[^/]+(\/layers\/[^/]+)?$/.test(g)) this.marks.push(g);
+        for (const g of store.task.grants) if (!before.has(g) && /^(shots|compositions)\/[^/]+(\/layers\/[^/]+)?$/.test(g)) this.marks.push(g);
         const sug = Array.isArray(a.suggestions) ? (a.suggestions as { text: string; paths: string[]; commands?: unknown[] }[]) : [];
         const r = store.endTask({ suggestions: sug as never });
         if (!r.ok) return text(r.error.message, true);

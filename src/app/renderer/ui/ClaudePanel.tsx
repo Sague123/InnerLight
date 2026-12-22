@@ -14,7 +14,7 @@ export function ClaudePanel({ model }: { model: AppModel }) {
   useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [c.messages.length]);
   const store = model.store!;
   const sel = model.selection;
-  const selPath = sel?.kind === 'layer' ? `shots/${sel.shot}/layers/${sel.id}` : sel?.kind === 'shot' ? `shots/${sel.id}` : null;
+  const selPath = model.activeComposition ? null : sel?.kind === 'layer' ? `shots/${sel.shot}/layers/${sel.id}` : sel?.kind === 'shot' ? `shots/${sel.id}` : null;
   const touched = store.touchedBy('claude');
   const send = () => { const t = draft.trim(); if (!t) return; setDraft(''); void c.send(t); };
   return (

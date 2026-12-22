@@ -98,7 +98,7 @@ export interface StoreOptions {
 /* ───────────── Вспомогательное ───────────── */
 
 /** Пути верхнего уровня, которые можно пометить целиком. */
-const ROOT_MARKS = new Set(['shots', 'videoTracks', 'audio', 'audioTracks', 'markers', 'words', 'macros', 'grid', 'comp', 'comp/range', 'settings', 'media']);
+const ROOT_MARKS = new Set(['shots', 'videoTracks', 'audio', 'audioTracks', 'markers', 'words', 'macros', 'grid', 'comp', 'comp/range', 'settings', 'media', 'compositions']);
 
 const under = (path: string, root: string) => path === root || path.startsWith(root + '/');
 const isMeta = (path: string) => path.startsWith('meta/');
@@ -484,7 +484,7 @@ export class Store {
     for (const rec of this.#done) {
       if (rec.author !== author || rec.kind !== 'tx') continue;
       for (const x of rec.parts) {
-        const m = /^shots\/[^/]+(\/layers\/[^/]+)?/.exec(target(x.path));
+        const m = /^(?:shots|compositions)\/[^/]+(\/layers\/[^/]+)?/.exec(target(x.path));
         if (m) out.add(m[0]);
       }
     }
@@ -514,7 +514,7 @@ export class Store {
 
   #markExists(path: string): boolean {
     if (ROOT_MARKS.has(path)) return true;
-    if (!/^(shots|videoTracks|audio|audioTracks|media|markers|words|macros)\//.test(path)) return false;
+    if (!/^(shots|compositions|videoTracks|audio|audioTracks|media|markers|words|macros)\//.test(path)) return false;
     return getAt(this.#doc, path.split('/')) !== undefined;
   }
 

@@ -208,6 +208,8 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 
 .layers .item { display: grid; grid-template-columns: 36px minmax(0, 1fr) 24px; gap: 6px; align-items: center; padding: 6px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
 .layers .item.sel { background: var(--raised); border-color: var(--accent); }
+.comp-sound { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px; align-items: center; }
+.layers .row.sel { background: var(--raised); box-shadow: inset 2px 0 var(--accent); }
 .layers .tag { font-family: var(--mono); font-size: 10px; color: var(--quiet); }
 
 .hud.fps { left: auto; right: 12px; opacity: 0.7; }

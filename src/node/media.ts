@@ -9,9 +9,9 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { encodeWav } from '../core/analysis/wav.js';
 import { isLinkedFile } from '../core/media.js';
-import type { AudioClipT, ProjectDoc } from '../core/schema.js';
-import { clipWarp, linkedMediaLayer, renderVarispeed } from '../core/varispeed.js';
-import { audioInputs, resolveFfmpeg, type AudioInput } from './export.js';
+import type { ProjectDoc } from '../core/schema.js';
+import { playClips, renderVarispeed, type ClipWarp, type PlayClip } from '../core/varispeed.js';
+import { resolveFfmpeg, type AudioInput } from './export.js';
 import { resolveFile as resolveDocFile } from './paths.js';
 
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'heic', 'heif', 'avif', 'bmp'];
@@ -281,16 +281,12 @@ export async function copyIntoProject(projectDir: string, src: string): Promise<
 const VARISPEED_RATE = 48000;
 
 /**
- * Звук связанного клипа «как пластинка» для экспорта: файл → 48 кГц стерео → то же ядро, что в плеере (renderVarispeed) →
- * WAV во float в cache/. null — клип звучит как обычно. Готовый файл переиспользуется, пока не поменялось время шота и слоя.
+ * Звук «как пластинка» для экспорта: файл → 48 кГц стерео → то же ядро, что в плеере (renderVarispeed) →
+ * WAV во float в cache/. Готовый файл переиспользуется, пока не поменялось время шота, композиций и слоя.
  */
-export async function varispeedAudio(projectDir: string, doc: ProjectDoc, clip: AudioClipT, ffmpeg = resolveFfmpeg()): Promise<{ path: string; start: number; dur: number } | null> {
-  const warp = clipWarp(doc, clip);
-  if (!warp || warp.end <= warp.start || !clip.file) return null;
+async function varispeedAudio(projectDir: string, clip: PlayClip, warp: ClipWarp, ffmpeg: string): Promise<string> {
   const src = resolveDocFile(projectDir, clip.file);
-  const ml = linkedMediaLayer(doc, clip)!;
-  const sig = JSON.stringify([clip.offset, clip.in, clip.dur, ml.shot.start, ml.shot.end, ml.shot.params, ml.layer.params, doc.grid, doc.markers, doc.media.find((m) => m.file === clip.file)?.dur]);
-  const name = (await cacheName(src, '')) + '-vs-' + createHash('sha1').update(sig).digest('hex').slice(0, 12) + '.wav';
+  const name = (await cacheName(src, '')) + '-vs-' + createHash('sha1').update(clip.sig).digest('hex').slice(0, 12) + '.wav';
   const out = path.join(projectDir, 'cache', name);
   if (!(await exists(out))) {
     await fs.mkdir(path.dirname(out), { recursive: true });
@@ -303,18 +299,17 @@ export async function varispeedAudio(projectDir: string, doc: ProjectDoc, clip: 
       await fs.writeFile(tmp, encodeWav(renderVarispeed([L, R], VARISPEED_RATE, warp, VARISPEED_RATE), VARISPEED_RATE, 32));
     });
   }
-  return { path: out, start: warp.start, dur: warp.end - warp.start };
+  return out;
 }
 
-/** Звук для экспорта: как audioInputs, но связанные клипы с изменённым временем картинки — посчитанным WAV. */
+/** Звук для экспорта: всё, что звучит в плеере (дорожки и композиции); где время картинки изменено — посчитанным WAV. */
 export async function exportAudio(doc: ProjectDoc, projectDir: string, start = 0, ffmpeg = resolveFfmpeg()): Promise<AudioInput[]> {
-  const plain = audioInputs(doc, projectDir, start);
-  const clips = doc.audio.filter((a) => plain.some((x) => x.clip === a.id));
   const out: AudioInput[] = [];
-  for (const x of plain) {
-    const clip = clips.find((c) => c.id === x.clip)!;
-    const v = await varispeedAudio(projectDir, doc, clip, ffmpeg);
-    out.push(v ? { ...x, path: v.path, offset: v.start - start, in: 0, dur: v.dur } : x);
+  for (const c of playClips(doc)) {
+    const head = { clip: c.key, gain: c.gain, fadeIn: c.fadeIn, fadeOut: c.fadeOut };
+    out.push(c.warp
+      ? { ...head, path: await varispeedAudio(projectDir, c, c.warp, ffmpeg), offset: c.warp.start - start, in: 0, dur: c.warp.end - c.warp.start }
+      : { ...head, path: resolveDocFile(projectDir, c.file), offset: c.offset - start, in: c.in, dur: c.dur });
   }
   return out;
 }

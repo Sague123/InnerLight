@@ -100,11 +100,18 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const height = graph ? Math.max(bodyH, 120) : Math.max(y, bodyH);
   const x = (t: number) => t * model.zoom;
   const local2d = doc.compositions.find((c) => c.id === model.activeComposition && c.kind === '2d');
+  /** Слои выделяются здесь так же, как клипы на монтаже: Ctrl/Cmd — добавить или убрать, Shift — диапазон. */
+  const layerRef = (l: LayerT) => ({ kind: 'layer' as const, shot: shot?.id ?? '', id: l.id }), layerOrder = (shot?.layers ?? []).map(layerRef);
+  const openNested = (l: LayerT) => { const id = model.nestedOf(l); if (id) model.switchComposition(id); };
   const [layerPreview, setLayerPreview] = useState<{ id: string; start: number; end: number } | null>(null);
   const dragLocalLayer = (e: React.MouseEvent, layer: LayerT, edge: 'move' | 'start' | 'end') => {
     if (!local2d || e.button !== 0) return;
     e.preventDefault(); e.stopPropagation();
-    if (shot) model.select({ kind: 'layer', shot: shot.id, id: layer.id });
+    if (shot) {
+      const mode = model.pickMode(e), ref = layerRef(layer);
+      if (mode !== 'replace') { model.pick(ref, mode, layerOrder); return; } // с Ctrl или Shift — только выделение
+      model.select(ref);
+    }
     const original = layer.localRange ?? { start: 0, end: local2d.duration };
     const from = e.clientX;
     let next = { ...original };
@@ -491,14 +498,15 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
 
             </div>
           ) : rows.map((r) => (
-            <div key={r.id} style={{ height: r.h }} className={`n-${r.kind} ${r.path && r.path === model.graphPath ? 'graph' : ''} ${r.layer && model.selection?.kind === 'layer' && model.selection.id === r.layer.id ? 'sel' : ''}`}
-              onClick={() => {
+            <div key={r.id} style={{ height: r.h }} className={`n-${r.kind} ${r.path && r.path === model.graphPath ? 'graph' : ''} ${r.layer && model.isSelected(layerRef(r.layer)) ? 'sel' : ''}`}
+              onClick={(e) => {
+                if (r.kind === 'layer' && r.layer && model.pickMode(e) !== 'replace') { model.pick(layerRef(r.layer), model.pickMode(e), layerOrder); return; }
                 if (r.kind === 'layer' && r.layer && shot) { model.expanded.has(r.layer.id) ? model.expanded.delete(r.layer.id) : model.expanded.add(r.layer.id); model.select({ kind: 'layer', shot: shot.id, id: r.layer.id }); }
                 if (r.kind === 'param' && r.path) { model.graphPath = r.path; model.graphPaths.add(r.path); model.changed(); }
               }}
               onContextMenu={(e) => { if (r.kind === 'layer' && r.layer && shot) model.openMenu(e, 'layer', { kind: 'layer', shot: shot.id, id: r.layer.id }); else model.openMenu(e, 'sceneTimeline'); }}
-              onDoubleClick={() => { if (r.kind === 'param' && r.path) model.openGraph(r.path); }}
-              title={r.kind === 'param' ? 'Клик — выбрать для graph editor, двойной — открыть его' : undefined}>
+              onDoubleClick={() => { if (r.kind === 'param' && r.path) model.openGraph(r.path); else if (r.layer) openNested(r.layer); }}
+              title={r.kind === 'param' ? 'Клик — выбрать для graph editor, двойной — открыть его' : r.kind === 'layer' && model.nestedOf(r.layer) ? 'Двойной клик — открыть композицию; Ctrl/Shift — выделить несколько' : undefined}>
               {r.kind === 'layer' ? <><span className="caret"><ControlIcon name={model.expanded.has(r.layer!.id) ? 'down' : 'right'} size={12} /></span>{r.label}</> : r.kind === 'param' ? <span className="pname">{r.label}</span> : r.kind === 'hint' ? <span className="quiet pname">{r.label}</span> : r.label}
             </div>
           ))}
@@ -519,7 +527,8 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
                   const all = Object.values(r.layer.params).flatMap((p) => p.keys).concat(r.layer.stack.flatMap((i) => Object.values(i.params).flatMap((p) => p.keys)));
                   const range = layerPreview?.id === r.layer.id ? layerPreview : r.layer.localRange ?? { start: 0, end: local2d?.duration ?? 0 };
                   return <Fragment key={r.id}>
-                    {local2d && <div className={`local-layer-block ${model.selection?.kind === 'layer' && model.selection.id === r.layer.id ? 'selected' : ''}`} role="button" aria-label={`Интервал слоя ${r.layer.name}`} style={{ left: x(range.start), width: x(range.end - range.start), top: top[r.id]! + 3 }} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'move')}>
+                    {local2d && <div className={`local-layer-block ${model.isSelected(layerRef(r.layer)) ? 'selected' : ''}`} role="button" aria-label={`Интервал слоя ${r.layer.name}`} style={{ left: x(range.start), width: x(range.end - range.start), top: top[r.id]! + 3 }} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'move')}
+                      onDoubleClick={() => openNested(r.layer!)} onContextMenu={(e) => model.openMenu(e, 'layer', layerRef(r.layer!))}>
                       <span className="local-layer-edge left" aria-label={`Начало слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'start')} />{r.layer.name}<span className="local-layer-edge right" aria-label={`Конец слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'end')} />
                     </div>}
                     {all.map((k, i) => <span key={`${r.id}:${i}`} className="kdot" style={{ left: x(resolveTime(tc, k.time)), top: top[r.id]! + (local2d ? 15 : 9) }} />)}

@@ -6,12 +6,13 @@ import { evalContext, evaluateParam, shotSceneTime, timeWarp } from './evaluate.
 import { getSpec, isAnimatable, TIME_MODES, type NodeKind, type ParamSpec } from './registry.js';
 import { remapToSpeed, speedToRemap, type PlainKey } from './timewarp.js';
 import {
-  Analysis, Ease, Handle, NumList, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
+  Analysis, Ease, Handle, nestedIds, NumList, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
   type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type LocalCompositionT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
 } from './schema.js';
 import { resolveTime, shiftTime, timeContext } from './time.js';
 import { PARTICLE_COMMAND_SCHEMAS } from './particle-system.js';
 import { compileParticle, isParticleCommand } from './particle-commands.js';
+import { compilePrecompose, convertShot, isPrecompose } from './precompose.js';
 
 /* ───────────── Ошибки ───────────── */
 
@@ -25,6 +26,10 @@ export class CommandError extends Error {
 }
 
 /* ───────────── Схемы команд ───────────── */
+
+/** Что можно положить в композицию; свет, камера и окружение — только в 3D. */
+export const LOCAL_LAYER_TYPES = ['text3d', 'light', 'camera', 'environment', 'null', 'emitter', 'media', 'solid', 'shape', 'comp'] as const;
+const ONLY_3D: ReadonlySet<string> = new Set(['light', 'camera', 'environment', 'null', 'emitter']);
 
 /** Путь к параметру слоя, элемента стека слоя или поста шота. */
 const ParamTarget = z.string().regex(
@@ -59,11 +64,11 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_local_comp'), comp: Id, duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
   z.object({ type: z.literal('set_local_layer_range'), comp: Id, layer: Id, start: z.number().min(0), end: z.number().positive() }).strict(),
   z.object({ type: z.literal('move_local_layer'), comp: Id, layer: Id, delta: z.number() }).strict(),
-  z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(['text3d', 'light', 'camera', 'solid', 'shape']), name: z.string().max(200), params: Values.optional() }).strict() }).strict(),
+  z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(LOCAL_LAYER_TYPES), name: z.string().max(200), params: Values.optional(), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional(), start: z.number().min(0).optional(), end: z.number().positive().optional() }).strict(), index: z.number().int().min(0).optional() }).strict(),
   z.object({ type: z.literal('add_local_media'), comp: Id, media: Id, start: z.number().min(0) }).strict(),
   z.object({ type: z.literal('remove_local_layer'), comp: Id, layer: Id }).strict(),
   z.object({ type: z.literal('move_local_layer_order'), comp: Id, layer: Id, index: z.number().int().min(0) }).strict(),
-  z.object({ type: z.literal('set_local_layer'), comp: Id, layer: Id, name: z.string().max(200).optional(), enabled: z.boolean().optional() }).strict(),
+  z.object({ type: z.literal('set_local_layer'), comp: Id, layer: Id, name: z.string().max(200).optional(), enabled: z.boolean().optional(), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional() }).strict(),
   z.object({ type: z.literal('duplicate_local_layer'), comp: Id, layer: Id }).strict(),
   /** Отрезок вход/выход (плеер крутит его, экспорт может взять только его); null — убрать. */
   z.object({ type: z.literal('set_range'), range: z.object({ in: TimeRef, out: TimeRef }).strict().nullable() }).strict(),
@@ -71,7 +76,24 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_settings'), media: z.enum(['link', 'copy']).optional(), exportFormat: z.enum(['mp4', 'prores', 'png']).optional() }).strict(),
   // шоты
   /** track — видеодорожка (по умолчанию V1, нижняя); без дорожек в проекте создаётся V1. */
-  z.object({ type: z.literal('add_shot'), id: Id.optional(), name: z.string().max(200), start: TimeRef, end: TimeRef, track: Id.optional(), camera: z.boolean().optional() }).strict(),
+  z.object({ type: z.literal('add_shot'), id: Id.optional(), name: z.string().max(200), start: TimeRef, end: TimeRef, track: Id.optional(), camera: z.boolean().optional(), comp: Id.optional() }).strict(),
+  /**
+   * «Создать прекомпозицию» (проверки и перенос — в precompose.ts): слои шота (shot + layers), слои композиции (comp + layers)
+   * или клипы монтажа (shots + audio). id — id новой композиции, item — id слоя или шота-экземпляра.
+   * audioDur — длина файлов у клипов «до конца файла», с.
+   */
+  z.object({
+    type: z.literal('precompose'), id: Id.optional(), item: Id.optional(), name: z.string().min(1).max(200).optional(),
+    shot: Id.optional(), comp: Id.optional(), layers: z.array(Id).min(1).max(500).optional(),
+    shots: z.array(Id).min(1).max(500).optional(), audio: z.array(Id).max(500).optional(), audioDur: z.record(z.string(), z.number().positive()).optional(),
+  }).strict(),
+  /** Пустая композиция (3D — сразу с камерой; camera: false — без неё, когда камеру приносит импорт). Её ставят на монтаж через add_shot {comp} или слоем «Композиция». */
+  z.object({ type: z.literal('add_composition'), id: Id.optional(), name: z.string().min(1).max(200), kind: z.enum(['2d', '3d']), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional(), fps: z.number().positive().max(240).optional(), duration: z.number().positive().max(3600).optional(), background: z.string().max(100).optional(), camera: z.boolean().optional() }).strict(),
+  /** Удалить композицию, на которую никто не ссылается. */
+  z.object({ type: z.literal('remove_composition'), comp: Id }).strict(),
+  /** Звук внутри композиции (попадает туда вместе с клипами). */
+  z.object({ type: z.literal('set_local_audio'), comp: Id, clip: Id, name: z.string().max(200).optional(), file: z.string().min(1).max(4096).optional(), gain: z.number().min(0).max(4).optional(), muted: z.boolean().optional(), fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional() }).strict(),
+  z.object({ type: z.literal('remove_local_audio'), comp: Id, clip: Id }).strict(),
   z.object({ type: z.literal('extract_composition'), shot: Id, id: Id.optional(), kind: z.enum(['2d', '3d']) }).strict(),
   z.object({ type: z.literal('remove_shot'), shot: Id }).strict(),
   z.object({ type: z.literal('split_shot'), shot: Id, at: z.number().positive(), newId: Id.optional() }).strict(),
@@ -121,7 +143,7 @@ export const Command = z.discriminatedUnion('type', [
    * «Время» шота (target: shots/<шот>) или медиа (shots/<шот>/layers/<слой>): режим скорость ↔ ремап.
    * Кривая нового режима пересчитывается из старой (прямые отрезки — точно, плавные — приближением), картинка во времени та же.
    */
-  z.object({ type: z.literal('set_time_mode'), target: z.string().regex(/^shots\/[^/]+(\/layers\/[^/]+)?$/), mode: z.enum(TIME_MODES) }).strict(),
+  z.object({ type: z.literal('set_time_mode'), target: z.string().regex(/^(?:shots\/[^/]+(\/layers\/[^/]+)?|compositions\/[^/]+\/layers\/[^/]+)$/), mode: z.enum(TIME_MODES) }).strict(),
   z.object({ type: z.literal('add_behavior'), target: ParamTarget, behavior: z.object({ id: Id.optional(), type: z.string().min(1), params: Values.optional() }).strict() }).strict(),
   z.object({ type: z.literal('set_behavior'), target: ParamTarget, behavior: Id, enabled: z.boolean().optional(), params: Values.optional() }).strict(),
   z.object({ type: z.literal('remove_behavior'), target: ParamTarget, behavior: Id }).strict(),
@@ -397,6 +419,7 @@ export function markerRefs(doc: ProjectDoc, marker: string): { path: Path; s: nu
     }
   };
   walk(doc.shots, ['shots']);
+  walk(doc.compositions, ['compositions']);
   walk(doc.words, ['words']);
   walk(doc.notes, ['notes']);
   if (doc.comp.range) walk(doc.comp.range, ['comp', 'range']);
@@ -448,9 +471,12 @@ function mediaAdvance(doc: ProjectDoc, shot: ShotT, l: LayerT, d: number): numbe
 function sceneOffsetFor(doc: ProjectDoc, shot: ShotT, newStart: number): number {
   const off = typeof shot.params.timeOffset?.value === 'number' ? shot.params.timeOffset.value : 0;
   const a0 = resolveTime(at(doc), shot.start);
-  if (shot.params.timeMode?.value === 'remap') return r4(off + a0 - newStart);
-  return r4(shotSceneTime(evalContext(doc), shot, newStart) - newStart);
+  const own = compZero(shot, a0, newStart);
+  if (shot.params.timeMode?.value === 'remap') return r4(off + a0 - newStart + own);
+  return r4(shotSceneTime(evalContext(doc), shot, newStart) - newStart + own);
 }
+/** Время композиции в шоте-экземпляре идёт от начала шота, а не трека: переехало начало — переехал и её ноль. */
+const compZero = (shot: ShotT, a0: number, a1: number) => (shot.comp ? a1 - a0 : 0);
 function sceneOffsetPatch(shot: ShotT, value: number): Patch[] {
   const cur = typeof shot.params.timeOffset?.value === 'number' ? shot.params.timeOffset.value : 0;
   if (Math.abs(cur - value) < 1e-9) return [];
@@ -561,11 +587,12 @@ function removeClip(doc: ProjectDoc, id: string): Patch[] {
 
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   if (isParticleCommand(cmd)) return compileParticle(doc, cmd, ctx);
+  if (isPrecompose(cmd)) return compilePrecompose(doc, cmd, ctx);
   switch (cmd.type) {
     case 'add_local_media': {
       const comp = doc.compositions.find((c) => c.id === cmd.comp);
       const media = doc.media.find((m) => m.id === cmd.media);
-      if (!comp || comp.kind !== '2d' || !media) throw new CommandError('not_found', '2D-композиция или медиа не найдены');
+      if (!comp || !media) throw new CommandError('not_found', 'композиция или медиа не найдены');
       const start = Math.round(cmd.start * comp.fps) / comp.fps;
       if (start >= comp.duration) throw new CommandError('invalid', 'Медиа за пределами композиции');
       const length = media.kind === 'image' ? 1 : Math.max(1 / comp.fps, media.dur ?? 1);
@@ -578,12 +605,20 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     /* ─── клип ─── */
     case 'add_local_layer': {
       const comp = compOf(doc, cmd.comp);
-      if (comp.kind !== '3d' && !['solid', 'shape', 'text3d'].includes(cmd.layer.type)) throw new CommandError('invalid', 'свет и камеру можно добавить только в 3D-композицию');
+      if (comp.kind !== '3d' && ONLY_3D.has(cmd.layer.type)) throw new CommandError('invalid', 'свет, камеру, опору и частицы можно добавить только в 3D-композицию');
       const spec = getSpec('layer', cmd.layer.type);
       if (!spec || spec.hidden) throw new CommandError('invalid', 'тип объекта недоступен');
       const id = cmd.layer.id ?? ctx.newId('l');
       const layer = makeLayer(id, cmd.layer.type, cmd.layer.name, cmd.layer.params ?? {});
-      return { patches: [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: comp.layers.length, value: layer }], touched: [], created: [`compositions/${comp.id}/layers/${id}`], where: { global: true } };
+      layer.parent = cmd.layer.parent ?? null;
+      layer.source = cmd.layer.source ?? null;
+      if (cmd.layer.start !== undefined || cmd.layer.end !== undefined) {
+        const start = cmd.layer.start ?? 0, end = cmd.layer.end ?? comp.duration;
+        if (!(end > start)) throw new CommandError('invalid', 'конец слоя должен быть позже начала');
+        layer.localRange = { start, end };
+        if (start) layer.localOrigin = start;
+      }
+      return { patches: [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: Math.min(cmd.index ?? comp.layers.length, comp.layers.length), value: layer }], touched: [], created: [`compositions/${comp.id}/layers/${id}`], where: { global: true } };
     }
     case 'remove_local_layer': {
       const comp = doc.compositions.find((c) => c.id === cmd.comp);
@@ -594,6 +629,9 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const prefix = `compositions/${comp.id}/layers/${layer.id}`;
       if (doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'сначала удалите привязки к объекту');
       const unparent: Patch[] = comp.layers.filter((l) => l.parent === layer.id).map((l) => ({ op: 'set', path: P('compositions', comp.id, 'layers', l.id, 'parent'), value: null }));
+      // переход к удалённому слою и связь звука с ним уходят вместе с ним
+      for (const l of comp.layers) if (l.transition?.to === layer.id) unparent.push({ op: 'unset', path: P('compositions', comp.id, 'layers', l.id, 'transition') });
+      for (const a of comp.audio ?? []) if (a.link === layer.id) unparent.push({ op: 'set', path: P('compositions', comp.id, 'audio', a.id, 'link'), value: null });
       return { patches: [...unparent, { op: 'remove', path: P('compositions', comp.id, 'layers'), index }, ...ownerCleanup(doc, prefix)], touched: [], where: { global: true } };
     }
     case 'move_local_layer_order': {
@@ -604,7 +642,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const comp = doc.compositions.find((c) => c.id === cmd.comp);
       if (!comp?.layers.some((l) => l.id === cmd.layer)) throw new CommandError('not_found', 'объект композиции не найден');
       const patches: Patch[] = [];
-      for (const key of ['name', 'enabled'] as const) if (cmd[key] !== undefined) patches.push({ op: 'set', path: P('compositions', cmd.comp, 'layers', cmd.layer, key), value: cmd[key] });
+      for (const key of ['name', 'enabled', 'parent', 'source'] as const) if (cmd[key] !== undefined) patches.push({ op: 'set', path: P('compositions', cmd.comp, 'layers', cmd.layer, key), value: cmd[key] });
       if (!patches.length) throw new CommandError('empty', 'нет изменений объекта');
       return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
     }
@@ -615,7 +653,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const source = comp.layers[index]!;
       const prefix = `compositions/${comp.id}/layers/${source.id}`;
       if (source.parent || comp.layers.some((l) => l.parent === source.id) || [source.params, ...source.stack.map((i) => i.params)].flatMap((ps) => Object.values(ps)).some((p) => p.expr || p.behaviors.length || p.keys.some((k) => !('s' in k.time))) || doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'дублирование объектов со связями, привязанными ключами или выражениями пока не поддержано');
-      const copy = structuredClone(source); copy.id = ctx.newId('l'); copy.name = `${source.name} копия`.slice(0, 200);
+      const copy = structuredClone(source); copy.id = ctx.newId('l'); copy.name = `${source.name} копия`.slice(0, 200); delete copy.transition;
       for (const item of copy.stack) item.id = ctx.newId('fx');
       for (const ps of [copy.params, ...copy.stack.map((i) => i.params)]) for (const param of Object.values(ps)) for (const key of param.keys) key.id = ctx.newId('k');
       return { patches: [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: index + 1, value: copy }], touched: [], created: [`compositions/${comp.id}/layers/${copy.id}`], where: { global: true } };
@@ -681,28 +719,32 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     /* ─── шоты ─── */
     case 'extract_composition': {
       const { shot } = shotOf(doc, cmd.shot);
-      unlockedTrack(doc, shot.track);
       if (shot.comp) throw new CommandError('conflict', 'шот уже ссылается на композицию');
-      const prefix = `shots/${shot.id}/`;
-      if (doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix))))
-        throw new CommandError('conflict', 'сначала уберите привязки и разрешения, связанные с шотом');
-      const params = [...shot.layers.flatMap((l) => [...Object.values(l.params), ...l.stack.flatMap((i) => Object.values(i.params))]), ...shot.post.flatMap((i) => Object.values(i.params))];
-      if (params.some((p) => p.expr || p.behaviors.length)) throw new CommandError('conflict', 'перенос выражений и поведений пока не поддержан');
-      const start = resolveTime(timeContext(doc), shot.start), end = resolveTime(timeContext(doc), shot.end);
-      const layers = structuredClone(shot.layers), post = structuredClone(shot.post);
-      const copied = [...layers.flatMap((l) => [...Object.values(l.params), ...l.stack.flatMap((i) => Object.values(i.params))]), ...post.flatMap((i) => Object.values(i.params))];
-      for (const p of copied) for (const key of p.keys) key.time = { s: resolveTime(timeContext(doc), key.time) - start };
+      return convertShot(doc, shot, cmd.id ?? ctx.newId('comp'), shot.name, cmd.kind);
+    }
+    case 'add_composition': {
       const id = cmd.id ?? ctx.newId('comp');
-      const comp = { id, name: shot.name, kind: cmd.kind, w: doc.comp.w, h: doc.comp.h, fps: doc.comp.fps, duration: end - start, background: '#14121c', layers, post };
-      const moveMeta = (record: typeof doc.meta.owner) => Object.fromEntries(Object.entries(record).map(([key, value]) => [key.startsWith(`${prefix}layers/`) || key.startsWith(`${prefix}post/`) ? `compositions/${id}/${key.slice(prefix.length)}` : key, value]));
-      return { patches: [
-        { op: 'set', path: P('shots', shot.id, 'layers'), value: [] },
-        { op: 'set', path: P('shots', shot.id, 'post'), value: [] },
-        { op: 'insert', path: P('compositions'), index: doc.compositions.length, value: comp },
-        { op: 'set', path: P('shots', shot.id, 'comp'), value: id },
-        { op: 'set', path: P('meta', 'owner'), value: moveMeta(doc.meta.owner) },
-        { op: 'set', path: P('meta', 'created'), value: moveMeta(doc.meta.created) },
-      ], touched: [`shots/${shot.id}`], created: [`compositions/${id}`], where: { global: true } };
+      const value: LocalCompositionT = {
+        id, name: cmd.name, kind: cmd.kind, w: cmd.w ?? doc.comp.w, h: cmd.h ?? doc.comp.h, fps: cmd.fps ?? doc.comp.fps,
+        duration: cmd.duration ?? doc.comp.duration, background: cmd.background ?? '#14121c', layers: [], post: [],
+      };
+      if (cmd.kind === '3d' && cmd.camera !== false) value.layers.push(makeLayer(ctx.newId('cam'), 'camera', 'Камера'));
+      return { patches: [{ op: 'insert', path: P('compositions'), index: doc.compositions.length, value }], touched: [], created: [`compositions/${id}`], where: { global: true } };
+    }
+    case 'remove_composition': {
+      const comp = compOf(doc, cmd.comp);
+      const used = [...doc.shots.filter((s) => s.comp === comp.id || nestedIds(s.layers).includes(comp.id)), ...doc.compositions.filter((c) => nestedIds(c.layers).includes(comp.id))];
+      if (used.length) throw new CommandError('conflict', `композицию «${comp.name}» используют: ${used.map((x) => `«${x.name}»`).join(', ')}`);
+      return { patches: [{ op: 'remove', path: P('compositions'), index: doc.compositions.indexOf(comp) }, ...ownerCleanup(doc, `compositions/${comp.id}`)], touched: [], where: { global: true } };
+    }
+    case 'set_local_audio': case 'remove_local_audio': {
+      const comp = compOf(doc, cmd.comp), index = comp.audio?.findIndex((a) => a.id === cmd.clip) ?? -1;
+      if (index < 0) throw new CommandError('not_found', `звук «${cmd.clip}» в композиции не найден`);
+      const base = P('compositions', comp.id, 'audio');
+      if (cmd.type === 'remove_local_audio') return { patches: [{ op: 'remove', path: base, index }, ...ownerCleanup(doc, `compositions/${comp.id}/audio/${cmd.clip}`)], touched: [], where: { global: true } };
+      const patches: Patch[] = (['name', 'file', 'gain', 'muted', 'fadeIn', 'fadeOut'] as const).flatMap((k) => (cmd[k] !== undefined ? [{ op: 'set' as const, path: [...base, cmd.clip, k], value: cmd[k] }] : []));
+      if (!patches.length) throw new CommandError('empty', 'нет изменений звука');
+      return { patches, touched: [`compositions/${comp.id}/audio/${cmd.clip}`], where: { global: true } };
     }
     case 'add_shot': {
       const id = cmd.id ?? ctx.newId('s');
@@ -717,7 +759,9 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         created.push(`videoTracks/${track}`);
       }
       const shot = makeShot(id, cmd.name, cmd.start, cmd.end, track);
-      if (cmd.camera !== false) shot.layers.push(makeLayer(ctx.newId('cam'), 'camera', 'Камера'));
+      // шот-экземпляр композиции: слои и камера — в ней
+      if (cmd.comp) shot.comp = compOf(doc, cmd.comp).id;
+      else if (cmd.camera !== false) shot.layers.push(makeLayer(ctx.newId('cam'), 'camera', 'Камера'));
       const tc = at(doc), s = resolveTime(tc, cmd.start);
       const index = doc.shots.filter((x) => resolveTime(tc, x.start) <= s).length;
       patches.push({ op: 'insert', path: P('shots'), index, value: shot });
@@ -737,6 +781,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const second: ShotT = {
         ...makeShot(id, `${shot.name} (2)`, { s: cmd.at }, structuredClone(shot.end), shot.track),
         transition: structuredClone(shot.transition),
+        comp: shot.comp,
         params: structuredClone(shot.params),
         layers: cloneLayers(shot.layers, ctx),
         post: shot.post.map((i) => ({ ...structuredClone(i), id: ctx.newId('fx') })),
@@ -813,7 +858,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         patches.push({ op: 'set', path: [...base, 'speed'], value: { ...p, value: Math.round(v * k * 1e6) / 1e6, keys: retimeKeys(p.keys, k) } });
       }
       // сцена в новом начале — та же, что была в старом
-      patches.push(...sceneOffsetPatch(shot, r4(off + a0 - a1)));
+      patches.push(...sceneOffsetPatch(shot, r4(off + a0 - a1 + compZero(shot, a0, a1))));
       // связанный звук видео звучит на всю новую длину (за картинкой — «как пластинка»)
       for (const c of doc.audio) if (c.link === shot.id) {
         const start = Math.max(c.offset, a1);
@@ -994,15 +1039,18 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     }
     case 'set_time_mode': {
       const segs = cmd.target.split('/');
-      const { shot } = shotOf(doc, segs[1]!);
-      const layer = segs[3] ? layerOf(shot, segs[3]).layer : null;
-      if (layer && layer.type !== 'media') throw new CommandError('invalid', '«Время» есть только у шота и у слоя «Медиа»');
-      const params = layer ? layer.params : shot.params;
+      const comp = segs[0] === 'compositions' ? compOf(doc, segs[1]!) : null;
+      const shot = comp ? null : shotOf(doc, segs[1]!).shot;
+      const layer = segs[3] ? layerOf((comp ?? shot)!, segs[3]).layer : null;
+      if (layer && layer.type !== 'media' && layer.type !== 'comp') throw new CommandError('invalid', '«Время» есть только у шота и у слоёв «Медиа» и «Композиция»');
+      const params = layer ? layer.params : shot!.params;
       const cur = params.timeMode?.value === 'remap' ? 'remap' : 'speed';
       if (cur === cmd.mode) throw new CommandError('empty', `режим уже «${cmd.mode === 'remap' ? 'Ремап' : 'Скорость'}»`);
       const tc = at(doc);
       const ectx = evalContext(doc);
-      const a = resolveTime(tc, shot.start), len = Math.max(1e-3, resolveTime(tc, shot.end) - a);
+      // начало слоя: шот (или ноль композиции) плюс его собственный сдвиг
+      const a = (shot ? resolveTime(tc, shot.start) : 0) + (layer?.localOrigin ?? 0);
+      const len = Math.max(1e-3, (layer?.localRange?.end ?? (shot ? resolveTime(tc, shot.end) : comp!.duration)) - a);
       const base = P(...segs, 'params');
       const num0 = (p: ParamT | undefined, d: number) => (typeof p?.value === 'number' ? p.value : d);
       const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
@@ -1015,12 +1063,14 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       }));
       const patches: Patch[] = [{ op: 'set', path: [...base, 'timeMode'], value: { ...makeParam(cmd.mode) } }];
       const setParam = (name: string, value: ParamT) => patches.push({ op: 'set', path: [...base, name], value });
-      const owner = layer ? `shots/${shot.id}/layers/${layer.id}` : `shots/${shot.id}`;
+      const owner = cmd.target;
+      // у композиции «С какого момента» прибавляется и к ремапу, у медиа ремап — сам момент файла
+      const plus = layer?.type === 'comp';
       if (cmd.mode === 'remap') {
         // ремап = время источника: у медиа — момент файла (с началом), у шота — момент шота от его начала (без сдвига)
         const sp = params.speed ?? makeParam(100);
         const w = timeWarp(ectx, { speed: sp }, owner, a);
-        const start = layer ? num0(params.start, 0) : 0;
+        const start = layer && !plus ? num0(params.start, 0) : 0;
         const R = (x: number) => start + (w ? w(x) : x);
         const speed = (x: number) => { const v = evaluateParam(ectx, sp, a + x, `${owner}/params/speed`); return typeof v === 'number' ? v / 100 : 1; };
         const times = [0, len, ...sp.keys.map((k) => resolveTime(tc, k.time) - a).filter((x) => x > 0 && x < len)];
@@ -1035,10 +1085,11 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         const flat = keys.every((k) => k.v === keys[0]!.v);
         setParam('speed', flat ? makeParam(keys[0]?.v ?? 100) : { ...makeParam(keys[0]?.v ?? 100), keys });
         // скорость считает от начала: у медиа — «Начало в файле», у шота — сдвиг времени сцены
-        if (layer) setParam('start', makeParam(r6(Math.max(0, R(0)))));
+        if (plus) setParam('start', makeParam(r6(num0(params.start, 0) + R(0))));
+        else if (layer) setParam('start', makeParam(r6(Math.max(0, R(0)))));
         else setParam('timeOffset', makeParam(r6(num0(params.timeOffset, 0) + R(0))));
       }
-      return { patches, touched: patches.map((p) => p.path.join('/')), where: where(shot.id, layer?.id) };
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: where((comp ?? shot)!.id, layer?.id) };
     }
     case 'set_keys': {
       const info = paramOf(doc, cmd.target);
@@ -1245,16 +1296,20 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
     }
     case 'remove_media': {
       const { index } = mediaOf(doc, cmd.media);
-      const users: { shot: string; layer: string; at: number }[] = [];
-      // в шоте — с последнего слоя: индексы ещё не съехали
-      for (const s of doc.shots) for (let i = s.layers.length - 1; i >= 0; i--) if (s.layers[i]!.source === `media:${cmd.media}`) users.push({ shot: s.id, layer: s.layers[i]!.id, at: i });
+      const users: { root: string; owner: string; layer: string; at: number }[] = [];
+      // в сцене — с последнего слоя: индексы ещё не съехали
+      const scan = (root: string, sc: { id: string; layers: LayerT[] }) => {
+        for (let i = sc.layers.length - 1; i >= 0; i--) if (sc.layers[i]!.source === `media:${cmd.media}`) users.push({ root, owner: sc.id, layer: sc.layers[i]!.id, at: i });
+      };
+      for (const s of doc.shots) scan('shots', s);
+      for (const c of doc.compositions) scan('compositions', c);
       if (users.length && !cmd.withLayers) throw new CommandError('conflict', `файл используют слои (${users.length}) — удали с withLayers: true, чтобы убрать и их`);
       const patches: Patch[] = [];
       for (const u of users) {
-        const sh = doc.shots.find((s) => s.id === u.shot)!;
-        unlockedTrack(doc, sh.track);
-        // слои с конца шота: индексы не съезжают
-        patches.push({ op: 'remove', path: P('shots', u.shot, 'layers'), index: u.at }, ...ownerCleanup(doc, `shots/${u.shot}/layers/${u.layer}`));
+        if (u.root === 'shots') unlockedTrack(doc, doc.shots.find((s) => s.id === u.owner)!.track);
+        else for (const a of compOf(doc, u.owner).audio ?? []) if (a.link === u.layer) patches.push({ op: 'set', path: P('compositions', u.owner, 'audio', a.id, 'link'), value: null });
+        // слои с конца сцены: индексы не съезжают
+        patches.push({ op: 'remove', path: P(u.root, u.owner, 'layers'), index: u.at }, ...ownerCleanup(doc, `${u.root}/${u.owner}/layers/${u.layer}`));
       }
       patches.push({ op: 'remove', path: P('media'), index }, ...ownerCleanup(doc, `media/${cmd.media}`), ...browserCleanup(doc, [`media:${cmd.media}`]));
       return { patches, touched: [], where: { global: true } };

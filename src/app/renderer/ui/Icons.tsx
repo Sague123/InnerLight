@@ -44,6 +44,8 @@ const shapes: Record<string, ReactNode> = {
   wave: <path d="M2 9v2m3-5v8m3-11v14m4-12v10m3-8v6m3-4v2"/>,
   solid: <><rect x="2.5" y="4" width="15" height="12" rx="1"/><path d="M2.5 16 13 4M8 16 17.5 5"/></>,
   shape: <><rect x="2.5" y="2.5" width="9" height="9" rx="1"/><circle cx="12.5" cy="12.5" r="5"/></>,
+  comp: <><rect x="2.5" y="3" width="11" height="9" rx="1"/><path d="M6.5 15v2h11V8h-1.5"/></>,
+  null: <><path d="M10 2.5v15M2.5 10h15"/><rect x="6.5" y="6.5" width="7" height="7" rx="1"/></>,
   image: <><rect x="2.5" y="3" width="15" height="14" rx="1.5"/><circle cx="13.5" cy="7" r="1.5"/><path d="m3 15 5-5 3 3 2-2 4 4"/></>,
   precomp: <><rect x="2.5" y="6" width="12" height="11" rx="1.5"/><path d="M6 6V3h10a1.5 1.5 0 0 1 1.5 1.5V14h-3M7 9l4 2.5L7 14z"/></>,
   link: <path d="M8 12a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5L9.5 5.5M12 8a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5L10.5 14.5"/>,

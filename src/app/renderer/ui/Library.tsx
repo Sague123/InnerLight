@@ -26,12 +26,12 @@ function withShot(m: AppModel, fn: (shot: string) => unknown[] | null, reason: s
 /** Пульс ложится на масштаб слоя, у света — на интенсивность, у камеры — на толчок вперёд. */
 function pulse(m: AppModel, source: string, amount: number, release: number, reason: string) {
   const s = m.selection;
-  const layer = s?.kind === 'layer' ? m.doc!.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id) : undefined;
+  const layer = s?.kind === 'layer' ? m.layerOf(s) : undefined;
   if (!layer || s?.kind !== 'layer') return m.toast('Выдели слой', 'error');
   if (source !== 'beat' && !m.doc!.audio.some((a) => a.analysis)) return m.toast('Сначала проанализируй музыкальную дорожку', 'error');
   const param = { light: 'intensity', camera: 'push', environment: 'intensity', emitter: 'opacity', adjustment: 'opacity' }[layer.type] ?? 'scale';
   const mode = param === 'push' ? 'add' : 'multiply';
-  m.dispatch([{ type: 'add_behavior', target: `shots/${s.shot}/layers/${layer.id}/params/${param}`, behavior: { type: 'trigger', params: { source, amount: param === 'push' ? amount * 2 : amount, mode, release } } }], reason);
+  m.dispatch([{ type: 'add_behavior', target: `${m.layerPath(s.shot, layer.id)}/params/${param}`, behavior: { type: 'trigger', params: { source, amount: param === 'push' ? amount * 2 : amount, mode, release } } }], reason);
 }
 
 /** Слой частиц с готовым стеком модулей — одной записью истории. */
@@ -59,9 +59,9 @@ const TILES: Tile[] = [
   } },
   { name: 'Появление текста', mark: 'REVEAL', bg: '#2E2420', cat: 'Текст', words: 'reveal animate появление анимация буквы', run: (m) => {
     const s = m.selection;
-    const layer = s?.kind === 'layer' ? m.doc!.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id) : undefined;
+    const layer = s?.kind === 'layer' ? m.layerOf(s) : undefined;
     if (!layer || layer.type !== 'text3d' || s?.kind !== 'layer') return m.toast('Выдели слой с текстом', 'error');
-    m.dispatch([{ type: 'add_stack', target: `shots/${s.shot}/layers/${layer.id}`, item: { type: 'reveal' } }], 'появление');
+    m.dispatch([{ type: 'add_stack', target: `${m.layerPath(s.shot, layer.id)}`, item: { type: 'reveal' } }], 'появление');
   } },
   { name: 'Плашка', mark: 'SOLID', bg: '#1E242C', cat: 'Фигуры', words: 'solid заливка цвет фон прямоугольник', run: (m) => { addLayerHere(m, 'solid'); } },
   ...SHAPE_KINDS.map((kind): Tile => ({
@@ -90,7 +90,7 @@ const TILES: Tile[] = [
   { name: 'Угли вверх', mark: 'EMBERS', bg: '#2C1C16', cat: 'Частицы', words: 'embers fire огонь искры угли', run: (m) => { const p = PARTICLE_PRESETS.find((x) => x.id === 'embers')!; emitter(m, 'Угли', 'embers', p.params ?? {}, p.stack); } },
   { name: 'Текст рассыпается', mark: 'DISSOLVE', bg: '#2A1E2A', cat: 'Частицы', words: 'dissolve disintegrate текст частицы распад', run: (m) => {
     const s = m.selection;
-    const layer = s?.kind === 'layer' ? m.doc!.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id) : undefined;
+    const layer = s?.kind === 'layer' ? m.layerOf(s) : undefined;
     if (!layer || layer.type !== 'text3d' || s?.kind !== 'layer') return m.toast('Выдели слой с текстом — он рассыплется в момент плейхеда', 'error');
     if (targetShot(m) !== s.shot) return m.toast('Поставь плейхед в шот с этим текстом', 'error');
     const t = Math.round(m.time * 1000) / 1000;

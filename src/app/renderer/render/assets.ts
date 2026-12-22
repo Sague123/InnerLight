@@ -73,7 +73,7 @@ export class AssetStore {
   /** Загрузить всё, на что ссылается документ (HDRI окружения и текстуры материалов). */
   async prepare(doc: ProjectDoc): Promise<void> {
     const files = new Set<string>();
-    for (const s of doc.shots) for (const l of s.layers) {
+    for (const s of [...doc.shots, ...doc.compositions]) for (const l of s.layers) {
       const h = l.params.hdri?.value;
       if (typeof h === 'string' && h && !h.startsWith('builtin:')) files.add(h);
       for (const it of l.stack) { const m = it.params.map?.value; if (typeof m === 'string' && m) files.add(m); }

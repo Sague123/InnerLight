@@ -2,7 +2,7 @@
  * Пресеты «Времени» шота и медиа: стоп-кадр с плейхеда, реверс, бумеранг, разгон → слоумо на дроп (по долям).
  * Каждый — обычные команды (скорость с ключами), поэтому всё правится дальше руками и отменяется одним undo.
  */
-import { evalContext, mediaFileTime, shotSceneTime } from '../../core/evaluate.js';
+import { evalContext, compLayerTime, mediaFileTime, shotSceneTime } from '../../core/evaluate.js';
 import type { ProjectDoc } from '../../core/schema.js';
 import { beatLength, resolveTime, timeContext } from '../../core/time.js';
 
@@ -17,15 +17,20 @@ export const TIME_PRESETS: { id: TimePreset; label: string; title: string }[] = 
 type Cmd = Record<string, unknown>;
 const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
 
-/** Команды пресета. owner — 'shots/<шот>' или 'shots/<шот>/layers/<медиа>'; t — плейхед. null — пресет здесь не к месту. */
+/**
+ * Команды пресета. owner — 'shots/<шот>', слой «Медиа» или «Композиция» шота или композиции; t — плейхед (в композиции — её время).
+ * null — пресет здесь не к месту.
+ */
 export function timePresetCommands(doc: ProjectDoc, owner: string, preset: TimePreset, t: number): Cmd[] | null {
   const segs = owner.split('/');
-  const shot = doc.shots.find((s) => s.id === segs[1]);
-  const layer = segs[3] ? shot?.layers.find((l) => l.id === segs[3]) : undefined;
-  if (!shot || (segs[3] && layer?.type !== 'media')) return null;
+  const comp = segs[0] === 'compositions' ? doc.compositions.find((c) => c.id === segs[1]) : undefined;
+  const shot = segs[0] === 'shots' ? doc.shots.find((s) => s.id === segs[1]) : undefined;
+  const layer = segs[3] ? (comp ?? shot)?.layers.find((l) => l.id === segs[3]) : undefined;
+  if ((!shot && !comp) || (segs[3] ? layer?.type !== 'media' && layer?.type !== 'comp' : !shot)) return null;
   const tc = timeContext(doc);
-  const a = resolveTime(tc, shot.start), b = resolveTime(tc, shot.end);
-  const params = layer ? layer.params : shot.params;
+  const a = (shot ? resolveTime(tc, shot.start) : 0) + (layer?.localOrigin ?? 0);
+  const b = layer?.localRange?.end ?? (shot ? resolveTime(tc, shot.end) : comp!.duration);
+  const params = layer ? layer.params : shot!.params;
   const out: Cmd[] = [];
   if (params.timeMode?.value === 'remap') out.push({ type: 'set_param', target: `${owner}/params/timeMode`, value: 'speed' });
   const speed = `${owner}/params/speed`;
@@ -49,9 +54,10 @@ export function timePresetCommands(doc: ProjectDoc, owner: string, preset: TimeP
   } else {
     // реверс: стартуем с того, что сейчас видно в конце отрезка
     const ctx = evalContext(doc);
-    const sceneEnd = shotSceneTime(ctx, shot, b - 1e-6);
+    const sceneEnd = shot ? shotSceneTime(ctx, shot, b - 1e-6) : b - 1e-6;
     out.push({ type: 'set_keys', target: speed, keys: [] }, { type: 'set_param', target: speed, value: -100 });
-    if (layer) out.push({ type: 'set_param', target: `${owner}/params/start`, value: r4(Math.max(0, mediaFileTime(ctx, shot, layer, sceneEnd, a))) });
+    if (layer?.type === 'comp') out.push({ type: 'set_param', target: `${owner}/params/start`, value: r4(compLayerTime(ctx, owner, layer, sceneEnd, a).raw) });
+    else if (layer) out.push({ type: 'set_param', target: `${owner}/params/start`, value: r4(Math.max(0, mediaFileTime(ctx, owner, layer, sceneEnd, a))) });
     else out.push({ type: 'set_param', target: `${owner}/params/timeOffset`, value: r4(sceneEnd - a) });
   }
   return out;

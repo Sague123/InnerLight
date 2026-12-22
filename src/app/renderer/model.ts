@@ -3,7 +3,7 @@ import { copyParameters, pasteParameters, pasteStack, type AnimationClipboard } 
 import { defaultParams } from '../../core/defaults.js';
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
 import type { Sensitivity } from '../../core/analysis/onsets.js';
-import type { ProjectDoc } from '../../core/schema.js';
+import type { LayerT, ProjectDoc } from '../../core/schema.js';
 import { collectIds, Store, type JournalEntry } from '../../core/store.js';
 import { isLinkedFile } from '../../core/media.js';
 import type { InnerlightApi, OpenedProject } from '../preload/preload.js';
@@ -12,7 +12,7 @@ import { evalContext, evaluateParam } from '../../core/evaluate.js';
 import { resolveTime, timeContext } from '../../core/time.js';
 import type { ValueT } from '../../core/schema.js';
 import type { ClaudeSession } from './claude/session.js';
-import { paramRef, previewDoc } from './params.js';
+import { compAsShot, paramRef, previewDoc } from './params.js';
 import { newFolderName } from './browser.js';
 import { fadeClip, freeAudioTrack, mediaPlacement, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
 import { clipSpan } from '../../core/audio.js';
@@ -93,7 +93,21 @@ export class AppModel {
   /** Открытая композиция (вкладка) или null — главная. */
   get composition() { return this.doc?.compositions.find((c) => c.id === this.activeComposition) ?? null; }
   /** Шот, от имени которого выделяются слои открытой композиции. */
-  get compositionShot() { return this.doc?.shots.find((s) => s.comp === this.activeComposition)?.id ?? null; }
+  get compositionShot() { return this.doc?.shots.find((s) => s.comp === this.activeComposition)?.id ?? this.composition?.id ?? null; }
+  /** Путь слоя для команд: в открытой композиции — внутри неё, иначе — в шоте. */
+  layerPath(shot: string, id: string) { return this.activeComposition ? `compositions/${this.activeComposition}/layers/${id}` : `shots/${shot}/layers/${id}`; }
+  /** Слои сцены, где идёт работа: открытой композиции или шота. */
+  sceneLayers(shot?: string): LayerT[] { return (this.composition ?? this.doc?.shots.find((x) => x.id === shot))?.layers ?? []; }
+  layerOf(r: { shot: string; id: string }): LayerT | undefined { return this.sceneLayers(r.shot).find((l) => l.id === r.id); }
+  /** Команда над слоем — своя у шота и у композиции. */
+  layerCommand(shot: string, layer: string, change: Record<string, unknown>): Record<string, unknown> {
+    return this.activeComposition ? { type: 'set_local_layer', comp: this.activeComposition, layer, ...change } : { type: 'set_layer', shot, layer, ...change };
+  }
+  /** Композиция, которую показывает слой (слой «Композиция»), или null. */
+  nestedOf(l: { type: string; source: string | null } | undefined): string | null {
+    const id = l?.type === 'comp' && l.source?.startsWith('comp:') ? l.source.slice(5) : null;
+    return id && this.doc?.compositions.some((c) => c.id === id) ? id : null;
+  }
   get compositionViewKey() { return this.activeComposition ?? 'main'; }
   switchComposition(id: string | null) {
     const doc = this.doc;
@@ -420,12 +434,12 @@ export class AppModel {
   get renderDoc(): ProjectDoc | null {
     const doc = this.dragDoc ?? this.doc;
     const comp = doc?.compositions.find((c) => c.id === this.activeComposition);
-    const instance = comp && doc?.shots.find((s) => s.comp === comp.id);
-    if (!doc || !comp || !instance) return doc;
+    if (!doc || !comp) return doc;
     const { range: _range, ...baseComp } = doc.comp;
     return { ...doc, comp: { ...baseComp, w: comp.w, h: comp.h, fps: comp.fps, duration: comp.duration },
-      shots: [{ ...instance, start: { s: 0 }, end: { s: comp.duration }, comp: null, params: defaultParams('shot', 'shot'), layers: comp.layers, post: comp.post }],
-      audio: [], audioTracks: [] };
+      shots: [{ ...compAsShot(doc, comp), params: defaultParams('shot', 'shot'), transition: null }],
+      // вкладка показывает композицию, даже если её дорожка на монтаже скрыта
+      videoTracks: doc.videoTracks.map((t) => ({ ...t, hidden: false })), audio: [], audioTracks: [] };
   }
   renderNow() { for (const h of this.renderHooks) h(); }
   get playing() { return this.audio.playing; }
@@ -452,7 +466,7 @@ export class AppModel {
     this.keyOperation = null;
     this.analysis = {};
     this.#time = 0;
-    this.activeComposition = null; this.openCompositions = []; this.compositionViews.clear(); this.compositionSolo.clear(); this.timelineScroll.clear();
+    this.activeComposition = null; this.openCompositions = []; this.compositionViews.clear(); this.compositionSolo.clear(); this.timelineScroll.clear(); this.#selections.clear();
     this.#unsub = this.store.subscribe((e) => {
       if (e.type === 'journal') { this.#pending.push(e.entry); this.#scheduleSave(); }
       if (e.type === 'change' && this.activeComposition && !e.doc.compositions.some((c) => c.id === this.activeComposition)) {
@@ -479,7 +493,7 @@ export class AppModel {
   missing: string[] = [];
   missingHidden = false;
   /** Все файлы документа (медиа и звук) без повторов. */
-  #files(doc: ProjectDoc) { return [...new Set([...doc.media.map((m) => m.file), ...doc.audio.flatMap((a) => (a.file ? [a.file] : []))])]; }
+  #files(doc: ProjectDoc) { return [...new Set([...doc.media.map((m) => m.file), ...[...doc.audio, ...doc.compositions.flatMap((c) => c.audio ?? [])].flatMap((a) => (a.file ? [a.file] : []))])]; }
   async checkMissing() {
     const doc = this.doc, dir = this.project?.dir;
     if (!doc || !dir) return;
@@ -491,6 +505,7 @@ export class AppModel {
     const cmds: unknown[] = [];
     for (const m of doc.media) if (map[m.file] && map[m.file] !== m.file) cmds.push({ type: 'set_media', media: m.id, file: map[m.file] });
     for (const a of doc.audio) if (a.file && map[a.file] && map[a.file] !== a.file) cmds.push({ type: 'set_audio', clip: a.id, file: map[a.file] });
+    for (const c of doc.compositions) for (const a of c.audio ?? []) if (a.file && map[a.file] && map[a.file] !== a.file) cmds.push({ type: 'set_local_audio', comp: c.id, clip: a.id, file: map[a.file] });
     return cmds;
   }
   /** «Найти файл…»: человек показывает, где теперь файл; путь меняется во всех местах, где он стоит. */
@@ -536,7 +551,7 @@ export class AppModel {
   async loadAudio() {
     const doc = this.doc, dir = this.project?.dir;
     if (!doc || !dir) return;
-    for (const tr of doc.audio) {
+    for (const tr of [...doc.audio, ...doc.compositions.flatMap((c) => c.audio ?? [])]) {
       if (!tr.file || this.audio.has(tr.file)) continue;
       try { await this.audio.load(tr.file, () => this.#readAudio(dir, tr.file!)); }
       catch (e) { this.toast(`Не удалось прочитать «${tr.name}»: ${(e as Error).message}`, 'error'); }
@@ -580,8 +595,45 @@ export class AppModel {
     if (!r.ok) { this.toast(r.error.message, 'error'); return false; }
     return true;
   }
-  undo() { if (this.store?.canUndo) this.store.undo(); }
-  redo() { if (this.store?.canRedo) this.store.redo(); }
+  undo() { if (this.store?.canUndo) { const r = this.store.undo(); if (r.ok) this.#reselect(r.txId, 'before'); } }
+  redo() { if (this.store?.canRedo) { const r = this.store.redo(); if (r.ok) this.#reselect(r.txId, 'after'); } }
+  /** Что было выделено до и после «Создать прекомпозицию»: Undo возвращает и сами объекты, и выделение. */
+  #selections = new Map<string, { tab: string | null; before: ObjectRef[]; after: ObjectRef[] }>();
+  #reselect(tx: string, side: 'before' | 'after') {
+    const s = this.#selections.get(tx);
+    if (s && s.tab === this.activeComposition) this.#pickAll(s[side]);
+  }
+  #pickAll(refs: ObjectRef[]) { this.#setSel(refs.slice(1).reduce((a, r) => sx.pick(a, r, 'toggle', []), sx.selectOne(this.sel, refs[0] ?? null))); }
+
+  /** Что соберёт «Создать прекомпозицию»: выделенные слои одной сцены или клипы монтажа (звук — вместе с клипами). */
+  precomposeTarget(): Record<string, unknown> | null {
+    const objs = this.selectedObjects, layers = this.selectedLayers;
+    if (this.activeComposition) return layers.length ? { comp: this.activeComposition, layers: layers.map((l) => l.id) } : null;
+    const shots = objs.flatMap((r) => (r.kind === 'shot' ? [r.id] : [])), audio = objs.flatMap((r) => (r.kind === 'audio' ? [r.id] : []));
+    if (shots.length) return { shots, ...(audio.length ? { audio } : {}) };
+    return layers.length ? { shot: layers[0]!.shot, layers: layers.map((l) => l.id) } : null;
+  }
+  /** «Создать прекомпозицию»: одна запись истории; если картинка или звук изменились бы — отказ с причинами, документ не тронут. */
+  precompose(): boolean {
+    const doc = this.doc, target = this.precomposeTarget(), before = this.selectedObjects;
+    if (!doc || !target) { this.toast('Выдели слои сцены или клипы на таймлайне', 'error'); return false; }
+    if (before.some((r) => r.kind === 'layer' && target.shot && r.shot !== target.shot) || (target.shots && before.some((r) => r.kind === 'layer'))) {
+      this.toast('В одну композицию собираются слои одной сцены или клипы монтажа — не то и другое сразу', 'error'); return false;
+    }
+    // длина звука «до конца файла» известна только после декодирования — ядру её сообщает окно
+    const audioDur = Object.fromEntries(doc.audio.flatMap((c) => { const d = this.fileDur(c.file); return d ? [[c.id, d]] : []; }));
+    if (!this.dispatch([{ type: 'precompose', ...target, ...(target.shots ? { audioDur } : {}) }], 'создать прекомпозицию')) return false;
+    const comp = this.doc!.compositions.at(-1)!, source = `comp:${comp.id}`;
+    const host = this.compositionShot ?? (target.shot as string | undefined);
+    const shot = this.doc!.shots.find((s) => s.comp === comp.id);
+    const layer = host ? this.sceneLayers(host).find((l) => l.source === source) : undefined;
+    const after: ObjectRef[] = layer ? [{ kind: 'layer', shot: host!, id: layer.id }] : shot ? [{ kind: 'shot', id: shot.id }] : [];
+    this.#pickAll(after);
+    const tx = this.store!.history.at(-1)?.id;
+    if (tx) this.#selections.set(tx, { tab: this.activeComposition, before, after });
+    this.toast(`Создана «${comp.name}» — двойной клик откроет её`, 'info', { label: 'Открыть', run: () => this.switchComposition(comp.id) });
+    return true;
+  }
 
   /** Шот под плейхедом для правки: выделенный (или шот выделенного слоя), если он стоит на этом моменте, иначе — верхний видимый. */
   shotHere(t = this.time) {
@@ -626,7 +678,7 @@ export class AppModel {
   areaObjects(area: 'layers' | 'clips', shot?: string): ObjectRef[] {
     const doc = this.doc;
     if (!doc) return [];
-    if (area === 'layers') return (doc.shots.find((x) => x.id === shot)?.layers ?? []).map((l) => ({ kind: 'layer' as const, shot: shot!, id: l.id }));
+    if (area === 'layers') { const host = this.compositionShot ?? shot; return host ? this.sceneLayers(host).map((l) => ({ kind: 'layer' as const, shot: host, id: l.id })) : []; }
     return this.clipOrder();
   }
   /** К чему прилипло перетаскиваемое сейчас (для подсказки на таймлайне); null — ни к чему. */
@@ -653,6 +705,12 @@ export class AppModel {
   /** Дубль слоёв шота со всей анимацией — одной записью истории; копия встаёт над исходным слоем и выделяется. */
   duplicateLayers(shotId: string, ids: string[]): boolean {
     const doc = this.doc;
+    if (this.composition) {
+      const comp = this.composition, before = new Set(comp.layers.map((l) => l.id));
+      if (!this.dispatch(ids.map((layer) => ({ type: 'duplicate_local_layer', comp: comp.id, layer })), ids.length > 1 ? `дубль слоёв (${ids.length})` : 'дубль слоя')) return false;
+      this.#pickAll(this.composition.layers.filter((l) => !before.has(l.id)).map((l) => ({ kind: 'layer', shot: shotId, id: l.id })));
+      return true;
+    }
     const shot = doc?.shots.find((x) => x.id === shotId);
     if (!doc || !shot) return false;
     const ls = shot.layers.filter((l) => ids.includes(l.id));
@@ -711,7 +769,7 @@ export class AppModel {
     const doc = this.doc;
     if (!doc) return false;
     if (this.focusArea === 'keys' || (!this.focusArea && this.mode === 'scene' && this.selection?.kind === 'layer' && this.selectedKeys.length)) return this.selectAllKeys();
-    const area = this.focusArea === 'clips' || (this.mode === 'montage' && this.focusArea !== 'layers') ? 'clips' : 'layers';
+    const area = !this.activeComposition && (this.focusArea === 'clips' || (this.mode === 'montage' && this.focusArea !== 'layers')) ? 'clips' : 'layers';
     const shot = this.focusShotId ?? this.shotHere()?.shot.id;
     const order = this.areaObjects(area, shot ?? undefined);
     if (!order.length) return false;
@@ -722,7 +780,7 @@ export class AppModel {
   invertSelection(): boolean {
     const doc = this.doc;
     if (!doc) return false;
-    const area = this.focusArea === 'clips' || (this.mode === 'montage' && this.focusArea !== 'layers') ? 'clips' : 'layers';
+    const area = !this.activeComposition && (this.focusArea === 'clips' || (this.mode === 'montage' && this.focusArea !== 'layers')) ? 'clips' : 'layers';
     const shot = this.focusShotId ?? this.shotHere()?.shot.id;
     const order = this.areaObjects(area, shot ?? undefined);
     if (!order.length) return false;
@@ -737,7 +795,7 @@ export class AppModel {
     const next = sx.prune(this.sel, (r) => {
       switch (r.kind) {
         case 'shot': return doc.shots.some((x) => x.id === r.id);
-        case 'layer': return !!(this.activeComposition ? doc.compositions.find((c) => c.id === this.activeComposition)?.layers : doc.shots.find((x) => x.id === r.shot)?.layers)?.some((l) => l.id === r.id);
+        case 'layer': return !!this.layerOf(r);
         case 'audio': return doc.audio.some((x) => x.id === r.id);
         case 'audioTrack': return doc.audioTracks.some((x) => x.id === r.id);
         case 'videoTrack': return doc.videoTracks.some((x) => x.id === r.id);
@@ -1014,9 +1072,9 @@ export class AppModel {
   selectAllKeys() {
     const doc = this.doc, s = this.selection;
     if (!doc || s?.kind !== 'layer') return false;
-    const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id);
+    const layer = this.layerOf(s);
     if (!layer) return false;
-    const base = `shots/${s.shot}/layers/${layer.id}`;
+    const base = this.layerPath(s.shot, layer.id);
     this.selectedKeys = [
       ...Object.entries(layer.params).flatMap(([n, p]) => p.keys.map((k) => ({ path: `${base}/params/${n}`, id: k.id }))),
       ...layer.stack.flatMap((it) => Object.entries(it.params).flatMap(([n, p]) => p.keys.map((k) => ({ path: `${base}/stack/${it.id}/params/${n}`, id: k.id })))),
@@ -1032,7 +1090,7 @@ export class AppModel {
     return true;
   }
   animationTargets() {
-    const layers = this.selectedLayers.map((l) => `shots/${l.shot}/layers/${l.id}`);
+    const layers = this.selectedLayers.map((l) => this.layerPath(l.shot, l.id));
     const shots = this.selectedObjects.flatMap((s) => s.kind === 'shot' ? [`shots/${s.id}`] : []);
     return [...layers, ...shots];
   }
@@ -1102,10 +1160,12 @@ export class AppModel {
     if (!objs.length || !doc) return;
     const affected = objs.filter((r) => r.kind === 'videoTrack' && doc.shots.some((s) => s.track === r.id) || r.kind === 'audioTrack' && doc.audio.some((c) => c.track === r.id));
     if (affected.length && !window.confirm('Удалить непустую дорожку вместе с её содержимым? Это действие можно отменить.')) return;
-    const shots = new Set(objs.filter((r) => r.kind === 'shot').map((r) => r.id));
+    const shots = new Set(this.activeComposition ? [] : objs.filter((r) => r.kind === 'shot').map((r) => r.id));
     const cmds: Record<string, unknown>[] = [];
     for (const r of objs) {
-      if (r.kind === 'shot') cmds.push({ type: 'remove_shot', shot: r.id });
+      // во вкладке композиции «шот» — это сама открытая композиция: её клип оттуда не удаляют
+      if (r.kind === 'shot') { if (!this.activeComposition) cmds.push({ type: 'remove_shot', shot: r.id }); }
+      else if (r.kind === 'layer' && this.activeComposition) cmds.push({ type: 'remove_local_layer', comp: this.activeComposition, layer: r.id });
       else if (r.kind === 'layer') { if (!shots.has(r.shot)) cmds.push({ type: 'remove_layer', shot: r.shot, layer: r.id }); }
       else if (r.kind === 'audio') cmds.push({ type: 'remove_audio', clip: r.id });
       else if (r.kind === 'audioTrack') cmds.push({ type: 'remove_audio_track', track: r.id, withClips: true });

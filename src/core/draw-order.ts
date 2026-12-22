@@ -1,0 +1,56 @@
+/**
+ * Порядок отрисовки слоёв сцены — одно правило для рендера и для проверки «можно ли собрать слои в композицию».
+ *
+ * Плоские слои «в кадре» до 3D-объектов в списке — фон (back), после — поверх (front); 3D-объекты (scene) спорят глубиной.
+ * Слой с эффектами рисуется отдельно и кладётся поверх остальных (так было всегда, старые проекты не меняются).
+ * Но если в сцене есть композиция со своим сведением (режим наложения или «Как дорожка»), слои сводятся строго по порядку:
+ * иначе всё, что лежит над ней, оказалось бы под ней.
+ */
+import type { LayerFrame } from './evaluate.js';
+
+/** Плоские слои: в кадре — пиксели, привязаны к камере; в сцене — плоскость в 3D. */
+export const PLANES: ReadonlySet<string> = new Set(['media', 'solid', 'shape', 'comp']);
+/** Слои, у которых есть картинка — на них работают эффекты. */
+export const VISUAL: ReadonlySet<string> = new Set(['text3d', 'emitter', 'model', 'code', ...PLANES]);
+/** Эффекты, ради которых слой рисуется отдельно (те же, что умеет цепочка рендера, — сверяет тест). */
+export const LAYER_CHAIN_FX: ReadonlySet<string> = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro']);
+/** Эффекты, которые плоский 3D-текст рисует сам, по буквам. */
+export const TEXT_NATIVE_FX: ReadonlySet<string> = new Set(['glow', 'blur', 'flash']);
+
+type L = Pick<LayerFrame, 'id' | 'type' | 'params' | 'stack' | 'scene'>;
+
+export const inFrame = (l: L) => PLANES.has(l.type) && l.params.space !== 'scene';
+/** Объект 3D-сцены: плоские слои до него в списке — фон, после — поверх. */
+export const inScene = (l: L) => l.type === 'text3d' || l.type === 'emitter' || l.type === 'model' || (PLANES.has(l.type) && l.params.space === 'scene');
+/** Данные, а не картинка: глубина и маска потока лежат в композиции рядом с видео, но сами не рисуются. */
+export const isData = (l: L) => l.type === 'media' && l.params.role !== undefined && l.params.role !== 'image';
+/** Слою нужна цепочка эффектов (рисуется отдельно). */
+export function needsChain(l: L): boolean {
+  if (!VISUAL.has(l.type)) return false;
+  const fx = l.stack.filter((i) => LAYER_CHAIN_FX.has(i.type));
+  return fx.length > 0 && (l.type !== 'text3d' || l.params.geometry === 'extruded' || fx.some((i) => !TEXT_NATIVE_FX.has(i.type)));
+}
+const asTrack = (l: L) => l.type === 'comp' && inFrame(l) && l.params.mix === 'track';
+/** Композиция со своим сведением: считается на экране, как видеодорожки, а не в свете сцены. */
+export const ownBlend = (l: L) => l.type === 'comp' && ((l.params.blend ?? 'normal') !== 'normal' || asTrack(l));
+
+export type DrawPass = 'back' | 'scene' | 'front';
+export interface DrawItem<T extends L = LayerFrame> { l: T; pass: DrawPass; /** Рисуется отдельно и кладётся поверх предыдущих. */ solo: boolean; /** Сводится по экранным формулам дорожек (режим наложения, прозрачность). */ blend: boolean }
+
+/** Слои с картинкой в порядке, в котором они ложатся в кадр: первый — самый нижний. */
+export function drawOrder<T extends L>(layers: readonly T[]): { items: DrawItem<T>[]; ordered: boolean; /** Нижний клип монтажа: он непрозрачен, как нижняя видеодорожка. */ bottom: T | null } {
+  const back: DrawItem<T>[] = [], scene: DrawItem<T>[] = [], front: DrawItem<T>[] = [];
+  for (const l of layers) {
+    if (!VISUAL.has(l.type) || isData(l) || l.scene === null) continue;
+    const pass: DrawPass = !inFrame(l) ? 'scene' : scene.length ? 'front' : 'back';
+    ({ back, scene, front })[pass].push({ l, pass, solo: needsChain(l) || ownBlend(l), blend: ownBlend(l) });
+  }
+  const all = [...back, ...scene, ...front];
+  // самый нижний клип без прозрачности и наложения сводить не с чем — он рисуется прямо в сцену (как нижняя дорожка монтажа)
+  const low = all[0], bottom = low && asTrack(low.l) ? low.l : null;
+  if (low && bottom && (bottom.params.blend ?? 'normal') === 'normal' && Number(bottom.params.opacity ?? 1) >= 0.999) { low.blend = false; low.solo = needsChain(bottom); }
+  const ordered = all.some((x) => x.blend);
+  if (ordered) return { items: all, ordered, bottom };
+  const index = new Map(layers.map((l, i) => [l.id, i]));
+  return { items: [...all.filter((x) => !x.solo), ...all.filter((x) => x.solo).sort((a, b) => index.get(a.l.id)! - index.get(b.l.id)!)], ordered, bottom };
+}

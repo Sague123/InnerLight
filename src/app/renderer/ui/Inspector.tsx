@@ -2,7 +2,7 @@ import { Icon as ControlIcon } from './Icons.js';
 import { clipSpan } from '../../../core/audio.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { getSpec, listSpecs, type NodeKind } from '../../../core/registry.js';
-import type { InstanceT, LayerT, ProjectDoc, TimeRefT } from '../../../core/schema.js';
+import type { InstanceT, LayerT, LocalCompositionT, ProjectDoc, TimeRefT } from '../../../core/schema.js';
 import { rangeOf } from '../../../core/range.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
@@ -39,17 +39,16 @@ export function Inspector({ model }: { model: AppModel }) {
   if (model.activeComposition) {
     const composition = doc.compositions.find((c) => c.id === model.activeComposition);
     const layer = s?.kind === 'layer' ? composition?.layers.find((item) => item.id === s.id) : undefined;
-    if (composition && layer) return <Panel model={model} crumbs={[{text: composition.name}, {text: layer.name}]} sub={getSpec('layer', layer.type)?.label}>
-      <div className="group params"><Params key={layer.id} model={model} kind="layer" type={layer.type} base={`compositions/${composition.id}/layers/${layer.id}`} params={layer.params} skip={layerSkip(layer)} /></div>
-      <LayerEffects model={model} base={`compositions/${composition.id}/layers/${layer.id}`} layer={layer} title="Эффекты" />
-    </Panel>;
+    if (composition && layer) return <LayerPanel model={model} shot={model.compositionShot!} layer={layer} />;
     if (composition) return <Panel model={model} crumbs={[{text: composition.name}]} sub={`${composition.kind.toUpperCase()}-композиция`}>
       <div className="section"><div className="label">Настройки композиции</div>
         <label className="composition-setting"><span>Длительность, с</span><Num label="Длительность композиции" value={composition.duration} min={0.01} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, duration: v }], 'длительность композиции')} /></label>
         <label className="composition-setting"><span>Частота кадров, FPS</span><Num label="FPS композиции" value={composition.fps} min={1} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, fps: v }], 'fps композиции')} /></label>
         <label className="composition-setting"><span>Ширина, px</span><Num label="Ширина композиции" value={composition.w} min={16} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, w: Math.round(v) }], 'ширина композиции')} /></label>
         <label className="composition-setting"><span>Высота, px</span><Num label="Высота композиции" value={composition.h} min={16} onCommit={(v) => model.dispatch([{ type: 'set_local_comp', comp: composition.id, h: Math.round(v) }], 'высота композиции')} /></label>
-      </div><p className="quiet">Выберите объект на локальном таймлайне.</p></Panel>;
+      </div>
+      {!!composition.audio?.length && <CompAudio model={model} comp={composition} />}
+      <p className="quiet">Выберите объект на локальном таймлайне.</p></Panel>;
   }
   if (s?.kind === 'shot') { const shot = doc.shots.find((x) => x.id === s.id); if (shot) return <ShotPanel model={model} id={shot.id} />; }
   if (s?.kind === 'layer') { const layer = doc.shots.find((x) => x.id === s.shot)?.layers.find((l) => l.id === s.id); if (layer) return <LayerPanel model={model} shot={s.shot} layer={layer} />; }
@@ -59,6 +58,20 @@ export function Inspector({ model }: { model: AppModel }) {
   if (s?.kind === 'marker') { const m = doc.markers.find((x) => x.id === s.id); if (m) return <MarkerPanel model={model} id={m.id} />; }
   // дорожка карточку в инспекторе не открывает: её настройки — в карточке клипа, а здесь «Главная»
   return <ProjectPanel model={model} />;
+}
+
+/** Звук, который лежит в композиции вместе с клипами: играет в её времени, скорость экземпляра меняет и его. */
+function CompAudio({ model, comp }: { model: AppModel; comp: LocalCompositionT }) {
+  return <div className="group">
+    <div className="label">Звук композиции · {comp.audio!.length}</div>
+    {comp.audio!.map((c) => <Row key={c.id} label={c.name} title={c.file ?? undefined}>
+      <div className="comp-sound">
+        <NumField label={`Громкость: ${c.name}`} value={c.gain} step={0.05} min={0} max={4} onCommit={(gain) => model.dispatch([{ type: 'set_local_audio', comp: comp.id, clip: c.id, gain }], 'громкость')} />
+        <button className={c.muted ? 'on' : 'ghost'} aria-label={`Без звука: ${c.name}`} aria-pressed={c.muted} onClick={() => model.dispatch([{ type: 'set_local_audio', comp: comp.id, clip: c.id, muted: !c.muted }], c.muted ? 'включить звук' : 'выключить звук')}>M</button>
+        <button className="ghost" aria-label={`Удалить звук: ${c.name}`} onClick={() => model.dispatch([{ type: 'remove_local_audio', comp: comp.id, clip: c.id }], 'удалить звук композиции')}><ControlIcon name="close" /></button>
+      </div>
+    </Row>)}
+  </div>;
 }
 
 /** Контекст: «Главная › Шот › Слой». Каждый шаг, кроме последнего, — переход вверх. */
@@ -158,9 +171,11 @@ function ShotPanel({ model, id }: { model: AppModel; id: string }) {
         <Params model={model} kind="shot" type="shot" base={`shots/${id}`} params={shot.params} />
       </div>
       <div className="group">
-        <div className="label">Слои · {shot.layers.length}</div>
+        <div className="label">{shot.comp ? 'Композиция' : `Слои · ${shot.layers.length}`}</div>
         {shot.layers.map((l) => <button key={l.id} className="ghost layer-link" onClick={() => model.select({ kind: 'layer', shot: id, id: l.id })}><span>{l.name}</span><span className="quiet">{getSpec('layer', l.type)?.label}</span></button>)}
-        <button style={{ marginTop: 6 }} onClick={() => { model.setMode('scene'); }}>Открыть в «Сцене» · Tab</button>
+        {shot.comp && doc.compositions.some((c) => c.id === shot.comp)
+          ? <button style={{ marginTop: 6 }} aria-label="Открыть композицию клипа" onClick={() => model.switchComposition(shot.comp)}>Открыть «{doc.compositions.find((c) => c.id === shot.comp)!.name}»</button>
+          : <button style={{ marginTop: 6 }} onClick={() => { model.setMode('scene'); }}>Открыть в «Сцене» · Tab</button>}
       </div>
       <EffectsSection model={model} target={`shots/${id}`} items={shot.post} title="Пост шота" where="пост шота" />
     </Panel>
@@ -319,19 +334,32 @@ function LayerEffects({ model, base, layer, title }: { model: AppModel; base: st
 }
 
 function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; layer: LayerT }) {
-  const base = `shots/${shot}/layers/${layer.id}`;
+  const base = model.layerPath(shot, layer.id), comp = model.composition;
   const spec = getSpec('layer', layer.type);
   const kinds = spec?.stack ?? [];
   const shotName = model.doc!.shots.find((x) => x.id === shot)?.name ?? shot;
+  const set = (change: Record<string, unknown>, reason?: string) => model.dispatch([model.layerCommand(shot, layer.id, change)], reason);
+  const nested = model.nestedOf(layer);
+  // композицию нельзя вложить саму в себя: в списке только те, что не содержат открытую
+  const reaches = (id: string, to: string): boolean => id === to || (model.doc!.compositions.find((c) => c.id === id)?.layers ?? []).some((l) => { const n = model.nestedOf(l); return !!n && reaches(n, to); });
   return (
-    <Panel model={model} crumbs={[{ text: 'Главная' }, { text: shotName, select: { kind: 'shot', id: shot } }, { text: layer.name }]} sub={spec?.label}>
+    <Panel model={model} crumbs={comp ? [{ text: comp.name, select: null }, { text: layer.name }] : [{ text: 'Главная' }, { text: shotName, select: { kind: 'shot', id: shot } }, { text: layer.name }]} sub={spec?.label}>
       <div className="group">
-        <Row keys label="Название"><Text label="Название слоя" value={layer.name} onCommit={(v) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, name: v }])} /></Row>
-        <Row keys label="Включён"><input type="checkbox" aria-label="Слой включён" checked={layer.enabled} onChange={(e) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, enabled: e.target.checked }])} /></Row>
+        <Row keys label="Название"><Text label="Название слоя" value={layer.name} onCommit={(v) => set({ name: v })} /></Row>
+        <Row keys label="Включён"><input type="checkbox" aria-label="Слой включён" checked={layer.enabled} onChange={(e) => set({ enabled: e.target.checked })} /></Row>
+        {layer.type === 'comp' && <>
+          <Row keys label="Композиция">
+            <select aria-label="Какая композиция" value={nested ?? ''} onChange={(e) => set({ source: e.target.value ? `comp:${e.target.value}` : null }, 'композиция слоя')}>
+              <option value="">— не выбрана</option>
+              {model.doc!.compositions.filter((c) => !comp || !reaches(c.id, comp.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </Row>
+          {nested && <Row keys label=""><button aria-label="Открыть композицию" onClick={() => model.switchComposition(nested)}>Открыть во вкладке</button></Row>}
+        </>}
         {layer.type === 'text3d' && (
           <Row keys label="Текст берётся">
             <select aria-label="Откуда текст" value={layer.source?.startsWith('lyric:') ? (['lyric:line', 'lyric:build'].includes(layer.source) ? layer.source : 'lyric:word') : ''}
-              onChange={(e) => model.dispatch([{ type: 'set_layer', shot, layer: layer.id, source: e.target.value || null }], 'источник текста')}>
+              onChange={(e) => set({ source: e.target.value || null }, 'источник текста')}>
               <option value="">из поля «Текст»</option>
               <option value="lyric:line">строка песни целиком</option>
               <option value="lyric:build">строка — слова по мере пения</option>
@@ -341,7 +369,7 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
         )}
       </div>
       {layer.type === 'text3d' && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
-      {isParticleLayer(layer.type) && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
+      {isParticleLayer(layer.type) && !comp && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
       {layer.type === 'light' && (
         <div className="group">
           <Row keys label="Пресет">
@@ -353,7 +381,7 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
               const { position: _pos, ...params } = first!.params;
               model.dispatch([
                 ...Object.entries(params).map(([k, v]) => ({ type: 'set_param', target: `${base}/params/${k}`, value: v })),
-                ...rest.map((l) => ({ type: 'add_layer', shot, layer: { type: 'light', name: l.name, params: l.params } })),
+                ...rest.map((l) => ({ ...(comp ? { type: 'add_local_layer', comp: comp.id } : { type: 'add_layer', shot }), layer: { type: 'light', name: l.name, params: l.params } })),
               ], `пресет света: ${p.name.toLowerCase()}`);
             }}>
               <option value="">— выбрать…</option>

@@ -1,17 +1,26 @@
 import { getSpec, type NodeKind, type ParamSpec } from '../../core/registry.js';
-import type { InstanceT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from '../../core/schema.js';
+import type { InstanceT, LayerT, LocalCompositionT, ParamT, ProjectDoc, ShotT, ValueT } from '../../core/schema.js';
 import { makeShot } from '../../core/defaults.js';
 
 /** Путь параметра → описание: где он, его спец из реестра и текущее состояние (если задан). */
 export interface ParamRef { path: string; shot: ShotT; layer?: LayerT; inst?: InstanceT; kind: NodeKind; type: string; name: string; spec?: ParamSpec; param?: ParamT }
 
+/**
+ * Открытая композиция как шот: свои слои и пост, время с нуля. Экземпляра на монтаже может и не быть (композиция лежит слоем
+ * в другой сцене) — тогда вместо id шота стоит id композиции.
+ */
+export function compAsShot(doc: ProjectDoc, comp: LocalCompositionT): ShotT {
+  const instance = doc.shots.find((x) => x.comp === comp.id);
+  return {
+    ...(instance ?? makeShot(comp.id, comp.name, { s: 0 }, { s: comp.duration }, doc.videoTracks[0]?.id ?? 'vt1')),
+    start: { s: 0 }, end: { s: comp.duration }, comp: comp.id, layers: comp.layers, post: comp.post,
+  };
+}
+
 export function paramRef(doc: ProjectDoc, path: string): ParamRef | null {
   const s = path.split('/');
   const composition = s[0] === 'compositions' ? doc.compositions.find((c) => c.id === s[1]) : undefined;
-  const instance = composition ? doc.shots.find((x) => x.comp === composition.id) : undefined;
-  const shot = composition
-    ? { ...(instance ?? makeShot(composition.id, composition.name, { s: 0 }, { s: composition.duration }, doc.videoTracks[0]?.id ?? 'vt1')), start: { s: 0 }, end: { s: composition.duration }, layers: composition.layers, post: composition.post }
-    : s[0] === 'shots' ? doc.shots.find((x) => x.id === s[1]) : undefined;
+  const shot = composition ? compAsShot(doc, composition) : s[0] === 'shots' ? doc.shots.find((x) => x.id === s[1]) : undefined;
   if (!shot || s.at(-2) !== 'params') return null;
   const name = s.at(-1)!;
   let kind: NodeKind, type: string, layer: LayerT | undefined, inst: InstanceT | undefined, params: Record<string, ParamT>;
@@ -59,7 +68,7 @@ export function previewDoc(doc: ProjectDoc, path: string, value: ValueT): Projec
 }
 
 /** Какие слои можно создать прямо в композиции: свет и камера есть только у 3D. */
-export const LOCAL_TYPES: Record<'2d' | '3d', readonly string[]> = { '2d': ['text3d', 'solid', 'shape'], '3d': ['text3d', 'solid', 'shape', 'light', 'camera'] };
+export const LOCAL_TYPES: Record<'2d' | '3d', readonly string[]> = { '2d': ['text3d', 'solid', 'shape', 'comp', 'null'], '3d': ['text3d', 'solid', 'shape', 'light', 'camera', 'comp', 'null'] };
 
 /** Стартовые значения нового слоя из интерфейса (по умолчанию реестра текст в кадре слишком крупный). */
 export function starterParams(type: string, comp?: { w: number; h: number }): Record<string, ValueT> {
@@ -79,10 +88,20 @@ export function uniqueLayerId(doc: ProjectDoc, base: string): string {
   return `${base}${i}`;
 }
 
+/** Пустая композиция под новый слой «Композиция»: у слоя сразу есть что открыть. */
+export function newComposition(doc: ProjectDoc, host: { w: number; h: number; fps: number; duration: number } = doc.comp): { id: string; name: string; command: unknown } {
+  const taken = new Set([...doc.compositions.map((c) => c.id), ...doc.shots.map((x) => x.id)]);
+  let n = doc.compositions.length + 1;
+  while (taken.has(`comp${n}`)) n++;
+  const id = `comp${n}`, name = `Композиция ${n}`;
+  return { id, name, command: { type: 'add_composition', id, name, kind: '2d', w: host.w, h: host.h, fps: host.fps, duration: host.duration } };
+}
+
 /** Команды «добавить слой из интерфейса»: стартовые значения и, у частиц, рабочий набор модулей. */
 export function addLayerCommands(doc: ProjectDoc, shot: string, type: string, name: string, index?: number): { id: string; commands: unknown[] } {
-  const id = uniqueLayerId(doc, type === 'emitter' ? 'particles' : type === 'text3d' ? 'text' : type);
-  const commands: unknown[] = [{ type: 'add_layer', shot, ...(index !== undefined ? { index } : {}), layer: { id, type, name, params: starterParams(type, doc.comp) } }];
+  const id = uniqueLayerId(doc, type === 'emitter' ? 'particles' : type === 'text3d' ? 'text' : type === 'comp' ? 'nested' : type);
+  const fresh = type === 'comp' ? newComposition(doc) : null;
+  const commands: unknown[] = [...(fresh ? [fresh.command] : []), { type: 'add_layer', shot, ...(index !== undefined ? { index } : {}), layer: { id, type, name: fresh?.name ?? name, ...(fresh ? { source: `comp:${fresh.id}` } : {}), params: starterParams(type, doc.comp) } }];
   if (type === 'emitter') {
     const stack: [string, Record<string, ValueT>][] = [
       ['spawnRate', { rate: 300 }], ['shape', { kind: 'sphere', size: [0.5, 0.5, 0.5] }],

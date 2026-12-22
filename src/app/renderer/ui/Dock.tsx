@@ -47,13 +47,17 @@ function ClaudeTab({ model, api }: { model: AppModel; api: IDockviewPanelProps['
   return <Body kind="claude"><ClaudePanel model={model} /></Body>;
 }
 
-/** Шапка таймлайна: слева вкладки «Главная» и прекомпов (при нехватке места прокручиваются), справа — слот для операций с ключами и масштаба. */
-function CompositionTimeline({ model }: { model: AppModel }) {
+/**
+ * Шапка таймлайна: слева вкладки «Главная» и прекомпов (при нехватке места прокручиваются), справа — слот для операций с ключами и масштаба.
+ * scene — панель «Ключи сцены»: вкладки в ней появляются, пока открыта хоть одна композиция, иначе из неё не выйти.
+ */
+function CompositionTimeline({ model, scene = false }: { model: AppModel; scene?: boolean }) {
   const doc = model.doc!;
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const tabs = useRef<HTMLDivElement>(null);
   // выбранная вкладка не должна оставаться за краем прокрутки
   useEffect(() => { tabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [model.activeComposition, model.openCompositions.length]);
+  if (scene && !model.openCompositions.length) return <SceneTimeline model={model} />;
   return <div className="composition-timeline">
     <div className="timeline-head">
       <div className="composition-tabs" role="tablist" aria-label="Композиции" ref={tabs}
@@ -67,7 +71,7 @@ function CompositionTimeline({ model }: { model: AppModel }) {
       <div className="timeline-head-tools" ref={setSlot} />
     </div>
     <HeadSlot.Provider value={slot}>
-      {model.activeComposition ? <SceneTimeline key={model.activeComposition} model={model} /> : <Timeline key="main" model={model} />}
+      {model.activeComposition || scene ? <SceneTimeline key={model.activeComposition ?? 'main'} model={model} /> : <Timeline key="main" model={model} />}
     </HeadSlot.Provider>
   </div>;
 }
@@ -111,7 +115,7 @@ export function Dock({ model }: { model: AppModel }) {
       effects: live(() => <Body kind="effects"><EffectsPanel model={model} /></Body>),
       claude: (p) => <ClaudeTab model={model} api={p.api} />,
       timeline: live(() => <CompositionTimeline model={model} />),
-      sceneTimeline: live(() => <SceneTimeline model={model} />),
+      sceneTimeline: live(() => <CompositionTimeline model={model} scene />),
       graph: live(() => <SceneTimeline model={model} graph />),
       particleTree: live((p) => <ParticleTreePanel model={model} dock={p.api} />),
       particleView: live(() => <ParticleViewPanel model={model} />),
