@@ -95,6 +95,23 @@ describe('Depth Pick → опора', () => {
     expect(a.label).toBe('high');
   });
 
+  it('«Опора + частицы»: у частиц есть что выпускать (модули), окклюзия — по желанию; одна запись истории', async () => {
+    const { s, imp } = await setup();
+    runCmd(s, { type: 'set_media_source', media: s.doc.media.find((m) => m.depth)!.id, depthMode: 'radial', depthScale: 1 });
+    const t = tic(s, imp.comp);
+    const f = frameAt(t, layersAt(s.doc, imp.shot, tOf(10)));
+    const a = pickByDepth(t, f, await depthOf(t, f), at(10).px, at(10).py);
+    const hist = s.history.length;
+    runCmd(s, ...anchorCommands(s.doc, t, a, { id: 'pt1', attach: { kind: 'emitter', id: 'em1' }, size: 0.5, occlude: true }));
+    expect(s.history.length).toBe(hist + 1);
+    const em = s.doc.compositions[0]!.layers.find((l) => l.id === 'em1')!;
+    expect(em.parent).toBe('pt1');
+    expect(em.stack.map((i) => i.type)).toEqual(['spawnRate', 'shape', 'init', 'overLife', 'render', 'hlaeOcclusion']);
+    expect(em.stack.find((i) => i.type === 'hlaeOcclusion')!.params.reference!.value).toBe(t.depth!.layer.id);
+    s.undo();
+    expect(s.doc.compositions[0]!.layers.some((l) => l.id === 'pt1' || l.id === 'em1')).toBe(false);
+  });
+
   it('кадр 9: его кадра глубины (47) нет — отказ, опора не создаётся', async () => {
     const { s, imp } = await setup();
     const t = tic(s, imp.comp);

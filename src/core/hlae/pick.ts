@@ -146,7 +146,16 @@ export function anchorCommands(doc: ProjectDoc, t: TakeInComp, a: AnchorNull, o:
     const m = o.size ?? 0.5; // метры
     if (kind === 'shape') Object.assign(params, { space: 'scene', rotation: rot, kind: 'ellipse', size: [round(m * 100), round(m * 100)], fillColor: '#FF3BD4' });
     if (kind === 'text3d') Object.assign(params, { rotation: rot, size: round(m) });
+    if (kind === 'emitter') Object.assign(params, { prewarm: 1.5 });
     cmds.push({ type: 'add_local_layer', comp: t.comp.id, index: index + 1, layer: { id, type: kind, name: `${ATTACH_NAMES[kind]} — ${a.name}`, parent: o.id, params } });
+    // частицам без модулей нечего выпускать: небольшой фонтан в размер точки (правится как обычные модули)
+    if (kind === 'emitter') for (const item of [
+      { type: 'spawnRate', params: { rate: 60 } },
+      { type: 'shape', params: { kind: 'sphere', size: [round(m * 0.3), round(m * 0.3), round(m * 0.3)] } },
+      { type: 'init', params: { life: 1.2, lifeVar: 0.3, speed: round(m * 0.8), speedVar: 0.4, direction: [0, 1, 0], spread: 40, size: round(m * 0.08), sizeVar: 0.4, color: '#FF3BD4' } },
+      { type: 'overLife', params: { sizeEnd: 0.3, fadeIn: 0.1, fadeOut: 0.5 } },
+      { type: 'render', params: { mode: 'sprite', blend: 'add', softness: 0.4 } },
+    ]) cmds.push({ type: 'add_stack', target: `compositions/${t.comp.id}/layers/${id}`, item });
     if (o.occlude && t.depth) cmds.push({ type: 'add_stack', target: `compositions/${t.comp.id}/layers/${id}`, item: { type: 'hlaeOcclusion', params: { reference: t.depth.layer.id } } });
   }
   void doc;
