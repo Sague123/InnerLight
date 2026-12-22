@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CLOCK_PARAM, DISTORTION_SPECS, EFFECT_TYPES, defaultsOf, normalizeParams } from '../src/params.js';
+import { CLOCK_PARAM, DISTORTION_SPECS, EFFECT_TYPES, defaultsOf, normalizeParams, type EffectType } from '../src/params.js';
 
 /** Что ГОВОРИТ задание: параметры каждого эффекта. */
 const REQUIRED: Record<string, string[]> = {
@@ -16,7 +16,7 @@ const REQUIRED: Record<string, string[]> = {
 describe('схема параметров', () => {
   it('шесть эффектов, обязательные параметры из задания на месте', () => {
     expect(EFFECT_TYPES).toEqual(Object.keys(REQUIRED));
-    for (const [t, keys] of Object.entries(REQUIRED)) for (const k of keys) expect(DISTORTION_SPECS[t as never].params[k], `${t}.${k}`).toBeTruthy();
+    for (const [t, keys] of Object.entries(REQUIRED)) for (const k of keys) expect(DISTORTION_SPECS[t as EffectType].params[k], `${t}.${k}`).toBeTruthy();
   });
   it('у каждого параметра есть подпись и подсказка (hint), рабочий диапазон внутри допустимого', () => {
     for (const t of EFFECT_TYPES) for (const [k, s] of Object.entries(DISTORTION_SPECS[t].params)) {

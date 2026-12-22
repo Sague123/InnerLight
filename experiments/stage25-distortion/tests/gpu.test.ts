@@ -1,7 +1,7 @@
 /** GLSL ↔ CPU попиксельно (SwiftShader — программный рендерер, не физический GPU): все эффекты × края × качество, нечётные размеры. */
 import { afterAll, describe, expect, it } from 'vitest';
 import { closeGpu, gpu, parity, testFrame, testMap } from './helpers.js';
-import { EDGES, type EffectType, type ParamValues } from '../src/params.js';
+import { EDGES } from '../src/params.js';
 import { ctxOf, planChain, planEffect, type Quality } from '../src/plan.js';
 import { FX_HEAD, FX_PASSES } from '../src/glsl.js';
 
@@ -18,21 +18,7 @@ describe('GLSL: компиляция', () => {
   });
 });
 
-const CASES: [string, EffectType, Partial<ParamValues>][] = [
-  ['turbulent', 'turbulentDisplace', { amount: 60, scale: 120, complexity: 3.4, seed: 5, evolution: 1.3, speed: 0.5, time: 2.2, balance: 0.3, offset: [200, -90] }],
-  ['turbulent 8 октав', 'turbulentDisplace', { amount: 30, scale: 40, complexity: 8, roughness: 0.65, seed: 777, evolution: -3.7 }],
-  ['wave sine', 'waveWarp', { amplitude: 40, wavelength: 260, direction: 33, phase: 40, speed: 0.8, time: 1.3, origin: [0.3, 0.6] }],
-  ['wave triangle продольная', 'waveWarp', { amplitude: 30, wavelength: 180, direction: -120, shape: 'triangle', displacement: 'longitudinal', time: 0.37 }],
-  ['ripple', 'ripple', { radius: 650, amplitude: 36, frequency: 16, decay: 1.2, width: 80, center: [0.35, 0.55] }],
-  ['ripple скорость фронта', 'ripple', { radius: 100, frontSpeed: 900, time: 0.6, amplitude: 50, decay: 0 }],
-  ['bulge', 'bulgePinch', { radius: 520, strength: 0.8, center: [0.4, 0.5] }],
-  ['pinch', 'bulgePinch', { radius: 700, strength: -1, center: [0.6, 0.4] }],
-  ['twirl', 'twirl', { radius: 600, angle: 270, center: [0.45, 0.55] }],
-  ['twirl сильный', 'twirl', { radius: 800, angle: -1200 }],
-  ['map red/green', 'displacementMap', { amount: 70 }],
-  ['map luma/alpha tile', 'displacementMap', { amount: -45, channelX: 'luma', channelY: 'alpha', mapFit: 'tile', mid: 0.4 }],
-  ['map center blue', 'displacementMap', { amount: 55, channelX: 'blue', channelY: 'none', mapFit: 'center', balance: -0.4 }],
-];
+import { CASES } from './cases.js';
 
 describe('GLSL ↔ CPU: каждый эффект, каждые края, превью и финал', () => {
   for (const [name, type, p] of CASES) for (const edge of EDGES) for (const q of ['preview', 'final'] as Quality[]) {
@@ -80,5 +66,23 @@ describe('GLSL: цепочка, воспроизводимость', () => {
       let m = 0, peak = 0; for (let i = 0; i < a.data.length; i++) { m = Math.max(m, Math.abs(a.data[i]! - b.data[i]!)); peak = Math.max(peak, a.data[i]!); }
       expect(m / peak).toBeLessThan(2e-3);
     } finally { await h.close(); }
+  });
+});
+
+describe('GLSL ↔ CPU: пресеты целиком (цепочка эффектов в момент предпросмотра)', () => {
+  it('все пять пресетов совпадают с эталоном на HDR-кадре с альфой', async () => {
+    const g = (await gpu())!;
+    const { buildPreset, launchOps, paramsAt, PRESET_IDS } = await import('../src/presets.js');
+    const { evalKeys } = await import('../src/bind.js');
+    const { evalExpr } = await import('../../../src/core/expr.js');
+    for (const id of PRESET_IDS) {
+      const b = buildPreset(id), l = launchOps(b, b.continuous ? [] : [{ marker: 'k', at: 1 }]), t = (b.continuous ? 0 : 1) + b.previewTime;
+      const items = paramsAt(b, l, t, (r) => ('s' in r ? r.s : 'marker' in r ? 1 + r.offset : NaN), (e, tt, v) => evalExpr(e, { value: v as number | number[], t: tt, real: tt, local: tt, dur: 10, bpm: 120, downbeat: 0, beatsPerBar: 4, fps: 30, seed: 0, events: () => [], marker: () => NaN, noise: () => 0 }));
+      void evalKeys;
+      const ch = planChain(items as never, ctxOf(W, H, 'final'));
+      expect(ch.identity, id).toBe(false);
+      const r = await parity(ch.passes, { src }, g);
+      expect(r.diff.max / r.peak, `${id}: max=${r.diff.max}`).toBeLessThan(5e-4);
+    }
   });
 });

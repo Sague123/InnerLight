@@ -9,8 +9,8 @@
  *  • ударные (Shockwave, Beat Distortion) — в покое эффект выключен (сила 0, радиус 0), на каждый удар ключи `TimeRef`
  *    (метка или секунды) поднимают силу и гасят её. Как и у Motion FX: пока не запущены на ударах — ничего не искажают.
  */
-import { refAt, hitKeys, bellKeys, type Anchor, type Key } from './bind.js';
-import { DISTORTION_SPECS, normalizeParams, type EffectType, type ParamValues } from './params.js';
+import { refAt, hitKeys, bellKeys, evalKeys, type Anchor, type Key } from './bind.js';
+import { DISTORTION_SPECS, defaultsOf, normalizeParams, type EffectType, type ParamValues } from './params.js';
 
 export interface FxPresetItem { type: string; params: Record<string, unknown> }
 export interface FxPreset { id: string; name: string; items: FxPresetItem[] }
@@ -55,8 +55,8 @@ const DEFS: Def[] = [
     id: 'shockwave', name: 'Shockwave', continuous: false, previewTime: 0.28, decay: 0.7,
     description: 'Ударная волна от центра: расходящееся кольцо с кругами позади, лёгкая вспучивающая линза в центре. На каждый удар.',
     items: [
-      { type: 'ripple', params: { radius: 0, amplitude: 36, frequency: 11, decay: 2.2, width: 90, edge: 'clamp' }, scale: ['amplitude'] },
-      { type: 'bulgePinch', params: { radius: 420, strength: 0.22, edge: 'clamp' }, scale: ['strength'] },
+      { type: 'ripple', params: { radius: 0, amplitude: 64, frequency: 8, decay: 1.4, width: 80, edge: 'clamp' }, scale: ['amplitude'] },
+      { type: 'bulgePinch', params: { radius: 420, strength: 0.3, edge: 'clamp' }, scale: ['strength'] },
     ],
     bindings: [
       { item: 0, param: 'radius', kind: 'ramp', from: 0, to: 1700, duration: 0.7 },
@@ -156,7 +156,7 @@ export function rampKeys(hits: Anchor[], o: { from: number; to: number; duration
   hits.forEach((h, i) => {
     const next = hits[i + 1], gap = next ? at(next) - at(h) : Infinity;
     if (!(gap > 3 * eps)) throw new Error('удары ближе 3·eps друг к другу');
-    keys.push({ time: refAt(h, -eps), v: o.from });
+    keys.push({ time: refAt(h, -eps), v: o.from }, { time: refAt(h, 0), v: o.from });
     const top = Math.min(o.duration, gap - 3 * eps), v = o.from + ((o.to - o.from) * top) / o.duration;
     keys.push({ time: refAt(h, top), v });
     if (next) { if (top < gap - 3 * eps) keys.push({ time: refAt(next, -2 * eps), v }); }
@@ -195,4 +195,18 @@ export function launchOps(built: BuiltPreset, hits: Anchor[]): { keys: KeyOp[]; 
     keys.push({ item: b.item, param: b.param, keys: ks });
   }
   return { keys, exprs };
+}
+
+/**
+ * Значения параметров пресета в момент `t` (секунды родительского таймлайна) для запущенных ключей и выражений. Нужен тестам и отчёту:
+ * в проекте то же делает `evaluateParam`. `resolve` превращает TimeRef в секунды (метка → её текущее время), `evalExpr` считает выражение
+ * (в проекте — `src/core/expr.ts`; здесь подаётся снаружи, чтобы прототип не зависел от ядра).
+ */
+export function paramsAt(built: BuiltPreset, launch: { keys: KeyOp[]; exprs: ExprOp[] }, t: number, resolve: (r: Key['time']) => number, evalExpr: (expr: string, t: number, value: unknown) => number | number[]): FxPresetItem[] {
+  return built.preset.items.map((it, idx) => {
+    const params: Record<string, unknown> = { ...defaultsOf(it.type as EffectType), ...it.params };
+    for (const op of launch.keys.filter((o) => o.item === idx)) params[op.param] = evalKeys(op.keys, t, resolve);
+    for (const op of launch.exprs.filter((o) => o.item === idx)) params[op.param] = evalExpr(op.expr, t, params[op.param]);   // value = текущее значение параметра: по нему вектор/число приводится к форме параметра
+    return { type: it.type, params };
+  });
 }
