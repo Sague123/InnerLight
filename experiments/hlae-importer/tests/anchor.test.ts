@@ -27,7 +27,8 @@ describe('Depth Pick', () => {
     for (const mode of ['radial', 'planar'] as const) {
       const u = 0.4, { cam, depth } = frameAt(u, mode);
       const { px, py } = pixelOf(cam, MARKERS[0]!);
-      const a = depthPick({ frame: 40, camera: cam, px, py, depth, encoding: enc({ mode, modeSource: 'user' }), viewport: vp });
+      const a = depthPick({ frame: 40, camera: cam, px, py, depth, encoding: enc({ mode, modeSource: 'user', scaleSource: 'user' }), viewport: vp });
+      expect(a.encodingCheck).toMatchObject({ status: 'user' });
       const truth = truthAt(cam, px, py, u);
       expect(dist(a.source, truth)).toBeLessThan(0.01);
       expect(a.label).toBe('high');
@@ -43,7 +44,56 @@ describe('Depth Pick', () => {
     const p = { px: 20.5, py: 60.5 }; // у края кадра — разница radial/planar заметна
     const wrong = depthPick({ frame: 10, camera: cam, ...p, depth, encoding: enc({ mode: 'planar' }), viewport: vp });
     expect(dist(wrong.source, truthAt(cam, p.px, p.py, u))).toBeGreaterThan(5);
-    expect(wrong.issues.map((i) => i.code)).toContain('depth.mode.assumed');
+    expect(wrong.issues.map((i) => i.code)).toContain('depth.unconfirmed');
+    expect(wrong.label).toBe('low');
+    // на проверочных кадрах неверный режим не сходится, а верный — да: подсказка вместо «движущегося объекта»
+    const verify = [0.3, 0.6].map((v) => ({ frame: Math.round(v * 99), camera: cameraAt(v), depth: frameAt(v, 'radial').depth }));
+    const checked = depthPick({ frame: 10, camera: cam, ...p, depth, encoding: enc({ mode: 'planar' }), viewport: vp, verify });
+    expect(checked.issues.map((i) => i.code)).toContain('depth.encoding.suspect');
+    expect(checked.issues.find((i) => i.code === 'depth.encoding.suspect')!.message).toContain('по лучу');
+    expect(checked.encodingCheck!.status).toBe('unconfirmed');
+    expect(checked.label).toBe('low');
+  });
+
+  it('кодировка не подтверждена — точка предварительная; подтверждают человек, проверочные кадры или опорная точка', () => {
+    const u = 0.2, { cam, depth } = frameAt(u);
+    const p = pixelOf(cam, MARKERS[0]!); // стена, не в центре кадра
+    const bare = depthPick({ frame: 20, camera: cam, ...p, depth, encoding: enc(), viewport: vp });
+    expect(bare.encodingCheck!.status).toBe('unconfirmed');
+    expect(bare.confidence).toBeLessThanOrEqual(0.35);
+    expect(bare.label).toBe('low');
+    expect(depthPick({ frame: 20, camera: cam, ...p, depth, encoding: enc(), viewport: vp, confirmed: true }).label).toBe('high');
+    // проверочные кадры с движением камеры отличают верную кодировку от неверных (режим, масштаб ±10 %)
+    const verify = [0.05, 0.4].map((v) => ({ frame: Math.round(v * 99), camera: cameraAt(v), depth: frameAt(v).depth }));
+    const byFrames = depthPick({ frame: 20, camera: cam, ...p, depth, encoding: enc(), viewport: vp, verify });
+    expect(byFrames.encodingCheck!.status).toBe('frames');
+    expect(byFrames.label).toBe('high');
+    // опорная точка: триангуляция того же места по трём кадрам
+    const truth = truthAt(cam, p.px, p.py, u);
+    // то же место стены отмечено на трёх кадрах (клик с точностью 0.3 px)
+    const r = rng(7);
+    const views = [0, 0.5, 1].map((v) => { const c = cameraAt(v); const q = projectSource(c, truth, vp)!; return { frame: Math.round(v * 99), camera: c, px: q.x + r.gauss(0.3), py: q.y + r.gauss(0.3) }; });
+    const tri = triangulate({ viewport: vp, views, pixelSigma: 0.3 });
+    const ref = { point: tri.source, uncertainty: tri.uncertainty / 0.0254 };
+    const byRef = depthPick({ frame: 20, camera: cam, ...p, depth, encoding: enc(), viewport: vp, reference: ref });
+    expect(byRef.encodingCheck!.status, JSON.stringify([ref, byRef.issues, dist(ref.point, truth)])).toBe('reference');
+    expect(byRef.label).toBe('high');
+    // опорная точка в стороне — предупреждение, не подтверждение
+    const far = depthPick({ frame: 20, camera: cam, ...p, depth, encoding: enc(), viewport: vp, reference: { point: add(truth, [0, 0, 60]), uncertainty: 2 } });
+    expect(far.issues.map((i) => i.code)).toContain('depth.reference.mismatch');
+    expect(far.label).toBe('low');
+  });
+
+  it('пропущенный кадр глубины или строка камеры — отказ, а не точка по соседнему кадру', () => {
+    const { cam, depth } = frameAt(0.3);
+    const p = pixelOf(cam, MARKERS[0]!);
+    const noDepth = depthPick({ frame: 30, camera: cam, ...p, depth, encoding: enc(), viewport: vp, depthRef: { index: 29, held: true, heldFrom: 30 } });
+    expect(noDepth.label).toBe('rejected');
+    expect(noDepth.issues[0]!.code).toBe('depth.frame.missing');
+    expect(noDepth.source.every(Number.isNaN)).toBe(true);
+    const noCam = depthPick({ frame: 30, camera: cam, ...p, depth, encoding: enc(), viewport: vp, cameraHeld: true });
+    expect(noCam.issues[0]!.code).toBe('depth.camera.missing');
+    expect(depthPick({ frame: 30, camera: cam, ...p, depth, encoding: enc(), viewport: vp, depthRef: { index: 30, held: false, heldFrom: null } }).label).not.toBe('rejected');
   });
 
   it('небо (значение на границе depthValMax) — отказ; край колонны — предупреждение и низкая уверенность', () => {
@@ -73,6 +123,7 @@ describe('Depth Pick', () => {
     const still = depthPick({ frame: 45, camera: k0.cam, ...pixelOf(k0.cam, MARKERS[0]!), depth: k0.depth, encoding: enc(), viewport: vp, verify });
     expect(still.consistency.length).toBe(2);
     expect(still.consistency.every((c) => c.relDepthError < 0.01)).toBe(true);
+    expect(still.encodingCheck!.status).toBe('frames');
     expect(still.label).toBe('high');
   });
 

@@ -109,6 +109,11 @@ export function parseCam(text: string, file = '.cam', opts: CamParseOptions = {}
 
   // fov: v2 и v1 без scaleFov / с alienSwarm — уже горизонтальный FOV кадра; v1 с «none» — сырой FOV движка (неоднозначно)
   let fovMode: FovMode = opts.fovMode ?? 'horizontal';
+  if (version === 2 && fovMode === 'engine4x3') {
+    // v2 хранит уже пересчитанный горизонтальный FOV кадра: второй пересчёт 4:3 раздул бы угол (90° → 106.26° при 16:9)
+    fovMode = 'horizontal';
+    issues.push(issue('warning', 'cam.fov.v2-no-rescale', 'Режим FOV «engine4x3» не применён: в версии 2 HLAE уже записал горизонтальный FOV кадра — повторный пересчёт 4:3 исказил бы угол', file));
+  }
   if (!opts.fovMode && version === 1 && scaleFov === 'none') {
     issues.push(issue('warning', 'cam.fov.ambiguous',
       'Файл версии 1 со «scaleFov none»: FOV записан без пересчёта. Если игра считает FOV для 4:3 (CS:GO), выберите режим FOV «engine4x3»', file));

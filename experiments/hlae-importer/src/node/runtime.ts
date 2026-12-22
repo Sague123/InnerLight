@@ -3,7 +3,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { CamTrack, parseCam } from '../core/cam.ts';
-import { sampleTake, type StreamClock, type TakeRuntime, type TakeSample } from '../core/clock.ts';
+import { sampleTake, tauOfDisplayFrame, type StreamClock, type TakeRuntime, type TakeSample } from '../core/clock.ts';
 import type { ImportPlan, SourceInfo, TakePlan } from '../core/types.ts';
 import { sequenceFile } from './frames.ts';
 
@@ -13,8 +13,13 @@ export interface OpenTake {
   camera: CamTrack | null;
   source(id: string): SourceInfo;
   /** Выборка take в момент τ + пути файлов кадров. */
-  sample(tau: number): TakeSample & { files: Record<string, string | null> };
+  sample(tau: number): OpenSample;
+  /** Выборка на показанный кадр k ведущего прохода (то, что человек видит как «кадр k»). */
+  sampleFrame(k: number): OpenSample;
 }
+
+export type OpenSample = TakeSample & { files: Record<string, string | null> };
+
 
 export function findTake(plan: ImportPlan, take?: string): TakePlan {
   if (!plan.takes.length) throw new Error('В плане нет take');
@@ -35,21 +40,25 @@ export async function openTake(t: TakePlan): Promise<OpenTake> {
   for (const p of t.passes) {
     const s = byId.get(p.source)!;
     if (!s.fps || !s.frameCount) continue;
-    streams[p.id] = { fps: s.fps, frameCount: s.frameCount, offsetFrames: p.offsetFrames, missing: s.missing, firstNumber: s.kind === 'sequence' ? s.firstNumber : null };
+    streams[p.id] = { fps: s.fps, frameCount: s.frameCount, start: p.start, missing: s.missing, firstNumber: s.kind === 'sequence' ? s.firstNumber : null };
   }
-  const runtime: TakeRuntime = { fps: t.clock.fps ?? 0, camera, streams };
+  // пропуски камеры держит CamTrack (и помечает held) — шкале камеры они не нужны
+  const cameraClock: StreamClock | null = camera && t.camera ? { fps: t.camera.fps, frameCount: t.camera.frameCount, start: t.camera.start, missing: [] } : null;
+  const sync = t.precomp.sync;
+  const runtime: TakeRuntime = { display: sync.display && streams[sync.display] ? sync.display : null, phase: sync.phase, camera, cameraClock, streams };
+  const sample = (tau: number): OpenSample => {
+    const smp = sampleTake(runtime, tau);
+    const files: Record<string, string | null> = {};
+    for (const p of t.passes) {
+      const ref = smp.passes[p.id];
+      const s = byId.get(p.source)!;
+      files[p.id] = !ref ? null : s.kind === 'sequence' ? sequenceFile(s, ref.fileNumber!) : `${s.path}#frame=${ref.index}`;
+    }
+    return { ...smp, files };
+  };
   return {
-    plan: t, runtime, camera,
+    plan: t, runtime, camera, sample,
     source: (id) => { const s = byId.get(id) ?? byId.get(t.passes.find((p) => p.id === id)?.source ?? ''); if (!s) throw new Error(`нет источника ${id}`); return s; },
-    sample(tau) {
-      const smp = sampleTake(runtime, tau);
-      const files: Record<string, string | null> = {};
-      for (const p of t.passes) {
-        const ref = smp.passes[p.id];
-        const s = byId.get(p.source)!;
-        files[p.id] = !ref ? null : s.kind === 'sequence' ? sequenceFile(s, ref.fileNumber!) : `${s.path}#frame=${ref.index}`;
-      }
-      return { ...smp, files };
-    },
+    sampleFrame: (k) => sample(tauOfDisplayFrame(runtime, k)),
   };
 }

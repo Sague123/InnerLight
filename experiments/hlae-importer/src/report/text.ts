@@ -46,7 +46,21 @@ export function layerTree(t: TakePlan): string {
   const tail = [`Сведение (снизу вверх): ${pc.formula}`];
   if (pc.fullFrameSpeed) tail.push(`Каждый кадр композиции — новый снятый кадр при скорости ≤ ${(pc.fullFrameSpeed * 100).toFixed(1)} % (${pc.fps}/${fmtFps(pc.sourceFps)})`);
   if (pc.requiresFx.length) tail.push(`Нужны эффекты из ветки FX: ${pc.requiresFx.join(', ')}`);
+  tail.push(syncText(t));
   return [head, ...lines, '', ...tail].join('\n');
+}
+
+const PHASE: Record<string, string> = { start: 'начало', center: 'середина', end: 'конец' };
+
+/** Как потоки привязаны к показанному кадру. */
+export function syncText(t: TakePlan): string {
+  const y = t.precomp.sync;
+  if (!y.display) return 'Синхронизация: ведущего прохода нет — все потоки берут кадр по времени take';
+  const name = t.passes.find((p) => p.id === y.display)?.name ?? y.display;
+  const head = `Синхронизация: по показанному кадру «${name}» ${fmtFps(y.displayFps)} fps`;
+  if (!y.finer.length) return `${head}; остальные потоки той же частоты или реже — кадр по времени`;
+  const fin = y.finer.map((f) => `${f.id === 'camera' ? 'камера' : t.passes.find((p) => p.id === f.id)?.name ?? f.id} ×${+f.perDisplayFrame.toFixed(3)}`).join(', ');
+  return `${head}; на его кадр — один кадр потоков ${fin}, фаза: ${PHASE[y.phase]}${y.phaseSource === 'default' ? ' (не подтверждена ⚠)' : ' (задана)'}`;
 }
 
 export function cameraText(t: TakePlan, s: CameraSummary | null): string {

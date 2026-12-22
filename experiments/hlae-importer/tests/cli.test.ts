@@ -78,9 +78,31 @@ describe('CLI', () => {
     const r = await cli('sample', path.join(acc, 'rec_500fps'), '--take', 'take0000', '--frame', '42');
     expect(r.code, r.err).toBe(0);
     const s = JSON.parse(r.out);
-    expect(s.takeFrame).toBe(42);
+    expect(s.displayFrame).toBe(42);
     expect(s.camera.frame).toBe(42);
     for (const p of Object.values(s.passes) as { index: number }[]) expect(p.index).toBe(42);
+  });
+
+  it('разные частоты: --phase, --stream-offset, --stream-fps; кадр k — показанный кадр видео', async () => {
+    const dir = path.join(acc, 'rec_mixed');
+    const def = await cli('scan', dir);
+    expect(def.out).toContain('sync.phase.unknown');
+    expect(def.out).toMatch(/Синхронизация: по показанному кадру «normal» 60 fps; .*камера ×5.*фаза: начало \(не подтверждена/);
+    const s = JSON.parse((await cli('sample', dir, '--frame', '9', '--phase', 'center')).out);
+    expect(s).toMatchObject({ displayFrame: 9, phase: 'center', phaseSource: 'user', camera: { frame: 47 } });
+    expect(s.passes['pass-depth']).toMatchObject({ index: 46, held: true, heldFrom: 47 });
+    const off = JSON.parse((await cli('sample', dir, '--frame', '3', '--phase', 'center', '--stream-offset', 'depth=1f')).out);
+    expect(off.passes['pass-depth'].index).toBe(16);
+    const plan = JSON.parse((await cli('scan', dir, '--json', '--stream-fps', 'depth=60')).out) as ImportPlan;
+    expect(plan.takes[0]!.issues.map((i) => i.code)).toContain('pass.duration.mismatch');
+    const bad = await cli('scan', dir, '--stream-offset', 'depth=abc');
+    expect(bad.code).toBe(1);
+    // Depth Pick на кадре 9: кадр глубины 47 пропущен — отказ (код 1)
+    const k = 9, cam = takeCamera({ frames: 150 }, 5 * k + 2);
+    const q = projectSource(cam, MARKERS[0]!, { w: 320, h: 180 })!;
+    const a = await cli('anchor', dir, '--phase', 'center', '--depth', '--frame', String(k), '--px', String(Math.floor(q.x) + 0.5), '--py', String(Math.floor(q.y) + 0.5));
+    expect(a.code).toBe(1);
+    expect(a.out).toContain('depth.frame.missing');
   });
 
   it('anchor --depth: Null в точке метки на стене', async () => {

@@ -24,13 +24,21 @@ export interface DepthEncoding {
   modeSource: 'default' | 'user';
   /** Множитель к значению → юниты Source (для EXR — 1). */
   scale: number;
+  /**
+   * Откуда известен масштаб: assumed — по документации HLAE (EXR depthF в юнитах), на реальной записи не проверено;
+   * unknown — нормализованная глубина без depthValMax; user — задан или подтверждён человеком.
+   */
+  scaleSource: 'assumed' | 'unknown' | 'user';
   /** Диапазон зажима HLAE (depthVal, depthValMax), если известен. null — не задан / near-far игры. */
   clampMin: number | null;
   clampMax: number | null;
 }
 
 export const defaultExrEncoding = (channel: string, pixelType: DepthEncoding['pixelType']): DepthEncoding =>
-  ({ kind: 'exr-float', channel, pixelType, mode: 'radial', modeSource: 'default', scale: 1, clampMin: null, clampMax: null });
+  ({ kind: 'exr-float', channel, pixelType, mode: 'radial', modeSource: 'default', scale: 1, scaleSource: 'assumed', clampMin: null, clampMax: null });
+
+/** Режим и масштаб известны не из догадки: точку по глубине можно считать уверенной. */
+export const encodingConfirmed = (e: DepthEncoding) => e.modeSource === 'user' && e.scaleSource === 'user';
 
 export interface DepthFrame { width: number; height: number; data: Float32Array }
 
@@ -68,6 +76,24 @@ export function sampleDepth(f: DepthFrame, enc: DepthEncoding, px: number, py: n
   if (clamped) return { value: raw, raw, spread, clamped, valid: false, reason: 'глубина на границе диапазона depthVal/depthValMax — настоящее расстояние неизвестно' };
   // в центре окна берём сам пиксель, если окно однородно; на краю — медиану не подставляем молча: решает уверенность
   return { value: raw, raw, spread, clamped, valid: true };
+}
+
+/**
+ * Глубина в субпиксельной точке: билинейно по четырём центрам пикселей (для проверки точки на других кадрах — так
+ * шум выборки много меньше разницы между верной и неверной кодировкой). Если кто-то из соседей без глубины — NaN.
+ */
+export function sampleDepthBilinear(f: DepthFrame, enc: DepthEncoding, px: number, py: number, vp: Viewport): number {
+  const x = (px * f.width) / vp.w - 0.5, y = (py * f.height) / vp.h - 0.5;
+  const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  if (x0 < 0 || y0 < 0 || x0 + 1 >= f.width || y0 + 1 >= f.height) return NaN;
+  const v = (i: number, j: number) => {
+    const d = f.data[j * f.width + i]! * enc.scale;
+    const eps = 1e-4;
+    if (!Number.isFinite(d) || d <= 0) return NaN;
+    if ((enc.clampMin !== null && d <= enc.clampMin * (1 + eps)) || (enc.clampMax !== null && d >= enc.clampMax * (1 - eps))) return NaN;
+    return d;
+  };
+  return (v(x0, y0) * (1 - fx) + v(x0 + 1, y0) * fx) * (1 - fy) + (v(x0, y0 + 1) * (1 - fx) + v(x0 + 1, y0 + 1) * fx) * fy;
 }
 
 /**

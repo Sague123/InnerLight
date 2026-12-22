@@ -5,11 +5,11 @@
 import { CamTrack, type CamFile } from './cam.ts';
 import { classifySource } from './classify.ts';
 import { DEFAULT_WORLD, toSceneCamera, type WorldTransform } from './coords.ts';
-import { defaultExrEncoding, type DepthEncoding } from './depth.ts';
+import { defaultExrEncoding, encodingConfirmed, type DepthEncoding } from './depth.ts';
 import { issue, type Issue } from './issues.ts';
 import {
   PLAN_SCHEMA, ROLE_LABELS, type CameraPlan, type DepthPlan, type ImportOptions, type ImportPlan, type LayerPlan, type PassPlan,
-  type PassRole, type PrecompPlan, type ProxyPlan, type SourceInfo, type TakePlan,
+  type PassRole, type PrecompPlan, type ProxyPlan, type SourceInfo, type StreamOverride, type SyncPlan, type TakePlan,
 } from './types.ts';
 
 export interface TakeScan {
@@ -30,12 +30,18 @@ const MAX_COMP_FPS = 240; // схема InnerLight: LocalComposition.fps ≤ 240
 const slug = (s: string) => s.replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '') || 'x';
 const rel = (a: number, b: number) => Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-12);
 
-/** Ручная роль по ключам: `take/проход`, `проход`, rel-путь источника, `проход/настройка`. */
+/** Ключи ручных настроек потока: `take/проход`, rel-путь источника, `take/rel`, `проход/настройка`, `проход`. */
+const keysOf = (take: string, s: SourceInfo) => [`${take}/${s.pass}`, s.rel, `${take}/${s.rel}`, s.setting ? `${s.pass}/${s.setting}` : '', s.pass].filter(Boolean);
+
 function manualRole(assign: ImportOptions['assign'], take: string, s: SourceInfo): PassRole | null {
   if (!assign) return null;
-  for (const k of [`${take}/${s.pass}`, s.rel, `${take}/${s.rel}`, s.setting ? `${s.pass}/${s.setting}` : '', s.pass]) {
-    if (k && assign[k]) return assign[k]!;
-  }
+  for (const k of keysOf(take, s)) if (assign[k]) return assign[k]!;
+  return null;
+}
+
+function overrideFor(streams: ImportOptions['streams'], take: string, s: SourceInfo): StreamOverride | null {
+  if (!streams) return null;
+  for (const k of keysOf(take, s)) if (streams[k]) return streams[k]!;
   return null;
 }
 
@@ -55,7 +61,7 @@ export function buildTakePlan(scan: TakeScan, opts: ImportOptions = {}): TakePla
     const c = manual ? { role: manual, confidence: 1, reason: 'назначено вручную' } : classifySource(s);
     return {
       id: `pass-${slug(s.setting ? `${s.pass}-${s.setting}` : s.pass)}`, name: s.setting ? `${s.pass} (${s.setting})` : s.pass,
-      source: s.id, role: c.role, roleSource: manual ? 'manual' : 'auto', confidence: c.confidence, reason: c.reason, offsetFrames: 0,
+      source: s.id, role: c.role, roleSource: manual ? 'manual' : 'auto', confidence: c.confidence, reason: c.reason, start: 0, startSource: 'aligned',
     };
   });
   // одинаковые id (две папки с одним именем в разных местах) — нумеруем
@@ -67,46 +73,124 @@ export function buildTakePlan(scan: TakeScan, opts: ImportOptions = {}): TakePla
   }
   const passOf = (s: SourceInfo) => passes.find((p) => p.source === s.id)!;
 
-  /* ── время take ── */
+  /* ── время: у каждого потока своя шкала (FPS, сдвиг, кадры) ── */
   const cam = scan.cam;
   const camOk = !!cam && !cam.issues.some((i) => i.level === 'error') && !!cam.timing && cam.timing.fps > 0;
   if (cam && !camOk && cam.timing?.fps !== 0) issues.push(issue('error', 'take.camera.unusable', 'Камера не импортируется: в файле .cam ошибки (см. ниже)', scan.camSource ?? undefined));
   for (const i of cam?.issues ?? []) issues.push({ ...i, where: i.where ?? scan.camSource ?? undefined } as Issue);
-  const videos = media.filter((s) => s.kind === 'video' && s.fps);
-  const refVideo = videos.find((s) => ['beauty', 'world'].includes(passOf(s).role)) ?? videos[0];
-  let fps: number | null = null;
-  let fpsSource: TakePlan['clock']['fpsSource'] = null;
-  if (camOk) { fps = cam!.timing!.fps; fpsSource = 'camera-timestamps'; }
-  else if (refVideo) { fps = refVideo.fps; fpsSource = 'video-in-take'; }
-  else if (opts.fps) { fps = opts.fps; fpsSource = 'user'; }
-  if (!fps && media.length) issues.push(issue('error', 'take.fps.unknown', 'FPS записи неизвестен: нет камеры и видео. Укажите FPS записи вручную (--fps); FPS проекта для этого не используется'));
-  if (opts.fps && fps && fpsSource !== 'user' && rel(opts.fps, fps) > 1e-3) {
-    issues.push(issue('warning', 'take.fps.override-ignored', `Указан FPS ${opts.fps}, но по ${fpsSource === 'camera-timestamps' ? 'меткам камеры' : 'видео'} запись идёт с ${fps.toFixed(3)} fps — берём фактический`));
-  }
+  const camFps = camOk ? cam!.timing!.fps : null;
+  const camFrames = camOk ? cam!.timing!.frameCount : null;
 
+  // ручной FPS по потокам — раньше всего: от него зависят наследование и длительности
+  for (const s of media) {
+    const ov = overrideFor(opts.streams, take, s);
+    if (!ov?.fps) continue;
+    if (s.fps && rel(s.fps, ov.fps) > 1e-3) {
+      issues.push(issue('warning', 'pass.fps.user', `«${s.pass}»: FPS ${ov.fps} задан вручную, а по ${s.kind === 'video' ? 'меткам видео' : 'файлу'} ${s.fps.toFixed(3)}. Берём заданный`, s.rel));
+    }
+    s.fps = ov.fps; s.fpsSource = 'user';
+  }
+  // у последовательностей своего FPS нет: берём у потока той же длительности — у кого столько же кадров
+  const rates: { label: string; fps: number; frames: number; source: 'inherited-camera' | 'inherited-video' }[] = [];
+  if (camOk) rates.push({ label: 'камеры', fps: camFps!, frames: camFrames!, source: 'inherited-camera' });
+  for (const v of media.filter((x) => x.kind === 'video' && x.fps && x.frameCount && x.fpsSource !== 'user')) rates.push({ label: `видео «${v.pass}»`, fps: v.fps!, frames: v.frameCount!, source: 'inherited-video' });
   const inherited: string[] = [];
   for (const s of media) {
-    if (s.kind === 'sequence' && s.fps == null && fps) { s.fps = fps; s.fpsSource = fpsSource; inherited.push(s.pass); }
-    if (s.fps && fps && rel(s.fps, fps) > 1e-3) {
-      issues.push(issue('warning', 'pass.fps.mismatch', `«${s.pass}»: ${s.fps} fps, а запись — ${fps.toFixed(3)} fps. FPS не подменяется: кадры будут браться по времени, проверьте запись`, s.rel));
+    if (s.kind !== 'sequence' || s.fps != null || !s.frameCount) continue;
+    const match = rates.find((r) => Math.abs(r.frames - s.frameCount!) <= 1);
+    if (match) {
+      s.fps = match.fps; s.fpsSource = match.source;
+      inherited.push(`${s.pass} ← ${match.label} ${match.fps.toFixed(3)}`);
+    } else if (opts.fps) {
+      s.fps = opts.fps; s.fpsSource = 'user';
+    } else if (rates.length) {
+      const g = rates[0]!;
+      s.fps = g.fps; s.fpsSource = g.source;
+      issues.push(issue('warning', 'seq.fps.guess', `«${s.pass}»: ${s.frameCount} кадров — не совпадает ни с одним потоком (${rates.map((r) => `${r.label}: ${r.frames}`).join(', ')}). FPS взят у ${g.label} (${g.fps.toFixed(3)}) предположительно — проверьте и задайте --stream-fps ${s.pass}=N`, s.rel));
     }
   }
   if (inherited.length) {
-    issues.push(issue('info', 'seq.fps.inherited', `У последовательностей кадров нет своего FPS — взят FPS записи ${fps!.toFixed(3)} (${fpsSource === 'camera-timestamps' ? 'по меткам камеры' : fpsSource === 'user' ? 'указан вручную' : 'по видео take'}): ${inherited.join(', ')}`));
+    issues.push(issue('info', 'seq.fps.inherited', `У последовательностей кадров нет своего FPS — взят у потока с тем же числом кадров: ${inherited.join('; ')}. Если неверно — --stream-fps проход=N`));
   }
-  const camFrames = camOk ? cam!.timing!.frameCount : null;
-  const frameCount = camFrames ?? Math.max(0, ...media.map((s) => s.frameCount ?? 0));
-  for (const s of media) {
-    if (camFrames != null && s.frameCount != null) {
-      const d = s.frameCount - camFrames;
-      if (Math.abs(d) > 1) issues.push(issue('warning', 'pass.frames.mismatch', `«${s.pass}»: ${s.frameCount} кадров, в камере ${camFrames}. Проверьте, что это одна запись`, s.rel));
-      else if (d !== 0) issues.push(issue('info', 'pass.frames.off-by-one', `«${s.pass}»: ${s.frameCount} кадров, в камере ${camFrames} (разница в кадр — крайний кадр будет держаться)`, s.rel));
+  const videos = media.filter((s) => s.kind === 'video' && s.fps);
+  const refVideo = videos.find((s) => ['beauty', 'world'].includes(passOf(s).role)) ?? videos[0];
+  if (!camOk && !refVideo && !opts.fps && media.some((s) => !s.fps)) {
+    issues.push(issue('error', 'take.fps.unknown', 'FPS записи неизвестен: нет камеры и видео. Укажите FPS записи (--fps) или потоков (--stream-fps); FPS проекта для этого не используется'));
+  }
+  const actual = camFps ?? refVideo?.fps ?? null;
+  if (opts.fps && actual && rel(opts.fps, actual) > 1e-3) {
+    issues.push(issue('warning', 'take.fps.override-ignored', `Указан FPS ${opts.fps}, но по ${camFps ? 'меткам камеры' : 'видео'} запись идёт с ${actual.toFixed(3)} fps — берём фактический (FPS отдельного потока — --stream-fps)`));
+  }
+
+  // сдвиги: по умолчанию все потоки начинаются с начала записи (так пишет HLAE); иначе — вручную
+  for (const p of passes) {
+    const s = byId.get(p.source)!;
+    const ov = overrideFor(opts.streams, take, s);
+    if (ov?.offset != null) { p.start = ov.offset; p.startSource = 'user'; }
+    else if (ov?.offsetFrames != null) {
+      if (s.fps) { p.start = ov.offsetFrames / s.fps; p.startSource = 'user'; }
+      else issues.push(issue('warning', 'pass.offset.no-fps', `«${s.pass}»: сдвиг в кадрах не применён — у потока нет FPS`, s.rel));
     }
-    if (s.kind === 'video' && s.startTime && s.fps && Math.abs(s.startTime) * s.fps >= 0.5) {
-      s.issues.push(issue('info', 'video.start', `Видео начинается с ${s.startTime.toFixed(3)} с в контейнере — кадр 0 take = первый кадр файла`, s.rel));
+    if (s.kind === 'video' && s.startTime && s.fps && Math.abs(s.startTime) * s.fps >= 0.5 && p.startSource !== 'user') {
+      issues.push(issue('warning', 'video.start', `«${s.pass}»: первый кадр в контейнере на ${s.startTime.toFixed(3)} с. Считаем, что он совпадает с началом записи (HLAE пишет все потоки с одного кадра); если видео начато позже — --stream-offset ${s.pass}=${+s.startTime.toFixed(6)}`, s.rel));
     }
   }
-  const duration = fps ? frameCount / fps : 0;
+  const camOv = opts.streams?.[`${take}/camera`] ?? opts.streams?.camera;
+  const camStart = camOv?.offset ?? (camOv?.offsetFrames != null && camFps ? camOv.offsetFrames / camFps : 0);
+
+  /* ── ведущий проход и фаза ── */
+  const split = passes.some((p) => p.role === 'world');
+  const prefer: PassRole[] = [...(split ? ['world'] as PassRole[] : ['beauty'] as PassRole[]), 'world', 'beauty', 'players', 'weapons', 'viewmodel', 'particles', 'hud'];
+  let displayPass: PassPlan | null = null;
+  for (const r of prefer) { displayPass = passes.find((p) => p.role === r && byId.get(p.source)!.fps && byId.get(p.source)!.frameCount) ?? null; if (displayPass) break; }
+  const display = displayPass ? byId.get(displayPass.source)! : null;
+  const displayFps = display?.fps ?? null;
+  const phase = opts.phase ?? 'start';
+  const phaseSource: SyncPlan['phaseSource'] = opts.phase ? 'user' : 'default';
+  const finer: SyncPlan['finer'] = [];
+  if (displayFps) {
+    if (camFps && camFps > displayFps * (1 + 1e-3)) finer.push({ id: 'camera', fps: camFps, perDisplayFrame: camFps / displayFps });
+    for (const p of passes) {
+      const s = byId.get(p.source)!;
+      if (p !== displayPass && s.fps && s.fps > displayFps * (1 + 1e-3)) finer.push({ id: p.id, fps: s.fps, perDisplayFrame: s.fps / displayFps });
+    }
+  }
+  if (finer.length) {
+    const names = finer.map((f) => `${f.id === 'camera' ? 'камера' : passes.find((p) => p.id === f.id)!.name} ${f.fps.toFixed(3)} fps (${+f.perDisplayFrame.toFixed(3)} на кадр)`).join(', ');
+    if (phaseSource === 'default') {
+      issues.push(issue('warning', 'sync.phase.unknown', `Ведущий проход «${displayPass!.name}» ${displayFps!.toFixed(3)} fps реже потоков: ${names}. Какой из их кадров соответствует кадру «${displayPass!.name}» (начало, середина или конец выдержки), в файлах не записано — взято начало. Если видео писали с размытием (sampler) — выберите середину (--phase center); сверьте по точке привязки`));
+    } else {
+      issues.push(issue('info', 'sync.phase', `Кадры потоков ${names} берутся по фазе «${phase}» кадра «${displayPass!.name}» (задано вручную)`));
+    }
+    for (const f of finer) if (Math.abs(f.perDisplayFrame - Math.round(f.perDisplayFrame)) > 1e-3) {
+      issues.push(issue('warning', 'sync.ratio.fractional', `${f.id === 'camera' ? 'Камера' : `«${f.id}»`}: ${+f.perDisplayFrame.toFixed(4)} кадров на кадр ведущего — не целое; на разных кадрах попадёт разное число, берётся ближайший по фазе без смешивания`));
+    }
+  }
+  const sync: SyncPlan = { display: displayPass?.id ?? null, displayFps, phase, phaseSource, finer };
+
+  /* ── длительности потоков: сравниваем время, а не число кадров (при разном FPS) ── */
+  type Span = { name: string; where?: string; start: number; fps: number; frames: number };
+  const spans: Span[] = [];
+  if (camOk) spans.push({ name: 'камера', where: scan.camSource ?? undefined, start: camStart, fps: camFps!, frames: camFrames! });
+  for (const p of passes) { const s = byId.get(p.source)!; if (s.fps && s.frameCount) spans.push({ name: p.name, where: s.rel, start: p.start, fps: s.fps, frames: s.frameCount }); }
+  const refSpan = display ? spans.find((x) => x.where === display.rel)! : spans[0];
+  const dur = (x: Span) => x.frames / x.fps;
+  if (refSpan) for (const x of spans) {
+    if (x === refSpan) continue;
+    const d0 = refSpan.start + dur(refSpan), d1 = x.start + dur(x);
+    const tol = 1 / Math.min(x.fps, refSpan.fps);
+    const diff = Math.abs(d1 - d0);
+    const what = (y: Span) => `${y.frames} кадров / ${+y.fps.toFixed(3)} fps = ${dur(y).toFixed(3)} с${y.start ? ` от ${y.start.toFixed(3)} с` : ''}`;
+    if (diff > tol * 1.001 + 1e-9) {
+      issues.push(issue('warning', 'pass.duration.mismatch', `«${x.name}»: ${what(x)}, а «${refSpan.name}»: ${what(refSpan)} — конец расходится на ${diff.toFixed(3)} с. Проверьте FPS (--stream-fps), сдвиг (--stream-offset) и что это одна запись`, x.where));
+    } else if (diff > 1e-9) {
+      issues.push(issue('info', 'pass.duration.edge', `«${x.name}» заканчивается на ${diff.toFixed(4)} с ${d1 > d0 ? 'позже' : 'раньше'} «${refSpan.name}» (меньше кадра) — на краю держится крайний кадр`, x.where));
+    }
+  }
+  const fps = displayFps ?? camFps ?? refVideo?.fps ?? opts.fps ?? null;
+  const fpsSource: TakePlan['clock']['fpsSource'] = display ? display.fpsSource : camOk ? 'camera-timestamps' : opts.fps ? 'user' : null;
+  const frameCount = display?.frameCount ?? camFrames ?? Math.max(0, ...media.map((s) => s.frameCount ?? 0));
+  const duration = spans.length ? Math.max(...spans.map((x) => x.start + dur(x))) : 0;
 
   /* ── размер кадра и камера ── */
   const sized = media.filter((s) => s.w && s.h);
@@ -125,7 +209,7 @@ export function buildTakePlan(scan: TakeScan, opts: ImportOptions = {}): TakePla
     const s0 = track.at(0);
     camera = {
       source: scan.camSource!, path: scan.camPath!, version: cam!.version, fovMode: cam!.fovMode, fps: cam!.timing!.fps, nominalFps: cam!.timing!.nominalFps,
-      frameCount: cam!.timing!.frameCount, missing: cam!.timing!.missing, aspect, aspectSource, gameTime0: cam!.timing!.t0, world,
+      frameCount: cam!.timing!.frameCount, missing: cam!.timing!.missing, aspect, aspectSource, gameTime0: cam!.timing!.t0, start: camStart, world,
       first: s0 ? toSceneCamera(s0.camera, aspect, world) : null, keys: 'hold-per-source-frame',
     };
     if (camera.first?.nearVertical) issues.push(issue('info', 'camera.vertical', 'Камера смотрит почти вертикально: поворот передаётся кватернионом, а не целью'));
@@ -142,22 +226,25 @@ export function buildTakePlan(scan: TakeScan, opts: ImportOptions = {}): TakePla
     if (s.format === 'exr') {
       enc = defaultExrEncoding(s.exr?.depthChannel ?? 'Z', (s.exr?.pixelType as DepthEncoding['pixelType']) ?? 'unknown');
       if (s.exr && !s.exr.depthChannel) issues.push(issue('warning', 'depth.channel', `В EXR «${s.pass}» не найден канал глубины (есть: ${s.exr.channels.join(', ')})`, s.rel));
+      if (opts.depthScale) { enc.scale = opts.depthScale; enc.scaleSource = 'user'; }
     } else {
-      enc = { kind: 'normalized', channel: 'Y', pixelType: s.format === 'exr' ? 'unknown' : /10|prores|444/i.test(s.codec ?? '') ? '10bit' : '8bit', mode: 'radial', modeSource: 'default', scale: opts.depthScale ?? 0, clampMin: null, clampMax: null };
+      enc = { kind: 'normalized', channel: 'Y', pixelType: /10|prores|444/i.test(s.codec ?? '') ? '10bit' : '8bit', mode: 'radial', modeSource: 'default', scale: opts.depthScale ?? 0, scaleSource: opts.depthScale ? 'user' : 'unknown', clampMin: null, clampMax: null };
       if (!opts.depthScale) issues.push(issue('warning', 'depth.scale.unknown', `Глубина «${s.pass}» записана нормализованной картинкой (${s.format}): без depthValMax записи (--depth-scale) точку по ней не поставить. Лучше EXR (captureType depthF)`, s.rel));
       else issues.push(issue('info', 'depth.normalized', `Глубина «${s.pass}» нормализованная: значение × ${opts.depthScale} юнитов, точность ниже EXR`, s.rel));
     }
     if (opts.depthMode) { enc.mode = opts.depthMode; enc.modeSource = 'user'; }
-    else if (!modeWarned) {
+    if (opts.depthConfirm) { enc.modeSource = 'user'; if (enc.scaleSource === 'assumed') enc.scaleSource = 'user'; }
+    if (!encodingConfirmed(enc) && !modeWarned) {
       modeWarned = true;
-      issues.push(issue('info', 'depth.mode.default', 'Режим глубины в файле не записан: считаем «linear» (расстояние по лучу), как в примере HLAE для EXR. Если писали pyramidalLinear — выберите «по оси» (--depth-mode planar)', s.rel));
+      const unknown = [enc.modeSource !== 'user' ? `режим (взят «${enc.mode === 'radial' ? 'linear — по лучу' : 'pyramidalLinear — по оси'}»)` : '', enc.scaleSource !== 'user' ? `масштаб (${enc.scaleSource === 'assumed' ? '1 значение = 1 юнит, по документации HLAE' : 'неизвестен'})` : ''].filter(Boolean).join(' и ');
+      issues.push(issue('warning', 'depth.unconfirmed', `Глубина «${s.pass}»: в файле не записаны ${unknown}. До подтверждения (--depth-mode, --depth-scale, --depth-confirm) или проверки по другим кадрам / триангуляции точки Depth Pick — предварительные`, s.rel));
     }
     if (opts.depthClamp) { enc.clampMin = opts.depthClamp.min; enc.clampMax = opts.depthClamp.max; }
     depth.push({ pass: p.id, encoding: enc });
   }
 
   /* ── слои прекомпа ── */
-  const precomp = buildPrecomp(take, passes, byId, sources, { fps, projectFps, duration, w: ref?.w ?? Math.round(1080 * aspect), h: ref?.h ?? 1080, camera, issues });
+  const precomp = buildPrecomp(take, passes, byId, sources, { fps: displayFps, projectFps, duration, w: ref?.w ?? Math.round(1080 * aspect), h: ref?.h ?? 1080, camera, issues, sync });
 
   /* ── прокси ── */
   const proxies: ProxyPlan[] = [];
@@ -182,7 +269,7 @@ export function buildTakePlan(scan: TakeScan, opts: ImportOptions = {}): TakePla
   };
 }
 
-interface PrecompCtx { fps: number | null; projectFps: number; duration: number; w: number; h: number; camera: CameraPlan | null; issues: Issue[] }
+interface PrecompCtx { fps: number | null; projectFps: number; duration: number; w: number; h: number; camera: CameraPlan | null; issues: Issue[]; sync: SyncPlan }
 
 /**
  * Порядок сведения (снизу вверх), по схеме HLAE для CS2:
@@ -190,7 +277,8 @@ interface PrecompCtx { fps: number | null; projectFps: number; duration: number;
  * Если мира нет — основа кадр «normal», а игроки/оружие/руки с альфой ложатся поверх 3D-объектов (закрывают их).
  */
 function buildPrecomp(take: string, passes: PassPlan[], byId: Map<string, SourceInfo>, sources: SourceInfo[], c: PrecompCtx): PrecompPlan {
-  const time = (p: PassPlan): LayerPlan['time'] => ({ clock: 'take', fps: byId.get(p.source)?.fps ?? c.fps, offsetFrames: p.offsetFrames, frameBlend: 'nearest' });
+  const follow = (id: string): 'self' | 'display' => (c.sync.display && c.sync.display !== id ? 'display' : 'self');
+  const time = (p: PassPlan): LayerPlan['time'] => ({ clock: 'take', fps: byId.get(p.source)?.fps ?? null, start: p.start, frameBlend: 'nearest', follow: follow(p.id) });
   const media = (p: PassPlan, o: Partial<LayerPlan> = {}): LayerPlan => ({
     id: p.id, name: `${ROLE_LABELS[p.role]} — ${p.name}`, kind: 'media', role: p.role, source: p.source, inputs: [], fx: null,
     blend: 'normal', visible: true, data: false, time: time(p), note: null, ...o,
@@ -233,9 +321,9 @@ function buildPrecomp(take: string, passes: PassPlan[], byId: Map<string, Source
   for (const p of [...(pb.length && pw.length ? [] : [...pb, ...pw])]) top.push(media(p, { visible: false, note: 'нет пары — скрыт' }));
   for (const p of of('unknown')) top.push(media(p, { visible: false, note: 'роль не назначена' }));
   // камера и звук
-  if (c.camera) top.unshift({ id: 'camera', name: `Камера HLAE (${c.camera.source})`, kind: 'camera', role: null, source: c.camera.source, inputs: [], fx: null, blend: 'normal', visible: true, data: false, time: { clock: 'take', fps: c.camera.fps, offsetFrames: 0, frameBlend: 'nearest' }, note: 'поза ровно по кадрам записи, без сглаживания' });
+  if (c.camera) top.unshift({ id: 'camera', name: `Камера HLAE (${c.camera.source})`, kind: 'camera', role: null, source: c.camera.source, inputs: [], fx: null, blend: 'normal', visible: true, data: false, time: { clock: 'take', fps: c.camera.fps, start: c.camera.start, frameBlend: 'nearest', follow: follow('camera') }, note: c.sync.display && c.sync.finer.some((f) => f.id === 'camera') ? `поза ровно по кадрам записи, без сглаживания; на показанный кадр «${passes.find((p) => p.id === c.sync.display)?.name}» — одна поза (фаза ${c.sync.phase})` : 'поза ровно по кадрам записи, без сглаживания' });
   top.unshift({ id: 'anchors', name: 'Точки привязки (Null)', kind: 'null-group', role: null, source: null, inputs: [], fx: null, blend: 'normal', visible: true, data: false, time: null, note: 'пусто: добавляются Depth Pick / Triangulation' });
-  for (const a of sources.filter((s) => s.kind === 'audio')) top.push({ id: `audio-${slug(a.pass)}`, name: `Звук — ${a.rel}`, kind: 'audio', role: null, source: a.id, inputs: [], fx: null, blend: 'normal', visible: true, data: false, time: { clock: 'take', fps: null, offsetFrames: 0, frameBlend: 'nearest' }, note: 'звук записи (startmovie wav) идёт от кадра 0' });
+  for (const a of sources.filter((s) => s.kind === 'audio')) top.push({ id: `audio-${slug(a.pass)}`, name: `Звук — ${a.rel}`, kind: 'audio', role: null, source: a.id, inputs: [], fx: null, blend: 'normal', visible: true, data: false, time: { clock: 'take', fps: null, start: 0, frameBlend: 'nearest', follow: 'self' }, note: 'звук записи (startmovie wav) идёт от начала take' });
 
   const names = (rs: PassRole[]) => of(...rs).map((p) => p.name).join(' | ');
   const base = split ? names(['world']) : names(['beauty']) || 'чёрный фон';
@@ -250,7 +338,7 @@ function buildPrecomp(take: string, passes: PassPlan[], byId: Map<string, Source
   return {
     name: `HLAE ${take}`, kind: '3d', w: c.w, h: c.h, fps, sourceFps: c.fps, duration: c.duration,
     fullFrameSpeed: c.fps && c.fps > fps ? fps / c.fps : null,
-    layers: top, insertSlot: 'slot-3d', formula, requiresFx,
+    layers: top, insertSlot: 'slot-3d', formula, requiresFx, sync: c.sync,
   };
 }
 

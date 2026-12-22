@@ -39,8 +39,11 @@ describe('500 fps: видео + камера + глубина, нескольк�
   it('два take, у каждого — 3D-прекомп, FPS источника не подменён FPS проекта', () => {
     expect(plan.takes.map((t) => t.name)).toEqual(['take0000', 'take0001']);
     const t = plan.takes[0]!;
-    expect(t.clock.fpsSource).toBe('camera-timestamps');
+    // время take — по ведущему проходу (видео normal, метки кадров); камера той же частоты
+    expect(t.clock.fpsSource).toBe('container');
     expect(t.clock.fps).toBeCloseTo(500, 6);
+    expect(t.precomp.sync).toMatchObject({ display: 'pass-normal', finer: [] });
+    expect(t.camera!.fps).toBeCloseTo(500, 6);
     expect(t.clock.frameCount).toBe(100);
     expect(t.clock.duration).toBeCloseTo(0.2, 9);
     expect(t.precomp).toMatchObject({ kind: '3d', w: 320, h: 180, fps: 30 });
@@ -48,9 +51,10 @@ describe('500 fps: видео + камера + глубина, нескольк�
     expect(t.precomp.fullFrameSpeed).toBeCloseTo(30 / 500, 6);
     const v = src(t, 'normal');
     expect(v).toMatchObject({ kind: 'video', fps: 500, fpsSource: 'container', frameCount: 100, w: 320, h: 180, codec: 'mjpeg' });
-    expect(src(t, 'depth')).toMatchObject({ kind: 'sequence', format: 'exr', frameCount: 100, firstNumber: 0, fpsSource: 'camera-timestamps' });
+    expect(src(t, 'depth')).toMatchObject({ kind: 'sequence', format: 'exr', frameCount: 100, firstNumber: 0, fpsSource: 'inherited-camera' });
     expect(src(t, 'depth').exr).toMatchObject({ depthChannel: 'Z', compression: 'zip', pixelType: 'float' });
-    expect(t.issues.filter((i) => i.level !== 'info')).toEqual([]);
+    // единственное предупреждение: кодировка глубины не записана в файле (до подтверждения точки — предварительные)
+    expect(t.issues.filter((i) => i.level !== 'info').map((i) => i.code)).toEqual(['depth.unconfirmed']);
   });
 
   it('роли и слои: normal — основа, глубина — скрытые данные, ручная маска, камера, звук', () => {

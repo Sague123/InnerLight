@@ -5,6 +5,7 @@
  */
 import type { CameraSummary } from '../core/summary.ts';
 import { PASS_ROLES, ROLE_LABELS, type ImportPlan, type TakePlan } from '../core/types.ts';
+import { syncText } from './text.ts';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const fps = (f: number | null) => (f == null ? '—' : Number.isInteger(f) ? String(f) : f.toFixed(3));
@@ -56,7 +57,7 @@ function takeSection(t: TakePlan, cam: CameraSummary | null, i: number): string 
     <table class="passes"><thead><tr><th>Проход</th><th>Роль</th><th>Тип</th><th>Размер</th><th>FPS</th><th>Кадры</th><th>Длит.</th><th>Предупреждения</th></tr></thead><tbody>${rows}${camRow}</tbody></table>
     ${issues.length ? `<div class="box">${issues.map((x) => `<div class="w ${x.level}">${esc(x.message)}</div>`).join('')}</div>` : ''}
     <div class="cols">
-      <div><h3>Слои прекомпозиции «${esc(t.precomp.name)}»</h3><div class="sub">${t.precomp.w}×${t.precomp.h}, ${t.precomp.fps} fps проекта · источник ${fps(t.precomp.sourceFps)} fps${t.precomp.fullFrameSpeed ? ` · каждый снятый кадр — при скорости ≤ ${(t.precomp.fullFrameSpeed * 100).toFixed(1)} %` : ''}</div>
+      <div><h3>Слои прекомпозиции «${esc(t.precomp.name)}»</h3><div class="sub">${t.precomp.w}×${t.precomp.h}, ${t.precomp.fps} fps проекта · источник ${fps(t.precomp.sourceFps)} fps${t.precomp.fullFrameSpeed ? ` · каждый снятый кадр — при скорости ≤ ${(t.precomp.fullFrameSpeed * 100).toFixed(1)} %` : ''}</div><div class="sub">${esc(syncText(t))}</div>
         <ol class="tree">${tree}</ol><div class="formula">${esc(t.precomp.formula)}</div></div>
       <div><h3>Камера</h3>${cam ? cameraSvg(cam) : '<div class="sub">нет камеры</div>'}
         ${c ? `<dl><dt>Кадр 0</dt><dd>${c.position.map((v) => v.toFixed(2)).join(', ')} м</dd><dt>FOV</dt><dd>${cam ? `${cam.hfov.min.toFixed(1)}° гор. → ${c.fov.toFixed(2)}° верт.` : c.fov.toFixed(2)}</dd><dt>Крен</dt><dd>${c.layer.roll.toFixed(2)}°</dd><dt>Ключи</dt><dd>по кадру записи, «стоп» между ними</dd></dl>` : ''}

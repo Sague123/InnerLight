@@ -2,26 +2,28 @@
  * CLI прототипа «Импорт HLAE Take». Запуск: npm run cli -- <команда> <папка> [опции]
  *
  *   scan    <папка>  — найти take и проходы, собрать план импорта (таблица, дерево слоёв, камера, предупреждения)
- *   sample  <папка>  — что покажет прекомп в момент τ: кадр камеры, кадры проходов (--time с | --frame k)
- *   anchor  <папка>  — точка привязки: --depth --frame k --px x --py y [--verify k1,k2] | --pick k:x:y (2+ раз)
+ *   sample  <папка>  — что покажет прекомп: --frame k (показанный кадр ведущего прохода) | --time τ
+ *   anchor  <папка>  — точка привязки: --depth --frame k --px x --py y [--verify k1,k2] [--pick … — опорная триангуляция]
+ *                      [--depth-confirm] | --pick k:x:y (2+ раз). k — показанный кадр ведущего прохода
  *   proxy   <папка>  — прокси с сохранением всех кадров: --out <папка кэша> [--run]
  *   synth   <папка>  — синтетические записи для проверки
  *
  * Общие опции: --take <id> --project-fps 60 --fps N --aspect 16:9 --assign проход=роль --single-take
+ *   --stream-fps проход=N --stream-offset проход=секунды|Nf --phase start|center|end --depth-confirm
  *   --depth-mode radial|planar --depth-scale N --depth-clamp min:max --fov-mode horizontal|engine4x3
  *   --meters-per-unit 0.0254 --origin x,y,z --json [файл] --html файл --verbose --no-count
  */
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { depthPick, triangulate } from './core/anchor.ts';
+import { depthAnchor, pickAnchor } from './node/anchors.ts';
 import { cameraSummary, type CameraSummary } from './core/summary.ts';
 import { PASS_ROLES, type ImportPlan, type PassRole } from './core/types.ts';
-import { loadDepthFrame } from './node/frames.ts';
 import { makeProxy, proxyJobs } from './node/proxy.ts';
 import { findTake, openTake } from './node/runtime.ts';
 import { scanRecording, type ScanOptions } from './node/scan.ts';
 import { toSceneCamera } from './core/coords.ts';
+import { SAMPLE_PHASES, type SamplePhase } from './core/clock.ts';
 import { planHtml } from './report/html.ts';
 import { makeAcceptanceSet } from './synth/make.ts';
 import { issuesText, planText } from './report/text.ts';
@@ -59,6 +61,25 @@ export function scanOptions(a: Args): ScanOptions {
     if (i < 1 || !PASS_ROLES.includes(role)) throw new Error(`--assign «${s}»: нужно проход=роль, роли: ${PASS_ROLES.join(', ')}`);
     (o.assign ??= {})[s.slice(0, i)] = role;
   }
+  const kv = (flag: string) => (a.flags.get(flag) ?? []).map((v) => {
+    const i = v.lastIndexOf('=');
+    if (i < 1) throw new Error(`--${flag} «${v}»: нужно проход=значение`);
+    return [v.slice(0, i), v.slice(i + 1)] as const;
+  });
+  for (const [k, v] of kv('stream-fps')) {
+    const n = Number(v);
+    if (!(n > 0)) throw new Error(`--stream-fps ${k}=«${v}»: нужен FPS > 0`);
+    ((o.streams ??= {})[k] ??= {}).fps = n;
+  }
+  for (const [k, v] of kv('stream-offset')) {
+    const m = /^(-?\d+(?:\.\d+)?)(f?)$/.exec(v);
+    if (!m) throw new Error(`--stream-offset ${k}=«${v}»: секунды (0.1) или кадры потока (3f)`);
+    const st = ((o.streams ??= {})[k] ??= {});
+    if (m[2]) st.offsetFrames = Number(m[1]); else st.offset = Number(m[1]);
+  }
+  const ph = one(a, 'phase');
+  if (ph) { if (!(SAMPLE_PHASES as readonly string[]).includes(ph)) throw new Error('--phase: start, center или end'); o.phase = ph as SamplePhase; }
+  if (a.flags.has('depth-confirm')) o.depthConfirm = true;
   const dm = one(a, 'depth-mode'); if (dm) { if (dm !== 'radial' && dm !== 'planar') throw new Error('--depth-mode: radial (HLAE linear) или planar (pyramidalLinear)'); o.depthMode = dm; }
   const ds = numFlag(a, 'depth-scale'); if (ds) o.depthScale = ds;
   const dc = one(a, 'depth-clamp'); if (dc) { const [mn, mx] = dc.split(':').map((x) => (x === '' ? null : Number(x))); o.depthClamp = { min: mn ?? null, max: mx ?? null }; }
@@ -84,9 +105,11 @@ async function summaries(plan: ImportPlan): Promise<Record<string, CameraSummary
 
 const HELP = `Импорт HLAE Take (прототип)
   npm run cli -- scan <папка записи> [--json plan.json] [--html preview.html] [--assign проход=роль] [--project-fps 60]
-  npm run cli -- sample <папка> --time 0.5 | --frame 120 [--take take0000]
-  npm run cli -- anchor <папка> --depth --frame 10 --px 960 --py 540 [--verify 0,40]
+  npm run cli -- sample <папка> --frame 12 | --time 0.5 [--take take0000]     (кадр — показанный кадр ведущего прохода)
+  npm run cli -- anchor <папка> --depth --frame 10 --px 960 --py 540 [--verify 0,40] [--pick k:x:y …] [--depth-confirm]
   npm run cli -- anchor <папка> --pick 0:812.5:400 --pick 60:900:410 [--pick …]
+  Время потоков: --stream-fps проход=N  --stream-offset проход=0.1|3f  --phase start|center|end
+  Глубина: --depth-mode radial|planar  --depth-scale N  --depth-clamp min:max  --depth-confirm
   npm run cli -- proxy <папка> --out <папка кэша> [--run]
   npm run cli -- synth <папка>   — сделать синтетические записи для проверки (300/500 fps, пропуски, битые файлы)
 Роли: ${PASS_ROLES.join(', ')}`;
@@ -122,32 +145,43 @@ export async function main(argv: string[], log: (s: string) => void = (s) => pro
 
   if (a.cmd === 'sample') {
     const frame = numFlag(a, 'frame');
-    const tau = frame !== undefined ? frame / (t.clock.fps ?? 1) : numFlag(a, 'time') ?? 0;
-    const s = ot.sample(tau);
+    const s = frame !== undefined ? ot.sampleFrame(frame) : ot.sample(numFlag(a, 'time') ?? 0);
     const cam = s.camera ? toSceneCamera(s.camera.camera, t.camera!.aspect, t.camera!.world) : null;
-    log(JSON.stringify({ tau, takeFrame: s.frame, camera: s.camera && { frame: s.camera.frame, row: s.camera.row, held: s.camera.held, gameTime: s.camera.time, source: s.camera.camera, scene: cam && { position: cam.position, quaternion: cam.quaternion, fov: cam.fov, layer: cam.layer } }, passes: s.passes, files: s.files }, null, 2));
+    const sync = t.precomp.sync;
+    log(JSON.stringify({
+      tau: s.tau, display: sync.display, displayFrame: s.display?.index ?? null, interval: s.interval, phase: sync.phase, phaseSource: sync.phaseSource,
+      camera: s.camera && { frame: s.camera.frame, row: s.camera.row, held: s.camera.held, gameTime: s.camera.time, source: s.camera.camera, scene: cam && { position: cam.position, quaternion: cam.quaternion, fov: cam.fov, layer: cam.layer } },
+      passes: s.passes, files: s.files,
+    }, null, 2));
     return 0;
   }
 
   if (a.cmd === 'anchor') {
     if (!t.camera || !ot.camera) throw new Error('Для точки привязки нужна камера (.cam)');
-    const vp = { w: t.precomp.w, h: t.precomp.h };
-    let res;
+    // --frame / --pick k — показанный кадр ведущего прохода (то, что видно в превью)
+    const picks = (a.flags.get('pick') ?? []).map((p) => {
+      const [f, x, y] = p.split(':').map(Number);
+      if (![f, x, y].every(Number.isFinite)) throw new Error(`--pick «${p}»: нужно кадр:x:y`);
+      return { frame: f!, px: x!, py: y! };
+    });
+    let out: object, res;
     if (a.flags.has('depth')) {
-      const d = t.depth[0];
-      if (!d) throw new Error('В take нет прохода глубины');
-      const src = ot.source(d.pass);
-      const k = numFlag(a, 'frame') ?? 0;
       const px = numFlag(a, 'px'), py = numFlag(a, 'py');
       if (px === undefined || py === undefined) throw new Error('--px и --py — пиксель на кадре');
-      const at = (f: number) => { const c = ot.camera!.at(f); if (!c) throw new Error(`кадр ${f} вне записи`); return c.camera; };
-      const verify = await Promise.all((one(a, 'verify') ?? '').split(',').filter(Boolean).map(Number).map(async (f) => ({ frame: f, camera: at(f), depth: await loadDepthFrame(src, f, d.encoding) })));
-      res = depthPick({ frame: k, camera: at(k), px, py, depth: await loadDepthFrame(src, k, d.encoding), encoding: d.encoding, viewport: vp, world: t.camera.world, verify });
+      // отметки той же точки на других кадрах — опорная триангуляция для проверки кодировки глубины
+      const reference = picks.length >= 2 ? pickAnchor(ot, picks).anchor : null;
+      const r = await depthAnchor(ot, {
+        frame: numFlag(a, 'frame') ?? 0, px, py, confirmed: a.flags.has('depth-confirm'), reference,
+        verify: (one(a, 'verify') ?? '').split(',').filter(Boolean).map(Number),
+      });
+      res = r.anchor;
+      out = { ...r.anchor, resolved: r.resolved, reference: reference && { source: reference.source, uncertainty: reference.uncertainty, label: reference.label } };
     } else {
-      const picks = (a.flags.get('pick') ?? []).map((p) => { const [f, x, y] = p.split(':').map(Number); return { frame: f!, px: x!, py: y! }; });
-      res = triangulate({ viewport: vp, world: t.camera.world, views: picks.map((p) => { const c = ot.camera!.at(p.frame); if (!c) throw new Error(`кадр ${p.frame} вне записи`); return { ...p, camera: c.camera }; }) });
+      const r = pickAnchor(ot, picks);
+      res = r.anchor;
+      out = { ...r.anchor, resolved: r.resolved };
     }
-    log(JSON.stringify(res, null, 2));
+    log(JSON.stringify(out, null, 2));
     if (res.issues.length) log(issuesText(res.issues, true));
     return res.label === 'rejected' ? 1 : 0;
   }

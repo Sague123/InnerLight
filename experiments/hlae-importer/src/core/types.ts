@@ -4,6 +4,7 @@
  * Схема версионируется полем `schema`; меняется только через новую версию.
  */
 import type { FovMode } from './cam.ts';
+import type { SamplePhase } from './clock.ts';
 import type { WorldTransform, SceneCamera } from './coords.ts';
 import type { DepthEncoding } from './depth.ts';
 import type { Issue } from './issues.ts';
@@ -27,7 +28,11 @@ export const ROLE_LABELS: Record<PassRole, string> = {
 };
 
 export type SourceKind = 'video' | 'sequence' | 'audio' | 'camera' | 'aux';
-export type FpsSource = 'container' | 'camera-timestamps' | 'video-in-take' | 'user' | 'assumed';
+/**
+ * Откуда FPS: container — заголовок/метки видео; camera-timestamps — метки .cam; inherited-camera / inherited-video —
+ * у последовательности своего FPS нет, взят у камеры / видео с той же длительностью (по числу кадров); user — вручную.
+ */
+export type FpsSource = 'container' | 'camera-timestamps' | 'video-in-take' | 'inherited-camera' | 'inherited-video' | 'user' | 'assumed';
 
 /** Найденный файл или последовательность. Пути — абсолютные (fs), rel — от папки take, через «/». */
 export interface SourceInfo {
@@ -74,8 +79,12 @@ export interface PassPlan {
   /** Уверенность автоопределения 0…1 и почему. */
   confidence: number;
   reason: string;
-  /** Сдвиг прохода относительно кадра 0 take, кадры источника (HLAE пишет все потоки с одного кадра → 0). */
-  offsetFrames: number;
+  /**
+   * Время take (с) кадра 0 прохода. HLAE пишет все потоки с одного кадра → 0 (aligned: первый кадр = начало take);
+   * user — задано вручную (--stream-offset). Время старта в контейнере видео сюда не подставляется молча.
+   */
+  start: number;
+  startSource: 'aligned' | 'user';
 }
 
 export interface CameraPlan {
@@ -91,8 +100,10 @@ export interface CameraPlan {
   /** Соотношение сторон для пересчёта горизонтального FOV в вертикальный, и откуда оно. */
   aspect: number;
   aspectSource: string;
-  /** Игровое время первой строки, с. */
+  /** Игровое время первой строки, с (в take это τ = start). */
   gameTime0: number;
+  /** Время take первой строки, с (0, если не сдвинуто вручную). */
+  start: number;
   world: WorldTransform;
   /** Камера на первом кадре в сцене InnerLight (для превью). */
   first: SceneCamera | null;
@@ -125,7 +136,14 @@ export interface LayerPlan {
   /** Слой несёт данные, а не картинку (глубина, маска): в кадр не идёт, используется привязкой, туманом, DOF. */
   data: boolean;
   /** Время: всё внутри прекомпа идёт от одного времени take; кадр источника — floor(τ · fps). Без смешивания кадров. */
-  time: { clock: 'take'; fps: number | null; offsetFrames: number; frameBlend: 'nearest' } | null;
+  time: {
+    clock: 'take'; fps: number | null;
+    /** Время take кадра 0 потока, с. */
+    start: number;
+    frameBlend: 'nearest';
+    /** self — кадр по τ (ведущий проход); display — кадр по интервалу показанного кадра ведущего прохода и фазе. */
+    follow: 'self' | 'display';
+  } | null;
   note: string | null;
 }
 
@@ -136,6 +154,7 @@ export interface PrecompPlan {
   h: number;
   /** FPS композиции = FPS проекта (≤ 240 в схеме InnerLight). FPS источника хранится отдельно и не подменяется. */
   fps: number;
+  /** FPS ведущего прохода (кадр, который видит человек). */
   sourceFps: number | null;
   /** Длительность take в секундах источника (кадров / FPS источника). */
   duration: number;
@@ -147,6 +166,22 @@ export interface PrecompPlan {
   /** Формула сведения для человека: снизу вверх. */
   formula: string;
   requiresFx: string[];
+  sync: SyncPlan;
+}
+
+/**
+ * Как потоки take привязаны к показанному кадру. Ведущий проход — кадр, который видит человек; камера, глубина и
+ * остальные проходы берут кадр по интервалу показанного кадра ведущего и фазе (см. clock.ts).
+ */
+export interface SyncPlan {
+  /** id прохода (PassPlan.id) или null — нет картинки с FPS: всё по τ. */
+  display: string | null;
+  displayFps: number | null;
+  phase: SamplePhase;
+  /** default — не подтверждено (в файлах фазы нет); user — задано человеком. */
+  phaseSource: 'default' | 'user';
+  /** Потоки чаще ведущего: сколько их кадров на кадр ведущего. */
+  finer: { id: string; fps: number; perDisplayFrame: number }[];
 }
 
 export interface ProxyPlan {
@@ -167,6 +202,10 @@ export interface TakePlan {
   camera: CameraPlan | null;
   depth: DepthPlan[];
   audio: string[];
+  /**
+   * Время take: fps и frameCount — ведущего прохода (кадр, который видит человек; «кадр k» в CLI), а без него — камеры.
+   * duration — от 0 до конца самого длинного потока, с.
+   */
   clock: { fps: number | null; fpsSource: FpsSource | null; frameCount: number; duration: number };
   precomp: PrecompPlan;
   proxies: ProxyPlan[];
@@ -182,15 +221,29 @@ export interface ImportOptions {
   aspect?: number;
   /** Ручные роли: ключ — имя прохода, `take/проход` или rel-путь источника. */
   assign?: Record<string, PassRole>;
+  /** Ручной FPS и сдвиг по потокам (ключи как у assign; `camera` — камера). */
+  streams?: Record<string, StreamOverride>;
+  /** Фаза кадров ведущего прохода относительно мелких потоков (если известна по настройке записи). */
+  phase?: SamplePhase;
+  /** Человек подтвердил режим и масштаб глубины как есть (без этого Depth Pick — предварительный). */
+  depthConfirm?: boolean;
   /** Режим глубины, если человек знает, как писали (linear → radial, pyramidalLinear → planar). */
   depthMode?: DepthEncoding['mode'];
-  /** Для нормализованной глубины (видео): depthValMax записи, юниты. */
+  /** Множитель значения глубины → юниты Source: для нормализованной — depthValMax записи; для EXR — если не 1. Задан — считается подтверждённым. */
   depthScale?: number;
   depthClamp?: { min: number | null; max: number | null };
   fovMode?: FovMode;
   world?: Partial<WorldTransform>;
   /** Считать выбранную папку одним take (не искать take внутри). */
   singleTake?: boolean;
+}
+
+export interface StreamOverride {
+  fps?: number;
+  /** Время take (с) кадра 0 потока. */
+  offset?: number;
+  /** То же в кадрах этого потока (по его FPS). */
+  offsetFrames?: number;
 }
 
 export interface ImportPlan {

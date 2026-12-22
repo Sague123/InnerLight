@@ -1,7 +1,7 @@
 /** Разбор .cam: версии, заголовок, метки времени, пропуски, FOV. */
 import { describe, expect, it } from 'vitest';
 import { CamTrack, parseCam } from '../src/core/cam.ts';
-import { engine4x3ToHfov } from '../src/core/coords.ts';
+import { engine4x3ToHfov, hfovToVfov, toSceneCamera } from '../src/core/coords.ts';
 import { camFile } from '../src/synth/writers.ts';
 import { cameraAt } from '../src/synth/scene.ts';
 
@@ -107,5 +107,21 @@ describe('.cam: FOV', () => {
     const e = new CamTrack(parseCam(raw, '.cam', { fovMode: 'engine4x3' }), 16 / 9);
     expect(e.at(0)!.camera.hfov).toBeCloseTo(engine4x3ToHfov(90, 16 / 9), 9);
     expect(e.at(0)!.camera.hfov).toBeCloseTo(106.2602, 3);
+  });
+
+  it('v2: 90° по горизонтали → 58.72° по вертикали при 16:9; пересчёт 4:3 повторно не применяется', () => {
+    const raw = camFile([{ time: 1, cam: { ...cameraAt(0), hfov: 90 } }, { time: 1 + 1 / 300, cam: { ...cameraAt(0), hfov: 90 } }]);
+    for (const fovMode of [undefined, 'horizontal', 'engine4x3'] as const) {
+      const cam = parseCam(raw, '.cam', fovMode ? { fovMode } : {});
+      expect(cam.version).toBe(2);
+      expect(cam.fovMode).toBe('horizontal');
+      expect(codes(cam).includes('cam.fov.v2-no-rescale')).toBe(fovMode === 'engine4x3');
+      const c = new CamTrack(cam, 16 / 9).at(0)!.camera;
+      expect(c.hfov).toBe(90);
+      const sc = toSceneCamera(c, 16 / 9);
+      expect(sc.fov).toBeCloseTo(58.7155, 4);
+      expect(sc.layer.fov).toBeCloseTo(58.72, 2);
+      expect(hfovToVfov(90, 16 / 9)).toBeCloseTo(2 * Math.atan(9 / 16) * 180 / Math.PI, 12);
+    }
   });
 });

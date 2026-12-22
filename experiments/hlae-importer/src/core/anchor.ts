@@ -2,14 +2,17 @@
  * Точки привязки (3D Null) по записи HLAE.
  *
  * Depth Pick — один кадр: пиксель + глубина + камера → точка. Проверяется граница диапазона, край объекта (разброс глубины),
- * чувствительность к режиму глубины и, если дать соседние кадры, — держится ли точка на них (движущийся объект её не пройдёт).
+ * что глубина и камера — ровно этого кадра (пропуск не подменяется соседом), и, если дать соседние кадры, — держится ли
+ * точка на них (движущийся объект её не пройдёт). Режим и масштаб глубины в файле не записаны: пока человек их не
+ * подтвердил или они не проверены референсом (соседние кадры отличают верную кодировку от неверной; точка триангуляции),
+ * точка — предварительная: уверенность не выше «low».
  * Triangulation — одна статичная точка, отмеченная на 2+ кадрах с движением камеры, без глубины: пересечение лучей
  * (наименьшие квадраты) + уточнение по ошибке репроекции. Чистое вращение камеры и почти параллельные лучи — вырожденный базис.
  *
  * Не реконструкция карты и не трекинг: одна неподвижная точка мира на один Null.
  */
 import { DEFAULT_WORLD, pixelRaySource, projectSource, sourceDirToThree, sourceToThree, type SourceCamera, type Viewport, type WorldTransform } from './coords.ts';
-import { edgeScore, sampleDepth, surfaceNormal, unprojectSource, type DepthEncoding, type DepthFrame } from './depth.ts';
+import { edgeScore, encodingConfirmed, sampleDepth, sampleDepthBilinear, surfaceNormal, unprojectSource, type DepthEncoding, type DepthFrame } from './depth.ts';
 import { issue, type Issue } from './issues.ts';
 import { DEG, dist, dot, len, norm, solve3, sub, symEigenvalues, type Vec3 } from './math.ts';
 
@@ -30,6 +33,12 @@ export interface AnchorNull {
   reprojection: { rmsPx: number; maxPx: number; perView: number[] };
   /** Depth Pick: относительная разница «ожидаемая глубина / глубина в кадре» на проверочных кадрах. */
   consistency: { frame: number; relDepthError: number }[];
+  /**
+   * Depth Pick: чем подтверждена кодировка глубины (режим, масштаб). user — человеком; reference — совпала с точкой
+   * триангуляции, а неверные варианты — нет; frames — на проверочных кадрах сходится только она; unconfirmed — нет.
+   * Триангуляция — null (глубина не используется).
+   */
+  encodingCheck: { status: 'user' | 'reference' | 'frames' | 'unconfirmed'; detail: string } | null;
   /** Оценка ошибки положения, метры (≈1σ по худшему направлению). */
   uncertainty: number;
   confidence: number;
@@ -64,8 +73,19 @@ export interface DepthPickInput {
   encoding: DepthEncoding;
   viewport: Viewport;
   world?: WorldTransform;
-  /** Другие кадры с глубиной: проверить, что точка на них на своём месте (статичная поверхность). */
+  /** Другие кадры с глубиной: проверить, что точка на них на своём месте (статичная поверхность) и кодировку. */
   verify?: { frame: number; camera: SourceCamera; depth: DepthFrame }[];
+  /**
+   * Какой кадр глубины реально прочитан. held — кадр пропущен в записи и показан соседний: глубина не от этой камеры,
+   * точку не ставим.
+   */
+  depthRef?: { index: number; held: boolean; heldFrom: number | null };
+  /** Поза камеры взята с соседнего кадра (строки .cam нет). */
+  cameraHeld?: boolean;
+  /** Человек подтвердил кодировку глубины для этой точки. */
+  confirmed?: boolean;
+  /** Опорная точка (Source, юниты; например, триангуляция того же места) и её неопределённость, юниты. */
+  reference?: { point: Vec3; uncertainty: number };
 }
 
 /** Квант значения глубины: половина шага мантиссы (half — 11 бит, float — 24). */
@@ -73,17 +93,27 @@ const quantum = (v: number, enc: DepthEncoding) =>
   enc.pixelType === 'half' ? Math.abs(v) * 2 ** -11 : enc.pixelType === 'float' ? Math.abs(v) * 2 ** -24
     : enc.pixelType === '10bit' ? enc.scale / 1024 / 2 : enc.pixelType === '8bit' ? enc.scale / 256 / 2 : Math.abs(v) * 1e-3;
 
+/** Относительный квант значения глубины. */
+const relQuantum = (enc: DepthEncoding) => (enc.pixelType === 'half' ? 2 ** -11 : enc.pixelType === 'float' ? 2 ** -24 : 1e-3);
+
 export function depthPick(inp: DepthPickInput): AnchorNull {
   const world = inp.world ?? DEFAULT_WORLD;
   const issues: Issue[] = [];
   const s = sampleDepth(inp.depth, inp.encoding, inp.px, inp.py, inp.viewport);
   const name = inp.name ?? `Точка (глубина, кадр ${inp.frame})`;
-  const empty = { frames: [inp.frame], normal: null, reprojection: { rmsPx: 0, maxPx: 0, perView: [0] }, consistency: [], uncertainty: Infinity, confidence: 0 };
+  const empty = { frames: [inp.frame], normal: null, reprojection: { rmsPx: 0, maxPx: 0, perView: [0] }, consistency: [], encodingCheck: null, uncertainty: Infinity, confidence: 0 };
+  if (inp.depthRef?.held) {
+    issues.push(issue('error', 'depth.frame.missing', `Кадра глубины ${inp.depthRef.heldFrom} нет в записи (вместо него держится ${inp.depthRef.index}): глубина с другого кадра при камере этого дала бы неверную точку. Выберите соседний кадр`));
+    return makeNull(name, 'depth-pick', [NaN, NaN, NaN], world, { ...empty, issues });
+  }
+  if (inp.cameraHeld) {
+    issues.push(issue('error', 'depth.camera.missing', 'Строки камеры для этого кадра нет в .cam (держится предыдущая поза): точка по глубине с чужой позой была бы неверной. Выберите соседний кадр'));
+    return makeNull(name, 'depth-pick', [NaN, NaN, NaN], world, { ...empty, issues });
+  }
   if (!s.valid) {
     issues.push(issue('error', s.clamped ? 'depth.clamped' : 'depth.invalid', `Нельзя поставить точку: ${s.reason}`));
     return makeNull(name, 'depth-pick', [NaN, NaN, NaN], world, { ...empty, issues });
   }
-  const src = unprojectSource(inp.camera, inp.px, inp.py, s.value, inp.encoding.mode, inp.viewport);
   let confidence = 1;
   let unc = quantum(s.value, inp.encoding);
   if (inp.encoding.kind === 'normalized') {
@@ -96,40 +126,77 @@ export function depthPick(inp: DepthPickInput): AnchorNull {
     confidence *= 0.35;
     unc += Math.min(edge, 1) * s.value * 0.5;
   }
-  // если режим глубины угадан неверно, точка уедет на |radial − planar|
-  const ray = pixelRaySource(inp.camera, inp.px, inp.py, inp.viewport);
-  const modeErr = s.value * Math.abs(len(ray) - 1) / (inp.encoding.mode === 'planar' ? 1 : len(ray));
-  if (inp.encoding.modeSource === 'default' && modeErr > Math.max(unc, 0.5)) {
-    issues.push(issue('warning', 'depth.mode.assumed',
-      `Режим глубины не записан в файле, взят «${inp.encoding.mode === 'radial' ? 'linear (по лучу)' : 'pyramidalLinear (по оси)'}». Если при записи был другой, точка сместится на ${(modeErr * world.metersPerUnit).toFixed(2)} м`));
-    confidence *= 0.85;
-  }
+  // гипотезы кодировки: принятая и неверные варианты (другой режим, масштаб ±10 %)
+  const vp = inp.viewport, enc = inp.encoding;
+  const other = enc.mode === 'radial' ? 'planar' : 'radial';
+  const hyp = (mode: DepthEncoding['mode'], k: number) => {
+    const P = unprojectSource(inp.camera, inp.px, inp.py, s.value * k, mode, vp);
+    const errs: { frame: number; rel: number }[] = [];
+    for (const v of inp.verify ?? []) {
+      const p = projectSource(v.camera, P, vp);
+      if (!p || p.x < 0 || p.y < 0 || p.x >= vp.w || p.y >= vp.h) continue;
+      const m = sampleDepthBilinear(v.depth, enc, p.x, p.y, vp);
+      if (!Number.isFinite(m)) continue;
+      const expected = mode === 'planar' ? p.depth : dist(P, v.camera.position);
+      errs.push({ frame: v.frame, rel: Math.abs(m * k - expected) / expected });
+    }
+    return { P, errs, max: errs.length ? Math.max(...errs.map((e) => e.rel)) : NaN, mode, k };
+  };
+  const h0 = hyp(enc.mode, 1);
+  const src = h0.P;
+  const alts = [hyp(other, 1), hyp(enc.mode, 1.1), hyp(enc.mode, 0.9)];
+  const posTol = Math.max(unc, 0.5); // юниты: смещение меньше этого — вариант не важен
+  const altName = (a: (typeof alts)[number]) => a.mode !== enc.mode ? `режим «${a.mode === 'radial' ? 'по лучу' : 'по оси'}»` : `масштаб ×${a.k}`;
+
   // проверка по другим кадрам: точка должна попадать в ту же глубину
-  const consistency: AnchorNull['consistency'] = [];
-  let checked = 0, failed = 0;
-  for (const v of inp.verify ?? []) {
-    const p = projectSource(v.camera, src, inp.viewport);
-    if (!p || p.x < 0 || p.y < 0 || p.x >= inp.viewport.w || p.y >= inp.viewport.h) continue;
-    const m = sampleDepth(v.depth, inp.encoding, p.x, p.y, inp.viewport, 0);
-    if (!m.valid) continue;
-    checked++;
-    const expected = inp.encoding.mode === 'planar' ? p.depth : dist(src, v.camera.position);
-    const rel = Math.abs(m.value - expected) / expected;
-    consistency.push({ frame: v.frame, relDepthError: rel });
-    if (rel > 0.03) failed++;
-  }
+  const consistency: AnchorNull['consistency'] = h0.errs.map((e) => ({ frame: e.frame, relDepthError: e.rel }));
+  const checked = h0.errs.length, failed = h0.errs.filter((e) => e.rel > 0.03).length;
+  const better = alts.find((a) => a.errs.length === checked && a.max <= 0.01);
   if (checked && failed) {
-    issues.push(issue('warning', 'depth.unstable', `Точка не держится на ${failed} из ${checked} проверочных кадров: похоже на движущийся объект (игрок) или край`));
+    if (better) issues.push(issue('warning', 'depth.encoding.suspect', `Точка не держится на ${failed} из ${checked} проверочных кадров при принятой кодировке, но сходится при ${altName(better)} — проверьте режим/масштаб глубины записи`));
+    else issues.push(issue('warning', 'depth.unstable', `Точка не держится на ${failed} из ${checked} проверочных кадров: похоже на движущийся объект (игрок) или край`));
     confidence *= failed === checked ? 0.15 : 0.5;
   } else if (!checked && inp.verify?.length) {
     issues.push(issue('info', 'depth.unverified', 'Проверочные кадры не видят точку — проверка по времени не выполнена'));
   }
+
+  // чем подтверждена кодировка
+  const matters = alts.filter((a) => dist(a.P, src) > posTol);
+  let check: NonNullable<AnchorNull['encodingCheck']>;
+  if (inp.confirmed || encodingConfirmed(enc)) {
+    check = { status: 'user', detail: 'режим и масштаб глубины подтверждены человеком' };
+  } else {
+    let byRef: string | null = null;
+    if (inp.reference) {
+      const tol = Math.max(3 * inp.reference.uncertainty, posTol);
+      const d0 = dist(src, inp.reference.point);
+      if (d0 > tol) {
+        issues.push(issue('warning', 'depth.reference.mismatch', `Точка по глубине в ${(d0 * world.metersPerUnit).toFixed(2)} м от опорной (допуск ${(tol * world.metersPerUnit).toFixed(2)} м): кодировка глубины или опорная точка неверны`));
+        confidence *= 0.3;
+      } else if (matters.every((a) => dist(a.P, inp.reference!.point) > tol)) {
+        byRef = `совпала с опорной точкой (${(d0 * world.metersPerUnit).toFixed(3)} м), неверные варианты — нет`;
+      }
+    }
+    // шум: остаток верной гипотезы и квант формата; неверный вариант должен промахиваться заметно сильнее
+    const noise = Math.max(h0.max, relQuantum(enc), 1e-5);
+    const byFrames = checked > 0 && h0.max <= 0.01 && matters.every((a) => a.errs.length > 0 && a.max >= 5 * noise);
+    if (byRef) check = { status: 'reference', detail: byRef };
+    else if (byFrames) check = { status: 'frames', detail: `на ${checked} проверочных кадрах сходится только принятая кодировка (${(h0.max * 100).toFixed(2)} %)` };
+    else check = { status: 'unconfirmed', detail: 'режим/масштаб глубины не подтверждены' };
+  }
+  if (check.status === 'unconfirmed') {
+    const shift = Math.max(0, ...alts.map((a) => dist(a.P, src)));
+    issues.push(issue('warning', 'depth.unconfirmed',
+      `Кодировка глубины не подтверждена (режим ${enc.modeSource === 'user' ? 'задан' : `взят «${enc.mode === 'radial' ? 'linear, по лучу' : 'pyramidalLinear, по оси'}»`}, масштаб ${enc.scaleSource === 'user' ? 'задан' : enc.scaleSource === 'assumed' ? '1 юнит по документации' : 'неизвестен'}): при другой точка сместится до ${(shift * world.metersPerUnit).toFixed(2)} м. Точка предварительная — подтвердите кодировку или проверьте по другим кадрам / триангуляции`));
+    confidence = Math.min(confidence, 0.35);
+  }
+
   const n = surfaceNormal(inp.camera, inp.depth, inp.encoding, inp.px, inp.py, inp.viewport);
   return makeNull(name, 'depth-pick', src, world, {
     frames: [inp.frame],
     normal: n ? sourceDirToThree(n) : null,
     reprojection: { rmsPx: 0, maxPx: 0, perView: [0] },
-    consistency,
+    consistency, encodingCheck: check,
     uncertainty: unc * world.metersPerUnit,
     confidence, issues,
   });
@@ -167,7 +234,7 @@ export function triangulate(inp: TriangulateInput): AnchorNull {
   const frames = inp.views.map((v) => v.frame);
   const fail = (code: string, msg: string) => {
     issues.push(issue('error', code, msg));
-    return makeNull(name, 'triangulation', [NaN, NaN, NaN], world, { frames, normal: null, reprojection: { rmsPx: NaN, maxPx: NaN, perView: [] }, consistency: [], uncertainty: Infinity, confidence: 0, issues });
+    return makeNull(name, 'triangulation', [NaN, NaN, NaN], world, { frames, normal: null, reprojection: { rmsPx: NaN, maxPx: NaN, perView: [] }, consistency: [], encodingCheck: null, uncertainty: Infinity, confidence: 0, issues });
   };
   if (inp.views.length < 2) return fail('tri.views', 'Нужна одна и та же точка минимум на двух кадрах');
   if (new Set(frames).size < frames.length) issues.push(issue('warning', 'tri.same-frame', 'Один и тот же кадр отмечен дважды'));
@@ -252,7 +319,7 @@ export function triangulate(inp: TriangulateInput): AnchorNull {
   return makeNull(name, 'triangulation', X, world, {
     frames, normal: null,
     reprojection: { rmsPx: rms, maxPx, perView },
-    consistency: [],
+    consistency: [], encodingCheck: null,
     uncertainty: unc * world.metersPerUnit,
     confidence, issues,
   });
