@@ -308,7 +308,8 @@ function buildPrecomp(take: string, passes: PassPlan[], byId: Map<string, Source
   } else if (pb.length || pw.length) {
     c.issues.push(issue('warning', 'pass.particles.pair', 'Для частиц нужен парный проход (на чёрном и на белом); импортирован один — он скрыт'));
   }
-  for (const p of of('particles')) top.push(media(p, { blend: 'screen', note: 'частицы одним проходом: «Экран» поверх (без пары чёрный/белый точная альфа неизвестна)' }));
+  for (const p of of('particles')) top.push(media(p, { visible: false, note: 'частицы одним проходом: без пары чёрный/белый точной альфы нет — только как источник, в кадр не идёт' }));
+  if (requiresFx.length) c.issues.push(issue('warning', 'pass.bw.space', 'Пары чёрный/белый сводятся в линейном свете: в файлах HLAE не записано, где игра смешивала частицы и HUD. Если сведение не совпадает с проходом normal — смените «Цвет смешивания» в эффекте пары на sRGB'));
   // игроки, оружие, руки — поверх 3D-объектов
   for (const p of of('viewmodel', 'weapons', 'players')) top.push(media(p, { note: split ? null : 'с альфой: закрывает 3D-объекты, вставленные за ним' }));
   top.push({ id: 'slot-3d', name: '3D-объекты (текст, эмиттеры, свет — привязка к точкам)', kind: 'insert-slot', role: null, source: null, inputs: [], fx: null, blend: 'normal', visible: true, data: false, time: null, note: 'новые объекты — сюда: за игроками, перед миром' });

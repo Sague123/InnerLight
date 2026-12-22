@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { drawOrder, inFrame, inScene, isData, needsChain, ownBlend, PLANES } from '../../../core/draw-order.js';
+import { drawOrder, inFrame, inScene, isData, needsChain, ownBlend, pairOf, PLANES } from '../../../core/draw-order.js';
+import { HlaeComposite } from './hlae.js';
+import { pairFrameStatus } from '../../../core/hlae/bw.js';
 import { evaluate, frameShot, trackOfShot, visibleShot, visibleShots } from '../../../core/evaluate.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { attenuation, kelvinTint, spotFactor } from '../../../core/light.js';
@@ -171,7 +173,8 @@ export class FrameRenderer {
   media: MediaTextures | null = null;
   #env: EnvCache;
   /** Что рисуется отдельно и кладётся поверх по порядку: слой с эффектами, композиция со своим сведением или группа обычных слоёв над ней. */
-  #groups: { ch: number; l: LayerFrame | null; blend: boolean }[] = [];
+  #groups: { ch: number; l: LayerFrame | null; blend: boolean; guide?: boolean }[] = [];
+  #hlae: HlaeComposite;
   #postChain: ChainItem[] = [];
   #ctx: { doc: ProjectDoc; shot: ShotFrame; hidden?: ReadonlySet<string>; t: number; cam: THREE.Camera } | null = null;
 
@@ -185,6 +188,7 @@ export class FrameRenderer {
     RectAreaLightUniformsLib.init();
     this.#env = new EnvCache(this.renderer, this.assets);
     this.#blend = new TrackBlend(this.renderer);
+    this.#hlae = new HlaeComposite(this.renderer);
     this.#main = this.#st = this.#newStage(true);
   }
 
@@ -399,6 +403,7 @@ export class FrameRenderer {
     for (const x of [this.#main, ...this.#stages.values()]) x.dispose();
     for (const x of this.#nested.values()) x.rt.dispose();
     this.#blend.dispose();
+    this.#hlae.dispose();
     this.#env.dispose();
     this.renderer.dispose();
   }
@@ -417,7 +422,7 @@ export class FrameRenderer {
     const { items, ordered } = drawOrder(shot.layers.filter((l) => objects.get(l.id)?.visible));
     let ch = 0, run = 0;
     for (const it of items) {
-      if (it.solo && ch < 31) { channel.set(it.l.id, ++ch); this.#groups.push({ ch, l: it.l, blend: it.blend }); run = -1; continue; }
+      if (it.solo && ch < 31) { channel.set(it.l.id, ++ch); this.#groups.push({ ch, l: it.l, blend: it.blend, ...(it.guide ? { guide: true } : {}) }); run = -1; continue; }
       if (ordered && run < 0 && ch < 31) { run = ++ch; this.#groups.push({ ch, l: null, blend: false }); }
       channel.set(it.l.id, Math.max(0, run));
     }
@@ -475,23 +480,47 @@ export class FrameRenderer {
 
   #composeLayers(write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
     const w = read.width, h = read.height;
-    const groups = [...this.#groups];
+    // слои «только как источник» в кадр не кладутся: у них свой канал, его читают другие слои
+    const groups = this.#groups.filter((g) => !g.guide);
     let base = read.texture;
     groups.forEach(({ l, blend, ch: ch0 }, i) => {
       // эхо пересобирает сцену: канал слоя мог стать другим
       const ch = l ? this.#groups.find((x) => x.l?.id === l.id)?.ch : ch0;
-      if (!ch) return;
+      const last = i === groups.length - 1;
+      const pair = l ? pairOf(l) : null;
+      const skip = () => { if (last) this.#st.chain.copy(base, write); };
+      if (!ch) return skip();
+      if (l && pair) {
+        // пара HLAE: без прохода на белом (или его кадра) слой не рисуется — подменять нечем
+        const white = this.#pairPartner(l);
+        if (white === null) return skip();
+        const black = this.#isolate(ch, w, h), wt = this.#isolate(white, w, h);
+        const out = last ? write : this.#st.chain.rt(w, h);
+        this.#hlae.pair(base, black, wt, out, Math.max(0, Math.min(1, num(l.params.opacity, 1))), String(pair.params.space ?? 'linear'));
+        base = out.texture;
+        return;
+      }
       let img = this.#isolate(ch, w, h);
       const echo = l?.stack.find((x) => x.type === 'echo');
       if (l && echo) img = this.#st.chain.composeEcho(img, this.#echoFrames(l.id, echo, w, h), w, h, echo);
       if (l) img = this.#st.chain.run(img, w, h, fxOf(l).map((fx) => ({ fx, w: 1 })), this.#ctx!.t);
-      const out = i === groups.length - 1 ? write : this.#st.chain.rt(w, h);
+      const out = last ? write : this.#st.chain.rt(w, h);
       if (l && blend) this.#blend.render(base, img, out, Math.max(0, Math.min(1, num(l.params.opacity, 1))), Math.max(0, BLEND_MODES.indexOf(str(l.params.blend, 'normal') as BlendMode)));
       else this.#st.chain.over(base, img, out);
       base = out.texture;
     });
     if (!groups.length) this.#st.chain.copy(read.texture, write);
     this.#st.chain.release();
+  }
+
+  /**
+   * Канал прохода «на белом» для пары слоя l, или null — сводить нечем: ссылки нет, слоя нет или он выключен,
+   * или кадра одного из проходов нет в записи (пропуск: показан соседний — чёрный и белый разных моментов дали бы ложную альфу).
+   */
+  #pairPartner(l: LayerFrame): number | null {
+    const { status, partner } = pairFrameStatus(this.#ctx?.shot.layers ?? [], l);
+    if (status !== 'ok' || !partner) return null;
+    return this.#groups.find((x) => x.l?.id === partner.id)?.ch ?? null;
   }
 
   #runPostChain(write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {

@@ -7,7 +7,7 @@ import { mkdir, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveFfmpeg } from '../../../src/node/hlae/ffmpeg.js';
 import { camFile, exr, tga, wav } from './writers.js';
-import { cameraAt, render, type RenderOut } from './scene.js';
+import { cameraAt, fxPasses, fxTruth, render, type RenderOut } from './scene.js';
 import type { SamplePhase } from '../../../src/core/hlae/clock.js';
 
 export interface TakeSpec {
@@ -28,6 +28,8 @@ export interface TakeSpec {
   campath?: boolean;
   /** Номер первого файла последовательностей (HLAE — 0). */
   firstNumber?: number;
+  /** Частицы, HUD и normal — из эталона в линейном свете (scene.fxTruth), а не простые формы. */
+  fx?: boolean;
 }
 
 /**
@@ -53,7 +55,12 @@ export function takeCamera(spec: Pick<TakeSpec, 'frames'>, k: number) {
   return cameraAt(spec.frames > 1 ? k / (spec.frames - 1) : 0);
 }
 
-function pixels(kind: string, r: RenderOut, w: number, h: number): Uint8Array {
+type Fx = ReturnType<typeof fxPasses>;
+function pixels(kind: string, r: RenderOut & { fx?: Fx }, w: number, h: number): Uint8Array {
+  if (r.fx) {
+    const m: Record<string, Uint8Array> = { beauty: r.fx.beauty, particlesBlack: r.fx.pBlack, particlesWhite: r.fx.pWhite, hudBlack: r.fx.hBlack, hudWhite: r.fx.hWhite };
+    if (m[kind]) return m[kind]!;
+  }
   if (kind === 'beauty') return r.beauty;
   if (kind === 'world') return r.world;
   if (kind === 'players') return r.players;
@@ -91,8 +98,17 @@ export async function makeTake(dir: string, spec: TakeSpec): Promise<void> {
   await mkdir(dir, { recursive: true });
   const { fps, frames: n, w, h } = spec;
   // кадры take считаются по требованию (потоки реже take берут только свои)
-  const cache = new Map<number, RenderOut>();
-  const frameOf = (k: number) => { let r = cache.get(k); if (!r) { r = render(takeCamera(spec, k), w, h, n > 1 ? k / (n - 1) : 0); cache.set(k, r); } return r; }; // игрок едет по той же доле u, что и камера
+  const cache = new Map<number, RenderOut & { fx?: Fx }>();
+  const frameOf = (k: number) => {
+    let r = cache.get(k);
+    if (!r) {
+      const u = n > 1 ? k / (n - 1) : 0; // игрок и дым едут по той же доле u, что и камера
+      r = render(takeCamera(spec, k), w, h, u);
+      if (spec.fx) r = { ...r, fx: fxPasses(r, fxTruth(w, h, u), w, h) };
+      cache.set(k, r);
+    }
+    return r;
+  };
   const first = spec.firstNumber ?? 0;
   const writeStream = async (folder: string, s: StreamKind, drop: number[]) => {
     await mkdir(folder, { recursive: true });
@@ -136,6 +152,7 @@ export async function makeAcceptanceSet(root: string) {
     flat: path.join(root, 'rec_flat'),
     bad: path.join(root, 'rec_bad'),
     mixed: path.join(root, 'rec_mixed'),
+    layers: path.join(root, 'rec_layers'),
   };
   // 500 fps: видео + камера + глубина EXR + метки; второй take — последовательность
   await makeTake(path.join(p.rec500, 'take0000'), {
@@ -171,6 +188,19 @@ export async function makeAcceptanceSet(root: string) {
       playersMatte: { kind: 'players', as: 'tga', rate: 60, phase: 'center' },
     },
     dropFrames: { depth: [47] },
+  });
+  // проходы CS2 с эталоном в линейном свете: мир, игроки (альфа), частицы и HUD парами чёрный/белый, normal — для сверки.
+  // Как в HLAE: все потоки пишутся на одном host_framerate (300 fps), кадры TGA без FPS в файлах. Пропуски: кадр 37 частиц
+  // на белом, глубина 47.
+  await makeTake(path.join(p.layers, 'take0000'), {
+    fps: 300, frames: 90, w: 320, h: 180, t0: 1520.5, fx: true,
+    streams: {
+      world: { kind: 'world', as: 'tga' }, players: { kind: 'players', as: 'tga' },
+      particlesBlack: { kind: 'particlesBlack', as: 'tga' }, particlesWhite: { kind: 'particlesWhite', as: 'tga' },
+      hudBlack: { kind: 'hudBlack', as: 'tga' }, hudWhite: { kind: 'hudWhite', as: 'tga' },
+      normal: { kind: 'beauty', as: 'tga' }, depth: { kind: 'depth', as: 'exr' },
+    },
+    dropFrames: { particlesWhite: [37], depth: [47] },
   });
   // плоская раскладка: take0000.cam, take0000_normal.mov …
   await mkdir(p.flat, { recursive: true });

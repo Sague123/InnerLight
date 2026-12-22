@@ -5,7 +5,9 @@
  * - файлы записи — медиа-ресурсы со своими FPS (300/500 не подменяются FPS композиции), последовательности — папкой с шаблоном,
  *   глубина — данными (float EXR как есть, с описанием кодировки), камера — трек `.cam` (позы читаются из файла, не ключами);
  * - слои — снизу вверх: чёрный фон, мир/кадр, игроки, оружие, руки — плоскости в кадре (фон для 3D-объектов);
- *   глубина и маски — данные (не рисуются); пары чёрный/белый и HUD — скрытыми слоями (сведение B/W — отдельный шаг);
+ *   глубина и маски — данные (не рисуются); пары чёрный/белый (частицы, HUD) — слой «на чёрном» с эффектом hlaePair,
+ *   который читает слой «на белом» («Только как источник»): поверх кадра кладётся ниже · (белый − чёрный) + чёрный;
+ *   проходы без пары и неизвестные — «Только как источник» (доступны как второй вход, в кадр не идут, ничего не подменяют);
  * - сдвиг потока — localOrigin слоя (секунды времени take); синхронизация — `sync` композиции (ведущий проход и фаза);
  * - звук записи — звук композиции от начала take.
  *
@@ -119,11 +121,23 @@ export function takeImportCommands(doc: ProjectDoc, take: TakePlan, opts: TakeIm
   const rev = [...pc.layers].reverse();
   const plans = [...rev.filter((l) => !l.data), ...rev.filter((l) => l.data)];
   const hiddenPasses: { pass: PassPlan; why: string }[] = [];
+  const mediaLayer = (lid: string, name: string, s: SourceInfo, pass: PassPlan, params: Record<string, unknown>) =>
+    add({ id: lid, type: 'media', name, source: `media:${mediaFor(s, pass)}`, params: { space: 'frame', fit: 'fit', frameBlend: 'nearest', end: 'hold', ...params }, origin: pass.start });
   for (const lp of plans) {
     if (lp.kind === 'fx-combine') {
-      // сведение пар B/W — отдельный шаг: сами проходы ложатся скрытыми, чтобы было что сводить
-      for (const p of lp.inputs.map((i) => passOf.get(i)).filter((p): p is PassPlan => !!p)) hiddenPasses.push({ pass: p, why: `${lp.fx} — сведение позже` });
-      notes.push(`«${lp.name}»: эффект ${lp.fx} ещё не подключён — проходы импортированы скрытыми`);
+      const [pb, pw] = lp.inputs.map((i) => passOf.get(i));
+      const sb = pb && byId.get(pb.source), sw = pw && byId.get(pw.source);
+      if (!pb || !pw || !sb || !sw || [sb, sw].some((x) => x.kind === 'sequence' && x.format.toLowerCase() === 'exr')) {
+        for (const p of [pb, pw].filter((p): p is PassPlan => !!p)) hiddenPasses.push({ pass: p, why: 'пару не свести' });
+        notes.push(`«${lp.name}»: пару не свести (нет одного из проходов или он в цветном EXR) — проходы только как источник`);
+        continue;
+      }
+      // на белом — источник (в кадр не идёт); на чёрном — слой с эффектом пары: сводится с тем, что под ним
+      const black = id(take.id, lp.id), white = id(take.id, pw.id);
+      mediaLayer(white, `${pw.name} (на белом — источник пары)`, sw, pw, { role: 'image', guide: true });
+      mediaLayer(black, lp.name, sb, pb, { role: 'image' });
+      cmds.push({ type: 'add_stack', target: `compositions/${compId}/layers/${black}`, item: { id: id('pair', take.id, lp.role ?? 'bw'), type: 'hlaePair', params: { reference: white, space: 'linear' } } });
+      layerIds.set(lp.id, black); layerIds.set(pb.id, black); layerIds.set(pw.id, white);
       continue;
     }
     if (lp.kind === 'insert-slot' || lp.kind === 'null-group' || lp.kind === 'audio' || lp.kind === 'camera') continue;
@@ -141,22 +155,23 @@ export function takeImportCommands(doc: ProjectDoc, take: TakePlan, opts: TakeIm
     }
     const lid = id(take.id, lp.id);
     const role = lp.data ? ROLE_DATA[lp.role ?? ''] ?? 'matte' : 'image';
-    // HUD и одиночные частицы рисуются поверх 3D-объектов — до сведения поверх они выключены
-    const onTop = lp.role === 'hud' || lp.role === 'particles';
+    // одиночный проход частиц: точной альфы без пары нет — в кадр не идёт (только как источник), не подменяем
+    const lone = lp.role === 'particles';
     add({
-      id: lid, type: 'media', name: lp.name, source: `media:${mediaFor(s, pass)}`,
-      params: { space: 'frame', fit: 'fit', role, frameBlend: 'nearest', end: 'hold' },
+      id: lid, type: 'media', name: lone ? `${lp.name} (без пары — только источник)` : lp.name, source: `media:${mediaFor(s, pass)}`,
+      params: { space: 'frame', fit: 'fit', role, frameBlend: 'nearest', end: 'hold', ...(lone || (!lp.visible && !lp.data) ? { guide: true } : {}) },
       origin: pass?.start ?? 0,
     });
-    if ((!lp.visible && !lp.data) || onTop) cmds.push({ type: 'set_local_layer', comp: compId, layer: lid, enabled: false });
-    if (onTop) notes.push(`«${lp.name}» выключен: поверх 3D-объектов он ляжет после шага сведения`);
+    if (lone) notes.push(`«${lp.name}»: один проход частиц без пары чёрный/белый — точной альфы нет, слой только как источник`);
     layerIds.set(lp.id, lid);
   }
   for (const { pass, why } of hiddenPasses) {
     const s = byId.get(pass.source);
     if (!s || layerIds.has(pass.id)) continue;
     const lid = id(take.id, pass.id);
-    add({ id: lid, type: 'media', name: `${pass.name} (скрыт: ${why})`, source: `media:${mediaFor(s, pass)}`, params: { space: 'frame', fit: 'fit', role: 'matte' }, origin: pass.start });
+    // цветной EXR в кадре не показывается — данными; остальное — «Только как источник» (читается вторым входом)
+    const exr = s.kind === 'sequence' && s.format.toLowerCase() === 'exr';
+    mediaLayer(lid, `${pass.name} (${why})`, s, pass, exr ? { role: 'matte' } : { role: 'image', guide: true });
     layerIds.set(pass.id, lid);
   }
 

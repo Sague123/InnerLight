@@ -111,3 +111,71 @@ export function markerCentroid(rgba: Uint8Array, w: number, h: number, ch: numbe
   }
   return s ? { x: sx / s, y: sy / s } : null;
 }
+
+/* ───────────── Частицы и HUD с известным эталоном (линейный свет) ───────────── */
+
+const dec = (v: number) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+const enc = (x: number) => { const c = Math.min(1, Math.max(0, x)); return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)); };
+const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+/**
+ * Слои поверх кадра на момент u (линейный свет, на пиксель): дым (цветное пропускание T, слабое излучение), искры (T < 1 и
+ * яркое излучение), «горячая» точка (сложение: T = 1, E > 0 — на белом упирается в 1), HUD (альфа со сглаженными краями).
+ */
+export interface FxTruth { T: Float32Array; E: Float32Array; hudA: Float32Array; hudC: Float32Array; hot: Uint8Array }
+export const SMOKE_TINT = [0.55, 0.62, 0.75] as const;
+export function fxTruth(w: number, h: number, u: number): FxTruth {
+  const n = w * h, T = new Float32Array(n * 3).fill(1), E = new Float32Array(n * 3), hudA = new Float32Array(n), hudC = new Float32Array(n * 3), hot = new Uint8Array(n);
+  const cx = w * (0.3 + 0.25 * u), cy = h * 0.45, R = h * 0.2;
+  const sx = w * 0.72, sy = h * 0.3, sr = h * 0.07;
+  const hx = w * 0.85, hy = h * 0.62, hr = h * 0.03;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, px = x + 0.5, py = y + 0.5;
+    const d = 1 - smooth(R * 0.55, R, Math.hypot(px - cx, py - cy)); // плотность дыма
+    const s = 1 - smooth(sr * 0.4, sr, Math.hypot(px - sx, py - sy)); // искры
+    const k = 1 - smooth(hr * 0.5, hr, Math.hypot(px - hx, py - hy)); // горячая точка (сложение)
+    for (let c = 0; c < 3; c++) {
+      let t = 1 - d * (1 - SMOKE_TINT[c]!), e = d * [0.05, 0.04, 0.03][c]!;
+      t *= 1 - 0.6 * s; e = e * (1 - 0.6 * s) + s * [0.55, 0.33, 0.12][c]!;
+      e += k * 0.8;
+      T[i * 3 + c] = t; E[i * 3 + c] = e;
+    }
+    if (k > 0.05) hot[i] = 1;
+    // HUD: полоса внизу слева (альфа 0.8, сглаженные края 4×4) и непрозрачный значок
+    let cov = 0, icon = 0;
+    for (let sy2 = 0; sy2 < 4; sy2++) for (let sx2 = 0; sx2 < 4; sx2++) {
+      const qx = x + (sx2 + 0.5) / 4, qy = y + (sy2 + 0.5) / 4;
+      if (qx > w * 0.04 && qx < w * 0.31 && qy > h * 0.84 && qy < h * 0.93) cov++;
+      if (qx > w * 0.9 && qx < w * 0.96 && qy > h * 0.05 && qy < h * 0.12) icon++;
+    }
+    const a = Math.max(0.8 * (cov / 16), icon / 16);
+    hudA[i] = a;
+    const col = icon > cov ? [0.95, 0.95, 0.95] : [0.9, 0.72, 0.12];
+    for (let c = 0; c < 3; c++) hudC[i * 3 + c] = col[c]!;
+  }
+  return { T, E, hudA, hudC, hot };
+}
+
+/** Кадры проходов с эталоном: мир, игроки (альфа), частицы и HUD на чёрном и на белом, итоговый normal — sRGB 8 бит. */
+export function fxPasses(r: RenderOut, f: FxTruth, w: number, h: number) {
+  const n = w * h;
+  const out = { beauty: new Uint8Array(n * 4), pBlack: new Uint8Array(n * 4), pWhite: new Uint8Array(n * 4), hBlack: new Uint8Array(n * 4), hWhite: new Uint8Array(n * 4) };
+  for (let i = 0; i < n; i++) {
+    const aP = r.players[i * 4 + 3]! / 255;
+    const px: number[] = [];
+    for (let c = 0; c < 3; c++) {
+      const world = dec(r.world[i * 4 + c]!), pl = dec(r.players[i * 4 + c]!);
+      let v = world * (1 - aP) + pl * aP; // игроки поверх мира
+      v = v * f.T[i * 3 + c]! + f.E[i * 3 + c]!; // частицы
+      v = v * (1 - f.hudA[i]!) + f.hudC[i * 3 + c]! * f.hudA[i]!; // HUD
+      px.push(enc(v));
+      out.pBlack[i * 4 + c] = enc(f.E[i * 3 + c]!);
+      out.pWhite[i * 4 + c] = enc(f.T[i * 3 + c]! + f.E[i * 3 + c]!);
+      out.hBlack[i * 4 + c] = enc(f.hudA[i]! * f.hudC[i * 3 + c]!);
+      out.hWhite[i * 4 + c] = enc(f.hudA[i]! * f.hudC[i * 3 + c]! + 1 - f.hudA[i]!);
+    }
+    out.beauty.set([...px, 255], i * 4);
+    for (const k of ['pBlack', 'pWhite', 'hBlack', 'hWhite'] as const) out[k][i * 4 + 3] = 255;
+  }
+  return out;
+}

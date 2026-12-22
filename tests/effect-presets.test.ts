@@ -53,7 +53,7 @@ describe('контракт FX 25A', () => {
   it('метаданные относятся к существующим типам и не обещают общий mix', () => {
     for (const spec of listSpecs('effect')) {
       expect(spec.fx, spec.type).toMatchObject({ version: 1, category: expect.any(String), enabled: true, mix: false, requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' } });
-      if (spec.fx?.pipeline === 'keying-multipass' || spec.fx?.pipeline === 'glow-multipass') expect(spec.fx).toMatchObject({ targets: ['layer'], alpha: 'premultiplied' });
+      if (spec.fx?.pipeline === 'keying-multipass' || spec.fx?.pipeline === 'glow-multipass' || spec.fx?.pipeline === 'hlae-composite') expect(spec.fx).toMatchObject({ targets: ['layer'], alpha: 'premultiplied' });
       else expect(spec.fx).toMatchObject({ targets: ['layer', 'shot-post'], alpha: 'legacy-per-effect' });
     }
     expect(listBuiltInFxPresets().every((p) => p.version === 1)).toBe(true);

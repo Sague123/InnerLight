@@ -24,6 +24,10 @@ export const inFrame = (l: L) => PLANES.has(l.type) && l.params.space !== 'scene
 export const inScene = (l: L) => l.type === 'text3d' || l.type === 'emitter' || l.type === 'model' || (PLANES.has(l.type) && l.params.space === 'scene');
 /** Данные, а не картинка: глубина и маска потока лежат в композиции рядом с видео, но сами не рисуются. */
 export const isData = (l: L) => l.type === 'media' && l.params.role !== undefined && l.params.role !== 'image';
+/** «Только как источник»: слой в кадр не кладётся, но рисуется отдельно — его читают эффекты других слоёв (второй вход). */
+export const isGuide = (l: L) => l.params.guide === true;
+/** Пара HLAE чёрный/белый на слое (запись на чёрном): включённый эффект hlaePair. */
+export const pairOf = (l: L) => l.stack.find((i) => i.type === 'hlaePair') ?? null;
 /** Слою нужна цепочка эффектов (рисуется отдельно). */
 export function needsChain(l: L): boolean {
   if (!VISUAL.has(l.type)) return false;
@@ -35,15 +39,23 @@ const asTrack = (l: L) => l.type === 'comp' && inFrame(l) && l.params.mix === 't
 export const ownBlend = (l: L) => l.type === 'comp' && ((l.params.blend ?? 'normal') !== 'normal' || asTrack(l));
 
 export type DrawPass = 'back' | 'scene' | 'front';
-export interface DrawItem<T extends L = LayerFrame> { l: T; pass: DrawPass; /** Рисуется отдельно и кладётся поверх предыдущих. */ solo: boolean; /** Сводится по экранным формулам дорожек (режим наложения, прозрачность). */ blend: boolean }
+export interface DrawItem<T extends L = LayerFrame> {
+  l: T; pass: DrawPass; /** Рисуется отдельно и кладётся поверх предыдущих. */ solo: boolean; /** Сводится по экранным формулам дорожек (режим наложения, прозрачность). */ blend: boolean;
+  /** Только источник: свой канал есть (его читают другие слои), в кадр не кладётся. */ guide?: boolean;
+}
 
 /** Слои с картинкой в порядке, в котором они ложатся в кадр: первый — самый нижний. */
 export function drawOrder<T extends L>(layers: readonly T[]): { items: DrawItem<T>[]; ordered: boolean; /** Нижний клип монтажа: он непрозрачен, как нижняя видеодорожка. */ bottom: T | null } {
   const back: DrawItem<T>[] = [], scene: DrawItem<T>[] = [], front: DrawItem<T>[] = [];
+  // проход «на белом» пары рисуется отдельно (его читают), даже если сам он ещё и показан в кадре
+  const partners = new Set(layers.map((l) => pairOf(l)?.params.reference).filter((r): r is string => typeof r === 'string' && !!r));
   for (const l of layers) {
     if (!VISUAL.has(l.type) || isData(l) || l.scene === null) continue;
     const pass: DrawPass = !inFrame(l) ? 'scene' : scene.length ? 'front' : 'back';
-    ({ back, scene, front })[pass].push({ l, pass, solo: needsChain(l) || ownBlend(l), blend: ownBlend(l) });
+    if (isGuide(l)) { ({ back, scene, front })[pass].push({ l, pass, solo: true, blend: false, guide: true }); continue; }
+    // пара B/W сводится с тем, что под ней (формула на экране) — строго по порядку слоёв
+    const own = ownBlend(l) || !!pairOf(l);
+    ({ back, scene, front })[pass].push({ l, pass, solo: needsChain(l) || own || partners.has(l.id), blend: own });
   }
   const all = [...back, ...scene, ...front];
   // самый нижний клип без прозрачности и наложения сводить не с чем — он рисуется прямо в сцену (как нижняя дорожка монтажа)
