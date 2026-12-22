@@ -322,23 +322,26 @@ export class AppModel {
   /** Идёт пререндер: кадры [from, to] и следующий. */
   prerender: { from: number; to: number; next: number } | null = null;
 
-  /** Какая система частиц открыта в пространстве «Частицы» (src/app/renderer/particles): слой системы или эмиттера. */
-  particles: { shot: string; layer: string } | null = null;
+  /** Какая система частиц открыта в пространстве «Частицы» (src/app/renderer/particles): слой системы или эмиттера; comp — композиция, где он лежит. */
+  particles: { shot: string; layer: string; comp: string | null } | null = null;
   /** Откуда пришли в «Частицы» — туда же вернёт закрытие редактора. */
   particleReturn: string | null = null;
   /** Открыть систему частиц: выделить её и перейти в пространство «Частицы» (раскладка «Монтажа» и «Сцены» не трогается). */
   openParticles(shot: string, layer: string) {
-    this.particles = { shot, layer };
+    this.particles = { shot, layer, comp: this.activeComposition };
     this.select({ kind: 'layer', shot, id: layer });
     this.setWorkspace(PARTICLES_WS);
     this.changed();
   }
-  /** Закрыть систему и вернуться туда, откуда открыли (по умолчанию — в «Сцену»). */
+  /** Закрыть систему и вернуться туда, откуда открыли (по умолчанию — в «Сцену»); система композиции — обратно в её вкладку. */
   closeParticles() {
+    const comp = this.activeComposition;
     this.particles = null;
-    if (this.workspaces.active === PARTICLES_WS) this.setWorkspace(this.particleReturn ?? 'Сцена');
+    if (this.workspaces.active === PARTICLES_WS) this.setWorkspace(this.particleReturn ?? 'Сцена', comp);
     this.changed();
   }
+  /** Где лежит то, что открыто: место для команд частиц. */
+  place(shot: string): { shot: string } | { comp: string } { return this.activeComposition ? { comp: this.activeComposition } : { shot }; }
 
   /** Раскладка окна: размеры и видимость панелей. */
   /** Рабочие пространства и раскладка панелей — настройки пользователя, не документ. */
@@ -348,8 +351,12 @@ export class AppModel {
   #saveWorkspaces() { savePref('workspaces', this.workspaces); this.changed(); }
   /** Раскладка изменилась (перетащили, закрыли, открыли панель) — запомнить в активном пространстве. */
   rememberLayout(layout: unknown) { this.workspaces = withLayout(this.workspaces, layout); this.#saveWorkspaces(); }
-  setWorkspace(name: string) {
-    if (this.activeComposition) this.switchComposition(null);
+  /** comp — композиция, вкладка которой остаётся открытой: система частиц редактируется в своей композиции, а не в главной. */
+  setWorkspace(name: string, comp: string | null = name === PARTICLES_WS ? this.particles?.comp ?? null : null) {
+    if (this.activeComposition !== comp) {
+      this.switchComposition(comp);
+      if (name === PARTICLES_WS && this.particles?.comp && this.activeComposition === comp) this.select({ kind: 'layer', shot: this.particles.shot, id: this.particles.layer });
+    }
     if (name === this.workspaces.active || !this.workspaces.items.some((w) => w.name === name)) return;
     if (name === PARTICLES_WS) this.particleReturn = this.workspaces.active;
     // раскладку уходящего пространства — записать сейчас: отложенная запись докинга иначе достанется новому

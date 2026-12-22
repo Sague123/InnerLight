@@ -12,15 +12,14 @@ import { PARTICLE_PRESETS, presetCommands } from '../particle-presets.js';
 import { editorTarget, emitterOfPick, normalizePick, stageRows, type EditorPick } from './editor-state.js';
 import { ParticlePreview } from './ParticlePreview.js';
 import { EmitterTimeline } from './EmitterTimeline.js';
+import { collectIds } from '../../../core/store.js';
 import { sessionOf } from './session.js';
 import { isParticlePanel } from './workspace.js';
 import './particle-editor.css';
 
-const layerPath = (shot: string, id: string) => `shots/${shot}/layers/${id}`;
-
 /** Свободный id слоя (для команд одной транзакции, где следующий шаг ссылается на новый слой). */
 function freeLayerId(model: AppModel, base: string): string {
-  const taken = new Set(model.doc!.shots.flatMap((s) => s.layers.map((l) => l.id)));
+  const taken = collectIds(model.doc!);
   let id = base, n = 2;
   while (taken.has(id)) id = `${base}${n++}`;
   return id;
@@ -34,11 +33,12 @@ interface Target { v: SystemView; pick: EditorPick; choose: (p: EditorPick) => v
  * иначе — открытая последней. Выбор в редакторе и выделение слоя в проекте согласованы.
  */
 function useTarget(model: AppModel): Target | null {
-  const doc = model.doc;
+  // открыта композиция — она и есть «шот» редактора: то же, что рисует её вкладка
+  const doc = model.composition ? model.renderDoc : model.doc;
   const sel = model.selection;
   const s = sessionOf(model);
   if (!doc) return null;
-  const v = editorTarget(doc, sel?.kind === 'layer' ? { shot: sel.shot, id: sel.id } : null, model.particles);
+  const v = editorTarget(doc, sel?.kind === 'layer' ? { shot: sel.shot, id: sel.id } : null, model.particles?.comp === model.activeComposition ? model.particles : null);
   if (!v) return null;
   let p = normalizePick(v, s.pick);
   const selId = sel?.kind === 'layer' && sel.shot === v.shot.id ? sel.id : null;
@@ -73,10 +73,10 @@ export function ParticleTreePanel({ model, dock }: { model: AppModel; dock?: Doc
     <div className="pe-panel pe-left" data-testid="particle-editor">
       <div className="pe-bar">
         <strong className="pe-title" title={title}>{title}</strong>
-        <span className="quiet small">{v.system ? `${v.emitters.length} эм.` : 'эмиттер'} · {v.shot.name}</span>
+        <span className="quiet small">{v.system ? `${v.emitters.length} эм.` : 'эмиттер'} · {model.composition?.name ?? v.shot.name}</span>
         <div className="grow" />
         <button className="small" onClick={() => addEmitter(model, v, choose)} title={v.system ? 'Новый эмиттер в системе' : 'Сделать систему из этого эмиттера и добавить в неё новый'}>+ Эмиттер</button>
-        <button className="ghost small" aria-label="Закрыть редактор частиц" title={`Закрыть систему и вернуться в «${back ?? 'Сцена'}»`} onClick={() => model.closeParticles()}><Icon name="close" /></button>
+        <button className="ghost small" aria-label="Закрыть редактор частиц" title={`Закрыть систему и вернуться в «${model.composition?.name ?? back ?? 'Сцена'}»`} onClick={() => model.closeParticles()}><Icon name="close" /></button>
       </div>
       <section className="pe-tree" aria-label="Система и эмиттеры">
         <SystemTree model={model} v={v} pick={pick} choose={choose} />
@@ -115,28 +115,28 @@ function addEmitter(model: AppModel, v: SystemView, choose: (p: EditorPick) => v
   const id = freeLayerId(model, 'em');
   const emitter = { id, name: `Эмиттер ${v.emitters.length + 1}`, modules: [{ type: 'spawnRate' }, { type: 'shape', params: { kind: 'sphere', size: [0.5, 0.5, 0.5] } }, { type: 'init' }, { type: 'overLife' }, { type: 'render' }] };
   if (v.system) {
-    if (model.dispatch([{ type: 'add_emitter', shot: v.shot.id, system: v.system.id, emitter }], 'новый эмиттер')) choose({ kind: 'emitter', emitter: id });
+    if (model.dispatch([{ type: 'add_emitter', ...model.place(v.shot.id), system: v.system.id, emitter }], 'новый эмиттер')) choose({ kind: 'emitter', emitter: id });
     return;
   }
   const only = v.emitters[0]!;
   const sys = freeLayerId(model, 'ps');
   const ok = model.dispatch([
-    { type: 'add_particle_system', shot: v.shot.id, index: v.shot.layers.indexOf(only), system: { id: sys, name: `${only.name}: система` }, emitters: [] },
-    { type: 'set_layer', shot: v.shot.id, layer: only.id, parent: sys },
-    { type: 'add_emitter', shot: v.shot.id, system: sys, emitter },
+    { type: 'add_particle_system', ...model.place(v.shot.id), index: v.shot.layers.indexOf(only), system: { id: sys, name: `${only.name}: система` }, emitters: [] },
+    model.layerCommand(v.shot.id, only.id, { parent: sys }),
+    { type: 'add_emitter', ...model.place(v.shot.id), system: sys, emitter },
   ], 'система частиц из эмиттера');
   if (ok) choose({ kind: 'emitter', emitter: id });
 }
 
 function SystemTree({ model, v, pick, choose }: { model: AppModel; v: SystemView; pick: EditorPick; choose: (p: EditorPick) => void }) {
   const [rename, setRename] = useState<string | null>(null);
-  const shot = v.shot.id;
-  const commit = (l: LayerT, name: string) => { setRename(null); if (name.trim() && name !== l.name) model.dispatch([{ type: 'set_layer', shot, layer: l.id, name: name.trim() }], 'имя эмиттера'); };
+  const shot = v.shot.id, place = model.place(shot);
+  const commit = (l: LayerT, name: string) => { setRename(null); if (name.trim() && name !== l.name) model.dispatch([model.layerCommand(shot, l.id, { name: name.trim() })], 'имя эмиттера'); };
   const label = (l: LayerT) => rename === l.id
     ? <input type="text" autoFocus defaultValue={l.name} aria-label="Имя" onBlur={(e) => commit(l, e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') commit(l, (e.target as HTMLInputElement).value); if (e.key === 'Escape') setRename(null); }} />
     : <span className="pe-name" onDoubleClick={() => setRename(l.id)} title="Двойной клик — переименовать">{l.name}</span>;
   const sw = (l: LayerT, what: string) => <button className="sw" role="switch" aria-checked={l.enabled} aria-label={`Включён: ${l.name}`} title={l.enabled ? `Выключить ${what}` : `Включить ${what}`}
-    onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'set_layer', shot, layer: l.id, enabled: !l.enabled }], `${l.enabled ? 'выключить' : 'включить'} ${what}`); }}><i /></button>;
+    onClick={(e) => { e.stopPropagation(); model.dispatch([model.layerCommand(shot, l.id, { enabled: !l.enabled })], `${l.enabled ? 'выключить' : 'включить'} ${what}`); }}><i /></button>;
   return (
     <ul className="pe-list" role="tree" aria-label="Система частиц">
       {v.system && (
@@ -144,8 +144,8 @@ function SystemTree({ model, v, pick, choose }: { model: AppModel; v: SystemView
           {sw(v.system, 'систему')}
           {label(v.system)}
           <span className="pe-acts">
-            <button className="ghost" title="Дублировать систему со всеми эмиттерами" aria-label="Дублировать систему" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'duplicate_particle_system', shot, system: v.system!.id }], 'дубль системы частиц'); }}>⧉</button>
-            <button className="ghost" title="Удалить систему с эмиттерами" aria-label="Удалить систему" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'remove_particle_system', shot, system: v.system!.id }], 'удалить систему частиц'); }}><Icon name="close" /></button>
+            <button className="ghost" title="Дублировать систему со всеми эмиттерами" aria-label="Дублировать систему" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'duplicate_particle_system', ...place, system: v.system!.id }], 'дубль системы частиц'); }}>⧉</button>
+            <button className="ghost" title="Удалить систему с эмиттерами" aria-label="Удалить систему" onClick={(e) => { e.stopPropagation(); model.dispatch([{ type: 'remove_particle_system', ...place, system: v.system!.id }], 'удалить систему частиц'); }}><Icon name="close" /></button>
           </span>
         </li>
       )}
@@ -157,11 +157,11 @@ function SystemTree({ model, v, pick, choose }: { model: AppModel; v: SystemView
             {label(e)}
             <span className="pe-acts">
               {v.system && <>
-                <button className="ghost" disabled={i === 0} title="Выше" aria-label={`Эмиттер выше: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'move_emitter', shot, emitter: e.id, index: i - 1 }], 'порядок эмиттеров'); }}>↑</button>
-                <button className="ghost" disabled={i === v.emitters.length - 1} title="Ниже" aria-label={`Эмиттер ниже: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'move_emitter', shot, emitter: e.id, index: i + 1 }], 'порядок эмиттеров'); }}>↓</button>
+                <button className="ghost" disabled={i === 0} title="Выше" aria-label={`Эмиттер выше: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'move_emitter', ...place, emitter: e.id, index: i - 1 }], 'порядок эмиттеров'); }}>↑</button>
+                <button className="ghost" disabled={i === v.emitters.length - 1} title="Ниже" aria-label={`Эмиттер ниже: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'move_emitter', ...place, emitter: e.id, index: i + 1 }], 'порядок эмиттеров'); }}>↓</button>
               </>}
-              <button className="ghost" title="Дублировать эмиттер" aria-label={`Дублировать эмиттер: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'duplicate_emitter', shot, emitter: e.id }], 'дубль эмиттера'); }}>⧉</button>
-              <button className="ghost" title="Удалить эмиттер" aria-label={`Удалить эмиттер: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'remove_layer', shot, layer: e.id }], 'удалить эмиттер'); }}><Icon name="close" /></button>
+              <button className="ghost" title="Дублировать эмиттер" aria-label={`Дублировать эмиттер: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'duplicate_emitter', ...place, emitter: e.id }], 'дубль эмиттера'); }}>⧉</button>
+              <button className="ghost" title="Удалить эмиттер" aria-label={`Удалить эмиттер: ${e.name}`} onClick={(ev) => { ev.stopPropagation(); model.dispatch(['comp' in place ? { type: 'remove_local_layer', ...place, layer: e.id } : { type: 'remove_layer', shot, layer: e.id }], 'удалить эмиттер'); }}><Icon name="close" /></button>
             </span>
           </li>
         );
@@ -172,7 +172,7 @@ function SystemTree({ model, v, pick, choose }: { model: AppModel; v: SystemView
 }
 
 function ModuleStack({ model, v, em, pick, choose }: { model: AppModel; v: SystemView; em: LayerT; pick: EditorPick; choose: (p: EditorPick) => void }) {
-  const target = layerPath(v.shot.id, em.id);
+  const target = model.layerPath(v.shot.id, em.id);
   const effects = em.stack.filter((i) => !getSpec('module', i.type));
   const applyPreset = (id: string) => {
     const p = PARTICLE_PRESETS.find((x) => x.id === id)!;
@@ -230,7 +230,7 @@ function PickInspector({ model, v, pick }: { model: AppModel; v: SystemView; pic
     return <>
       <h3 className="pe-h">Система · {v.system.name}</h3>
       <p className="quiet small">Общее положение, поворот и масштаб всех эмиттеров. Выключенная система гасит все эмиттеры.</p>
-      <Params model={model} kind="layer" type="particleSystem" base={layerPath(shot, v.system.id)} params={v.system.params} />
+      <Params model={model} kind="layer" type="particleSystem" base={model.layerPath(shot, v.system.id)} params={v.system.params} />
     </>;
   }
   const em = emitterOfPick(v, pick);
@@ -241,32 +241,38 @@ function PickInspector({ model, v, pick }: { model: AppModel; v: SystemView; pic
     const stage = stageOf(it.type);
     return <>
       <h3 className="pe-h">{getSpec('module', it.type)?.label ?? it.type} <span className="quiet small">· {stage ? STAGE_LABEL[stage] : ''} · {em.name}</span></h3>
-      <Params model={model} kind="module" type={it.type} base={`${layerPath(shot, em.id)}/stack/${it.id}`} params={it.params} />
+      <Params model={model} kind="module" type={it.type} base={`${model.layerPath(shot, em.id)}/stack/${it.id}`} params={it.params} />
     </>;
   }
   return <>
     <h3 className="pe-h">Эмиттер · {em.name}</h3>
-    <Params model={model} kind="layer" type="emitter" base={layerPath(shot, em.id)} params={em.params} />
+    <Params model={model} kind="layer" type="emitter" base={model.layerPath(shot, em.id)} params={em.params} />
   </>;
 }
 
 /** Панель открыта, а частиц не выбрано: системы проекта списком и «Искры и пыль» в шот под плейхедом. */
 function EmptyEditor({ model }: { model: AppModel }) {
   const doc = model.doc!;
-  const found = doc.shots.flatMap((s) => s.layers.filter((l) => l.type === 'particleSystem' || (l.type === 'emitter' && !s.layers.some((x) => x.id === l.parent && x.type === 'particleSystem'))).map((l) => ({ s, l })));
-  const here = model.shotHere();
+  const lonely = (layers: LayerT[]) => layers.filter((l) => l.type === 'particleSystem' || (l.type === 'emitter' && !layers.some((x) => x.id === l.parent && x.type === 'particleSystem')));
+  // шот-экземпляр показывает слои композиции: они перечислены у неё
+  const found = [
+    ...doc.shots.filter((s) => !s.comp).flatMap((s) => lonely(s.layers).map((l) => ({ l, where: s.name, open: () => { if (model.activeComposition) model.switchComposition(null); model.openParticles(s.id, l.id); } }))),
+    ...doc.compositions.flatMap((c) => lonely(c.layers).map((l) => ({ l, where: c.name, open: () => { model.switchComposition(c.id); model.openParticles(model.compositionShot!, l.id); } }))),
+  ];
+  const comp = model.composition, here = comp ? null : model.shotHere(), into = comp ? (comp.kind === '3d' ? comp.name : null) : here?.shot.name;
   const create = () => {
-    if (!here) return;
+    const shot = comp ? model.compositionShot : here?.shot.id;
+    if (!into || !shot) return;
     const id = freeLayerId(model, 'ps');
-    if (model.dispatch([systemPresetCommand(here.shot.id, SPARKS_AND_DUST, { id })], 'система частиц: искры и пыль')) model.openParticles(here.shot.id, id);
+    if (model.dispatch([systemPresetCommand(model.place(shot), SPARKS_AND_DUST, { id })], 'система частиц: искры и пыль')) model.openParticles(shot, id);
   };
   return (
     <div className="pe-panel pe-left empty-state" data-testid="particle-editor">
       <p>Выбери систему частиц или эмиттер — в слоях или здесь.</p>
-      {found.length > 0 && <ul className="pe-list">{found.map(({ s, l }) => (
-        <li key={l.id} className="pe-row" onClick={() => model.openParticles(s.id, l.id)}><span className="pe-name">{l.name}</span><span className="quiet small">{getSpec('layer', l.type)?.label} · {s.name}</span></li>
+      {found.length > 0 && <ul className="pe-list">{found.map(({ l, where, open }) => (
+        <li key={l.id} className="pe-row" onClick={open}><span className="pe-name">{l.name}</span><span className="quiet small">{getSpec('layer', l.type)?.label} · {where}</span></li>
       ))}</ul>}
-      <button className="primary" disabled={!here} onClick={create} title={here ? `Две части: искры и пыль — в шот «${here.shot.name}»` : 'Поставь плейхед на шот'}>Система «Искры и пыль» в шот</button>
+      <button className="primary" disabled={!into} onClick={create} title={into ? `Две части: искры и пыль — в «${into}»` : 'Поставь плейхед на шот'}>Система «Искры и пыль» в {comp ? 'композицию' : 'шот'}</button>
     </div>
   );
 }

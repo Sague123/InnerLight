@@ -14,6 +14,7 @@ import type { SnapExclude } from '../snap.js';
 import { useModel } from './App.js';
 import { SnapGuide } from './SnapGuide.js';
 import { sceneShot } from './Layers.js';
+import { isParticleLayer } from '../particles/editor-state.js';
 import { KeyOperations } from './KeyOperations.js';
 import { Num, ValueEditor } from './Inspector.js';
 import { Playhead, syncPlayhead } from './PlayheadTime.js';
@@ -103,7 +104,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const local2d = comp?.kind === '2d' ? comp : undefined;
   /** Слои выделяются здесь так же, как клипы на монтаже: Ctrl/Cmd — добавить или убрать, Shift — диапазон. */
   const layerRef = (l: LayerT) => ({ kind: 'layer' as const, shot: shot?.id ?? '', id: l.id }), layerOrder = (shot?.layers ?? []).map(layerRef);
-  const openNested = (l: LayerT) => { const id = model.nestedOf(l); if (id) model.switchComposition(id); };
+  const openNested = (l: LayerT) => { const id = model.nestedOf(l); if (id) model.switchComposition(id); else if (shot && isParticleLayer(l.type)) model.openParticles(shot.id, l.id); };
   const [layerPreview, setLayerPreview] = useState<{ id: string; start: number; end: number } | null>(null);
   const [soundPreview, setSoundPreview] = useState<{ id: string; offset: number } | null>(null);
   const dragLocalLayer = (e: React.MouseEvent, layer: LayerT, edge: 'move' | 'start' | 'end') => {
@@ -522,7 +523,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
               }}
               onContextMenu={(e) => { if (r.kind === 'layer' && r.layer && shot) model.openMenu(e, 'layer', { kind: 'layer', shot: shot.id, id: r.layer.id }); else model.openMenu(e, 'sceneTimeline'); }}
               onDoubleClick={() => { if (r.kind === 'param' && r.path) model.openGraph(r.path); else if (r.layer) openNested(r.layer); }}
-              title={r.kind === 'param' ? 'Клик — выбрать для graph editor, двойной — открыть его' : r.kind === 'layer' && model.nestedOf(r.layer) ? 'Двойной клик — открыть композицию; Ctrl/Shift — выделить несколько' : undefined}>
+              title={r.kind === 'param' ? 'Клик — выбрать для graph editor, двойной — открыть его' : r.kind === 'layer' && model.nestedOf(r.layer) ? 'Двойной клик — открыть композицию; Ctrl/Shift — выделить несколько' : r.kind === 'layer' && isParticleLayer(r.layer?.type) ? 'Двойной клик — редактор частиц' : undefined}>
               {r.kind === 'layer' ? <><span className="caret"><ControlIcon name={model.expanded.has(r.layer!.id) ? 'down' : 'right'} size={12} /></span>{r.label}</> : r.kind === 'param' ? <span className="pname">{r.label}</span> : r.kind === 'hint' ? <span className="quiet pname">{r.label}</span> : r.kind === 'sound' ? <span className="quiet">♪ {r.label}</span> : r.label}
             </div>
           ))}

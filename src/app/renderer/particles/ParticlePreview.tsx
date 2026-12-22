@@ -74,7 +74,7 @@ export function ParticlePreview({ model, view }: { model: AppModel; view: System
     const fit = () => {
       const b = box.current;
       if (!b) return;
-      const d = model.doc;
+      const d = model.renderDoc;
       const aspect = s.mode === 'camera' && d ? d.comp.w / d.comp.h : Math.max(0.2, b.clientWidth / Math.max(1, b.clientHeight));
       const w = Math.max(1, Math.min(b.clientWidth, b.clientHeight * aspect)), h = w / aspect;
       el.style.width = `${w}px`; el.style.height = `${h}px`;
@@ -96,7 +96,7 @@ export function ParticlePreview({ model, view }: { model: AppModel; view: System
     };
     const counts = (): Record<string, number> => Object.fromEntries(live.current.view.emitters.map((e) => [e.id, renderer.particleCounts.get(e.id) ?? 0]));
     const draw = (t: number) => {
-      const d = model.dragDoc ?? model.doc;
+      const d = model.renderDoc; // с предпросмотром перетаскивания; открытая композиция — как шот
       if (!d) return;
       drawAt(d, t, s.mode);
       drawn++; inSecond++;
@@ -142,7 +142,7 @@ export function ParticlePreview({ model, view }: { model: AppModel; view: System
       fps: () => s.fps,
       frames: () => drawn,
       snapshot: (w, h, t, m) => {
-        const d = model.doc!;
+        const d = model.renderDoc!;
         const prev = { ...size }, aspect = cam.aspect;
         renderer.setSize(w, h);
         cam.aspect = w / h; cam.updateProjectionMatrix();

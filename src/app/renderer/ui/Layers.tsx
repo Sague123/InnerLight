@@ -40,7 +40,8 @@ function CompLayers({ model, shot, rename, setRename }: { model: AppModel; shot:
             onBlur={(e) => { const name = e.target.value.trim(); if (name && name !== layer.name) run({ type: 'set_local_layer', layer: layer.id, name }, 'имя объекта'); setRename(null); }}
             onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRename(null); }} />
         : <button className="ghost grow" style={{ textAlign: 'left' }} onClick={(e) => model.pick(ref(layer), model.pickMode(e), order)}
-            onDoubleClick={() => { const nested = model.nestedOf(layer); if (nested) model.switchComposition(nested); else setRename(layer.id); }}>{layer.name}</button>}
+            onDoubleClick={() => { const nested = model.nestedOf(layer); if (nested) model.switchComposition(nested); else if (isParticleLayer(layer.type)) model.openParticles(shot.id, layer.id); else setRename(layer.id); }}
+            title={isParticleLayer(layer.type) ? 'Двойной клик — редактор частиц; имя — кнопкой «Aa»' : undefined}>{layer.name}</button>}
       <button className="ghost" aria-label={`Переименовать ${layer.name}`} onClick={() => setRename(layer.id)}>Aa</button>
       <button className={layer.enabled ? 'ghost' : 'on'} aria-label={`Видимость ${layer.name}`} aria-pressed={layer.enabled} onClick={() => run({ type: 'set_local_layer', layer: layer.id, enabled: !layer.enabled }, 'видимость объекта')}><Icon name={layer.enabled ? 'eye' : 'eyeOff'} /></button>
       <button className={model.solo.has(layer.id) ? 'on' : 'ghost'} aria-label={`Solo ${layer.name}`} aria-pressed={model.solo.has(layer.id)} title="Solo только во вьюпорте" onClick={() => model.toggleSolo(layer.id)}><Icon name="solo" /></button>

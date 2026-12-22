@@ -12,8 +12,10 @@ export type ViewMode = 'orbit' | 'camera';
 
 export class ParticleSession {
   pick: EditorPick | null = null;
-  /** Отрезок превью (секунды клипа); null — весь шот. */
+  /** Отрезок превью (секунды клипа или открытой композиции); null — весь шот. */
   range: Span | null = null;
+  /** Чьи это секунды: у главной и у каждой композиции время своё. */
+  #rangeScene = 'main';
   mode: ViewMode = 'orbit';
   playing = false;
   /** Игра: с какого момента и когда (performance.now) пущены часы превью. */
@@ -32,11 +34,11 @@ export class ParticleSession {
 
   /** Отрезок, по которому крутится превью: внутри открытого шота, не короче двух кадров. */
   span(shotId: string): { shot: Span; range: Span; fps: number } | null {
-    const doc = this.model.doc;
+    const doc = this.model.renderDoc; // открытая композиция — как шот от нуля
     const shot = doc && shotSpan(doc, shotId);
     if (!doc || !shot) return null;
     const fps = doc.comp.fps;
-    return { shot, range: clampRange(this.range, shot, fps), fps };
+    return { shot, range: clampRange(this.#rangeScene === this.model.compositionViewKey ? this.range : null, shot, fps), fps };
   }
 
   /** Время превью: при игре — свои часы по кругу в отрезке; иначе — плейхед проекта внутри шота. */
@@ -77,7 +79,7 @@ export class ParticleSession {
     this.model.seek(tt);
     this.model.renderNow();
   }
-  setRange(r: Span | null) { this.range = r; this.model.changed(); this.model.renderNow(); }
+  setRange(r: Span | null) { this.range = r; this.#rangeScene = this.model.compositionViewKey; this.model.changed(); this.model.renderNow(); }
   setMode(m: ViewMode) { this.mode = m; this.model.changed(); this.model.renderNow(); }
   setPick(p: EditorPick) { this.pick = p; this.model.changed(); }
 

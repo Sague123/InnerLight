@@ -252,3 +252,45 @@ describe('система частиц: файл проекта', () => {
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('система частиц внутри композиции', () => {
+  it('те же команды по comp: каждая — одна запись, документ шота не тронут, кадры те же', () => {
+    const inShot = withSystem(), s = new Store(createProject({ duration: 8, bpm: 120 }));
+    const run = (st: Store, ...commands: unknown[]) => { const r = st.dispatch({ author: 'user', commands }); expect(r.ok, r.ok ? '' : r.error.message).toBe(true); };
+    run(s, { type: 'add_composition', id: 'c', name: 'Частицы', kind: '3d', duration: 8, camera: false }, { type: 'add_composition', id: 'flat', name: 'Плоская', kind: '2d', duration: 8 }, { type: 'add_shot', id: 'a', name: 'A', start: { s: 0 }, end: { s: 8 }, comp: 'c' });
+    const cmd = systemPresetCommand({ comp: 'c' }, SPARKS_AND_DUST, { id: 'sys' });
+    cmd.emitters[0]!.id = 'sparks'; cmd.emitters[1]!.id = 'dust';
+    const layers = (st: Store) => st.doc.compositions[0]?.layers ?? st.doc.shots[0]!.layers;
+    const shots = JSON.stringify(s.doc.shots);
+    const steps = (place: object, root: string): unknown[] => [
+      { type: 'add_emitter', ...place, system: 'sys', emitter: { id: 'e3', name: 'Третий', modules: [{ type: 'spawnRate' }, { type: 'init' }] } },
+      { type: 'move_emitter', ...place, emitter: 'e3', index: 0 },
+      { type: 'duplicate_emitter', ...place, emitter: 'dust', id: 'dust2' },
+      { type: 'add_module', target: `${root}/layers/dust`, module: { id: 'curl', type: 'curl' } },
+      { type: 'move_module', target: `${root}/layers/dust`, item: 'curl', index: 0 },
+      { type: 'duplicate_module', target: `${root}/layers/dust`, item: 'curl' },
+      { type: 'set_param', target: `${root}/layers/dust/stack/curl/params/strength`, value: 2 },
+      { type: 'duplicate_particle_system', ...place, system: 'sys', id: 'sys2' },
+      { type: 'remove_particle_system', ...place, system: 'sys2' },
+    ];
+    run(s, cmd);
+    const shape = (st: Store) => layers(st).map((l) => [l.name, l.type, l.stack.map((i) => i.type)]);
+    const a = steps({ shot: 'a' }, 'shots/a'), b = steps({ comp: 'c' }, 'compositions/c');
+    for (let i = 0; i < a.length; i++) {
+      const before = structuredClone(s.doc);
+      run(inShot, a[i]); run(s, b[i]);
+      expect(shape(s)).toEqual(shape(inShot));
+      expect(s.undo().ok).toBe(true); expect(s.doc).toEqual(before); expect(s.redo().ok).toBe(true);
+    }
+    expect(JSON.stringify(s.doc.shots)).toBe(shots);
+    // у сцены композиции свой зерновой путь только у выражений; сид эмиттера один — и кадры совпадают
+    const sim = new ParticleSim(), sim2 = new ParticleSim();
+    for (const e of ['sparks', 'e3']) for (const t of [0.5, 2.3, 1]) expect(sim.frame(s.doc, 'a', e, t)?.count).toBe(sim2.frame(inShot.doc, 'a', e, t)?.count);
+    const ok = structuredClone(s.doc);
+    for (const bad of [
+      { type: 'add_emitter', system: 'sys', emitter: { name: 'x' } }, { type: 'add_emitter', shot: 'a', comp: 'c', system: 'sys', emitter: { name: 'x' } },
+      systemPresetCommand({ comp: 'flat' }, SPARKS_AND_DUST), { type: 'duplicate_emitter', comp: 'нет', emitter: 'dust' },
+    ]) expect(s.dispatch({ author: 'user', commands: [bad] }).ok).toBe(false);
+    expect(s.doc).toEqual(ok);
+  });
+});

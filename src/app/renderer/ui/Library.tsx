@@ -80,11 +80,12 @@ const TILES: Tile[] = [
     const p = PARTICLE_PRESETS.find((x) => x.id === 'sparks')!;
     emitter(m, 'Искры', 'sparks', p.params ?? {}, p.stack);
   } },
-  { name: 'Искры и пыль (система)', mark: 'SYSTEM', bg: '#2A2018', cat: 'Частицы', words: 'particle system emitters sparks dust система эмиттеры искры пыль niagara', run: (m) => withShot(m, (shot) => {
-    const id = uniqueLayerId(m.doc!, 'ps');
-    queueMicrotask(() => m.openParticles(shot, id));
-    return [systemPresetCommand(shot, SPARKS_AND_DUST, { id })];
-  }, 'система частиц: искры и пыль') },
+  { name: 'Искры и пыль (система)', mark: 'SYSTEM', bg: '#2A2018', cat: 'Частицы', words: 'particle system emitters sparks dust система эмиттеры искры пыль niagara', run: (m) => {
+    const id = uniqueLayerId(m.doc!, 'ps'), comp = m.composition;
+    // открыта композиция — система встаёт в неё, и редактор открывает её там же
+    if (comp) { if (m.dispatch([systemPresetCommand({ comp: comp.id }, SPARKS_AND_DUST, { id })], 'система частиц: искры и пыль')) m.openParticles(m.compositionShot!, id); return; }
+    withShot(m, (shot) => { queueMicrotask(() => m.openParticles(shot, id)); return [systemPresetCommand(shot, SPARKS_AND_DUST, { id })]; }, 'система частиц: искры и пыль');
+  } },
   { name: 'Пыль в воздухе', mark: 'DUST', bg: '#1C1F26', cat: 'Частицы', words: 'dust particles атмосфера пылинки', run: (m) => { const p = PARTICLE_PRESETS.find((x) => x.id === 'dust')!; emitter(m, 'Пыль', 'dust', p.params ?? {}, p.stack); } },
   { name: 'Снег', mark: 'SNOW', bg: '#1E242C', cat: 'Частицы', words: 'snow снег зима хлопья', run: (m) => { const p = PARTICLE_PRESETS.find((x) => x.id === 'snow')!; emitter(m, 'Снег', 'snow', p.params ?? {}, p.stack); } },
   { name: 'Угли вверх', mark: 'EMBERS', bg: '#2C1C16', cat: 'Частицы', words: 'embers fire огонь искры угли', run: (m) => { const p = PARTICLE_PRESETS.find((x) => x.id === 'embers')!; emitter(m, 'Угли', 'embers', p.params ?? {}, p.stack); } },

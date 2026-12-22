@@ -7,7 +7,6 @@ import { formatTime } from '../timeline-math.js';
 import { emitterBar, fromX, rulerTicks, snapFrame, toX, type EditorPick } from './editor-state.js';
 import { sessionOf } from './session.js';
 
-const paramPath = (shot: string, layer: string, name: string) => `shots/${shot}/layers/${layer}/params/${name}`;
 const num = (l: LayerT, k: string, d: number) => { const v = l.params[k]?.value; return typeof v === 'number' && Number.isFinite(v) ? v : d; };
 
 /** Моменты вспышек эмиттера в отрезке окна (секунды клипа): «в начале / каждого цикла» и события (доли, удары, метки, моменты). */
@@ -84,7 +83,7 @@ export function EmitterTimeline({ model, view, pick, choose }: { model: AppModel
     const bar0 = emitterBar(em, shot);
     let value: number | null = null;
     const name = what === 'move' ? 'start' : 'duration';
-    const path = paramPath(shotId, em.id, name);
+    const path = `${model.layerPath(shotId, em.id)}/params/${name}`;
     const apply = (x: number) => {
       const dt = at(x) - t0;
       if (Math.abs(x - x0) < 3 && value === null) return;
@@ -113,7 +112,7 @@ export function EmitterTimeline({ model, view, pick, choose }: { model: AppModel
         <span className="quiet small pe-tl-hint">Полосу тяни за середину — начало, за край — длительность</span>
       </div>
       <div className="pe-tl-grid">
-        <div className="pe-tl-corner quiet small">{view.shot.name}</div>
+        <div className="pe-tl-corner quiet small">{model.composition?.name ?? view.shot.name}</div>
         <div className="pe-tl-ruler" onPointerDown={dragRuler('scrub')} role="slider" aria-label="Время превью" aria-valuemin={0} aria-valuemax={+(shot.b - shot.a).toFixed(2)} tabIndex={0}
           onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); s.seek(shotId, s.time(shotId) + (e.key === 'ArrowLeft' ? -1 : 1) / fps); } }}>
           {ticks.map((t) => <span key={t} className="pe-tick" style={{ left: `${toX(t, shot) * 100}%` }}>{toX(t, shot) < 0.96 ? formatTime(t - shot.a).replace(/^00:/, '') : ''}</span>)}
@@ -125,7 +124,7 @@ export function EmitterTimeline({ model, view, pick, choose }: { model: AppModel
           {view.emitters.map((em) => (
             <div key={em.id} className={`pe-tl-name ${selEm === em.id ? 'sel' : ''} ${em.enabled ? '' : 'off'}`} onClick={() => choose({ kind: 'emitter', emitter: em.id })}>
               <button className="sw" role="switch" aria-checked={em.enabled} aria-label={`Дорожка включена: ${em.name}`} title={em.enabled ? 'Выключить эмиттер' : 'Включить эмиттер'}
-                onClick={(ev) => { ev.stopPropagation(); model.dispatch([{ type: 'set_layer', shot: shotId, layer: em.id, enabled: !em.enabled }], `${em.enabled ? 'выключить' : 'включить'} эмиттер`); }}><i /></button>
+                onClick={(ev) => { ev.stopPropagation(); model.dispatch([model.layerCommand(shotId, em.id, { enabled: !em.enabled })], `${em.enabled ? 'выключить' : 'включить'} эмиттер`); }}><i /></button>
               <span className="pe-name">{em.name}</span>
             </div>
           ))}

@@ -107,7 +107,7 @@ export function systemFrames(sim: ParticleSim, doc: ProjectDoc, v: SystemView, t
 /* ───────────── Схемы команд частиц (компиляция — в particle-commands.ts) ───────────── */
 
 const Values = z.record(z.string(), Value);
-const EmitterPath = z.string().regex(/^shots\/[^/]+\/layers\/[^/]+$/, 'target: путь эмиттера shots/<шот>/layers/<эмиттер>');
+const EmitterPath = z.string().regex(/^(?:shots|compositions)\/[^/]+\/layers\/[^/]+$/, 'target: путь эмиттера shots/<шот>/layers/<эмиттер> или compositions/<id>/layers/<эмиттер>');
 export const NewModule = z.object({ id: Id.optional(), type: z.string().min(1), enabled: z.boolean().optional(), params: Values.optional() }).strict();
 export const NewEmitter = z.object({
   id: Id.optional(), name: z.string().max(200), enabled: z.boolean().optional(), params: Values.optional(),
@@ -117,19 +117,20 @@ export const NewEmitter = z.object({
 export type NewModuleT = z.infer<typeof NewModule>;
 export type NewEmitterT = z.infer<typeof NewEmitter>;
 
+/** Место системы — shot или comp (ровно одно): те же команды работают в шоте и в композиции. */
 export const PARTICLE_COMMAND_SCHEMAS = [
   /** Система частиц с эмиттерами — одной командой (одна запись истории). index — место слоя системы в шоте. */
-  z.object({ type: z.literal('add_particle_system'), shot: Id, index: z.number().int().min(0).optional(), system: z.object({ id: Id.optional(), name: z.string().max(200), params: Values.optional() }).strict(), emitters: z.array(NewEmitter).max(32) }).strict(),
+  z.object({ type: z.literal('add_particle_system'), shot: Id.optional(), comp: Id.optional(), index: z.number().int().min(0).optional(), system: z.object({ id: Id.optional(), name: z.string().max(200), params: Values.optional() }).strict(), emitters: z.array(NewEmitter).max(32) }).strict(),
   /** Копия системы со всеми эмиттерами, модулями и анимацией — сразу под исходной. */
-  z.object({ type: z.literal('duplicate_particle_system'), shot: Id, system: Id, id: Id.optional() }).strict(),
+  z.object({ type: z.literal('duplicate_particle_system'), shot: Id.optional(), comp: Id.optional(), system: Id, id: Id.optional() }).strict(),
   /** Удалить систему вместе с её эмиттерами. */
-  z.object({ type: z.literal('remove_particle_system'), shot: Id, system: Id }).strict(),
+  z.object({ type: z.literal('remove_particle_system'), shot: Id.optional(), comp: Id.optional(), system: Id }).strict(),
   /** Новый эмиттер в системе; index — место среди эмиттеров системы (по умолчанию последним). */
-  z.object({ type: z.literal('add_emitter'), shot: Id, system: Id, index: z.number().int().min(0).optional(), emitter: NewEmitter }).strict(),
+  z.object({ type: z.literal('add_emitter'), shot: Id.optional(), comp: Id.optional(), system: Id, index: z.number().int().min(0).optional(), emitter: NewEmitter }).strict(),
   /** Копия эмиттера (параметры с ключами, поведениями и выражениями, модули) — сразу после исходного. */
-  z.object({ type: z.literal('duplicate_emitter'), shot: Id, emitter: Id, id: Id.optional() }).strict(),
+  z.object({ type: z.literal('duplicate_emitter'), shot: Id.optional(), comp: Id.optional(), emitter: Id, id: Id.optional() }).strict(),
   /** Переставить эмиттер среди эмиттеров его системы. Удалить — remove_layer, выключить — set_layer. */
-  z.object({ type: z.literal('move_emitter'), shot: Id, emitter: Id, index: z.number().int().min(0) }).strict(),
+  z.object({ type: z.literal('move_emitter'), shot: Id.optional(), comp: Id.optional(), emitter: Id, index: z.number().int().min(0) }).strict(),
   /** Модуль — в конец своей стадии (или на место index внутри стадии). Выключить — set_stack, удалить — remove_stack. */
   z.object({ type: z.literal('add_module'), target: EmitterPath, index: z.number().int().min(0).optional(), module: NewModule }).strict(),
   z.object({ type: z.literal('duplicate_module'), target: EmitterPath, item: Id }).strict(),
@@ -179,7 +180,7 @@ export const SPARKS_AND_DUST: SystemPreset = {
 
 export const SYSTEM_PRESETS: readonly SystemPreset[] = [SPARKS_AND_DUST];
 
-/** Команда: поставить готовую систему в шот (одна запись истории). */
-export function systemPresetCommand(shot: string, p: SystemPreset, o: { id?: string; index?: number } = {}) {
-  return { type: 'add_particle_system' as const, shot, ...(o.index !== undefined ? { index: o.index } : {}), system: { ...(o.id ? { id: o.id } : {}), ...p.system }, emitters: structuredClone(p.emitters) };
+/** Команда: поставить готовую систему в шот или в композицию (одна запись истории). */
+export function systemPresetCommand(place: string | { shot: string } | { comp: string }, p: SystemPreset, o: { id?: string; index?: number } = {}) {
+  return { type: 'add_particle_system' as const, ...(typeof place === 'string' ? { shot: place } : place), ...(o.index !== undefined ? { index: o.index } : {}), system: { ...(o.id ? { id: o.id } : {}), ...p.system }, emitters: structuredClone(p.emitters) };
 }
