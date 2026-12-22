@@ -204,6 +204,7 @@ function LayerPick({ model, path, spec, value }: { model: AppModel; path: string
         {layers.map((l) => <option key={l.id} value={l.id}>{l.name}{l.enabled ? '' : ' (выключен)'}{(l.params.guide as { value?: unknown } | undefined)?.value === true ? ' · только источник' : ''}</option>)}
       </select>
       {status && status !== 'ok' && <div className="quiet small" role="status" aria-label={`Слой-карта: ${status}`}>{SECOND_INPUT_STATUS_TEXT[status]}</div>}
+      {status === 'ok' && (() => { const note = model.hlaeFxNote(path.replace(/\/params\/reference$/, '')); return note && <div className="quiet small" role="status" aria-label="Состояние в этом кадре">{note}</div>; })()}
     </div>
   );
 }

@@ -19,6 +19,7 @@ export const FX_WORDS: Record<string, string> = {
   grain: 'grain noise зерно шум плёнка', vignette: 'vignette виньетка края', letterbox: 'letterbox cinema кашетирование полосы кино',
   glitch: 'glitch глитч сбой цифровой datamosh', echo: 'echo trails шлейф эхо копии призрак', mirror: 'mirror kaleidoscope зеркало калейдоскоп симметрия', pixelate: 'pixelate pixel пиксели 8bit мозаика',
   hlaePair: 'hlae cs2 пара чёрный белый black white частицы hud альфа сведение',
+  hlaeOcclusion: 'hlae cs2 окклюзия глубина depth z за стеной прятать закрывать occlusion',
   spawnRate: 'rate emit поток спавн', spawnBurst: 'burst вспышки удар', shape: 'shape фигура прямоугольник скруглённый эллипс круг многоугольник звезда линия форма объём текст', init: 'init скорость размер цвет жизнь', gravity: 'gravity гравитация падение',
   curl: 'curl noise турбулентность вихрь шум', attract: 'attract притяжение точка', drag: 'drag сопротивление торможение', overLife: 'life fade затухание размер цвет', render: 'render отрисовка вид точки штрихи',
   reveal: 'reveal появление буквы',

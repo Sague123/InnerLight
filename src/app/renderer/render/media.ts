@@ -11,6 +11,11 @@ import { scenesOf, type ShotFrame } from '../../../core/evaluate.js';
 import { seekVideo } from './video-seek.js';
 import { camTrackOf, loadCamTrack, sequenceFileName, streamFrameAt } from '../../../core/take.js';
 import type { SeqFrame } from '../../../node/hlae/seqframe.js';
+import type { DepthFrame } from '../../../core/hlae/depth.js';
+import { occlusionFrameStatus } from '../../../core/hlae/occlusion.js';
+import { takePlacement } from '../../../core/hlae/frame-rect.js';
+import { occlusionOf } from '../../../core/draw-order.js';
+import { ByteCache } from './byte-cache.js';
 import { VideoPool, type Captured, type VideoPort, type VideoWant } from './video-pool.js';
 
 export interface MediaApi {
@@ -19,10 +24,17 @@ export interface MediaApi {
   mediaFrame?(dir: string, file: string, w: number, h: number, fps: number, index: number): Promise<Uint8Array>;
   /** Кадр последовательности записи (папка + имя кадра). */
   mediaSeqFrame?(dir: string, folder: string, name: string): Promise<SeqFrame>;
+  /** Кадр глубины записи (EXR) — float как есть: для окклюзии. */
+  hlaeDepthFrame?(dir: string, folder: string, name: string, channel: string): Promise<DepthFrame>;
 }
 
-/** Сколько кадров последовательности держать на видеокарте (300 fps записи — ~0,3 с; на паузе хватает с запасом). */
-const SEQ_KEEP = 96;
+/** Сколько кадров последовательностей держать на видеокарте самое большее (300 fps записи — ~0,3 с на поток). */
+const SEQ_KEEP = 192;
+/**
+ * И сколько байт: предел главный — кадр 1080p RGBA весит 8 МБ, 4K — 33 МБ, а 320×180 — 0,2 МБ. Общий на все потоки
+ * (картинки и глубина): большая запись с восемью проходами не съедает память видеокарты.
+ */
+export const SEQ_BYTES = 384 * 1024 * 1024;
 /** Сколько следующих кадров читать заранее при показе. */
 const SEQ_AHEAD = 6;
 
@@ -33,7 +45,7 @@ type Entry =
   | { state: 'gif'; frames: ImageBitmap[]; ends: number[]; texs: (THREE.Texture | undefined)[] }
   | { state: 'video'; url: string }
   /** Последовательность кадров: текстуры по номеру кадра (последние SEQ_KEEP), чтение — по запросу. */
-  | { state: 'sequence'; frames: Map<number, THREE.Texture>; loading: Map<number, Promise<void>>; failed: Map<number, string> }
+  | { state: 'sequence'; loading: Map<number, Promise<void>>; failed: Map<number, string>; dLoading: Map<number, Promise<void>>; dFailed: Map<number, string> }
   /** Трек камеры: разобран в кэш ядра (core/take.ts), позы берёт evaluate. */
   | { state: 'camtrack' };
 
@@ -190,7 +202,7 @@ export class MediaTextures {
     const p = (async () => {
       try {
         if (m.kind === 'video' && this.exact) { this.#entries.set(k, { state: 'image', tex: new THREE.Texture() }); return; }
-        if (m.kind === 'sequence') { this.#entries.set(k, { state: 'sequence', frames: new Map(), loading: new Map(), failed: new Map() }); return; }
+        if (m.kind === 'sequence') { this.#entries.set(k, { state: 'sequence', loading: new Map(), failed: new Map(), dLoading: new Map(), dFailed: new Map() }); return; }
         if (m.kind === 'camtrack') {
           const text = new TextDecoder().decode(await this.api.readMedia(this.dir, m.file));
           const cam = loadCamTrack(m, text);
@@ -262,10 +274,16 @@ export class MediaTextures {
 
   /** Показанный на месте slot кадр последовательности: пока нужный читается, держим прежний (без мигания), кадр — не готов. */
   #seqShown = new Map<string, THREE.Texture>();
+  /** Кадры последовательностей (картинки и глубина) всех потоков: предел в байтах. */
+  #frames = new ByteCache<string, THREE.Texture>(SEQ_BYTES, SEQ_KEEP, (t) => t.dispose());
+  /** Сколько сейчас держит кэш кадров последовательностей (для замеров и тестов). */
+  get seqCache() { return { bytes: this.#frames.bytes, size: this.#frames.size, budget: this.#frames.budget, maxItems: this.#frames.maxItems }; }
+  /** Поменять предел (тест производительности, настройка под видеокарту). */
+  setSeqBudget(bytes: number, items = SEQ_KEEP) { this.#frames.budget = bytes; this.#frames.maxItems = items; this.#frames.trim(new Set(this.#seqShown.values())); }
   #seqTexture(m: MediaT, e: Extract<Entry, { state: 'sequence' }>, t: number, slot: string): THREE.Texture | null {
     const f = streamFrameAt(m, t);
     if (!f) return null;
-    const tex = e.frames.get(f.index);
+    const tex = this.#frames.get(`${key(m)}#${f.index}`);
     if (!this.exact) for (let k = 1; k <= SEQ_AHEAD; k++) void this.#seqLoad(m, e, f.index + k);
     if (tex) { this.#seqShown.set(slot, tex); return tex; }
     if (e.failed.has(f.index)) { this.#entries.set(key(m), { state: 'error', error: e.failed.get(f.index)! }); return null; }
@@ -277,7 +295,7 @@ export class MediaTextures {
   /** Прочитать кадр k последовательности в текстуру (один раз; лишние старые — выбросить). */
   #seqLoad(m: MediaT, e: Extract<Entry, { state: 'sequence' }>, k: number): Promise<void> {
     const seq = m.seq;
-    if (!seq || k < 0 || k >= seq.count || seq.missing.includes(k) || e.frames.has(k) || e.failed.has(k)) return Promise.resolve();
+    if (!seq || k < 0 || k >= seq.count || seq.missing.includes(k) || this.#frames.has(`${key(m)}#${k}`) || e.failed.has(k)) return Promise.resolve();
     const had = e.loading.get(k);
     if (had) return had;
     if (!this.api.mediaSeqFrame) { e.failed.set(k, 'кадры последовательности здесь не читаются'); return Promise.resolve(); }
@@ -296,14 +314,9 @@ export class MediaTextures {
           tex.flipY = false;
         }
         videoTexture(tex).needsUpdate = true;
-        e.frames.set(k, tex);
-        // старые кадры — вон (кроме показанных сейчас)
-        const shown = new Set(this.#seqShown.values());
-        for (const [i, old] of e.frames) {
-          if (e.frames.size <= SEQ_KEEP) break;
-          if (shown.has(old) || i === k) continue;
-          old.dispose(); e.frames.delete(i);
-        }
+        // старые кадры — вон по пределу байт (кроме показанных сейчас)
+        const w = fr.kind === 'rgba' ? fr.w : (tex.image as ImageBitmap).width, h = fr.kind === 'rgba' ? fr.h : (tex.image as ImageBitmap).height;
+        this.#frames.set(`${key(m)}#${k}`, tex, w * h * 4, new Set(this.#seqShown.values()));
       } catch (err) {
         e.failed.set(k, (err as Error).message);
       } finally {
@@ -314,6 +327,66 @@ export class MediaTextures {
     })();
     e.loading.set(k, p);
     return p;
+  }
+
+  /**
+   * Кадр k глубины записи (EXR) — float R как есть, строки снизу вверх (WebGL). null — ещё читается (кадр не готов)
+   * или не прочитался (тогда окклюзии нет: ошибка в depthError).
+   */
+  depthTexture(m: MediaT, k: number): THREE.Texture | null {
+    const e = this.#entries.get(key(m));
+    if (!e) { void this.#load(m); this.#waiting = true; return null; }
+    if (e.state !== 'sequence') return null;
+    const tex = this.#frames.get(`${key(m)}#d${k}`);
+    if (tex) return tex;
+    if (e.dFailed.has(k)) return null;
+    void this.#depthLoad(m, e, k);
+    this.#waiting = true;
+    return null;
+  }
+  depthError(m: MediaT, k: number): string | null {
+    const e = this.#entries.get(key(m));
+    return e?.state === 'sequence' ? e.dFailed.get(k) ?? null : null;
+  }
+  #depthLoad(m: MediaT, e: Extract<Entry, { state: 'sequence' }>, k: number): Promise<void> {
+    const seq = m.seq, enc = m.depth;
+    if (!seq || !enc || k < 0 || k >= seq.count || seq.missing.includes(k) || this.#frames.has(`${key(m)}#d${k}`) || e.dFailed.has(k)) return Promise.resolve();
+    const had = e.dLoading.get(k);
+    if (had) return had;
+    if (!this.api.hlaeDepthFrame) { e.dFailed.set(k, 'глубина записи здесь не читается'); return Promise.resolve(); }
+    const p = (async () => {
+      try {
+        const fr = await this.api.hlaeDepthFrame!(this.dir, m.file, sequenceFileName(seq.pattern, seq.first + k), enc.channel);
+        // строки сверху вниз → снизу вверх; float как есть (без нормализации и тонмаппинга)
+        const data = new Float32Array(fr.width * fr.height);
+        for (let y = 0; y < fr.height; y++) data.set(fr.data.subarray(y * fr.width, (y + 1) * fr.width), (fr.height - 1 - y) * fr.width);
+        const tex = new THREE.DataTexture(data, fr.width, fr.height, THREE.RedFormat, THREE.FloatType);
+        tex.minFilter = tex.magFilter = THREE.NearestFilter;
+        tex.generateMipmaps = false;
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.needsUpdate = true;
+        this.#frames.set(`${key(m)}#d${k}`, tex, fr.width * fr.height * 4, new Set(this.#seqShown.values()));
+      } catch (err) {
+        e.dFailed.set(k, (err as Error).message);
+      } finally {
+        e.dLoading.delete(k);
+      }
+      this.onFrame();
+    })();
+    e.dLoading.set(k, p);
+    return p;
+  }
+  /** Кадры глубины, нужные окклюзии слоёв сцены в этот момент (медиа и номер кадра). */
+  #depthWants(doc: ProjectDoc, sc: ShotFrame): { m: MediaT; k: number }[] {
+    const out: { m: MediaT; k: number }[] = [];
+    for (const l of sc.layers) {
+      if (!occlusionOf(l)) continue;
+      const pl = takePlacement(doc, sc);
+      if (!pl || typeof pl === 'string') continue;
+      const o = occlusionFrameStatus(doc, sc.layers, l, pl.take);
+      if (o.status === 'ok' && o.depth) out.push({ m: o.depth.media, k: o.depth.index });
+    }
+    return out;
   }
 
   /** Камера с треком записи, который ещё не прочитан: начать чтение. true — все треки кадра готовы. */
@@ -351,12 +424,17 @@ export class MediaTextures {
   ensure(doc: ProjectDoc, top: ShotFrame[]): boolean {
     let ok = true;
     for (const sc of top.flatMap((x) => [...scenesOf(x)])) if (!this.#camReady(doc, sc.layers)) ok = false;
+    for (const sc of top.flatMap((x) => [...scenesOf(x)])) for (const { m, k } of this.#depthWants(doc, sc)) {
+      const e = this.#entries.get(key(m));
+      if (!e) { void this.#load(m); ok = false; continue; }
+      if (e.state === 'sequence' && !this.#frames.has(`${key(m)}#d${k}`) && !e.dFailed.has(k)) { void this.#depthLoad(m, e, k); ok = false; }
+    }
     for (const sc of top.flatMap((x) => [...scenesOf(x)])) for (const l of sc.layers) {
       if (l.type !== 'media' || isData(l)) continue;
       const m = mediaOf(doc, l), e = m && this.#entries.get(key(m));
       if (m && e?.state === 'sequence') {
         const t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
-        if (f && !e.frames.has(f.index) && !e.failed.has(f.index)) { void this.#seqLoad(m, e, f.index); ok = false; }
+        if (f && !this.#frames.has(`${key(m)}#${f.index}`) && !e.failed.has(f.index)) { void this.#seqLoad(m, e, f.index); ok = false; }
         continue;
       }
       if (m && !e) { void this.#load(m); ok = false; continue; }
@@ -394,6 +472,11 @@ export class MediaTextures {
       const e = this.#entries.get(key(m)), t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
       if (e?.state === 'sequence' && f) seqs.push(this.#seqLoad(m, e, f.index));
     }
+    for (const shot of shots) for (const { m, k } of this.#depthWants(doc, shot)) {
+      await this.#load(m);
+      const e = this.#entries.get(key(m));
+      if (e?.state === 'sequence') seqs.push(this.#depthLoad(m, e, k));
+    }
     await Promise.all(seqs);
     for (const shot of shots) for (const l of shot.layers) {
       if (l.type !== 'media' || isData(l)) continue;
@@ -423,9 +506,9 @@ export class MediaTextures {
     for (const e of this.#entries.values()) {
       if (e.state === 'image') e.tex.dispose();
       if (e.state === 'gif') { for (const x of e.texs) x?.dispose(); for (const f of e.frames) f.close(); }
-      if (e.state === 'sequence') for (const x of e.frames.values()) x.dispose();
     }
     for (const x of this.#exact.values()) x.dispose();
+    this.#frames.clear();
     this.videos.dispose();
     this.#entries.clear();
     this.#exact.clear();

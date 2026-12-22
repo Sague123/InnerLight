@@ -28,6 +28,8 @@ export const isData = (l: L) => l.type === 'media' && l.params.role !== undefine
 export const isGuide = (l: L) => l.params.guide === true;
 /** Пара HLAE чёрный/белый на слое (запись на чёрном): включённый эффект hlaePair. */
 export const pairOf = (l: L) => l.stack.find((i) => i.type === 'hlaePair') ?? null;
+/** Окклюзия HLAE по записанной глубине на объекте: включённый эффект hlaeOcclusion. */
+export const occlusionOf = (l: L) => l.stack.find((i) => i.type === 'hlaeOcclusion') ?? null;
 /** Слою нужна цепочка эффектов (рисуется отдельно). */
 export function needsChain(l: L): boolean {
   if (!VISUAL.has(l.type)) return false;
@@ -53,8 +55,8 @@ export function drawOrder<T extends L>(layers: readonly T[]): { items: DrawItem<
     if (!VISUAL.has(l.type) || isData(l) || l.scene === null) continue;
     const pass: DrawPass = !inFrame(l) ? 'scene' : scene.length ? 'front' : 'back';
     if (isGuide(l)) { ({ back, scene, front })[pass].push({ l, pass, solo: true, blend: false, guide: true }); continue; }
-    // пара B/W сводится с тем, что под ней (формула на экране) — строго по порядку слоёв
-    const own = ownBlend(l) || !!pairOf(l);
+    // пара B/W и окклюзия по глубине сводятся с тем, что под ними — строго по порядку слоёв
+    const own = ownBlend(l) || !!pairOf(l) || !!occlusionOf(l);
     ({ back, scene, front })[pass].push({ l, pass, solo: needsChain(l) || own || partners.has(l.id), blend: own });
   }
   const all = [...back, ...scene, ...front];

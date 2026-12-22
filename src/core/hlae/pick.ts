@@ -128,7 +128,11 @@ const ATTACH_NAMES: Record<AttachKind, string> = { text3d: 'Текст', shape: 
  * Команды: опора (null) в композицию записи — над основным кадром (за игроками), и, если надо, объект, привязанный к ней.
  * Объект смотрит в камеру кадра, где поставлена точка (поворот можно поменять). Отказ — пустой список.
  */
-export function anchorCommands(doc: ProjectDoc, t: TakeInComp, a: AnchorNull, o: { id: string; attach?: { kind: AttachKind; id: string } | undefined; cameraAt?: Vec3; size?: number }): unknown[] {
+/**
+ * Команды опоры (и привязанного объекта). occlude — привязанный объект прячется за поверхностями записи по её глубине
+ * (эффект hlaeOcclusion со ссылкой на слой глубины; работает, только когда кодировка глубины подтверждена).
+ */
+export function anchorCommands(doc: ProjectDoc, t: TakeInComp, a: AnchorNull, o: { id: string; attach?: { kind: AttachKind; id: string } | undefined; cameraAt?: Vec3; size?: number; occlude?: boolean }): unknown[] {
   if (a.label === 'rejected' || !a.position.every(Number.isFinite)) return [];
   // место: сразу над основным кадром (ведущий проход), т. е. под игроками — они закрывают объект
   const lead = t.comp.sync?.display ? t.comp.layers.findIndex((l) => l.id === t.comp.sync!.display) : -1;
@@ -143,6 +147,7 @@ export function anchorCommands(doc: ProjectDoc, t: TakeInComp, a: AnchorNull, o:
     if (kind === 'shape') Object.assign(params, { space: 'scene', rotation: rot, kind: 'ellipse', size: [round(m * 100), round(m * 100)], fillColor: '#FF3BD4' });
     if (kind === 'text3d') Object.assign(params, { rotation: rot, size: round(m) });
     cmds.push({ type: 'add_local_layer', comp: t.comp.id, index: index + 1, layer: { id, type: kind, name: `${ATTACH_NAMES[kind]} — ${a.name}`, parent: o.id, params } });
+    if (o.occlude && t.depth) cmds.push({ type: 'add_stack', target: `compositions/${t.comp.id}/layers/${id}`, item: { type: 'hlaeOcclusion', params: { reference: t.depth.layer.id } } });
   }
   void doc;
   return cmds;

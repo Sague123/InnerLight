@@ -37,6 +37,11 @@ export function HlaePickPanel({ model }: { model: AppModel }) {
           {r.label !== 'rejected' && r.issues.filter((i) => i.level !== 'error').map((i, n) => <p key={n} className="quiet">{i.message}</p>)}
         </div>
       )}
+      {r && r.label !== 'rejected' && model.hlaeHasDepth() && (
+        <label className="row" title="Эффект «Окклюзия по глубине (HLAE)»: объект закрывается стенами и колоннами записи. Работает, когда кодировка глубины подтверждена; в пропущенных кадрах глубины объект не закрывается.">
+          <input type="checkbox" checked={p.occlude === true} onChange={(e) => { model.hlaePick = { ...p, occlude: e.target.checked }; model.changed(); }} /> Прятать объект за поверхностями записи (по глубине)
+        </label>
+      )}
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
         {unconfirmedDepth && <button className="ghost" onClick={() => model.confirmHlaeDepth()} title="В файлах HLAE режим и масштаб глубины не записаны: подтвердите, если записывали как есть (linear, ×1)">Подтвердить кодировку глубины</button>}
         {p.mode === 'tri' && p.views.length > 0 && <button className="ghost" onClick={() => { model.hlaePick = { ...p, views: [], result: null, message: null }; model.changed(); }}>Сбросить отметки</button>}

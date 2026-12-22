@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { drawOrder, inFrame, inScene, isData, needsChain, ownBlend, pairOf, PLANES } from '../../../core/draw-order.js';
+import { drawOrder, inFrame, inScene, isData, needsChain, occlusionOf, ownBlend, pairOf, PLANES } from '../../../core/draw-order.js';
+import { occlusionFrameStatus } from '../../../core/hlae/occlusion.js';
+import { cameraForRect, takePlacement } from '../../../core/hlae/frame-rect.js';
 import { HlaeComposite } from './hlae.js';
 import { pairFrameStatus } from '../../../core/hlae/bw.js';
 import { evaluate, frameShot, trackOfShot, visibleShot, visibleShots } from '../../../core/evaluate.js';
@@ -225,6 +227,13 @@ export class FrameRenderer {
     const c = this.camera;
     c.fov = pose.fov;
     c.aspect = this.#depth ? this.#st.w / this.#st.h : this.#aspect;
+    // запись в кадре другой формы (или сдвинута, увеличена): пирамида камеры записи — ровно в прямоугольник её картинки
+    const pl = takePlacement(doc, shot);
+    if (pl && typeof pl !== 'string' && (Math.abs(pl.rect.x) > 1e-6 || Math.abs(pl.rect.y) > 1e-6 || Math.abs(pl.rect.w - pl.frame.w) > 1e-6 || Math.abs(pl.rect.h - pl.frame.h) > 1e-6)) {
+      const k = cameraForRect(pose.fov, pl);
+      c.fov = k.vfov;
+      c.setViewOffset(pl.frame.w, pl.frame.h, -k.dx, -k.dy, pl.frame.w, pl.frame.h);
+    } else if (c.view?.enabled) c.clearViewOffset();
     c.position.set(...pose.position);
     c.up.set(0, 1, 0);
     c.lookAt(...pose.target);
@@ -404,6 +413,7 @@ export class FrameRenderer {
     for (const x of this.#nested.values()) x.rt.dispose();
     this.#blend.dispose();
     this.#hlae.dispose();
+    this.#depthRT?.dispose();
     this.#env.dispose();
     this.renderer.dispose();
   }
@@ -505,7 +515,14 @@ export class FrameRenderer {
       if (l && echo) img = this.#st.chain.composeEcho(img, this.#echoFrames(l.id, echo, w, h), w, h, echo);
       if (l) img = this.#st.chain.run(img, w, h, fxOf(l).map((fx) => ({ fx, w: 1 })), this.#ctx!.t);
       const out = last ? write : this.#st.chain.rt(w, h);
-      if (l && blend) this.#blend.render(base, img, out, Math.max(0, Math.min(1, num(l.params.opacity, 1))), Math.max(0, BLEND_MODES.indexOf(str(l.params.blend, 'normal') as BlendMode)));
+      // окклюзия по глубине записи: только при статусе ok, иначе — обычное «поверх» (ложной окклюзии нет)
+      const occ = l ? this.#occlusion(l) : null;
+      if (occ) {
+        this.#hlae.occlude(base, img, this.#isolateDepth(ch, w, h), out, occ);
+        base = out.texture;
+        return;
+      }
+      if (l && blend && ownBlend(l)) this.#blend.render(base, img, out, Math.max(0, Math.min(1, num(l.params.opacity, 1))), Math.max(0, BLEND_MODES.indexOf(str(l.params.blend, 'normal') as BlendMode)));
       else this.#st.chain.over(base, img, out);
       base = out.texture;
     });
@@ -517,6 +534,55 @@ export class FrameRenderer {
    * Канал прохода «на белом» для пары слоя l, или null — сводить нечем: ссылки нет, слоя нет или он выключен,
    * или кадра одного из проходов нет в записи (пропуск: показан соседний — чёрный и белый разных моментов дали бы ложную альфу).
    */
+  /** Окклюзия слоя l в этом кадре: текстура глубины записи и параметры, или null — не закрывать (см. OCCLUSION_STATUS_TEXT). */
+  #occlusion(l: LayerFrame) {
+    const fx = occlusionOf(l), ctx = this.#ctx;
+    // только в виде из камеры записи: в свободном виде пиксели кадра не пиксели записи
+    if (!fx || !ctx || !this.media || ctx.cam !== this.camera) return null;
+    const pl = takePlacement(ctx.doc, ctx.shot);
+    if (!pl || typeof pl === 'string') return null;
+    const st = occlusionFrameStatus(ctx.doc, ctx.shot.layers, l, pl.take);
+    if (st.status !== 'ok' || !st.depth) return null;
+    const rec = this.media.depthTexture(st.depth.media, st.depth.index);
+    if (!rec) return null;
+    // картинка записи в кадре (uv, v вверх): кадр сцены → uv записи
+    const F = pl.frame, R = pl.rect;
+    const rect: [number, number, number, number] = [R.x / F.w, 1 - (R.y + R.h) / F.h, R.w / F.w, R.h / F.h];
+    return { rec, rect, invProj: (ctx.cam as THREE.PerspectiveCamera).projectionMatrixInverse, enc: st.depth.encoding, metersPerUnit: st.depth.metersPerUnit, soft: Math.max(0, num(fx.params.softness, 0.05)), bias: Math.max(0, num(fx.params.bias, 0.1)) };
+  }
+
+  /** Глубина объектов канала ch (запись глубины включена у всех их материалов, цвет не пишется) → DepthTexture. */
+  #depthRT: THREE.WebGLRenderTarget | null = null;
+  #isolateDepth(ch: number, w: number, h: number): THREE.Texture {
+    let rt = this.#depthRT;
+    if (!rt || rt.width !== w || rt.height !== h) {
+      rt?.dispose();
+      rt = this.#depthRT = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true, depthTexture: new THREE.DepthTexture(w, h, THREE.FloatType) });
+    }
+    const ctx = this.#ctx!, scene = this.#scenes.get(ctx.shot.id)!.scene, cam = ctx.cam, r = this.renderer;
+    const mask = cam.layers.mask, bg = scene.background;
+    cam.layers.set(ch); scene.background = null;
+    const saved = new Map<THREE.Material, [boolean, boolean, boolean]>();
+    scene.traverse((o) => {
+      if (!o.layers.isEnabled(ch)) return;
+      const mats = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      for (const mat of Array.isArray(mats) ? mats : mats ? [mats] : []) {
+        if (!saved.has(mat)) saved.set(mat, [mat.depthWrite, mat.colorWrite, mat.depthTest]);
+        mat.depthWrite = true; mat.colorWrite = false; mat.depthTest = true;
+      }
+    });
+    try {
+      r.setRenderTarget(rt);
+      r.setClearColor(0, 0);
+      r.clear(true, true, false);
+      r.render(scene, cam);
+    } finally {
+      for (const [m, [dw, cw, dt]] of saved) { m.depthWrite = dw; m.colorWrite = cw; m.depthTest = dt; }
+      cam.layers.mask = mask; scene.background = bg;
+    }
+    return rt.depthTexture!;
+  }
+
   #pairPartner(l: LayerFrame): number | null {
     const { status, partner } = pairFrameStatus(this.#ctx?.shot.layers ?? [], l);
     if (status !== 'ok' || !partner) return null;
@@ -836,12 +902,15 @@ export class FrameRenderer {
     const index = shot.layers.findIndex((x) => x.id === l.id);
     const behind = !shot.layers.slice(0, index).some(inScene);
     const d = behind ? cam.far * 0.8 : cam.near * 4;
-    const k = (2 * d * Math.tan(deg(cam.fov) / 2)) / (shot.size ?? doc.comp).h;
+    const F = shot.size ?? doc.comp;
+    const k = (2 * d * Math.tan(deg(cam.fov) / 2)) / F.h;
     cam.updateMatrixWorld();
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
-    group.position.copy(cam.position).addScaledVector(fwd, d).addScaledVector(right, pos[0] * k).addScaledVector(up, pos[1] * k);
+    // оптический центр сдвинут (запись не по центру кадра) — слой кадра считается от центра кадра, а не от оси камеры
+    const sx0 = cam.view?.enabled ? cam.view.offsetX * (F.w / cam.view.fullWidth) : 0, sy0 = cam.view?.enabled ? cam.view.offsetY * (F.h / cam.view.fullHeight) : 0;
+    group.position.copy(cam.position).addScaledVector(fwd, d).addScaledVector(right, (pos[0] + sx0) * k).addScaledVector(up, (pos[1] - sy0) * k);
     group.quaternion.copy(cam.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll));
     group.scale.set(sx * k, sy * k, 1);
     const mat = mesh.material as THREE.Material;

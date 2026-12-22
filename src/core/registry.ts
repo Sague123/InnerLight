@@ -471,6 +471,16 @@ register({
   fx: { version: 1, category: 'HLAE', targets: ['layer'], secondInput: { param: 'reference', role: 'matte' }, pipeline: 'hlae-composite', requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' }, alpha: 'premultiplied', enabled: true, mix: false },
 });
 
+register({
+  kind: 'effect', type: 'hlaeOcclusion', label: 'Окклюзия по глубине (HLAE)',
+  params: {
+    reference: txt('Карта глубины', '', { ...main, ref: 'layer', animatable: false, hint: 'Слой глубины записи HLAE (EXR) в этой же композиции. Объект прячется там, где поверхность записи ближе к камере, чем он. Работает только с подтверждённой кодировкой глубины и в виде из камеры записи; в пропущенных кадрах объект не закрывается.' }),
+    softness: n('Мягкость края', 0.05, { ...main, min: 0, max: 10, step: 0.01, unit: 'м', hint: 'Плавный переход по глубине: объект в пределах этого расстояния от поверхности закрыт частично. Край по картинке сглаживается на пиксель записи всегда.' }),
+    bias: n('Запас перед поверхностью', 0.1, { ...main, min: 0, max: 10, step: 0.01, unit: 'м', hint: 'Объект, стоящий прямо на поверхности записи (надпись на стене, точка по глубине), не прячется в неё: закрывается только то, что глубже поверхности больше чем на этот запас.' }),
+  },
+  fx: { version: 1, category: 'HLAE', targets: ['layer'], secondInput: { param: 'reference', role: 'matte' }, pipeline: 'hlae-composite', requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' }, alpha: 'premultiplied', enabled: true, mix: false },
+});
+
 /* ───────────── Материал (свойство объекта) ───────────── */
 
 register({

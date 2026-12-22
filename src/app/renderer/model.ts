@@ -24,6 +24,9 @@ import { takeImportCommands } from '../../core/hlae/import.js';
 import { evaluate, frameShot } from '../../core/evaluate.js';
 import { anchorCommands, cameraScenePosition, objectSize, pickByDepth, pickByViews, pickFrame, takeInComp, type AttachKind, type PickFrame } from '../../core/hlae/pick.js';
 import type { AnchorNull } from '../../core/hlae/anchor.js';
+import { OCCLUSION_STATUS_TEXT, occlusionFrameStatus } from '../../core/hlae/occlusion.js';
+import { PAIR_STATUS_TEXT, pairFrameStatus } from '../../core/hlae/bw.js';
+import { frameToTake, frameFraction, takePlacement } from '../../core/hlae/frame-rect.js';
 import { sequenceFileName } from '../../core/take.js';
 import type { ImportOptions, ImportPlan } from '../../core/hlae/types.js';
 import { applyPatches } from '../../core/patch.js';
@@ -599,6 +602,8 @@ export class AppModel {
     /** Кадр последней отметки (камера — для разворота привязанного объекта). */
     frame: PickFrame | null;
     result: AnchorNull | null; busy: boolean; message: string | null;
+    /** Привязанный объект прячется за поверхностями записи (окклюзия по глубине); есть только при проходе глубины. */
+    occlude?: boolean;
   } | null = null;
 
   /** Экземпляр записи (композиция с треком камеры): выделенный или под плейхедом. */
@@ -625,6 +630,32 @@ export class AppModel {
     this.changed();
   }
   cancelHlaePick() { this.hlaePick = null; this.changed(); }
+  /** В записи точки есть проход глубины (для окклюзии привязанного объекта). */
+  hlaeHasDepth(): boolean { const p = this.hlaePick, doc = this.doc; if (!p || !doc) return false; const t = takeInComp(doc, p.comp); return typeof t !== 'string' && !!t.depth; }
+  /**
+   * Что эффект записи HLAE (пара чёрный/белый, окклюзия по глубине) делает в кадре под плейхедом: текст причины, если
+   * он сейчас не работает (пропуск кадра, кодировка глубины не подтверждена…), иначе null. path — путь элемента стека.
+   */
+  hlaeFxNote(path: string): string | null {
+    const doc = this.doc, m = /^compositions\/([^/]+)\/layers\/([^/]+)\/stack\/([^/]+)$/.exec(path);
+    if (!doc || !m) return null;
+    const [, comp, layer, item] = m;
+    const frame = evaluate(doc, this.time);
+    const shot = doc.shots.find((s) => s.comp === comp && frameShot(frame, s.id));
+    if (!shot) return 'Экземпляр композиции не на плейхеде — состояние не видно.';
+    const sf = frameShot(frame, shot.id)!, l = sf.layers.find((x) => x.id === layer);
+    if (!l) return null;
+    const it = l.stack.find((x) => x.id === item);
+    if (it?.type === 'hlaePair') { const st = pairFrameStatus(sf.layers, l).status; return st === 'ok' ? null : PAIR_STATUS_TEXT[st]; }
+    if (it?.type === 'hlaeOcclusion') {
+      const pl = takePlacement(doc, sf);
+      if (!pl) return OCCLUSION_STATUS_TEXT['no-camera'];
+      if (typeof pl === 'string') return pl;
+      const st = occlusionFrameStatus(doc, sf.layers, l, pl.take).status;
+      return st === 'ok' ? null : OCCLUSION_STATUS_TEXT[st];
+    }
+    return null;
+  }
   /** Щелчок по кадру (доли кадра 0…1 от левого верхнего угла). */
   async hlaeClick(nx: number, ny: number) {
     const p = this.hlaePick, doc = this.doc, dir = this.project?.dir;
@@ -668,7 +699,7 @@ export class AppModel {
     const id = fresh('pt');
     const cmds = anchorCommands(doc, t, p.result, {
       id, ...(attach ? { attach: { kind: attach, id: fresh(attach === 'text3d' ? 'txt' : attach === 'shape' ? 'shp' : 'em') } } : {}),
-      cameraAt: cameraScenePosition(t, p.frame), size: objectSize(t, p.frame, p.result.position),
+      cameraAt: cameraScenePosition(t, p.frame), size: objectSize(t, p.frame, p.result.position), occlude: p.occlude === true,
     });
     if (!cmds.length) { this.toast('Точка отклонена — опора не создана', 'error'); return false; }
     if (!this.dispatch(cmds, `HLAE: опора «${p.result.name}»`)) return false;
