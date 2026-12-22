@@ -1,6 +1,8 @@
 import { toFxPresets } from './glow/params.js';
 import { KEYING_PRESETS } from './keying/params.js';
 import { toFxPresets as toMotionPresets } from './motion/presets.js';
+import { isLaunchDistortionPreset } from './distortion/launch.js';
+import { toFxPresets as toDistortionPresets } from './distortion/presets.js';
 /**
  * Пресеты эффектов: готовые наборы параметров. Пресет — это просто значения (без ключей),
  * один или несколько эффектов подряд. Базовые лежат здесь; пользовательские хранит приложение.
@@ -9,7 +11,7 @@ import { toFxPresets as toMotionPresets } from './motion/presets.js';
 export interface FxPresetItem { type: string; params: Record<string, unknown> }
 export interface FxPreset {
   id: string; name: string; items: FxPresetItem[]; version?: 1;
-  /** Пресет Motion FX: сам по себе «спокоен» (возраст удара −1) и оживает запуском на ударах — `launchMotionPreset`, одна запись Undo. */
+  /** Пресет Motion FX или ударный пресет Distortion FX: сам по себе «спокоен» (возраст удара −1) и оживает запуском на ударах — `launchMotionPreset`, одна запись Undo. */
   launch?: true;
 }
 /** Существующие встроенные ID сохраняются; версия 1 относится к форме пресета, не проекта. */
@@ -99,6 +101,8 @@ for (const preset of KEYING_PRESETS) {
 
 for (const [type, presets] of Object.entries(toFxPresets())) (BASE_FX_PRESETS[type] ??= []).push(...presets);
 for (const [type, presets] of Object.entries(toMotionPresets())) (BASE_FX_PRESETS[type] ??= []).push(...presets.map((p) => ({ ...p, launch: true as const })));
+// Distortion FX: непрерывные пресеты работают сразу; ударные (Shockwave, Beat Distortion) помечены launch и запускаются на метках
+for (const [type, presets] of Object.entries(toDistortionPresets())) (BASE_FX_PRESETS[type] ??= []).push(...presets.map((p) => (isLaunchDistortionPreset(p.id) ? { ...p, launch: true as const } : p)));
 
 /** Один источник для UI и агента; операции выполняются одним Store.dispatch. */
 export function listBuiltInFxPresets(): FxPreset[] {

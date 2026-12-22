@@ -48,17 +48,17 @@ describe('Motion FX 25C в общем FX-реестре', () => {
     expect(validateValue(getSpec('effect', 'shake')!.params.amount!, 9999)).toBe(false);
   });
   it('пять пресетов лежат в BASE_FX_PRESETS и в общем списке (UI/MCP), помечены launch, ID не пересекаются', () => {
-    const all = listBuiltInFxPresets(), motion = all.filter((p) => p.launch);
+    const all = listBuiltInFxPresets(), motion = all.filter((p) => p.launch && p.id.startsWith('motion-'));   // ударные Distortion-пресеты тоже launch (tests/distortion-integration.test.ts)
     expect(motion.map((p) => p.id).sort()).toEqual([...IDS].sort());
     expect(motion.map((p) => p.name).sort()).toEqual(['808 Pulse', 'Bass Impact', 'Kill Impact', 'Snare Hit', 'Whip Transition']);
     expect(new Set(all.map((p) => p.id)).size).toBe(all.length);
-    expect(Object.keys(BASE_FX_PRESETS).filter((k) => BASE_FX_PRESETS[k]!.some((p) => p.launch)).sort()).toEqual(['directionalBlur', 'shake', 'zoomPunch']);
+    expect(Object.keys(BASE_FX_PRESETS).filter((k) => BASE_FX_PRESETS[k]!.some((p) => p.launch && p.id.startsWith('motion-'))).sort()).toEqual(['directionalBlur', 'shake', 'zoomPunch']);
     expect(all.every((p) => p.version === 1)).toBe(true);
     for (const id of IDS) expect(motionPresetShortId(id)).toBe(id.replace('motion-', ''));
     expect(motionPresetShortId('glow-soft')).toBeNull();
   });
   it('параметры пресетов проходят проверку реестра', () => {
-    for (const p of listBuiltInFxPresets().filter((x) => x.launch)) for (const it of p.items) {
+    for (const p of listBuiltInFxPresets().filter((x) => x.launch && x.id.startsWith('motion-'))) for (const it of p.items) {
       const spec = getSpec('effect', it.type)!;
       for (const [k, v] of Object.entries(it.params)) expect(validateValue(spec.params[k]!, v), `${p.id}.${it.type}.${k}`).toBe(true);
     }

@@ -8,6 +8,9 @@ import type { KeyerType, ParamValues } from '../../../core/keying/params.js';
 import { FX_HEAD as MOTION_HEAD, FX_PASSES as MOTION_PASSES, NEAREST_SAMPLERS as MOTION_NEAREST } from '../../../core/motion/glsl.js';
 import { isIdentityPlan, planFor as planMotion } from '../../../core/motion/plan.js';
 import type { EffectType as MotionType, ParamValues as MotionParams } from '../../../core/motion/params.js';
+import { FX_HEAD as DIST_HEAD, FX_PASSES as DIST_PASSES, NEAREST_SAMPLERS as DIST_NEAREST } from '../../../core/distortion/glsl.js';
+import { DISTORTION_TYPES, type EffectType as DistortionType } from '../../../core/distortion/params.js';
+import { effectTime, planEffect as planDistortion, type Quality as DistortionQuality } from '../../../core/distortion/plan.js';
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import type { InstanceFrame } from '../../../core/evaluate.js';
@@ -178,9 +181,9 @@ void main() {
 type ShaderName = keyof typeof SHADERS;
 
 /** Эффекты, которые цепочка умеет (эхо — вместе с FrameRenderer). */
-export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur', 'motionBlur']);
+export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur', 'motionBlur', ...DISTORTION_TYPES]);
 /** Эффекты поста, которых нет в финальном шейдере — их пост прогоняет через цепочку. */
-export const POST_CHAIN_ONLY = new Set(['goo', 'glitch', 'mirror', 'pixelate', 'echo', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur']);
+export const POST_CHAIN_ONLY = new Set(['goo', 'glitch', 'mirror', 'pixelate', 'echo', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur', ...DISTORTION_TYPES]);
 
 export interface ChainItem { fx: InstanceFrame; w: number }
 
@@ -197,7 +200,7 @@ export class FxChain {
   #used: THREE.WebGLRenderTarget[] = [];
 
   /** Параметры проекта для эффектов движения: частота кадров (окно затвора) и сид композиции (случайность только из comp.seed). */
-  context = { fps: 30, seed: 0 };
+  context: { fps: number; seed: number; /** Время сцены шота (часы `scene`). */ sceneT: number; /** preview — живой просмотр и пререндер, final — экспорт и точный кадр. */ quality: DistortionQuality } = { fps: 30, seed: 0, sceneT: 0, quality: 'preview' };
 
   constructor(readonly renderer: THREE.WebGLRenderer) {}
 
@@ -376,6 +379,21 @@ export class FxChain {
     return acc.texture;
   }
 
+  /**
+   * Distortion FX: Turbulent Displace, Wave Warp, Ripple, Bulge/Pinch, Twirl — один полноразмерный проход «обратного отображения».
+   * Время кадра по «Часам» (scene — время сцены шота, track — родительский таймлайн) всегда прибавляется к параметру `time`:
+   * непрерывные эффекты (Heat Haze, Liquid Warp) двигаются сами, без выражений. Сид = сид эффекта + comp.seed.
+   * Бюджет: просмотр (`preview`) считает ≤ 4 октавы шума и 1 подвыборку на пиксель; экспорт и точный кадр (`final`) — до 8 октав и сетку 2×2…3×3.
+   * Нулевая сила даёт тождественный план — проход пропускается.
+   */
+  #distortion(input: THREE.Texture, w: number, h: number, type: DistortionType, params: Record<string, unknown>, t: number): THREE.Texture | null {
+    const p = { ...params };
+    p.time = effectTime(p.time, p.clock, t, this.context.sceneT);
+    const plan = planDistortion(type, p as Parameters<typeof planDistortion>[1], { width: w, height: h, quality: this.context.quality, fps: this.context.fps }, { compSeed: this.context.seed });
+    if (plan.identity) return null;
+    return this.#multipass(input, w, h, plan.passes, DIST_PASSES, DIST_HEAD, (shader, sampler) => DIST_NEAREST[shader]?.includes(sampler) ?? false, 'dist');
+  }
+
   /** Один проход: шейдер name над tex → out (null — экран/текущая цель не меняется). */
   pass(name: ShaderName, tex: THREE.Texture, out: THREE.WebGLRenderTarget | null, u: Record<string, unknown> = {}, time = 0) {
     const m = this.#mat(name);
@@ -417,7 +435,12 @@ export class FxChain {
         const m = this.rt(w, h);
         this.pass('mix', out, m, { base: cur, w: weight });
         cur = m.texture;
-      } else cur = out;
+      } else {
+        // Промежуточный результат предыдущего эффекта цепочки больше никому не нужен: цель сразу возвращается в пул,
+        // поэтому память цепочки из N эффектов не растёт на цель за эффект (вход run и результат эффекта не трогаем).
+        if (cur !== input && cur !== out) { const done = this.#used.find((x) => x.texture === cur); if (done) this.#retire(done); }
+        cur = out;
+      }
     }
     return cur;
   }
@@ -434,6 +457,8 @@ export class FxChain {
         return this.#glow(tex, w, h, fx.type, p);
       case 'shake': case 'zoomPunch': case 'directionalBlur': case 'radialBlur': case 'vectorMotionBlur':
         return this.#motion(tex, w, h, fx.type, p, t);
+      case 'turbulentDisplace': case 'waveWarp': case 'ripple': case 'bulgePinch': case 'twirl':
+        return this.#distortion(tex, w, h, fx.type, p, t);
       case 'blur': {
         const amount = num(p.amount, 0.2);
         if (amount <= 0) return null;

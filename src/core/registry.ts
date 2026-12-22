@@ -1,4 +1,5 @@
 import { GLOW_SPECS } from './glow/params.js';
+import { DISTORTION_SPECS, DISTORTION_TYPES, type EffectType as DistortionType } from './distortion/params.js';
 import { MOTION_SPECS, type EffectType as MotionType } from './motion/params.js';
 import { KEYING_SPECS, type KeyerType } from './keying/params.js';
 /**
@@ -40,7 +41,7 @@ export interface NodeSpec {
   label: string;
   params: Record<string, ParamSpec>;
   /** Метаданные текущего FX-пути; идентификатор type остаётся форматом документа. */
-  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid' | 'keying-multipass' | 'glow-multipass' | 'motion-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
+  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid' | 'keying-multipass' | 'glow-multipass' | 'motion-multipass' | 'distortion-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
   stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
@@ -394,6 +395,16 @@ register({ kind: 'effect', type: 'motionBlur', label: MOTION_SPECS.motionBlur.la
   requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
   alpha: 'premultiplied', enabled: true, mix: false,
 } });
+
+// Distortion FX 25D: новые ID; старые displace / goo / chromatic не меняются. Displacement Map регистрируется отдельно (нужен второй вход).
+for (const type of DISTORTION_TYPES) {
+  const def = DISTORTION_SPECS[type as DistortionType];
+  register({ kind: 'effect', type, label: def.label, params: def.params, fx: {
+    version: 1, category: 'Искажение', targets: ['layer', 'shot-post'], pipeline: 'distortion-multipass',
+    requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+    alpha: 'premultiplied', enabled: true, mix: false,
+  } });
+}
 
 /* ───────────── Материал (свойство объекта) ───────────── */
 

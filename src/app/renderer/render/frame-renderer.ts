@@ -170,6 +170,8 @@ export class FrameRenderer {
   #t = 0;
   /** Время сцены шота, который сейчас собирается (для анимации материалов). */
   #sceneT = 0;
+  /** Время сцены шота: им живут эффекты с часами scene (Distortion FX) — цепочка должна видеть то же значение. */
+  #setSceneT(t: number) { this.#sceneT = t; this.#chain.context.sceneT = t; }
   #view: THREE.Camera | null = null;
   #textPts = new Map<string, Float32Array>();
   #hiddenNow: ReadonlySet<string> | undefined;
@@ -193,6 +195,8 @@ export class FrameRenderer {
   globalShutter = false;
   /** Выделено промежуточных целей цепочки эффектов (диагностика/тесты памяти). */
   get fxTargetCount(): number { return this.#chain.targetCount; }
+  /** Бюджет Distortion FX последнего кадра: preview — живой просмотр и пререндер, final — экспорт и точный кадр. */
+  get fxQuality(): 'draft' | 'preview' | 'final' { return this.#chain.context.quality; }
   /**
    * Временной Motion Blur в последнем кадре: сколько слоёв, сколько выборок использовано из полного числа и взяты ли кадры видео по выборкам.
    * null — в кадре нет локального Motion Blur. `exact` — кадр построен как в экспорте (все выборки, точные кадры видео).
@@ -336,13 +340,13 @@ export class FrameRenderer {
     const pose = shot ? this.#pose(shot, shot.time, doc) : null;
     const cam = o.view ?? this.camera;
     this.#t = t;
-    this.#sceneT = shot?.time ?? t;
+    this.#setSceneT(shot?.time ?? t);
     this.#view = cam;
     this.#hiddenNow = o.hidden;
     const scene = shot ? this.#build(shot, doc, o.hidden).scene : this.#empty;
     if (shot) this.#lightText(shot, scene);
     this.#ctx = shot ? { doc, shot, hidden: o.hidden, t, cam } : null;
-    this.#chain.context = { fps: doc.comp.fps, seed: doc.comp.seed };
+    this.#chain.context = { fps: doc.comp.fps, seed: doc.comp.seed, sceneT: this.#sceneT, quality: this.media?.exact ? 'final' : 'preview' };
     if (shot) this.#assignChannels(shot);
     else this.#fxLayers = [];
     const usePost = o.post ?? !o.view;
@@ -469,7 +473,7 @@ export class FrameRenderer {
       const past = t >= 0 ? frameShot(evaluate(ctx.doc, t), ctx.shot.id) : undefined;
       if (!past || (layerId && !past.layers.some((l) => l.id === layerId))) { const e = this.#chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
       this.#t = t;
-      this.#sceneT = past.time;
+      this.#setSceneT(past.time);
       const scene = this.#build(past, ctx.doc, ctx.hidden).scene;
       this.#lightText(past, scene);
       this.#assignChannels(past);
@@ -485,7 +489,7 @@ export class FrameRenderer {
   #restoreScene() {
     const ctx = this.#ctx!;
     this.#t = ctx.t;
-    this.#sceneT = ctx.shot.time;
+    this.#setSceneT(ctx.shot.time);
     const scene = this.#build(ctx.shot, ctx.doc, ctx.hidden).scene;
     this.#lightText(ctx.shot, scene);
     this.#assignChannels(ctx.shot);
@@ -532,7 +536,7 @@ export class FrameRenderer {
         const pl = past?.layers.find((x) => x.id === l.id);
         if (!past || !pl) return empty();       // слоя в этот момент нет — вклад прозрачный (слой появляется/исчезает внутри затвора)
         this.#t = tk;
-        this.#sceneT = past.time;
+        this.#setSceneT(past.time);
         const scene = this.#build(past, ctx.doc, ctx.hidden).scene;
         this.#lightText(past, scene);
         this.#assignChannels(past);

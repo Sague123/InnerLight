@@ -1,5 +1,5 @@
 import { fxPresetCommands, listBuiltInFxPresets } from '../../../core/effect-presets.js';
-import { launchMotionPreset, motionPresetShortId } from '../../../core/motion/launch.js';
+import { isLaunchPreset, launchFxPreset } from '../../../core/fx-launch.js';
 /**
  * Claude в редакторе: пометки, переписка, задача в Store, запросы доступа и выполнение инструментов MCP.
  * Claude меняет проект только через Store.dispatch с author: 'claude' — права проверяет ядро.
@@ -226,11 +226,11 @@ export class ClaudeSession {
         const id = String(a.id ?? ''), target = String(a.target ?? '');
         let commands = fxPresetCommands(id, target);
         if (!commands) return text('Встроенный пресет не найден', true);
-        if (motionPresetShortId(id)) {
-          // пресет движения оживает на ударах: те же команды, что и у кнопки в редакторе (эффекты + ключи — одна запись Undo)
+        if (isLaunchPreset(id)) {
+          // ударный пресет (движение, Shockwave, Beat Distortion) оживает на ударах: те же команды, что и у кнопки в редакторе (эффекты + ключи — одна запись Undo)
           const hits = [...(Array.isArray(a.at) ? a.at.map((s) => ({ s: Number(s) })) : []), ...(Array.isArray(a.markers) ? a.markers.map((m) => ({ marker: String(m) })) : [])];
           const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
-          const l = launchMotionPreset(store.doc, id, target, hits, { ...(num(a.intensity) !== undefined ? { intensity: num(a.intensity)! } : {}), ...(num(a.attack) !== undefined ? { attack: num(a.attack)! } : {}), ...(num(a.decay) !== undefined ? { decay: num(a.decay)! } : {}) });
+          const l = launchFxPreset(store.doc, id, target, hits, { ...(num(a.intensity) !== undefined ? { intensity: num(a.intensity)! } : {}), ...(num(a.attack) !== undefined ? { attack: num(a.attack)! } : {}), ...(num(a.decay) !== undefined ? { decay: num(a.decay)! } : {}) });
           if (!l.ok) return text(`Пресет движения не запущен: ${l.error}. Передай at (секунды) и/или markers.`, true);
           commands = l.commands as typeof commands;
         }

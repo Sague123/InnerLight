@@ -9,7 +9,7 @@ import { FX_CATEGORY, FX_WORDS } from './Picker.js';
 
 const CATS = ['Свет', 'Размытие', 'Движение', 'Искажение', 'Стилизация', 'Цвет и плёнка', 'Время', 'Keying & Matte'] as const;
 /** Эффекты, которые двигаются сами (без ключей). */
-const LIVE = new Set(['displace', 'glitch', 'grain', 'echo', 'shake']);
+const LIVE = new Set(['displace', 'glitch', 'grain', 'echo', 'shake', 'turbulentDisplace', 'waveWarp']);
 
 /** Для плитки эффект показан заметнее, чем по умолчанию: превью маленькое. */
 const DEMO: Record<string, Record<string, unknown>> = {
@@ -21,6 +21,9 @@ const DEMO: Record<string, Record<string, unknown>> = {
   letterbox: { ratio: 3, color: '#000000' },
   // Плитка маленькая (≈ 112 px высоты): размеры в px@1080 нужны крупными, иначе движение не видно
   shake: { mode: 'impact', time: 0.02, amount: 380, rotation: 6, shutter: 270, samples: 32, edge: 'clamp' }, zoomPunch: { time: 0.03, strength: 0.5, rotation: 6, shutter: 270, samples: 32 },
+  // Distortion FX: те же крупные размеры в px@1080 (плитка ≈ 1/10 кадра)
+  turbulentDisplace: { amount: 420, scale: 900, complexity: 3, seed: 4 }, waveWarp: { amplitude: 300, wavelength: 800, direction: 20 },
+  ripple: { radius: 600, amplitude: 260, frequency: 5, decay: 0.6, width: 320, center: [0.5, 0.5] }, bulgePinch: { radius: 800, strength: 0.85 }, twirl: { radius: 900, angle: 320 },
   directionalBlur: { length: 1000, samples: 48 }, radialBlur: { zoom: 0.8, samples: 48 }, vectorMotionBlur: { velocityX: 18000, samples: 48 },
 };
 
@@ -66,8 +69,8 @@ export function EffectBrowser({ model }: { model: AppModel }) {
           </div>
           <label className="row small quiet"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />двигаются сами</label>
         </div>
-        <div className="row small quiet fx-launch" role="group" aria-label="Запуск пресетов движения" style={{ gap: 10, flexWrap: 'wrap', margin: '6px 0' }}>
-          <span title="Пресеты Shake / Zoom Punch / Whip запускаются на ударе: ключи ставятся на параметры, всё — одна запись Undo">Пресеты движения:</span>
+        <div className="row small quiet fx-launch" role="group" aria-label="Запуск ударных пресетов" style={{ gap: 10, flexWrap: 'wrap', margin: '6px 0' }}>
+          <span title="Пресеты Shake / Zoom Punch / Whip и искажения Shockwave / Beat Distortion запускаются на ударе: ключи ставятся на параметры (часы track — по метке на родительском таймлайне), всё — одна запись Undo">Ударные пресеты:</span>
           <label className="row"><input type="radio" name="fx-launch" checked={launch === 'playhead'} onChange={() => setLaunch('playhead')} />на плейхеде</label>
           <label className="row"><input type="radio" name="fx-launch" checked={launch === 'markers'} onChange={() => setLaunch('markers')} />на выбранных метках ({model.selectedMarkerIds.length})</label>
           <label className="row">сила ×<input type="number" aria-label="Интенсивность пресета движения" min={0.1} max={4} step={0.1} value={intensity} style={{ width: 56 }} onChange={(e) => setIntensity(Math.min(4, Math.max(0.1, Number(e.target.value) || 1)))} /></label>

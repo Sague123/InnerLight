@@ -27,7 +27,7 @@ export const isMotionPreset = (id: string): boolean => motionPresetShortId(id) !
 const MAX_HITS = 300;
 
 /** Занятые id элементов стека цели (`shots/<шот>` — пост шота, `shots/<шот>/layers/<слой>` — стек слоя). */
-function stackIds(doc: ProjectDoc, target: string): Set<string> | null {
+export function stackIds(doc: ProjectDoc, target: string): Set<string> | null {
   const s = target.split('/'), shot = doc.shots.find((x) => x.id === s[1]);
   if (!shot || s[0] !== 'shots') return null;
   if (s[2] === 'layers') { const l = shot.layers.find((x) => x.id === s[3]); return l ? new Set(l.stack.map((i) => i.id)) : null; }
@@ -35,7 +35,7 @@ function stackIds(doc: ProjectDoc, target: string): Set<string> | null {
 }
 
 /** Ключи раньше нулевой секунды обрезаются: на нуле ставится ключ с линейно интерполированным значением (`{s}` не бывает отрицательным). */
-function clampKeys(keys: Key[], abs: (r: TimeRef) => number): Key[] {
+export function clampKeys(keys: Key[], abs: (r: TimeRef) => number): Key[] {
   const ts = keys.map((k) => abs(k.time)), first = ts.findIndex((t) => t >= 0);
   if (first <= 0) return keys;
   if (ts[first] === 0) return keys.slice(first);

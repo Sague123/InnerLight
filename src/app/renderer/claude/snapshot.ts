@@ -95,4 +95,4 @@ export async function measureLayer(doc: ProjectDoc, dir: string | null, t: numbe
 /** Для автотестов: сколько промежуточных целей выделил рендерер замеров (не растёт с числом выборок Motion Blur). */
 export const fxTargetCount = () => r?.fxTargetCount ?? 0;
 /** Для автотестов: цели цепочки, GL-текстуры и точные кадры видео рендерера замеров. */
-export const fxStats = () => ({ targets: r?.fxTargetCount ?? 0, textures: r?.renderer.info.memory.textures ?? 0, exactFrames: media?.exactCount ?? 0 });
+export const fxStats = () => ({ quality: r?.fxQuality ?? null, targets: r?.fxTargetCount ?? 0, textures: r?.renderer.info.memory.textures ?? 0, exactFrames: media?.exactCount ?? 0 });

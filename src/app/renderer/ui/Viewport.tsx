@@ -425,6 +425,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       }
       syncCube(model.mode === 'scene' ? free : undefined);
       renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers, focus: model.focusShotId, soloTracks: model.videoSolo });
+      if (primary) model.fxQuality = renderer.fxQuality;
       if (primary) model.setTemporalInfo(renderer.temporalInfo);
     };
     model.renderHooks.add(draw);
