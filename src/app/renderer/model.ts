@@ -333,6 +333,14 @@ export class AppModel {
   }
   exactFrame: { t: number; seq: number; bmp: ImageBitmap; ms: number } | null = null;
   exactBusy = false;
+  /** Версия открытого проекта: результаты асинхронного рендера чужого проекта больше не актуальны. */
+  #exactProjectEpoch = 0;
+  #clearExactFrame() {
+    this.#exactProjectEpoch++;
+    this.exactFrame?.bmp.close();
+    this.exactFrame = null;
+    this.setTemporalInfo(null);
+  }
   /** Точный кадр на момент t, если он ещё актуален (время и версия документа те же). */
   exactFor(t: number): ImageBitmap | undefined {
     const e = this.exactFrame;
@@ -343,7 +351,7 @@ export class AppModel {
     const doc = this.renderDoc;
     if (!doc || this.exactBusy) return;
     if (this.playing) this.pause();
-    const t = this.time, seq = this.store?.seq ?? 0, t0 = performance.now();
+    const t = this.time, store = this.store, seq = store?.seq ?? 0, epoch = this.#exactProjectEpoch, t0 = performance.now();
     this.exactBusy = true; this.changed();
     try {
       const b64 = await frameBase64(doc, this.project?.dir ?? null, t, doc.comp.w, doc.comp.w);
@@ -351,8 +359,8 @@ export class AppModel {
       const bin = atob(b64), bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-      if (this.time === t && (this.store?.seq ?? 0) === seq) { this.exactFrame?.bmp.close(); this.exactFrame = { t, seq, bmp, ms: Math.round(performance.now() - t0) }; } else bmp.close();
-    } catch (e) { this.toast(`Точный кадр не получился: ${(e as Error).message}`, 'error'); }
+      if (this.#exactProjectEpoch === epoch && this.store === store && this.time === t && (this.store?.seq ?? 0) === seq) { this.exactFrame?.bmp.close(); this.exactFrame = { t, seq, bmp, ms: Math.round(performance.now() - t0) }; } else bmp.close();
+    } catch (e) { if (this.#exactProjectEpoch === epoch) this.toast(`Точный кадр не получился: ${(e as Error).message}`, 'error'); }
     finally { this.exactBusy = false; this.changed(); this.renderNow(); }
   }
   /** Идёт пререндер: кадры [from, to] и следующий. */
@@ -575,8 +583,11 @@ export class AppModel {
   }
 
   async close() {
+    this.#clearExactFrame();
     this.pause();
     await this.flush();
+    // Во время ожидания flush старый viewport ещё может запросить новый кадр.
+    this.#clearExactFrame();
     this.#unsub?.();
     this.store = null;
     this.project = null;

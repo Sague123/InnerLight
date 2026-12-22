@@ -704,7 +704,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       <div className="view-actions">
         {primary && ti && model.mode !== 'scene' && (
           <button className={`mb-badge ${exactShown ? 'ok' : 'warn'}`} disabled={model.exactBusy || exactShown} onClick={() => void model.renderExact()}
-            title="Временной Motion Blur (β): живое превью и пререндер приблизительны — часть выборок, видео показывает один кадр. «Точный кадр» строит этот кадр как в экспорте: все выборки, точные кадры видео. Сбрасывается при смене времени или правке.">
+            title="Временной Motion Blur (β): живое превью и пререндер приблизительны — часть выборок, видео показывает один кадр. «Точный кадр» строится как экспорт: все выборки, до 8 дополнительных кадров видео на файл, остальные — ближайшие подготовленные. Сбрасывается при смене времени или правке.">
             {exactShown ? 'Motion Blur: точный кадр' : model.exactBusy ? 'Motion Blur: считаю точный кадр…' : `Motion Blur ≈ превью (${ti.cached ? 'пререндер, ' : ''}${ti.used} из ${ti.full} выборок) · Точный кадр`}
           </button>
         )}
