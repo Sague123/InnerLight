@@ -26,6 +26,8 @@ export interface ParamSpec {
   tier?: 'main' | 'all';
   /** Рабочий диапазон слайдера — уже допустимого min…max; полный доступен вводом числа. */
   work?: [number, number];
+  /** Текстовый параметр — ссылка на слой той же сцены (id); инспектор рисует выбор слоя. */
+  ref?: 'layer';
   hint?: string;
 }
 
@@ -34,6 +36,10 @@ export type ParamValues = Record<string, ParamValue>;
 export const EFFECT_TYPES: EffectType[] = ['turbulentDisplace', 'waveWarp', 'ripple', 'bulgePinch', 'twirl', 'displacementMap'];
 /** Типы, зарегистрированные в реестре проекта. Displacement Map нужен второй вход (слой-карта) и подключается отдельно. */
 export const DISTORTION_TYPES: readonly EffectType[] = ['turbulentDisplace', 'waveWarp', 'ripple', 'bulgePinch', 'twirl'];
+/** Эффекты со вторым входом (слой-карта): регистрируются через общий контракт `src/core/second-input.ts`. */
+export const SECOND_INPUT_TYPES: readonly EffectType[] = ['displacementMap'];
+/** Параметры, которые не выносятся в реестр проекта: карта всегда рендерится в размер кадра, поэтому «Размещение» не нужно. */
+export const REGISTRY_HIDDEN_PARAMS: Partial<Record<EffectType, readonly string[]>> = { displacementMap: ['mapFit'] };
 
 const n = (label: string, def: number, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'number', label, default: def, min: 0, max: 1, step: 0.01, animatable: true, ...o });
 const int = (label: string, def: number, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'number', label, default: def, min: 0, max: 9999, step: 1, animatable: false, ...o });
@@ -115,7 +121,7 @@ export const DISTORTION_SPECS: Record<EffectType, { label: string; params: Recor
   displacementMap: {
     label: 'Displacement Map',
     params: {
-      reference: txt('Опорный слой', '', { ...main, hint: 'Путь слоя-карты в документе. Прототип слой не ищет: второй вход (`map`) передаётся в план явно. Интегратор по этому полю находит слой, рендерит его в текстуру кадра и подаёт как `map`.' }),
+      reference: txt('Слой-карта', '', { ...main, ref: 'layer', hint: 'Слой этой же сцены, по картинке которого двигаются пиксели: серый (при «Нейтральном значении» 0.5) — без смещения, светлее — в одну сторону, темнее — в другую. Карта читается в тот же момент и в размер кадра. Чтобы не показывать сам слой, включите у него «Только как источник».' }),
       channelX: e('Канал → X', 'red', ['red', 'green', 'blue', 'alpha', 'luma', 'none'], { ...main, hint: 'Какой канал карты двигает кадр по горизонтали. Значение берётся «над нейтральным серым»: прозрачные места карты не смещают (premultiplied, без делений).' }),
       channelY: e('Канал → Y', 'green', ['red', 'green', 'blue', 'alpha', 'luma', 'none'], { ...main, hint: 'Какой канал двигает кадр по вертикали (+ — вверх на экране).' }),
       amount: n('Сила', 40, { ...main, min: -1000, max: 1000, step: 0.5, unit: 'px @1080', work: [-200, 200], hint: 'Смещение при значении канала 1 (при 0 — обратное). Отрицательная сила — инверсия.' }),

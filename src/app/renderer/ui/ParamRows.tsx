@@ -1,4 +1,5 @@
 import { Icon as ControlIcon } from './Icons.js';
+import { IMAGE_LAYER_TYPES, SECOND_INPUT_STATUS_TEXT, parseEffectPath, scopeDocLayers, secondInputStatusAt } from '../../../core/second-input.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { evalContext, evaluateParam, exprRuntimeError } from '../../../core/evaluate.js';
 import { checkExpr } from '../../../core/expr.js';
@@ -189,6 +190,24 @@ export function Popover({ anchor, width = 232, label, onClose, children }: { anc
  * Ромб ставит/убирает ключ в этом кадре (правка при ключах тоже ставит ключ, как в AE).
  * Меню — правый клик по строке или «⋯»; у анимированного параметра кривая раскрывается под строкой.
  */
+/** Выбор слоя-карты для эффекта со вторым входом (контракт — src/core/second-input.ts): слои той же сцены, кроме владельца; причину отказа видно сразу. */
+function LayerPick({ model, path, spec, value }: { model: AppModel; path: string; spec: ParamSpec; value: string }) {
+  const doc = model.doc!;
+  const at = parseEffectPath(path);
+  const layers = at ? scopeDocLayers(doc, at.scope).filter((l) => l.id !== at.owner && IMAGE_LAYER_TYPES.has(l.type)) : [];
+  const status = secondInputStatusAt(doc, path.replace(/\/params\/reference$/, ''));
+  return (
+    <div className="layer-pick">
+      <select aria-label={spec.label} title={spec.hint} value={value} onChange={(e) => model.commitParam(path, e.target.value, spec.label)}>
+        <option value="">— не выбран —</option>
+        {value && !layers.some((l) => l.id === value) && <option value={value}>{value} (слоя нет)</option>}
+        {layers.map((l) => <option key={l.id} value={l.id}>{l.name}{l.enabled ? '' : ' (выключен)'}{(l.params.guide as { value?: unknown } | undefined)?.value === true ? ' · только источник' : ''}</option>)}
+      </select>
+      {status && status !== 'ok' && <div className="quiet small" role="status" aria-label={`Слой-карта: ${status}`}>{SECOND_INPUT_STATUS_TEXT[status]}</div>}
+    </div>
+  );
+}
+
 export function ParamRow({ model, path, spec, param }: { model: AppModel; path: string; name: string; spec: ParamSpec; param: ParamT | undefined }) {
   const [menu, setMenu] = useState<Anchor | null>(null);
   const [exprOpen, setExprOpen] = useState(false);
@@ -223,9 +242,11 @@ export function ParamRow({ model, path, spec, param }: { model: AppModel; path: 
           {spec.unit && (spec.type === 'vec2' || spec.type === 'vec3') && <span className="pu">{spec.unit}</span>}
         </span>
         <div className="pv">
-          <ValueEditor spec={spec} value={shown} label={spec.label} xyOnly={path.endsWith('/position') && path.startsWith('compositions/') && model.doc!.compositions.some(c => c.id === model.activeComposition && c.kind === '2d')} {...(link ? { link } : {})}
+          {spec.ref === 'layer'
+            ? <LayerPick model={model} path={path} spec={spec} value={String(shown)} />
+            : <ValueEditor spec={spec} value={shown} label={spec.label} xyOnly={path.endsWith('/position') && path.startsWith('compositions/') && model.doc!.compositions.some(c => c.id === model.activeComposition && c.kind === '2d')} {...(link ? { link } : {})}
             onCommit={(v) => model.commitParam(path, v, spec.label)}
-            {...(spec.type === 'number' || spec.type === 'vec2' || spec.type === 'vec3' ? { onPreview: (v: ValueT) => model.previewParam(path, v), onEnd: () => model.endPreview() } : {})} />
+            {...(spec.type === 'number' || spec.type === 'vec2' || spec.type === 'vec3' ? { onPreview: (v: ValueT) => model.previewParam(path, v), onEnd: () => model.endPreview() } : {})} />}
         </div>
         {anim ? <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => (menu ? setMenu(null) : openAt(e, 'button'))}><ControlIcon name="more" /></button> : <span />}
         {anim

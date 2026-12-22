@@ -6,6 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+import { secondInputStatus } from '../../../core/second-input.js';
 import { evaluate, frameShot, trackOfShot, visibleShot, visibleShots } from '../../../core/evaluate.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { attenuation, kelvinTint, spotFactor } from '../../../core/light.js';
@@ -64,6 +65,8 @@ void main() {
 }`;
 
 const BLACK = new THREE.Color(0x0b0b0e);
+/** Канал three.js, на который временно переносится слой-карта, не имеющий своей цепочки (каналы слоёв с эффектами — ниже). */
+const MAP_CHANNEL = 30;
 
 /** Слои, у которых есть картинка — на них работают эффекты. */
 const VISUAL = new Set(['text3d', 'emitter', 'model', 'code', 'media']);
@@ -71,6 +74,7 @@ const fxOf = (l: LayerFrame) => l.stack.filter((i) => CHAIN_FX.has(i.type));
 /** Слою нужна цепочка эффектов (рисуется отдельно и кладётся поверх кадра). Текст сам умеет свечение, размытие и вспышку. */
 export function needsChain(l: LayerFrame): boolean {
   if (!VISUAL.has(l.type)) return false;
+  if (l.params.guide === true) return true;   // «Только как источник»: рисуется отдельно, в кадр не кладётся
   const fx = fxOf(l);
   return fx.length > 0 && (l.type !== 'text3d' || l.params.geometry === 'extruded' || fx.some((i) => !TEXT_FX_NATIVE.has(i.type)));
 }
@@ -221,6 +225,7 @@ export class FrameRenderer {
     this.#bloom = new UnrealBloomPass(size, 0, 0.4, 0.8);
     this.#finish = new ShaderPass(FINISH_SHADER);
     this.#chain = new FxChain(this.renderer);
+    this.#chain.secondInputs = { get: (ref, w, h) => this.#secondInput(ref, w, h) };
     this.#iso = new THREE.WebGLRenderTarget(16, 9, { type: THREE.HalfFloatType, samples: 4 });
     this.#layerPass = new FnPass((_r, write, read) => this.#composeLayers(write, read));
     this.#postChainPass = new FnPass((_r, write, read) => this.#runPostChain(write, read));
@@ -438,7 +443,7 @@ export class FrameRenderer {
     for (const l of shot.layers) {
       const obj = objects.get(l.id);
       if (!obj) continue;
-      const want = needsChain(l) && obj.visible && ch < 32 ? ch++ : 0;
+      const want = needsChain(l) && obj.visible && ch < MAP_CHANNEL ? ch++ : 0;
       setChannel(obj, want);
       if (want) this.#fxLayers.push({ l, ch: want });
     }
@@ -544,7 +549,7 @@ export class FrameRenderer {
         if (!ch) return empty();
         const list = fxOf(pl), at = list.findIndex((i) => i.id === mb.id);
         const before = (at < 0 ? list : list.slice(0, at)).filter((i) => i.type !== 'motionBlur');
-        return this.#chain.run(this.#isolate(ch, w, h), w, h, before.map((fx) => ({ fx, w: 1 })), tk);
+        return this.#runChain(l.id, this.#isolate(ch, w, h), w, h, before.map((fx) => ({ fx, w: 1 })), tk, false, past);
       });
     } finally {
       this.#sampling = false;
@@ -553,9 +558,56 @@ export class FrameRenderer {
     }
   }
 
+  /* ─── второй вход эффектов (слой-карта), контракт — src/core/second-input.ts ─── */
+
+  /** Владелец цепочки в этот момент (слой или null — пост шота) и кадр шота, по которому ищется слой-карта (при выборках затвора — прошлый). */
+  #owner: string | null = null;
+  #scope: ShotFrame | null = null;
+  #maps = new Map<string, { tex: THREE.Texture; w: number; h: number } | null>();
+  #mapDepth = 0;
+
+  /** Цепочка эффектов от имени слоя (owner) — слой-карта не может сослаться на самого владельца и на цикл. */
+  #runChain(owner: string | null, img: THREE.Texture, w: number, h: number, items: ChainItem[], t: number, post = false, scope: ShotFrame | null = null): THREE.Texture {
+    const o = this.#owner, sc = this.#scope;
+    this.#owner = owner; this.#scope = scope;
+    try { return this.#chain.run(img, w, h, items, t, post); } finally { this.#owner = o; this.#scope = sc; }
+  }
+
+  #releaseChain() { this.#maps.clear(); this.#chain.release(); }
+
+  /**
+   * Картинка слоя-карты: тот же момент сцены и размер кадра, слой читается вместе со своими эффектами, цвет — «как на экране».
+   * Ссылка на пустой/отсутствующий/выключенный слой, на сам слой-владелец и цикл — карты нет (эффект тождествен).
+   */
+  #secondInput(ref: string, w: number, h: number): { tex: THREE.Texture; w: number; h: number } | null {
+    const ctx = this.#ctx;
+    if (!ctx || this.#mapDepth > 8) return null;
+    const shot = this.#scope ?? ctx.shot;
+    const layers = shot.layers.map((l) => ({ id: l.id, visual: VISUAL.has(l.type), stack: l.stack.map((i) => ({ type: i.type, ref: String(i.params.reference ?? '') })) }));
+    if (secondInputStatus(layers, this.#owner, ref) !== 'ok') return null;
+    const key = `${this.#t}|${ref}|${w}x${h}`;
+    if (this.#maps.has(key)) return this.#maps.get(key)!;
+    const layer = shot.layers.find((l) => l.id === ref)!;
+    const obj = this.#scenes.get(shot.id)?.objects.get(ref);
+    if (!obj) { this.#maps.set(key, null); return null; }
+    const own = this.#fxLayers.find((x) => x.l.id === ref);
+    const ch = own?.ch ?? MAP_CHANNEL;
+    if (!own) setChannel(obj, ch);
+    let img: THREE.Texture;
+    try { img = this.#isolate(ch, w, h); } finally { if (!own) setChannel(obj, 0); }
+    const list = own ? fxOf(layer).filter((i) => i.type !== 'motionBlur' && i.type !== 'echo') : [];
+    if (list.length) {
+      this.#mapDepth++;
+      try { img = this.#runChain(ref, img, w, h, list.map((fx) => ({ fx, w: 1 })), this.#t, false, this.#scope); } finally { this.#mapDepth--; }
+    }
+    const out = { tex: this.#chain.toDisplay(img, w, h), w, h };
+    this.#maps.set(key, out);
+    return out;
+  }
+
   #composeLayers(write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
     const w = read.width, h = read.height;
-    const layers = [...this.#fxLayers];
+    const layers = this.#fxLayers.filter(({ l }) => l.params.guide !== true);   // слои «только источник» в кадр не кладутся
     let base = read.texture;
     const keep: THREE.WebGLRenderTarget[] = [];
     layers.forEach(({ l }, i) => {
@@ -568,14 +620,14 @@ export class FrameRenderer {
       const echo = l.stack.find((x) => x.type === 'echo');
       if (echo) img = this.#chain.composeEcho(img, this.#echoFrames(l.id, echo, w, h), w, h, echo);
       const rest = (taps && !taps.identity ? list.slice(mbAt + 1) : list).filter((i) => i.type !== 'motionBlur');
-      img = this.#chain.run(img, w, h, rest.map((fx) => ({ fx, w: 1 })), this.#ctx!.t);
+      img = this.#runChain(l.id, img, w, h, rest.map((fx) => ({ fx, w: 1 })), this.#ctx!.t);
       const out = i === layers.length - 1 ? write : this.#chain.rt(w, h);
       this.#chain.over(base, img, out);
       base = out.texture;
       if (out !== write) keep.push(out);
     });
     if (!layers.length) this.#chain.copy(read.texture, write);
-    this.#chain.release();
+    this.#releaseChain();
   }
 
   #runPostChain(write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
@@ -587,9 +639,9 @@ export class FrameRenderer {
       const eco = this.#chain.composeEcho(img, past, w, h, echo.fx);
       if (echo.w < 0.999) { const m = this.#chain.rt(w, h); this.#chain.pass('mix', eco, m, { base: img, w: echo.w }); img = m.texture; } else img = eco;
     }
-    img = this.#chain.run(img, w, h, this.#postChain, this.#ctx?.t ?? 0, true);
+    img = this.#runChain(null, img, w, h, this.#postChain, this.#ctx?.t ?? 0, true);
     this.#chain.copy(img, write);
-    this.#chain.release();
+    this.#releaseChain();
   }
 
   /* ─── сцена шота ─── */

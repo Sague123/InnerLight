@@ -81,7 +81,7 @@ function sample(dx: number): THREE.Texture {
 
 /** Картинка превью для набора эффектов (null — нет WebGL). */
 export function fxPreview(items: FxPresetItem[]): string | null {
-  if (items.some((it) => ['chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine'].includes(it.type))) return null;
+  if (items.some((it) => ['chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'displacementMap'].includes(it.type))) return null;   // у displacementMap нужен слой-карта из документа
   const key = JSON.stringify(items);
   const hit = cache.get(key);
   if (hit) return hit;

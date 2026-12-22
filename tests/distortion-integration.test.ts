@@ -56,8 +56,8 @@ describe('Distortion FX 25D в общем FX-реестре', () => {
     expect(before.every((x) => x.length > 20)).toBe(true);
   });
   it('Displacement Map пока не зарегистрирован (нужен второй вход)', () => {
-    expect(getSpec('effect', 'displacementMap')).toBeUndefined();
-    expect(listSpecs('effect').some((s) => s.fx?.pipeline === 'distortion-multipass' && s.type === 'displacementMap')).toBe(false);
+    // Displacement Map подключён отдельным коммитом P1 (tests/distortion-displacement-map.test.ts): у него второй вход
+    expect(getSpec('effect', 'displacementMap')?.fx?.secondInput).toEqual({ param: 'reference', role: 'map' });
   });
   it('значения параметров проверяются по реестру', () => {
     expect(valid(getSpec('effect', 'twirl')!.params.center!, [0.2, 0.7])).toBe(true);

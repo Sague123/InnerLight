@@ -1,5 +1,5 @@
 import { GLOW_SPECS } from './glow/params.js';
-import { DISTORTION_SPECS, DISTORTION_TYPES, type EffectType as DistortionType } from './distortion/params.js';
+import { DISTORTION_SPECS, DISTORTION_TYPES, REGISTRY_HIDDEN_PARAMS, SECOND_INPUT_TYPES, type EffectType as DistortionType } from './distortion/params.js';
 import { MOTION_SPECS, type EffectType as MotionType } from './motion/params.js';
 import { KEYING_SPECS, type KeyerType } from './keying/params.js';
 /**
@@ -30,6 +30,8 @@ export interface ParamSpec {
   /** У вектора можно связать оси: правка одной двигает остальные пропорционально (размеры, масштабы). */
   link?: boolean;
   work?: [number, number];
+  /** Текстовый параметр — ссылка на другой объект документа: 'layer' — id слоя той же сцены (инспектор рисует выбор слоя). */
+  ref?: 'layer';
   hint?: string;
 }
 
@@ -41,7 +43,7 @@ export interface NodeSpec {
   label: string;
   params: Record<string, ParamSpec>;
   /** Метаданные текущего FX-пути; идентификатор type остаётся форматом документа. */
-  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid' | 'keying-multipass' | 'glow-multipass' | 'motion-multipass' | 'distortion-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
+  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; secondInput?: { param: string; role: 'map' | 'matte' }; pipeline: 'legacy-hybrid' | 'keying-multipass' | 'glow-multipass' | 'motion-multipass' | 'distortion-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
   stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
@@ -120,6 +122,8 @@ const b = (label: string, def: boolean, o: Partial<ParamSpec> = {}): ParamSpec =
 const e = (label: string, options: readonly string[], def: string, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'enum', label, options, default: def, ...o });
 const txt = (label: string, def: string, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'text', label, default: def, ...o });
 const main = { tier: 'main' as const };
+/** Слой-источник для эффектов со вторым входом (Displacement Map): сам в кадр не выводится, но читается эффектами других слоёв. */
+const GUIDE = b('Только как источник', false, { tier: 'all', animatable: false, hint: 'Слой не показывается в кадре и в экспорте, но его картинка доступна другим слоям как карта (Displacement Map).' });
 
 const transform = {
   position: v3('Позиция', [0, 0, 0], main),
@@ -183,6 +187,7 @@ register({
 register({
   kind: 'layer', type: 'text3d', label: '3D-текст', stack: ['animator', 'effect', 'material'],
   params: {
+    guide: GUIDE,
     text: txt('Текст', 'ТЕКСТ', { ...main, animatable: false }),
     font: txt('Шрифт', 'Unbounded', { animatable: false }),
     size: n('Кегль', 1, { ...main, min: 0.01 }),
@@ -234,6 +239,7 @@ register({
 register({
   kind: 'layer', type: 'emitter', label: 'Частицы', stack: ['module', 'effect'],
   params: {
+    guide: GUIDE,
     position: v3('Позиция', [0, 0, 0], main),
     rotation: v3('Поворот', [0, 0, 0], { unit: '°' }),
     seed: n('Сид', 1, { animatable: false }),
@@ -277,6 +283,7 @@ export const MEDIA_FRAME_BLENDS = ['nearest', 'blend'] as const;
 register({
   kind: 'layer', type: 'media', label: 'Медиа', stack: ['effect'],
   params: {
+    guide: GUIDE,
     space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false }),
     fit: e('Размер в кадре', MEDIA_FITS, 'none', { ...main, animatable: false }),
     // в кадре — пиксели от центра (x вправо, y вверх); в сцене — метры
@@ -401,6 +408,16 @@ for (const type of DISTORTION_TYPES) {
   const def = DISTORTION_SPECS[type as DistortionType];
   register({ kind: 'effect', type, label: def.label, params: def.params, fx: {
     version: 1, category: 'Искажение', targets: ['layer', 'shot-post'], pipeline: 'distortion-multipass',
+    requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+    alpha: 'premultiplied', enabled: true, mix: false,
+  } });
+}
+
+// Displacement Map: второй вход — слой этой же сцены (контракт — src/core/second-input.ts; им же воспользуются Track Matte и Difference Matte).
+for (const type of SECOND_INPUT_TYPES) {
+  const def = DISTORTION_SPECS[type as DistortionType], hide = new Set(REGISTRY_HIDDEN_PARAMS[type as DistortionType] ?? []);
+  register({ kind: 'effect', type, label: def.label, params: Object.fromEntries(Object.entries(def.params).filter(([k]) => !hide.has(k))), fx: {
+    version: 1, category: 'Искажение', targets: ['layer', 'shot-post'], pipeline: 'distortion-multipass', secondInput: { param: 'reference', role: 'map' },
     requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
     alpha: 'premultiplied', enabled: true, mix: false,
   } });

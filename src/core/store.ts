@@ -1,4 +1,5 @@
 import { Command, CommandError, compile, type CommandT, type ErrorCode } from './commands.js';
+import { referencedLayerPath, scopeDocLayers } from './second-input.js';
 import { applyPatch, getAt, overlaps, pathKey, type Patch } from './patch.js';
 import { Project, type AuthorT, type ProjectDoc } from './schema.js';
 
@@ -143,6 +144,15 @@ const fail = (e: unknown): { ok: false; error: StoreErrorInfo } => {
 };
 
 const idOf = (x: unknown) => (x && typeof x === 'object' && typeof (x as { id?: unknown }).id === 'string' ? (x as { id: string }).id : undefined);
+
+/** Значение ссылки `reference` в патче (строка, Param или целый эффект), иначе undefined. */
+function refValueOf(p: Patch): unknown {
+  if (p.op !== 'set' && p.op !== 'insert') return undefined;
+  const v = (p as { value?: unknown }).value;
+  if (typeof v === 'string') return v;
+  const o = v as { value?: unknown; params?: { reference?: { value?: unknown } } } | null;
+  return o?.params?.reference?.value ?? o?.value;
+}
 
 function effectivePath(doc: unknown, p: Patch): string {
   const base = pathKey(p.path);
@@ -552,6 +562,10 @@ export class Store {
             if (isMeta(e) || isNote(e) || isBrowser(e)) continue;
             if (!live.some((g) => under(e, g)) && !viaTrack(draft, live, e, p))
               throw new CommandError('not_granted', `нет доступа к «${e}» — пометь его или ответь на запрос доступа`);
+            // второй вход эффекта (слой-карта): ссылка отдаёт картинку чужого слоя, поэтому нужен доступ и к нему (если он существует)
+            const lp = referencedLayerPath(e, refValueOf(p));
+            if (lp && scopeDocLayers(draft, lp.split('/layers/')[0]!).some((l) => `${lp.split('/layers/')[0]}/layers/${l.id}` === lp) && !live.some((g) => under(lp, g)))
+              throw new CommandError('not_granted', `нет доступа к слою-карте «${lp}» — пометь его или ответь на запрос доступа`);
           }
         }
         const meta: Patch[] = [];
