@@ -4,7 +4,7 @@
  * только в арифметике шейдера, а не в логике. Для интеграции план — готовый рецепт «что и в каком порядке вызвать».
  */
 import type { PassName } from './glsl.js';
-import { decodeV, hexToRgb, len3, mean3, encodedToOklab, type Vec3 } from './color.js';
+import { decodeV, hexToRgb, len3, mean3, encodedToOklab, screenToKeyer, type Vec3 } from './color.js';
 import { LIMITS, normalizeParams, type KeyerType, type ParamValues } from './params.js';
 
 export type Uniform = number | [number, number] | [number, number, number];
@@ -27,6 +27,11 @@ export interface PlanContext {
   premulOut: boolean;
   /** Высота кадра / 1080: пиксельные параметры задаются «при высоте 1080». */
   scale: number;
+  /**
+   * #RRGGBB ключа — цвет «как на экране» (пипетка, файл клипа): кейеру он переводится обратной тональной кривой (так в fx-chain).
+   * false — цвет прямо в значениях цепочки (юнит-тесты на синтетических буферах).
+   */
+  keyOnScreen?: boolean;
 }
 
 export const DEFAULT_CONTEXT: PlanContext = { srcLinear: false, premulIn: false, premulOut: false, scale: 1 };
@@ -51,8 +56,11 @@ export interface ChromaGeometry {
   sk: number;
 }
 
-export function chromaGeometry(keyHex: string, work: 'srgb' | 'linear'): ChromaGeometry {
-  const enc = hexToRgb(keyHex, [0, 0.69, 0.25]);
+/** Цвет ключа в значениях цепочки (sRGB-кодированных): с учётом того, как задан #RRGGBB. */
+const keyEncoded = (hex: string, onScreen: boolean | undefined): Vec3 => (onScreen ? screenToKeyer(hex, [0, 0.69, 0.25]) : hexToRgb(hex, [0, 0.69, 0.25]));
+
+export function chromaGeometry(keyHex: string, work: 'srgb' | 'linear', onScreen?: boolean): ChromaGeometry {
+  const enc = keyEncoded(keyHex, onScreen);
   const key = work === 'linear' ? decodeV(enc) : enc;
   const m = mean3(key);
   const q: Vec3 = [key[0] - m, key[1] - m, key[2] - m];
@@ -126,7 +134,7 @@ export function planKeyer(type: KeyerType, input: Partial<ParamValues>, ctx: Pla
   const mode = OUTPUT_MODE[(p.output as keyof typeof OUTPUT_MODE | undefined) ?? 'composite'];
 
   if (type === 'despill') {
-    const g = chromaGeometry(p.keyColor as string, work);
+    const g = chromaGeometry(p.keyColor as string, work, ctx.keyOnScreen);
     b.add('despillFx', 'src', 'out', { uMode: 0, uAxis: g.axis, uDCuk: g.cuk, uDAmount: p.amount as number, uDRange: p.range as number, uDBias: p.bias as number, uDRestore: p.restore as number });
     return b.passes;
   }
@@ -166,10 +174,10 @@ export function planKeyer(type: KeyerType, input: Partial<ParamValues>, ctx: Pla
   const bind: Record<string, string> = { ...noMatte };
 
   if (type === 'chromaKey') {
-    const g = chromaGeometry(p.keyColor as string, work);
+    const g = chromaGeometry(p.keyColor as string, work, ctx.keyOnScreen);
     // Решение «объект или фон» — в кодированном (перцептивном) пространстве: расстояние оценивается так, как его видит глаз.
     // Точная α и цвет дальше считаются в пространстве расчёта (по умолчанию линейном), где свет смешивается физически.
-    const gm = chromaGeometry(p.keyColor as string, 'srgb');
+    const gm = chromaGeometry(p.keyColor as string, 'srgb', ctx.keyOnScreen);
     const t0 = b.add('matteChroma', 'src', b.fresh(), {
       uMatteEnc: work === 'linear' ? 1 : 0,
       uAxis: gm.axis, uSk: gm.sk, uVk: gm.vk, uVFloor: gm.vFloor, uTol: p.tolerance as number, uSoft: p.softness as number, uShading: p.shading as number,
@@ -200,9 +208,10 @@ export function planKeyer(type: KeyerType, input: Partial<ParamValues>, ctx: Pla
     };
     Object.assign(bind, { matte, alphaS, bsum, fsum });
   } else if (type === 'colorKey') {
-    const lab = encodedToOklab(hexToRgb(p.keyColor as string));
+    const keyEnc = keyEncoded(p.keyColor as string, ctx.keyOnScreen);
+    const lab = encodedToOklab(keyEnc);
     const matte = b.add('matteColor', 'src', b.fresh(), { uKeyLab: lab, uLw: p.lightnessWeight as number, uTol: p.tolerance as number, uSoft: p.softness as number, uInvert: p.invert ? 1 : 0 });
-    const T = work === 'linear' ? decodeV(hexToRgb(p.keyColor as string)) : hexToRgb(p.keyColor as string);
+    const T = work === 'linear' ? decodeV(keyEnc) : keyEnc;
     resolveU = { ...resolveU, uMode: mode, uEdgeClean: p.invert ? 0 : (p.edgeClean as number), uMatteMode: 0, uMatteColor: T };
     Object.assign(bind, { matte, alphaS: matte });
   } else if (type === 'lumaKey') {

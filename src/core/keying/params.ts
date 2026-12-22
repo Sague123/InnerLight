@@ -68,7 +68,7 @@ export const KEYING_SPECS: Record<KeyerType, { label: string; params: Record<str
   chromaKey: {
     label: 'Chroma Key',
     params: {
-      keyColor: c('Цвет фона', '#00B140', { ...main, animatable: false, pick: 'viewport', hint: 'Цвет чистого фона, sRGB-кодированный #RRGGBB.' }),
+      keyColor: c('Цвет фона', '#00B140', { ...main, animatable: false, pick: 'viewport', hint: 'Цвет чистого фона как на экране (sRGB #RRGGBB, после тональной кривой) — тот, что даёт пипетка.' }),
       tolerance: n('Допуск', 0.22, { ...main, work: [0.1, 0.5], hint: 'Расстояние до цвета фона (в долях его насыщенности), внутри которого пиксель прозрачен.' }),
       softness: n('Мягкость', 0.3, { ...main, work: [0.1, 0.7], hint: 'Ширина перехода от прозрачного к непрозрачному.' }),
       shading: n('Допуск по яркости', 0.15, { work: [0, 0.7], hint: '0 — тень на фоне считается объектом (точнее для тёмных волос); 1 — тень на фоне не мешает (грубее для тёмных деталей).' }),

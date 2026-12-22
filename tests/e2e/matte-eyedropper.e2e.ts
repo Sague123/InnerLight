@@ -9,8 +9,6 @@ import { expect, it } from 'vitest';
 import { createProject } from '../../src/core/defaults.js';
 import { Store } from '../../src/core/store.js';
 import { saveProject } from '../../src/node/project-file.js';
-import { acesInverse } from '../../src/app/renderer/render/aces.js';
-import { decodeV, encodeV } from '../../src/core/keying/color.js';
 import { pixelAt, run } from './matte-helpers.js';
 import { launch, openTab, out } from './launch.js';
 
@@ -51,15 +49,20 @@ it('Пипетка: клик по кадру пишет цвет слоя до �
       const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(v, 0, 0);
       return Object.fromEntries(Object.entries(quads).map(([k, [fx, fy]]) => [k, [...g.getImageData(Math.round((c.width - 1) * fx), Math.round((c.height - 1) * fy), 1, 1).data].slice(0, 3)]));
     }, { file: clip, quads: QUADS });
-    const ffm: Record<string, number[]> = {};
-    // Медиа в цепочке эффектов лежит как acesInverse(линейный цвет файла) — так после тональной кривой на экране выходит цвет файла.
-    // Keying сравнивает именно цвет цепочки, поэтому пипетка отдаёт его же (sRGB-кодировка): выбранный цвет ключится ровно в ноль расстояния.
-    const keyerSpace = (c: number[]) => encodeV(acesInverse(decodeV([c[0]! / 255, c[1]! / 255, c[2]! / 255]))).map((v) => Math.round(Math.min(Math.max(v, 0), 1) * 255));
-    for (const [k, [fx, fy]] of Object.entries(QUADS)) { ffm[k] = (await pixelAt(page, decoded, fx, fy)).slice(0, 3); truth[k] = keyerSpace(chromium[k] as number[]); }
-    report.ffmpegDecode = ffm; report.chromiumDecode = chromium;
-    report.truth = truth;
     await page.evaluate(`(m=>{m.setMode('montage');m.select({kind:'layer',shot:'s',id:'a'});m.seek(0.5);m.setPreviewQuality('full')})(window.__innerlight)`);
     await page.waitForTimeout(1200);
+    // Пипетка отдаёт цвет КАК НА ЭКРАНЕ. Эталон — кадр без эффектов (как его рисует вьюпорт, ACES + sRGB), а не файл: тональная кривая медиа
+    // не воспроизводит самые насыщенные цвета файла (у жёлтого синяя составляющая 20 → на экране 63), и именно экранный цвет — то, что человек видит и снимает.
+    const dis = (on: boolean) => page.evaluate((e) => ['ka', 'gr', 'kb'].every((i) => (window as unknown as { __innerlight: { dispatch: (c: unknown[]) => boolean } }).__innerlight.dispatch([{ type: 'set_stack', target: 'shots/s/layers/a', item: i, enabled: e }])), on);
+    expect(await dis(false)).toBe(true);
+    await page.waitForTimeout(800);
+    const bare = (await page.locator('[data-testid=viewport]').screenshot()).toString('base64');        // что реально нарисовал вьюпорт (превью-декод видео)
+    expect(await dis(true)).toBe(true);
+    await page.waitForTimeout(500);
+    const ffm: Record<string, number[]> = {};
+    for (const [k, [fx, fy]] of Object.entries(QUADS)) { ffm[k] = (await pixelAt(page, decoded, fx, fy)).slice(0, 3); truth[k] = (await pixelAt(page, bare, fx, fy)).slice(0, 3); }
+    report.ffmpegDecode = ffm; report.chromiumDecode = chromium;
+    report.truth = truth;
     const val = (id: string) => page.evaluate(`window.__innerlight.doc.shots[0].layers[0].stack.find(x=>x.id==='${id}').params.keyColor.value`) as Promise<string>;
     const seq = () => page.evaluate('window.__innerlight.store.seq') as Promise<number>;
     const canvasRect = () => page.locator('[data-testid=viewport]').evaluate((c) => { const r = c.getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, h: r.height }; });
@@ -163,6 +166,23 @@ it('Пипетка: клик по кадру пишет цвет слоя до �
     await page.getByText(/прозрачно/).first().waitFor({ timeout: 5000 });
     expect(await page.evaluate('window.__innerlight.eyedropper !== null')).toBe(true);        // остаётся включённой — можно кликнуть в другое место
     await page.keyboard.press('Escape');
+
+    // ── пипетка и ключ согласованы: снятый цвет вырезается (матта 0), остальные цвета остаются (матта > 0) ──
+    const setP = (id: string, name: string, v: unknown) => page.evaluate((a) => (window as unknown as { __innerlight: { dispatch: (c: unknown[]) => boolean } }).__innerlight.dispatch([{ type: 'set_param', target: `shots/s/layers/a/stack/${a.id}/params/${a.name}`, value: a.v }]), { id, name, v });
+    for (const id of ['gr', 'kb']) expect(await page.evaluate((i) => (window as unknown as { __innerlight: { dispatch: (c: unknown[]) => boolean } }).__innerlight.dispatch([{ type: 'set_stack', target: 'shots/s/layers/a', item: i, enabled: false }]), id)).toBe(true);
+    for (const [n, v] of [['tolerance', 0.04], ['softness', 0.05], ['edgeSolve', 0], ['output', 'alphaMatte']] as const) expect(await setP('ka', n, v)).toBe(true);
+    await page.evaluate(`window.__innerlight.select({kind:'layer',shot:'s',id:'a'})`);        // Esc выше мог снять выделение слоя
+    await page.waitForTimeout(500);
+    for (const k of Object.keys(QUADS) as (keyof typeof QUADS)[]) {
+      await arm('ka'); await clickFrac(QUADS[k][0], QUADS[k][1]);
+      await page.waitForTimeout(700);
+      const f = (await page.locator('[data-testid=viewport]').screenshot()).toString('base64');        // тот же вьюпорт, в котором снят цвет (превью-декод Chromium)
+      const m: Record<string, number> = {};
+      for (const q of Object.keys(QUADS) as (keyof typeof QUADS)[]) m[q] = (await pixelAt(page, f, QUADS[q][0], QUADS[q][1]))[0]!;
+      report[`key after pick ${k}`] = { picked: await val('ka'), matteRed: m };
+      expect(m[k], `${k}: выбранный цвет не вырезан (${JSON.stringify(m)})`).toBeLessThan(25);
+      for (const q of Object.keys(QUADS)) if (q !== k) expect(m[q], `${k}: ${q} вырезан зря (${JSON.stringify(m)})`).toBeGreaterThan(150);
+    }
 
     await writeReport(report);
     expect(errors.filter((e) => /WebGL|GL_|shader|THREE/i.test(e))).toEqual([]);

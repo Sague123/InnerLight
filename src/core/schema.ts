@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { checkValue, getSpec, isAnimatable, type NodeKind, type NodeSpec } from './registry.js';
 
 /** Версия схемы документа. При изменении — миграция в migrate.ts. */
-export const SCHEMA_VERSION = 4 as const;
+export const SCHEMA_VERSION = 5 as const;
 
 export const Id = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/, 'id: латиница, цифры, _ и -, начинается с буквы');
 export const Author = z.enum(['user', 'claude']);

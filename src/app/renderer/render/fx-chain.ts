@@ -39,11 +39,18 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 const SHADERS = {
   copy: `void main() { gl_FragColor = texture2D(tex, vUv); }`,
-  /** Пипетка: цвет в точке center (UV кадра) — straight sRGB-кодированный, как у keyColor; пишется в 8-битную цель 1×1. HDR выше 1 срезается. */
+  /** Пипетка: цвет слоя в точке center (UV кадра) КАК НА ЭКРАНЕ — straight sRGB после тональной кривой ACES (то же, что рисует вьюпорт; HDR не режется до кривой, как и у `display`). Пишется в 8-битную цель 1×1; кейер переводит его обратно (`keyOnScreen`). */
   pick: `uniform vec2 center;
+const mat3 AIN = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+const mat3 AOUT = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+vec3 acesDisplay(vec3 v) {
+  v = AIN * (v / 0.6);   // без обрезки до матрицы: у насыщенных цветов компоненты цепочки бывают отрицательными, и настоящий выход (OutputPass) их сохраняет
+  vec3 a = v * (v + 0.0245786) - 0.000090537, b = v * (0.983729 * v + 0.4329510) + 0.238081;
+  return clamp(AOUT * (a / b), 0.0, 1.0);
+}
 void main() {
   vec4 c = texture2D(tex, center);
-  vec3 rgb = clamp(c.a > 1e-5 ? c.rgb / c.a : vec3(0.0), 0.0, 1.0);
+  vec3 rgb = c.a > 1e-5 ? acesDisplay(c.rgb / c.a) : vec3(0.0);
   rgb = mix(pow(rgb, vec3(1.0 / 2.4)) * 1.055 - 0.055, rgb * 12.92, step(rgb, vec3(0.0031308)));
   gl_FragColor = vec4(rgb, c.a);
 }`,
@@ -348,7 +355,7 @@ export class FxChain {
     // Difference Matte сравнивает в линейном свете, как кадр; Track Matte читает яркость «как на экране» (белое непрозрачно)
     const second = type === 'differenceMatte' || type === 'trackMatte' ? this.secondInputs?.get(String(params.reference ?? ''), w, h, type === 'trackMatte' ? 'display' : 'linear') ?? null : null;
     if ((type === 'differenceMatte' || type === 'trackMatte') && !second) return null;
-    const plan = planKeyer(type, params as Partial<ParamValues>, { srcLinear: true, premulIn: true, premulOut: true, scale: h / 1080 });
+    const plan = planKeyer(type, params as Partial<ParamValues>, { srcLinear: true, premulIn: true, premulOut: true, scale: h / 1080, keyOnScreen: true });
     return this.#multipass(input, w, h, plan, KEYING_PASSES, KEYING_HEAD + KEYING_COMMON, () => true, 'key', second ? { ref: second.tex } : {});
   }
 
