@@ -1,0 +1,12 @@
+{
+  "name": "innerlight-hlae-importer-prototype",
+  "private": true,
+  "type": "module",
+  "description": "Прототип аддона «Импорт HLAE Take». Изолирован: без своих зависимостей, берёт typescript/vitest/three из корня репозитория.",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.strip.json",
+    "test": "vitest run --config vitest.config.ts",
+    "check": "npm run typecheck && npm test",
+    "cli": "node --experimental-strip-types src/cli.ts"
+  }
+}
