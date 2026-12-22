@@ -329,6 +329,7 @@ export class FrameRenderer {
     const scene = shot ? this.#build(shot, doc, o.hidden).scene : this.#empty;
     if (shot) this.#lightText(shot, scene);
     this.#ctx = shot ? { doc, shot, hidden: o.hidden, t, cam } : null;
+    this.#chain.context = { fps: doc.comp.fps, seed: doc.comp.seed };
     if (shot) this.#assignChannels(shot);
     else this.#fxLayers = [];
     const usePost = o.post ?? !o.view;

@@ -1,4 +1,5 @@
 import { fxPresetCommands } from '../../core/effect-presets.js';
+import { launchMotionPreset, type LaunchOptions } from '../../core/motion/launch.js';
 import { copyParameters, pasteParameters, pasteStack, type AnimationClipboard } from './animation-clipboard.js';
 import { defaultParams } from '../../core/defaults.js';
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
@@ -242,6 +243,23 @@ export class AppModel {
     const before = new Set(this.stackOf(target).map((i) => i.id));
     const ok = this.dispatch(commands, reason);
     if (ok) for (const i of this.stackOf(target)) if (!before.has(i.id)) this.fxOpen.set(`${target}/${i.id}`, true);
+    return ok;
+  }
+  /** Выбранные метки (для запуска пресетов движения): id по порядку выделения. */
+  get selectedMarkerIds(): string[] { return this.selectedObjects.filter((r): r is Extract<ObjectRef, { kind: 'marker' }> => r.kind === 'marker').map((r) => r.id); }
+  /**
+   * Запуск пресета Motion FX на плейхеде (`playhead`) или на выбранных метках (`markers`): эффекты и ключи одной командой,
+   * одна запись Undo. Ключи ссылаются на метки — сдвиг метки двигает удар. Возвращает false и показывает причину, если запуск невозможен.
+   */
+  launchMotionFx(target: string, id: string, mode: 'playhead' | 'markers', opts: LaunchOptions = {}, reason = 'пресет движения'): boolean {
+    const doc = this.doc;
+    if (!doc) return false;
+    const hits = mode === 'playhead' ? [{ s: Math.max(0, Math.round(this.time * 10000) / 10000) }] : this.selectedMarkerIds.map((marker) => ({ marker }));
+    if (!hits.length) { this.toast('Выберите метки на таймлайне или поставьте плейхед', 'error'); return false; }
+    const r = launchMotionPreset(doc, id, target, hits, opts);
+    if (!r.ok) { this.toast(r.error, 'error'); return false; }
+    const ok = this.dispatch(r.commands, reason);
+    if (ok) for (const fx of r.ids) this.fxOpen.set(`${target}/${fx}`, true);
     return ok;
   }
   /** Положить эффекты (один или набор из пресета) в стек одной записью истории. */

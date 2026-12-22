@@ -5,6 +5,9 @@ import { KEYING_COMMON, KEYING_HEAD, KEYING_PASSES } from '../../../core/keying/
 import { planKeyer } from '../../../core/keying/plan.js';
 import { lastReads } from '../../../core/keying/liveness.js';
 import type { KeyerType, ParamValues } from '../../../core/keying/params.js';
+import { FX_HEAD as MOTION_HEAD, FX_PASSES as MOTION_PASSES, NEAREST_SAMPLERS as MOTION_NEAREST } from '../../../core/motion/glsl.js';
+import { isIdentityPlan, planFor as planMotion } from '../../../core/motion/plan.js';
+import type { EffectType as MotionType, ParamValues as MotionParams } from '../../../core/motion/params.js';
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import type { InstanceFrame } from '../../../core/evaluate.js';
@@ -175,9 +178,9 @@ void main() {
 type ShaderName = keyof typeof SHADERS;
 
 /** Эффекты, которые цепочка умеет (эхо — вместе с FrameRenderer). */
-export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro']);
+export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur']);
 /** Эффекты поста, которых нет в финальном шейдере — их пост прогоняет через цепочку. */
-export const POST_CHAIN_ONLY = new Set(['goo', 'glitch', 'mirror', 'pixelate', 'echo']);
+export const POST_CHAIN_ONLY = new Set(['goo', 'glitch', 'mirror', 'pixelate', 'echo', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur']);
 
 export interface ChainItem { fx: InstanceFrame; w: number }
 
@@ -192,6 +195,9 @@ export class FxChain {
   #mats = new Map<ShaderName, THREE.ShaderMaterial>();
   #pool = new Map<string, THREE.WebGLRenderTarget[]>();
   #used: THREE.WebGLRenderTarget[] = [];
+
+  /** Параметры проекта для эффектов движения: частота кадров (окно затвора) и сид композиции (случайность только из comp.seed). */
+  context = { fps: 30, seed: 0 };
 
   constructor(readonly renderer: THREE.WebGLRenderer) {}
 
@@ -315,6 +321,20 @@ export class FxChain {
     return this.#multipass(input, w, h, plan.passes, GLOW_PASSES, GLOW_HEAD + GLOW_COMMON, (shader, sampler) => NEAREST_SAMPLERS[shader]?.includes(sampler) ?? false, 'glow');
   }
 
+  /** Motion FX: Shake, Zoom Punch, Directional / Radial / Vector Motion Blur — один план, общий multipass-исполнитель. Тождественный план пропускается. */
+  #motion(input: THREE.Texture, w: number, h: number, type: MotionType, params: Record<string, unknown>, t: number): THREE.Texture | null {
+    const p = { ...params } as Record<string, unknown>;
+    if (type === 'shake') {
+      // непрерывная тряска «двигается сама»: время кадра — фаза шума (как у displace/glitch), `time` сдвигает её; удар читает только свой возраст
+      if (p.mode !== 'impact') p.time = num(p.time, 0) + t;
+      p.seed = (((Math.round(num(p.seed, 0)) + this.context.seed) % 10000) + 10000) % 10000;
+    }
+    // Один final-план для превью и экспорта: вид не зависит от режима просмотра.
+    const plan = planMotion(type, p as Partial<MotionParams>, { width: w, height: h, quality: 'final', fps: this.context.fps });
+    if (isIdentityPlan(plan.passes)) return null;
+    return this.#multipass(input, w, h, plan.passes, MOTION_PASSES, MOTION_HEAD, (shader, sampler) => MOTION_NEAREST[shader]?.includes(sampler) ?? false, 'motion');
+  }
+
   /** Один проход: шейдер name над tex → out (null — экран/текущая цель не меняется). */
   pass(name: ShaderName, tex: THREE.Texture, out: THREE.WebGLRenderTarget | null, u: Record<string, unknown> = {}, time = 0) {
     const m = this.#mat(name);
@@ -371,6 +391,8 @@ export class FxChain {
         return this.#keying(tex, w, h, fx.type, p);
       case 'deepGlow': case 'lightStreaks': case 'lightSweep': case 'flashPro':
         return this.#glow(tex, w, h, fx.type, p);
+      case 'shake': case 'zoomPunch': case 'directionalBlur': case 'radialBlur': case 'vectorMotionBlur':
+        return this.#motion(tex, w, h, fx.type, p, t);
       case 'blur': {
         const amount = num(p.amount, 0.2);
         if (amount <= 0) return null;

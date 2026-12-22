@@ -1,4 +1,5 @@
 import { GLOW_SPECS } from './glow/params.js';
+import { MOTION_SPECS, type EffectType as MotionType } from './motion/params.js';
 import { KEYING_SPECS, type KeyerType } from './keying/params.js';
 /**
  * Реестр типов: слои, эффекты, модули частиц, аниматоры текста, поведения и переходы
@@ -39,7 +40,7 @@ export interface NodeSpec {
   label: string;
   params: Record<string, ParamSpec>;
   /** Метаданные текущего FX-пути; идентификатор type остаётся форматом документа. */
-  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid' | 'keying-multipass' | 'glow-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
+  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; pipeline: 'legacy-hybrid' | 'keying-multipass' | 'glow-multipass' | 'motion-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
   stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
@@ -369,6 +370,18 @@ for (const type of GLOW_TYPES) {
   const def = GLOW_SPECS[type];
   register({ kind: 'effect', type, label: type === 'flashPro' ? 'Flash Pro' : def.label, params: def.params, fx: {
     version: 1, category: 'Свет', targets: ['layer'], pipeline: 'glow-multipass',
+    requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+    alpha: 'premultiplied', enabled: true, mix: false,
+  } });
+}
+
+// Motion FX 25C: новые ID; старые blur / zoomBlur не меняются. Временной motionBlur подключается отдельно (см. MOTION_TEMPORAL).
+export const MOTION_TYPES = ['shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur'] as const;
+const MOTION_CATEGORY: Record<(typeof MOTION_TYPES)[number], string> = { shake: 'Движение', zoomPunch: 'Движение', directionalBlur: 'Размытие', radialBlur: 'Размытие', vectorMotionBlur: 'Размытие' };
+for (const type of MOTION_TYPES) {
+  const def = MOTION_SPECS[type as MotionType];
+  register({ kind: 'effect', type, label: def.label, params: def.params, fx: {
+    version: 1, category: MOTION_CATEGORY[type], targets: ['layer', 'shot-post'], pipeline: 'motion-multipass',
     requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
     alpha: 'premultiplied', enabled: true, mix: false,
   } });

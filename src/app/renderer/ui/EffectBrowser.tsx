@@ -7,9 +7,9 @@ import { fxPreview } from '../render/fx-preview.js';
 import { tileMatches } from './Library.js';
 import { FX_CATEGORY, FX_WORDS } from './Picker.js';
 
-const CATS = ['Свет', 'Размытие', 'Искажение', 'Стилизация', 'Цвет и плёнка', 'Время', 'Keying & Matte'] as const;
+const CATS = ['Свет', 'Размытие', 'Движение', 'Искажение', 'Стилизация', 'Цвет и плёнка', 'Время', 'Keying & Matte'] as const;
 /** Эффекты, которые двигаются сами (без ключей). */
-const LIVE = new Set(['displace', 'glitch', 'grain', 'echo']);
+const LIVE = new Set(['displace', 'glitch', 'grain', 'echo', 'shake']);
 
 /** Для плитки эффект показан заметнее, чем по умолчанию: превью маленькое. */
 const DEMO: Record<string, Record<string, unknown>> = {
@@ -19,6 +19,9 @@ const DEMO: Record<string, Record<string, unknown>> = {
   glitch: { strength: 0.9, blockSize: 0.15, rgbShift: 1.2 }, pixelate: { size: 20 }, echo: { copies: 4, delay: 0.06, decay: 0.6 },
   grade: { saturation: 0.2, contrast: 1.4, temperature: -1 }, grain: { amount: 0.7, size: 1 }, vignette: { amount: 0.9, softness: 0.2, color: '#3A1030' },
   letterbox: { ratio: 3, color: '#000000' },
+  // Плитка маленькая (≈ 112 px высоты): размеры в px@1080 нужны крупными, иначе движение не видно
+  shake: { mode: 'impact', time: 0.02, amount: 380, rotation: 6, shutter: 270, samples: 32, edge: 'clamp' }, zoomPunch: { time: 0.03, strength: 0.5, rotation: 6, shutter: 270, samples: 32 },
+  directionalBlur: { length: 1000, samples: 48 }, radialBlur: { zoom: 0.8, samples: 48 }, vectorMotionBlur: { velocityX: 18000, samples: 48 },
 };
 
 function Preview({ items }: { items: FxPresetItem[] }) {
@@ -32,6 +35,9 @@ export function EffectBrowser({ model }: { model: AppModel }) {
   const [q, setQ] = useState('');
   const [cat, setCat] = useState<string | null>(loadPref<string | null>('fxCat', null));
   const [live, setLive] = useState(false);
+  // Пресеты движения оживают запуском на ударах: плейхед или выбранные метки, множитель силы.
+  const [launch, setLaunch] = useState<'playhead' | 'markers'>(model.selectedMarkerIds.length ? 'markers' : 'playhead');
+  const [intensity, setIntensity] = useState(1);
   const pick = (c: string | null) => { setCat(c); savePref('fxCat', c); };
   const close = () => { model.fxBrowser = null; model.changed(); };
   const add = (items: FxPresetItem[], reason: string) => { if (model.addEffects(fb.target, items, reason)) close(); };
@@ -59,6 +65,12 @@ export function EffectBrowser({ model }: { model: AppModel }) {
             <button className={cat === 'Мои' && !q ? 'on' : ''} aria-pressed={cat === 'Мои'} onClick={() => { pick('Мои'); setQ(''); }}>Мои · {model.fxPresets.length}</button>
           </div>
           <label className="row small quiet"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />двигаются сами</label>
+        </div>
+        <div className="row small quiet fx-launch" role="group" aria-label="Запуск пресетов движения" style={{ gap: 10, flexWrap: 'wrap', margin: '6px 0' }}>
+          <span title="Пресеты Shake / Zoom Punch / Whip запускаются на ударе: ключи ставятся на параметры, всё — одна запись Undo">Пресеты движения:</span>
+          <label className="row"><input type="radio" name="fx-launch" checked={launch === 'playhead'} onChange={() => setLaunch('playhead')} />на плейхеде</label>
+          <label className="row"><input type="radio" name="fx-launch" checked={launch === 'markers'} onChange={() => setLaunch('markers')} />на выбранных метках ({model.selectedMarkerIds.length})</label>
+          <label className="row">сила ×<input type="number" aria-label="Интенсивность пресета движения" min={0.1} max={4} step={0.1} value={intensity} style={{ width: 56 }} onChange={(e) => setIntensity(Math.min(4, Math.max(0.1, Number(e.target.value) || 1)))} /></label>
         </div>
         <div className="fx-body">
           {showMine && <>
@@ -88,7 +100,7 @@ export function EffectBrowser({ model }: { model: AppModel }) {
                   </button>
                   <div className="fx-presets">
                     {(BASE_FX_PRESETS[s.type] ?? []).map((p) => (
-                      <button key={p.id} className="chip-sm" title={`Пресет: ${p.name}`} onClick={() => { if (model.addBuiltInFxPreset(fb.target, p.id, `${s.label.toLowerCase()}: ${p.name.toLowerCase()}`)) close(); }}>{p.name}</button>
+                      <button key={p.id} className="chip-sm" title={p.launch ? `Пресет: ${p.name} — запуск ${launch === 'markers' ? 'на выбранных метках' : 'на плейхеде'}, одна запись Undo` : `Пресет: ${p.name}`} onClick={() => { const reason = `${s.label.toLowerCase()}: ${p.name.toLowerCase()}`; if (p.launch ? model.launchMotionFx(fb.target, p.id, launch, { intensity }, reason) : model.addBuiltInFxPreset(fb.target, p.id, reason)) close(); }}>{p.name}{p.launch ? ' ▶' : ''}</button>
                     ))}
                   </div>
                 </div>
