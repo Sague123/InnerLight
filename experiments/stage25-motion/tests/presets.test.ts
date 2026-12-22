@@ -15,17 +15,18 @@ describe('Пресеты: форма реестра и валидность', ()
   it('пять пресетов в форме FxPreset реестра проекта; ids не пересекаются с существующими', () => {
     const fx = toFxPresets(), all = Object.values(fx).flat();
     expect(all.map((p) => p.name).sort()).toEqual([...NAMES].sort());
-    const existing = new Set(Object.values(BASE_FX_PRESETS).flat().map((p) => p.id));
+    // после интеграции пресеты Motion лежат в самом реестре (launch: true): коллизии ищем среди остальных
+    const existing = new Set(Object.values(BASE_FX_PRESETS).flat().filter((p) => !p.launch).map((p) => p.id));
     for (const p of all) {
       expect(Object.keys(p).sort()).toEqual(['id', 'items', 'name']);
       expect(existing.has(p.id)).toBe(false);
       for (const it of p.items) expect(Object.keys(it).sort()).toEqual(['params', 'type']);
     }
     // тип-ключ существующего реестра — тип эффекта; существующие типы не затираются
-    for (const k of Object.keys(fx)) expect(BASE_FX_PRESETS[k]).toBeUndefined();
+    for (const k of Object.keys(fx)) expect((BASE_FX_PRESETS[k] ?? []).every((p) => p.launch)).toBe(true);
     // слияние в копию реестра не ломает форму
     const merged: typeof BASE_FX_PRESETS = { ...BASE_FX_PRESETS, ...fx };
-    expect(Object.keys(merged).length).toBe(Object.keys(BASE_FX_PRESETS).length + Object.keys(fx).length);
+    expect(Object.keys(merged).length).toBe(Object.keys(BASE_FX_PRESETS).length);   // типы Motion уже в реестре — слияние их не дублирует
   });
   it('параметры — только известные ключи схемы со значениями в диапазоне (пресет не нарушает схему)', () => {
     for (const id of PRESET_IDS) for (const o of [{}, { intensity: 3 }, { intensity: 0.2, attack: 0.3, decay: 1.2 }]) {
