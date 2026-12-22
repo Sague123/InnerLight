@@ -515,7 +515,8 @@ export class FrameRenderer {
     const out: number[] = [];
     for (const tr of frame.tracks) for (const shot of tr.shots) for (const l of shot.layers) {
       const mb = l.stack.find((i) => i.type === 'motionBlur');
-      if (mb && needsChain(l)) out.push(...this.#tapsFor(mb, doc, frame.t).times);
+      // слой «только как источник» в кадр не кладётся, его Motion Blur не применяется — выборки для него не нужны
+      if (mb && needsChain(l) && l.params.guide !== true) out.push(...this.#tapsFor(mb, doc, frame.t).times);
     }
     return out;
   }

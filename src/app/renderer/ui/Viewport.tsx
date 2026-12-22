@@ -5,6 +5,7 @@ import { cameraPose } from '../../../core/camera.js';
 import { evalContext, evaluate, frameShot, type Frame } from '../../../core/evaluate.js';
 import type { ProjectDoc, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
+import { frameQualityGap, gapSummary, type QualityGap } from '../../../core/distortion/quality.js';
 import { parseEffectPath } from '../../../core/second-input.js';
 import type { AppModel, ViewKind } from '../model.js';
 import { paramRef } from '../params.js';
@@ -693,6 +694,12 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   // Motion Blur в превью приблизителен; на паузе в полном качестве точный кадр (как в экспорте) строится сам, в остальных случаях — кнопкой
   const ti = primary ? model.temporalInfo : null;
   const exactShown = !!ti && !!model.exactFor(model.time);
+  // Distortion: в живом превью и пререндере проще, чем в экспорте (сглаживание, октавы) — кадр помечается; «Точный кадр» строится как экспорт
+  const exactNow = !!model.exactFor(model.time);
+  const gapKey = `${model.store?.seq ?? 0}|${model.time}|${model.dragDoc ? 1 : 0}|${model.renderDoc?.comp.w}x${model.renderDoc?.comp.h}`;
+  const gapMemo = useRef<{ key: string; gap: QualityGap | null }>({ key: '', gap: null });
+  if (primary && model.mode !== 'scene' && gapMemo.current.key !== gapKey) gapMemo.current = { key: gapKey, gap: frameQualityGap(evaluate(doc, model.time), doc.comp.w, doc.comp.h) };
+  const dGap = primary && model.mode !== 'scene' ? gapMemo.current.gap : null;
   useEffect(() => {
     if (!primary || !ti || exactShown || model.playing || model.prerender || model.exactBusy || model.previewQuality !== 'full' || model.mode === 'scene') return;
     const h = setTimeout(() => void model.renderExact(), 700);
@@ -728,6 +735,12 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           <button className={`mb-badge ${exactShown ? 'ok' : 'warn'}`} disabled={model.exactBusy || exactShown} onClick={() => void model.renderExact()}
             title="Временной Motion Blur (β): живое превью и пререндер приблизительны — часть выборок, видео показывает один кадр. «Точный кадр» строится как экспорт: все выборки, до 8 дополнительных кадров видео на файл, остальные — ближайшие подготовленные. Сбрасывается при смене времени или правке.">
             {exactShown ? 'Motion Blur: точный кадр' : model.exactBusy ? 'Motion Blur: считаю точный кадр…' : `Motion Blur ≈ превью (${ti.cached ? 'пререндер, ' : ''}${ti.used} из ${ti.full} выборок) · Точный кадр`}
+          </button>
+        )}
+        {dGap && dGap.effects > 0 && (
+          <button className={`mb-badge ${exactNow ? 'ok' : 'warn'}`} data-testid="distortion-quality" disabled={model.exactBusy || exactNow} onClick={() => void model.renderExact()}
+            title="Distortion: живое превью и пререндер считают проще (меньше подвыборок сглаживания и октав шума), экспорт и «Точный кадр» — в полном качестве. Форма и движение те же, различается тонкая детализация и сглаживание краёв.">
+            {exactNow ? 'Distortion: точный кадр (как в экспорте)' : model.exactBusy ? 'Distortion: считаю точный кадр…' : `Distortion ≈ превью (${gapSummary(dGap)}) · Точный кадр`}
           </button>
         )}
         {primary && <>

@@ -216,7 +216,7 @@ function LayerPick({ model, path, spec, value }: { model: AppModel; path: string
         {layers.map((l) => <option key={l.id} value={l.id}>{l.name}{l.enabled ? '' : ' (выключен)'}{(l.params.guide as { value?: unknown } | undefined)?.value === true ? ' · только источник' : ''}</option>)}
       </select>
       {status && status !== 'ok' && <div className="quiet small" role="status" aria-label={`${spec.label}: ${status}`}>{SECOND_INPUT_STATUS_TEXT[status]}</div>}
-      {notes.map((n) => <div key={n} className="quiet small warn" role="status" aria-label={`${spec.label}: предупреждение`}>⚠ {n}</div>)}
+      {notes.map((n) => <div key={n.text} className={`quiet small ${n.level}`} role="status" aria-label={`${spec.label}: ${n.level === 'warn' ? 'предупреждение' : 'примечание'}`}>{n.level === 'warn' ? '⚠' : 'ℹ'} {n.text}</div>)}
     </div>
   );
 }

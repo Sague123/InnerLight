@@ -120,28 +120,40 @@ export function secondInputStatusAt(doc: ProjectDoc, effectPath: string): Second
 }
 
 /**
- * Предупреждения о ВЫБРАННОМ эталоне Difference Matte (слой найден и работает, но сравнение, скорее всего, даст не то):
- * тот же файл, другой формат кадра, другое вписывание, прозрачность эталона. Ничего не подменяют и не отключают — инспектор показывает текст.
- * Совпадает ли сам кадр с плёнкой («чистый фон» против совсем другой сцены), документ не знает: это видно в режиме Alpha Matte.
+ * Предупреждения о ВЫБРАННОМ источнике (слой найден и работает, но результат может оказаться не тем, чего ждут). Ничего не подменяют и не
+ * отключают — инспектор показывает текст рядом с выбором слоя.
+ *  • у слоя-источника включены Motion Blur или Echo — в роли источника они не применяются (картинка берётся без размытия по времени и без эха);
+ *  • у слоя-владельца есть Echo — слой-источник читается в текущий момент (эхо собирается из прошлых кадров самого слоя, не источника);
+ *  • у слоя-владельца есть Motion Blur — до него источник читается в момент каждой выборки затвора, после него — в текущий момент;
+ *  • Difference Matte: тот же файл, другой формат кадра, другое вписывание, прозрачность эталона.
+ * Совпадает ли сама картинка эталона с плёнкой («чистый фон» против совсем другой сцены), документ не знает: это видно в режиме Alpha Matte.
  */
-export function secondInputNotesAt(doc: ProjectDoc, effectPath: string): string[] {
+export interface SourceNote { level: 'warn' | 'info'; text: string }
+export function secondInputNotesAt(doc: ProjectDoc, effectPath: string): SourceNote[] {
   const at = parseEffectPath(effectPath);
   if (!at || at.owner === null) return [];
   const layers = scopeDocLayers(doc, at.scope);
   const owner = layers.find((l) => l.id === at.owner);
   const inst = owner?.stack.find((i) => i.id === at.effect);
-  if (!owner || !inst || inst.type !== 'differenceMatte' || secondInputStatusAt(doc, effectPath) !== 'ok') return [];
+  if (!owner || !inst || !hasSecondInput(inst.type) || secondInputStatusAt(doc, effectPath) !== 'ok') return [];
   const ref = layers.find((l) => l.id === refOfParam(inst.params.reference as { value?: unknown } | undefined));
   if (!ref) return [];
-  const notes: string[] = [];
+  const notes: SourceNote[] = [];
+  const warn = (text: string) => notes.push({ level: 'warn', text }), info = (text: string) => notes.push({ level: 'info', text });
+  const on = (l: typeof owner, type: string) => l.stack.some((i) => i.type === type && i.enabled);
+  if (on(ref, 'motionBlur') || on(ref, 'echo')) warn('У слоя-источника включены Motion Blur или Echo: в роли источника они не применяются — картинка берётся без размытия по времени и без эха.');
+  if (on(owner, 'echo')) info('У слоя есть Echo: слой-источник читается в текущий момент, а не в моменты копий эха (эхо собирается из прошлых кадров самого слоя).');
+  const mb = owner.stack.findIndex((i) => i.type === 'motionBlur' && i.enabled), me = owner.stack.findIndex((i) => i.id === at.effect);
+  if (mb >= 0) info(me < mb ? 'Эффект стоит до Motion Blur: слой-источник читается в момент каждой выборки затвора.' : 'Эффект стоит после Motion Blur: слой-источник читается в текущий момент, по уже размытому кадру.');
+  if (inst.type !== 'differenceMatte') return notes;
   const mediaOf = (l: { type: string; source?: string | null }) => (l.type === 'media' && l.source?.startsWith('media:') ? doc.media.find((m) => m.id === l.source!.slice(6)) : undefined);
   const om = mediaOf(owner), rm = mediaOf(ref);
   if (om && rm) {
-    if (om.id === rm.id) notes.push('Эталон — тот же файл, что и слой: разницы нет, слой станет прозрачным. Выберите слой с чистым фоном.');
-    else if (Math.abs(om.w / om.h - rm.w / rm.h) > 0.02) notes.push(`Эталон другого формата (${rm.w}×${rm.h} против ${om.w}×${om.h}): картинки сравниваются в одних и тех же координатах кадра и не совпадут по границам.`);
-    if (rm.alpha) notes.push('У эталона есть прозрачность: прозрачные места сравниваются как чёрные.');
+    if (om.id === rm.id) warn('Эталон — тот же файл, что и слой: разницы нет, слой станет прозрачным. Выберите слой с чистым фоном.');
+    else if (Math.abs(om.w / om.h - rm.w / rm.h) > 0.02) warn(`Эталон другого формата (${rm.w}×${rm.h} против ${om.w}×${om.h}): картинки сравниваются в одних и тех же координатах кадра и не совпадут по границам.`);
+    if (rm.alpha) warn('У эталона есть прозрачность: прозрачные места сравниваются как чёрные.');
   }
   const fit = (l: typeof owner) => String((l.params.fit as { value?: unknown } | undefined)?.value ?? '');
-  if (om && rm && fit(owner) !== fit(ref)) notes.push('Режим вписывания у эталона отличается от слоя: объекты не совпадут по координатам.');
+  if (om && rm && fit(owner) !== fit(ref)) warn('Режим вписывания у эталона отличается от слоя: объекты не совпадут по координатам.');
   return notes;
 }

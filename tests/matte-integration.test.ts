@@ -165,6 +165,8 @@ describe('документ: статусы, Undo, права MCP, сохране
   });
 });
 
+const notesText = (doc: Parameters<typeof secondInputNotesAt>[0], at: string) => secondInputNotesAt(doc, at).map((n) => `${n.level}: ${n.text}`).join(' | ');
+
 describe('Difference Matte: предупреждения о неверном эталоне (ничего не подменяется)', () => {
   const media = (id: string, w: number, h: number, alpha = false) => ({ type: 'add_media', media: { id, name: id, file: `${id}.mp4`, kind: 'video', w, h, dur: 2, fps: 20, alpha, audio: false } });
   function withMedia(refMedia: string, ownerMedia = 'm1') {
@@ -178,19 +180,58 @@ describe('Difference Matte: предупреждения о неверном э�
     ] as never }).ok).toBe(true);
     return s;
   }
-  it('нормальный эталон — без предупреждений', () => expect(secondInputNotesAt(withMedia('m2').doc, DM.replace('/b/', '/a/'))).toEqual([]));
+  it('нормальный эталон — без предупреждений', () => expect(secondInputNotesAt(withMedia('m2').doc, 'shots/s/layers/a/stack/dm')).toEqual([]));
   it('тот же файл, другой формат, прозрачный эталон — каждый свой текст', () => {
     const at = 'shots/s/layers/a/stack/dm';
-    expect(secondInputNotesAt(withMedia('m1').doc, at).join(' ')).toMatch(/тот же файл/);
-    expect(secondInputNotesAt(withMedia('m3').doc, at).join(' ')).toMatch(/другого формата \(320×240 против 640×360\)/);
-    expect(secondInputNotesAt(withMedia('m4').doc, at).join(' ')).toMatch(/прозрачность/);
+    expect(notesText(withMedia('m1').doc, at)).toMatch(/тот же файл/);
+    expect(notesText(withMedia('m3').doc, at)).toMatch(/другого формата \(320×240 против 640×360\)/);
+    expect(notesText(withMedia('m4').doc, at)).toMatch(/прозрачность/);
   });
   it('другое вписывание; нет эталона или Track Matte — предупреждений нет (там статус)', () => {
     const s = withMedia('m2');
     expect(s.dispatch({ author: 'user', commands: [{ type: 'set_param', target: 'shots/s/layers/r/params/fit', value: 'none' }] as never }).ok).toBe(true);
-    expect(secondInputNotesAt(s.doc, 'shots/s/layers/a/stack/dm').join(' ')).toMatch(/вписывания/);
+    expect(notesText(s.doc, 'shots/s/layers/a/stack/dm')).toMatch(/вписывания/);
     expect(s.dispatch({ author: 'user', commands: [{ type: 'set_param', target: 'shots/s/layers/a/stack/dm/params/reference', value: '' }] as never }).ok).toBe(true);
     expect(secondInputNotesAt(s.doc, 'shots/s/layers/a/stack/dm')).toEqual([]);
     expect(secondInputNotesAt(project().doc, TM)).toEqual([]);
+  });
+});
+
+describe('слой-источник и Motion Blur / Echo: предупреждения и примечания', () => {
+  const base = () => {
+    const s = project();
+    expect(s.dispatch({ author: 'user', commands: [{ type: 'add_stack', target: 'shots/s/layers/a', item: { id: 'dm2', type: 'displacementMap', params: { reference: 'm' } } }] as never }).ok).toBe(true);
+    return s;
+  };
+  const AT = 'shots/s/layers/a/stack/dm2';
+  const add = (s: Store, target: string, item: Record<string, unknown>) => expect(s.dispatch({ author: 'user', commands: [{ type: 'add_stack', target, item }] as never }).ok).toBe(true);
+  it('без Motion Blur / Echo — тишина; это правило общее для Displacement Map, Track Matte и Difference Matte', () => {
+    const s = base();
+    expect(secondInputNotesAt(s.doc, AT)).toEqual([]);
+    expect(secondInputNotesAt(s.doc, TM)).toEqual([]);
+  });
+  it('у слоя-источника включён Motion Blur или Echo — предупреждение «не применяются»; выключенный — нет', () => {
+    for (const type of ['motionBlur', 'echo']) {
+      const s = base();
+      add(s, 'shots/s/layers/m', { id: 'x', type, params: {} });
+      for (const at of [AT, TM]) expect(secondInputNotesAt(s.doc, at).filter((n) => n.level === 'warn').map((n) => n.text).join(' ')).toMatch(/слоя-источника включены Motion Blur или Echo/);
+      expect(s.dispatch({ author: 'user', commands: [{ type: 'set_stack', target: 'shots/s/layers/m', item: 'x', enabled: false }] as never }).ok).toBe(true);
+      expect(secondInputNotesAt(s.doc, AT)).toEqual([]);
+    }
+  });
+  it('Echo у владельца — примечание про текущий момент; Motion Blur — до или после эффекта', () => {
+    const s = base();
+    add(s, 'shots/s/layers/a', { id: 'e1', type: 'echo', params: {} });
+    expect(notesText(s.doc, AT)).toMatch(/info: У слоя есть Echo: слой-источник читается в текущий момент/);
+    add(s, 'shots/s/layers/a', { id: 'mb1', type: 'motionBlur', params: {} });
+    expect(notesText(s.doc, AT)).toMatch(/до Motion Blur: слой-источник читается в момент каждой выборки/);
+    const s2 = new Store(createProject({ duration: 4 }));
+    expect(s2.dispatch({ author: 'user', commands: [
+      { type: 'add_shot', id: 's', name: 's', start: { s: 0 }, end: { s: 4 }, camera: false },
+      { type: 'add_layer', shot: 's', layer: { id: 'a', name: 'a', type: 'text3d' } }, { type: 'add_layer', shot: 's', layer: { id: 'm', name: 'm', type: 'text3d', params: { guide: true } } },
+      { type: 'add_stack', target: 'shots/s/layers/a', item: { id: 'mb1', type: 'motionBlur', params: {} } },
+      { type: 'add_stack', target: 'shots/s/layers/a', item: { id: 'dm2', type: 'displacementMap', params: { reference: 'm' } } },
+    ] as never }).ok).toBe(true);
+    expect(notesText(s2.doc, AT)).toMatch(/после Motion Blur: слой-источник читается в текущий момент/);
   });
 });
