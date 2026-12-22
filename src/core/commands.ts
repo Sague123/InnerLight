@@ -6,7 +6,7 @@ import { evalContext, evaluateParam, shotSceneTime, timeWarp, onTrackClock } fro
 import { getSpec, isAnimatable, MEDIA_SPACES, TIME_MODES, type NodeKind, type ParamSpec } from './registry.js';
 import { remapToSpeed, speedToRemap, type PlainKey } from './timewarp.js';
 import {
-  Analysis, Ease, Handle, nestedIds, NumList, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
+  Analysis, CamTrackInfo, DepthInfo, Ease, Handle, nestedIds, NumList, Id, MacroDrive, MarkerTime, NoteStatus, SequenceInfo, SourceTiming, TimeRef, Value,
   type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type LocalAudioT, type LocalCompositionT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
 } from './schema.js';
 import { resolveTime, shiftTime, timeContext } from './time.js';
@@ -64,12 +64,15 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_local_comp'), comp: Id, duration: z.number().positive().max(3600).optional(), fps: z.number().positive().max(240).optional(), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional() }).strict(),
   z.object({ type: z.literal('set_local_layer_range'), comp: Id, layer: Id, start: z.number().min(0), end: z.number().positive() }).strict(),
   z.object({ type: z.literal('move_local_layer'), comp: Id, layer: Id, delta: z.number() }).strict(),
-  z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(LOCAL_LAYER_TYPES), name: z.string().max(200), params: Values.optional(), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional(), start: z.number().min(0).optional(), end: z.number().positive().optional() }).strict(), index: z.number().int().min(0).optional() }).strict(),
+  z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(LOCAL_LAYER_TYPES), name: z.string().max(200), params: Values.optional(), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional(), start: z.number().min(0).optional(), end: z.number().positive().optional(), origin: z.number().min(-3600).max(3600).optional() }).strict(), index: z.number().int().min(0).optional() }).strict(),
   /** space: scene — плоскостью в 3D-сцене в исходном размере (по умолчанию — вписать в кадр); sound — вместе со звуком видео, связанным со слоем. */
   z.object({ type: z.literal('add_local_media'), comp: Id, media: Id, start: z.number().min(0), space: z.enum(MEDIA_SPACES).optional(), sound: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('remove_local_layer'), comp: Id, layer: Id }).strict(),
   z.object({ type: z.literal('move_local_layer_order'), comp: Id, layer: Id, index: z.number().int().min(0) }).strict(),
-  z.object({ type: z.literal('set_local_layer'), comp: Id, layer: Id, name: z.string().max(200).optional(), enabled: z.boolean().optional(), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional() }).strict(),
+  /** origin — сдвиг источника: момент композиции, в который идёт нулевая секунда файла (у записи — время take кадра 0 потока). */
+  z.object({ type: z.literal('set_local_layer'), comp: Id, layer: Id, name: z.string().max(200).optional(), enabled: z.boolean().optional(), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional(), origin: z.number().min(-3600).max(3600).optional() }).strict(),
+  /** Синхронизация записи: ведущий слой (его показанный кадр задаёт кадр остальных потоков) и фаза; null — выключить. */
+  z.object({ type: z.literal('set_comp_sync'), comp: Id, sync: z.object({ display: Id.nullable(), phase: z.enum(['start', 'center', 'end']), phaseSource: z.enum(['default', 'user']).optional() }).strict().nullable() }).strict(),
   z.object({ type: z.literal('duplicate_local_layer'), comp: Id, layer: Id }).strict(),
   /** Отрезок вход/выход (плеер крутит его, экспорт может взять только его); null — убрать. */
   z.object({ type: z.literal('set_range'), range: z.object({ in: TimeRef, out: TimeRef }).strict().nullable() }).strict(),
@@ -176,10 +179,19 @@ export const Command = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('add_media'),
     media: z.object({
-      id: Id.optional(), name: z.string().max(200), file: z.string().min(1).max(4096), kind: z.enum(['image', 'gif', 'video']),
+      id: Id.optional(), name: z.string().max(200), file: z.string().min(1).max(4096), kind: z.enum(['image', 'gif', 'video', 'sequence', 'camtrack']),
       w: z.number().int().positive(), h: z.number().int().positive(), dur: z.number().positive().nullable(), fps: z.number().positive().max(1000).nullable(),
       alpha: z.boolean(), audio: z.boolean(),
+      seq: SequenceInfo.optional(), cam: CamTrackInfo.optional(), depth: DepthInfo.optional(), timing: SourceTiming.optional(),
     }).strict(),
+  }).strict(),
+  /**
+   * Исправить источник записи: FPS потока (тогда fpsSource 'user', длительность — по числу кадров) и кодировку глубины,
+   * подтверждённую человеком (mode/scale → источник 'user'). Только человек: это знание о записи, а не правка сцены.
+   */
+  z.object({
+    type: z.literal('set_media_source'), media: Id, fps: z.number().positive().max(1000).optional(),
+    depthMode: z.enum(['radial', 'planar']).optional(), depthScale: z.number().positive().optional(),
   }).strict(),
   /** Переименовать или указать файл заново («Найти файл…», «Собрать файлы»). */
   z.object({ type: z.literal('set_media'), media: Id, name: z.string().max(200).optional(), file: z.string().min(1).max(4096).optional() }).strict(),
@@ -636,6 +648,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         layer.localRange = { start, end };
         if (start) layer.localOrigin = start;
       }
+      if (cmd.layer.origin !== undefined) layer.localOrigin = cmd.layer.origin;
       return { patches: [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: Math.min(cmd.index ?? comp.layers.length, comp.layers.length), value: layer }], touched: [], created: [`compositions/${comp.id}/layers/${id}`], where: { global: true } };
     }
     case 'remove_local_layer': {
@@ -647,6 +660,8 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const prefix = `compositions/${comp.id}/layers/${layer.id}`;
       if (doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'сначала удалите привязки к объекту');
       const unparent: Patch[] = comp.layers.filter((l) => l.parent === layer.id).map((l) => ({ op: 'set', path: P('compositions', comp.id, 'layers', l.id, 'parent'), value: null }));
+      // ведущий слой синхронизации ушёл — потоки берут кадр по времени композиции, пока не выбран другой
+      if (comp.sync?.display === layer.id) unparent.push({ op: 'set', path: P('compositions', comp.id, 'sync', 'display'), value: null });
       // переход к удалённому слою и связь звука с ним уходят вместе с ним
       for (const l of comp.layers) if (l.transition?.to === layer.id) unparent.push({ op: 'unset', path: P('compositions', comp.id, 'layers', l.id, 'transition') });
       for (const a of comp.audio ?? []) if (a.link === layer.id) unparent.push({ op: 'set', path: P('compositions', comp.id, 'audio', a.id, 'link'), value: null });
@@ -661,6 +676,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       if (!comp?.layers.some((l) => l.id === cmd.layer)) throw new CommandError('not_found', 'объект композиции не найден');
       const patches: Patch[] = [];
       for (const key of ['name', 'enabled', 'parent', 'source'] as const) if (cmd[key] !== undefined) patches.push({ op: 'set', path: P('compositions', cmd.comp, 'layers', cmd.layer, key), value: cmd[key] });
+      if (cmd.origin !== undefined) patches.push({ op: 'set', path: P('compositions', cmd.comp, 'layers', cmd.layer, 'localOrigin'), value: cmd.origin });
       if (!patches.length) throw new CommandError('empty', 'нет изменений объекта');
       return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
     }
@@ -1313,6 +1329,36 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       if (ctx.author === 'claude') throw new CommandError('not_granted', 'файлы медиа добавляет человек (импорт); бери уже добавленные из get_project');
       const id = cmd.media.id ?? ctx.newId('m');
       return { patches: [{ op: 'insert', path: P('media'), index: doc.media.length, value: { ...cmd.media, id } }], touched: [], created: [`media/${id}`], where: { global: true } };
+    }
+    case 'set_media_source': {
+      const { media } = mediaOf(doc, cmd.media);
+      if (ctx.author === 'claude') throw new CommandError('not_granted', 'FPS и кодировку записи подтверждает человек');
+      const patches: Patch[] = [];
+      if (cmd.fps !== undefined) {
+        if (media.kind !== 'video' && media.kind !== 'sequence' && media.kind !== 'camtrack') throw new CommandError('invalid', 'FPS задаётся только у видео, последовательности и трека камеры');
+        const frames = media.kind === 'sequence' ? media.seq!.count : media.kind === 'camtrack' ? media.cam!.frames : Math.max(1, Math.round((media.dur ?? 0) * (media.fps ?? cmd.fps)));
+        patches.push({ op: 'set', path: P('media', media.id, 'fps'), value: cmd.fps }, { op: 'set', path: P('media', media.id, 'dur'), value: frames / cmd.fps });
+        if (media.timing) patches.push({ op: 'set', path: P('media', media.id, 'timing', 'fpsSource'), value: 'user' }, { op: 'set', path: P('media', media.id, 'timing', 'rate'), value: null });
+      }
+      if (cmd.depthMode !== undefined || cmd.depthScale !== undefined) {
+        if (!media.depth) throw new CommandError('invalid', 'у файла нет описания глубины');
+        if (cmd.depthMode !== undefined) patches.push({ op: 'set', path: P('media', media.id, 'depth', 'mode'), value: cmd.depthMode }, { op: 'set', path: P('media', media.id, 'depth', 'modeSource'), value: 'user' });
+        if (cmd.depthScale !== undefined) patches.push({ op: 'set', path: P('media', media.id, 'depth', 'scale'), value: cmd.depthScale }, { op: 'set', path: P('media', media.id, 'depth', 'scaleSource'), value: 'user' });
+      }
+      if (!patches.length) throw new CommandError('empty', 'set_media_source без изменений');
+      return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
+    }
+    case 'set_comp_sync': {
+      const comp = compOf(doc, cmd.comp);
+      if (cmd.sync === null) {
+        if (!comp.sync) throw new CommandError('empty', 'синхронизация и так выключена');
+        return { patches: [{ op: 'unset', path: P('compositions', comp.id, 'sync') }], touched: [`compositions/${comp.id}/sync`], where: { global: true } };
+      }
+      const display = cmd.sync.display;
+      if (display !== null && comp.layers.find((l) => l.id === display)?.type !== 'media') throw new CommandError('invalid', 'ведущий слой — слой «Медиа» этой композиции');
+      const value = { display, phase: cmd.sync.phase, phaseSource: cmd.sync.phaseSource ?? 'user' };
+      if (JSON.stringify(value) === JSON.stringify(comp.sync)) throw new CommandError('empty', 'синхронизация не изменилась');
+      return { patches: [{ op: 'set', path: P('compositions', comp.id, 'sync'), value }], touched: [`compositions/${comp.id}/sync`], where: { global: true } };
     }
     case 'set_media': {
       mediaOf(doc, cmd.media);

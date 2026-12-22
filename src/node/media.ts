@@ -125,7 +125,7 @@ async function atomic(out: string, make: (tmp: string) => Promise<void>) {
   const job = (async () => {
     await fs.mkdir(path.dirname(out), { recursive: true });
     const tmp = path.join(path.dirname(out), `.${path.basename(out)}.${process.pid}.tmp${path.extname(out)}`);
-    try { await make(tmp); await fs.rename(tmp, out); } finally { await fs.rm(tmp, { force: true }).catch(() => {}); }
+    try { await make(tmp); await fs.rename(tmp, out); } finally { await fs.rm(tmp, { force: true, recursive: true }).catch(() => {}); }
   })();
   building.set(out, job);
   try { await job; } finally { building.delete(out); }
@@ -313,14 +313,18 @@ export async function collectFiles(projectDir: string, files: string[]): Promise
   return out;
 }
 
-/** Скопировать файл в media/ проекта (имя не затирает существующие) → путь документа 'media/…'. Атомарно. */
+/**
+ * Скопировать файл в media/ проекта (имя не затирает существующие) → путь документа 'media/…'. Атомарно.
+ * Папка (последовательность кадров записи) копируется целиком: во временную папку, затем переименованием.
+ */
 export async function copyIntoProject(projectDir: string, src: string): Promise<string> {
   const media = path.join(projectDir, 'media');
   await fs.mkdir(media, { recursive: true });
-  const ext = path.extname(src), base = path.basename(src, ext);
+  const folder = (await fs.stat(src)).isDirectory();
+  const ext = folder ? '' : path.extname(src), base = path.basename(src, ext);
   let name = `${base}${ext}`, i = 1;
   while (await exists(path.join(media, name))) name = `${base} (${++i})${ext}`;
-  await atomic(path.join(media, name), (tmp) => fs.copyFile(src, tmp));
+  await atomic(path.join(media, name), (tmp) => (folder ? fs.cp(src, tmp, { recursive: true, errorOnExist: true }) : fs.copyFile(src, tmp)));
   return `media/${name}`;
 }
 

@@ -281,6 +281,14 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .vec input { padding: 5px 5px; }
 .palette.export { padding: 18px; width: 520px; }
 .palette.export select, .palette.export input { width: 100%; }
+.palette.export.hlae { width: 760px; max-height: 86vh; overflow: auto; }
+.hlae-table { width: 100%; border-collapse: collapse; }
+.hlae-table th { text-align: left; font-weight: 500; color: var(--muted, #9aa0aa); padding: 2px 4px; border-bottom: 1px solid #3a3e46; }
+.hlae-table td { padding: 3px 4px; vertical-align: top; border-bottom: 1px solid #2a2d33; }
+.palette.export.hlae .hlae-table select { width: 150px; }
+.palette.export.hlae .hlae-table input[type=radio] { width: auto; }
+.hlae-issues ul li { margin: 1px 0; }
+.warn { color: #e0b45a; }
 .progress { margin-top: 10px; }
 .progress .bar { height: 8px; background: var(--raised); border-radius: 4px; overflow: hidden; margin-bottom: 6px; }
 .progress .bar div { height: 100%; background: var(--accent); transition: width 0.2s; }

@@ -58,15 +58,82 @@ export const Instance = z
   .strict();
 
 /**
- * Файл медиа: фото, GIF или видео. file — 'media/…' внутри папки проекта или путь ОС (ссылка на файл на месте).
- * Размер, длительность, частота, альфа и звук — из файла при импорте. Добавлено в v4.
+ * Время источника записи (видео, последовательность кадров, трек камеры): откуда метки и с какой точностью.
+ * Исходные метки не округляются к FPS проекта и не привязываются к долям/меткам (это время внутри записи).
+ * rate — FPS дробью, если известна точно (60000/1001); иначе null и расчёт по fps медиа (как измерено, 299.9999987).
+ */
+export const SourceTiming = z
+  .object({
+    origin: z.enum(['cam-time', 'container-pts', 'file-number']),
+    rate: z.object({ num: z.number().int().positive(), den: z.number().int().positive() }).strict().nullable(),
+    fpsSource: z.enum(['container', 'camera-timestamps', 'video-in-take', 'inherited-camera', 'inherited-video', 'user', 'guess']),
+    /** Первая метка в исходных единицах (игровое время первой строки .cam, время первого кадра контейнера) — для показа и проверки. */
+    firstStamp: z.number().nullable(),
+    /** Шаг меток источника, с. */
+    precision: z.number().positive(),
+  })
+  .strict();
+
+/** Последовательность кадров: file — папка, pattern — имя кадра внутри неё (`%05d.tga`). Пропуски не заполняются копиями. */
+export const SequenceInfo = z
+  .object({
+    pattern: z.string().min(1).max(260).regex(/%0?\d*d/, 'pattern: номер кадра как %05d'),
+    /** Номер файла первого кадра. */
+    first: z.number().int().min(0),
+    /** Кадров от первого до последнего включительно (с пропусками). */
+    count: z.number().int().positive(),
+    /** Пропущенные кадры (индексы от первого), по возрастанию: вместо них показывается предыдущий. */
+    missing: z.array(z.number().int().min(0)).max(1_000_000),
+    format: z.enum(['png', 'tga', 'exr']),
+  })
+  .strict();
+
+/** Трек камеры (.cam HLAE): позы читаются из файла, в документе — только как их понимать. */
+export const CamTrackInfo = z
+  .object({
+    version: z.number().int().min(1),
+    /** Смысл fov в файле: horizontal — горизонтальный FOV кадра; engine4x3 — FOV движка (только v1). */
+    fovMode: z.enum(['horizontal', 'engine4x3']),
+    /** Соотношение сторон кадра записи (для вертикального FOV). */
+    aspect: z.number().positive(),
+    /** Перевод мира Source в сцену: метров в юните и начало координат (юниты Source). */
+    metersPerUnit: z.number().positive(),
+    origin: z.tuple([z.number(), z.number(), z.number()]),
+    /** Строк в файле и кадров записи (кадров больше, если строки пропущены). */
+    rows: z.number().int().positive(),
+    frames: z.number().int().positive(),
+  })
+  .strict();
+
+/**
+ * Карта глубины (float EXR) — данные, а не картинка: значения не нормализуются и не тонмапятся.
+ * Режим и масштаб в файле HLAE не записаны: modeSource/scaleSource говорят, подтверждены ли они человеком.
+ */
+export const DepthInfo = z
+  .object({
+    kind: z.enum(['exr-float', 'normalized']),
+    channel: z.string().min(1).max(100),
+    pixelType: z.enum(['half', 'float', 'uint', '8bit', '10bit', 'unknown']),
+    mode: z.enum(['radial', 'planar']),
+    modeSource: z.enum(['default', 'user']),
+    scale: z.number().positive(),
+    scaleSource: z.enum(['assumed', 'unknown', 'user']),
+    clampMin: z.number().nullable(),
+    clampMax: z.number().nullable(),
+  })
+  .strict();
+
+/**
+ * Файл медиа: фото, GIF, видео, последовательность кадров или трек камеры. file — 'media/…' внутри папки проекта или путь ОС
+ * (ссылка на файл на месте); у последовательности — папка кадров. Размер, длительность, частота, альфа и звук — из файла при импорте.
+ * Добавлено в v4; sequence/camtrack и поля seq, cam, depth, timing — позже и необязательно (старые проекты не меняются).
  */
 export const Media = z
   .object({
     id: Id,
     name: z.string().max(200),
     file: z.string().min(1).max(4096),
-    kind: z.enum(['image', 'gif', 'video']),
+    kind: z.enum(['image', 'gif', 'video', 'sequence', 'camtrack']),
     w: z.number().int().positive(),
     h: z.number().int().positive(),
     /** Длительность (с); у фото — null. */
@@ -75,7 +142,31 @@ export const Media = z
     fps: z.number().positive().max(1000).nullable(),
     alpha: z.boolean(),
     audio: z.boolean(),
+    seq: SequenceInfo.optional(),
+    cam: CamTrackInfo.optional(),
+    depth: DepthInfo.optional(),
+    timing: SourceTiming.optional(),
   })
+  .strict()
+  .superRefine((m, ctx) => {
+    const bad = (message: string) => ctx.addIssue({ code: 'custom', message: `медиа ${m.id}: ${message}` });
+    if (m.kind === 'sequence') {
+      if (!m.seq) bad('последовательности нужен seq');
+      if (!m.fps) bad('последовательности нужен fps');
+      if (m.seq && m.seq.missing.some((k, i, a) => k >= m.seq!.count || (i > 0 && k <= a[i - 1]!))) bad('пропуски — по возрастанию и внутри последовательности');
+      if (m.seq && m.seq.missing.length >= m.seq.count) bad('в последовательности нет ни одного кадра');
+    } else if (m.seq) bad('seq — только у последовательности');
+    if (m.kind === 'camtrack') { if (!m.cam) bad('треку камеры нужен cam'); if (!m.fps) bad('треку камеры нужен fps'); }
+    else if (m.cam) bad('cam — только у трека камеры');
+  });
+
+/**
+ * Синхронизация записи внутри композиции: кадр всех потоков (видео, последовательности, камера) выбирается по интервалу
+ * ПОКАЗАННОГО кадра ведущего слоя display, а не по времени композиции; phase — какой из мелких кадров соответствует крупному.
+ * phaseSource 'default' — фаза не подтверждена (в файлах её нет). Необязательно: у обычных композиций нет.
+ */
+export const CompSync = z
+  .object({ display: Id.nullable(), phase: z.enum(['start', 'center', 'end']), phaseSource: z.enum(['default', 'user']) })
   .strict();
 
 export const Layer = z
@@ -247,6 +338,7 @@ export const LocalComposition = z.object({
   background: z.string().max(100), layers: z.array(Layer), post: z.array(Instance),
   audio: z.array(LocalAudio).optional(),
   origin: z.object({ path: z.string().max(500), time: z.number(), lead: z.number().min(0) }).strict().optional(),
+  sync: CompSync.optional(),
 }).strict();
 export type LocalCompositionT = z.infer<typeof LocalComposition>;
 export type LocalAudioT = z.infer<typeof LocalAudio>;
@@ -362,6 +454,7 @@ export const Project = z
     for (const a of doc.audio) claim(a.id, 'audio');
     for (const m of doc.media) claim(m.id, 'media');
     const media = new Set(doc.media.map((m) => m.id));
+    const mediaKind = new Map(doc.media.map((m) => [m.id, m.kind]));
     const compIds = new Set(doc.compositions.map((c) => c.id));
     checkBrowser(doc, claim, issue);
     /** Источник слоя-композиции и циклы родителей — одинаково для шотов и композиций. */
@@ -390,6 +483,8 @@ export const Project = z
         if (l.parent && (!layerIds.has(l.parent) || l.parent === l.id)) issue(`compositions/${c.id}: неверный родитель слоя ${l.id}`);
         checkParams(spec, l.params, `compositions/${c.id}/layers/${l.id}`, issue);
         if (l.type === 'media' && (!l.source?.startsWith('media:') || !media.has(l.source.slice(6)))) issue(`compositions/${c.id}: нет медиа слоя ${l.id}`);
+        if (l.type === 'media' && mediaKind.get(l.source?.slice(6) ?? '') === 'camtrack') issue(`compositions/${c.id}: трек камеры — источник камеры, а не слоя «Медиа» (${l.id})`);
+        if (l.type === 'camera' && l.source !== null && mediaKind.get(l.source.startsWith('media:') ? l.source.slice(6) : '') !== 'camtrack') issue(`compositions/${c.id}: источник камеры ${l.id} — только трек камеры 'media:<id>'`);
         for (const inst of l.stack) {
           claim(inst.id, `stack в ${l.id}`);
           const kind = (['effect', 'module', 'animator', 'material'] as const).find((k) => getSpec(k, inst.type) && spec.stack?.includes(k));
@@ -398,6 +493,7 @@ export const Project = z
         }
       }
       for (const inst of c.post) { claim(inst.id, `post в ${c.id}`); checkInstance('effect', inst, `compositions/${c.id}/post`, issue); }
+      if (c.sync?.display && c.layers.find((l) => l.id === c.sync!.display)?.type !== 'media') issue(`compositions/${c.id}: ведущий слой синхронизации — слой «Медиа» этой композиции`);
       checkLinks(c.layers, `compositions/${c.id}`);
       for (const a of c.audio ?? []) {
         claim(a.id, `звук в ${c.id}`);
@@ -461,7 +557,9 @@ export const Project = z
         if (l.type === 'media') {
           const id = l.source?.startsWith('media:') ? l.source.slice(6) : null;
           if (!id || !media.has(id)) issue(`${where}: слою «Медиа» нужен source 'media:<id>' существующего файла`);
+          if (id && mediaKind.get(id) === 'camtrack') issue(`${where}: трек камеры — источник камеры, а не слоя «Медиа»`);
         }
+        if (l.type === 'camera' && l.source !== null && mediaKind.get(l.source.startsWith('media:') ? l.source.slice(6) : '') !== 'camtrack') issue(`${where}: источник камеры — только трек камеры 'media:<id>'`);
         for (const inst of l.stack) {
           claim(inst.id, `stack в ${l.id}`);
           const kind = (['effect', 'module', 'animator', 'material'] as const).find((k) => getSpec(k, inst.type) && spec.stack?.includes(k));
@@ -571,6 +669,11 @@ export type BrowserT = z.infer<typeof Browser>;
 export type BrowserFolderT = z.infer<typeof BrowserFolder>;
 export type AudioClipT = z.infer<typeof AudioClip>;
 export type MediaT = z.infer<typeof Media>;
+export type SourceTimingT = z.infer<typeof SourceTiming>;
+export type SequenceInfoT = z.infer<typeof SequenceInfo>;
+export type CamTrackInfoT = z.infer<typeof CamTrackInfo>;
+export type DepthInfoT = z.infer<typeof DepthInfo>;
+export type CompSyncT = z.infer<typeof CompSync>;
 export type AnalysisT = z.infer<typeof Analysis>;
 export type GridT = z.infer<typeof Grid>;
 export type TransitionT = z.infer<typeof Transition>;

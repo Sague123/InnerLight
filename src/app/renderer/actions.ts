@@ -29,7 +29,7 @@ export const MENUS: Record<MenuTarget, string[]> = {
   videoTrack: ['shot.add', 'shot.add2', '-', 'track.addVideo', 'track.addAudio', '-', 'track.deleteVideo'],
   layer: ['comp.open', 'comp.precompose', '-', 'layer.duplicate', 'layer.enable', 'layer.hide', 'layer.solo', 'particles.open', '-', 'claude.mark', '-', 'edit.delete'],
   key: ['keys.copy', 'keys.cut', 'keys.paste', '-', 'keys.selectAll', '-', 'edit.delete'],
-  timeline: ['marker.add', 'shot.add', 'shot.add2', '-', 'comp.precompose', '-', 'track.addVideo', 'track.addAudio', '-', 'select.all', 'select.invert', '-', 'audio.import', 'media.import'],
+  timeline: ['marker.add', 'shot.add', 'shot.add2', '-', 'comp.precompose', '-', 'track.addVideo', 'track.addAudio', '-', 'select.all', 'select.invert', '-', 'audio.import', 'media.import', 'hlae.import'],
   sceneTimeline: ['comp.precompose', '-', 'keys.paste', 'key.add', '-', 'select.all', 'select.invert'],
   layers: ['select.all', 'select.invert', '-', 'media.import'],
   viewport: ['select.all', 'select.invert', '-', 'view.grid', 'view.safe', 'gizmo.translate', 'gizmo.rotate'],
@@ -96,6 +96,8 @@ function base(): Omit<Action, 'keys'>[] {
     { id: 'grid.tap', label: 'Tap tempo', group: 'Сетка', run: (m) => m.tap() },
     { id: 'audio.import', label: 'Добавить аудио…', group: 'Монтаж', run: (m) => void m.importAudio() },
     { id: 'media.import', label: 'Добавить медиа (фото, GIF, видео)…', group: 'Монтаж', run: (m) => void m.importMedia() },
+    // запись HLAE (CS2): проходы, глубина, трек камеры — одной 3D-композицией; файлы записи только читаются
+    { id: 'hlae.import', label: 'Импорт → HLAE Take…', group: 'Монтаж', run: (m) => void m.openHlaeImport() },
     { id: 'media.collect', label: 'Собрать файлы в проект', group: 'Проект', run: (m) => void m.collectFiles() },
     { id: 'audio.analyze', label: 'Анализ выделенной дорожки', group: 'Монтаж', when: (m) => m.selection?.kind === 'audio', run: (m) => { if (m.selection?.kind === 'audio') void m.analyze(m.selection.id); } },
     { id: 'edit.delete', label: 'Удалить выделенное', group: 'Правка', run: (m) => m.deleteSelected() },

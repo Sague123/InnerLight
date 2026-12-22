@@ -8,7 +8,8 @@
 import { clipOnsets } from './audio.js';
 import { evalExpr, type ExprScope } from './expr.js';
 import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
-import type { BehaviorT, InstanceT, KeyT, LayerT, LocalCompositionT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
+import type { BehaviorT, CompSyncT, InstanceT, KeyT, LayerT, LocalCompositionT, MediaT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
+import { camTrackParams, frameMidTime, layerStream, takeFrames, type StreamFrame } from './take.js';
 import { lyricText } from './lyrics.js';
 import { pathPoint, segmentProgress } from './curves.js';
 import { beatLength, resolveTime, timeContext, type TimeContext } from './time.js';
@@ -66,12 +67,14 @@ export interface EvalContext {
   /** Кэш границ шотов (для local/dur в выражениях). */
   shotSpan: Map<string, [number, number]>;
   comps: Map<string, LocalCompositionT>;
+  /** Файлы медиа по id (потоки записи: видео, последовательности, треки камеры). */
+  media: Map<string, MediaT>;
 }
 
 export function evalContext(doc: ProjectDoc): EvalContext {
   const macroDrives = new Map<string, number>();
   for (const m of doc.macros) for (const d of m.drives) macroDrives.set(d.path, d.min + (d.max - d.min) * m.value);
-  return { doc, time: timeContext(doc), macroDrives, events: new Map(), shotSpan: new Map(), comps: new Map(doc.compositions.map((c) => [c.id, c])) };
+  return { doc, time: timeContext(doc), macroDrives, events: new Map(), shotSpan: new Map(), comps: new Map(doc.compositions.map((c) => [c.id, c])), media: new Map(doc.media.map((m) => [m.id, m])) };
 }
 
 /**
@@ -428,6 +431,13 @@ export interface LayerFrame {
   time?: number;
   /** Только у «Композиции»: её сцена в этот момент (null — за краями, показывать нечего). */
   scene?: ShotFrame | null;
+  /**
+   * Поток записи (видео, последовательность, трек камеры): какой его кадр показан — с удержанием пропуска (heldFrom) и краем.
+   * У медиа time — середина этого кадра, поэтому превью, пререндер и экспорт берут именно его.
+   */
+  frame?: StreamFrame;
+  /** Камера с треком записи: трек ещё не прочитан из файла — поза не та, кадр не готов. */
+  pending?: boolean;
   /** Прежний путь слоя (зерно шума), если он отличается от нынешнего. */
   salt?: string;
 }
@@ -520,8 +530,10 @@ function evalInstance(ctx: EvalContext, kind: NodeKind, inst: InstanceT, t: numb
 }
 
 /** Слои сцены в момент её времени sceneTime. id — путь экземпляров, base — путь содержимого, zero — начало слоёв. */
-function evalLayers(ctx: EvalContext, sc: { id: string; base: string; zero: number; layers: LayerT[]; depth: number }, sceneTime: number, t: number): LayerFrame[] {
+function evalLayers(ctx: EvalContext, sc: { id: string; base: string; zero: number; layers: LayerT[]; depth: number; sync?: CompSyncT }, sceneTime: number, t: number): LayerFrame[] {
   const shown = (l: LayerT) => l.enabled && (!l.localRange || (sceneTime >= l.localRange.start && sceneTime < l.localRange.end));
+  // кадры потоков записи: по показанному кадру ведущего слоя (sync) или по времени сцены
+  const frames = sc.layers.some((l) => { const m = layerStream(ctx.media, l); return m && (sc.sync || m.kind !== 'video'); }) ? takeFrames(sc.layers, ctx.media, sc.sync, sceneTime, sc.zero) : null;
   return sc.layers.filter(shown).map((l) => {
     const lb = `${sc.base}/layers/${l.id}`;
     const params = evalParams(ctx, 'layer', l.type, l.params, sceneTime, lb, t);
@@ -536,6 +548,17 @@ function evalLayers(ctx: EvalContext, sc: { id: string; base: string; zero: numb
     };
     const from = sc.zero + (l.localOrigin ?? 0);
     if (l.type === 'media') out.time = mediaFileTime(ctx, lb, l, sceneTime, from);
+    const fr = frames?.get(l.id), stream = fr && layerStream(ctx.media, l);
+    if (fr && stream) {
+      out.frame = fr;
+      if (l.type === 'media') out.time = frameMidTime(stream, fr.index);
+      else {
+        // камера с треком записи: поза из файла на кадр трека; толчок, тряска и фокус слоя — поверх
+        const pose = camTrackParams(stream, fr.index);
+        if (pose) Object.assign(out.params, pose.params);
+        else out.pending = true;
+      }
+    }
     if (l.type === 'comp') {
       const comp = compOfLayer(ctx, l), at = comp && sc.depth < MAX_DEPTH ? compLayerTime(ctx, lb, l, sceneTime, from).t : null;
       out.scene = !comp || at === null ? null : {
@@ -569,7 +592,7 @@ function evalComp(ctx: EvalContext, comp: LocalCompositionT, id: string, name: s
     id, name, track: '', start: 0, end: comp.duration, comp: comp.id, size: { w: comp.w, h: comp.h },
     ...(comp.layers.some((l) => l.type === 'comp' && l.params.mix?.value === 'track') ? { montage: true } : {}),
     time: at + (comp.origin?.time ?? 0), local: at - (comp.origin?.lead ?? 0), opacity: 1, blend: 'normal',
-    layers: evalLayers(ctx, { id, base, zero: 0, layers: comp.layers, depth }, at, t),
+    layers: evalLayers(ctx, { id, base, zero: 0, layers: comp.layers, depth, ...(comp.sync ? { sync: comp.sync } : {}) }, at, t),
     post: comp.post.filter((i) => i.enabled).map((i) => evalInstance(ctx, 'effect', i, at, `${base}/post`, t)),
   };
 }

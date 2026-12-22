@@ -5,6 +5,8 @@ import type { ToolResult } from '../../node/mcp-http.js';
 import type { ProjectSetup } from '../shared/project-setup.js';
 import type { MediaInfo } from '../../node/media.js';
 import type { JournalEntry } from '../../core/store.js';
+import type { ImportOptions, ImportPlan } from '../../core/hlae/types.js';
+import type { SeqFrame } from '../../node/hlae/seqframe.js';
 
 export interface OpenedProject {
   dir: string;
@@ -37,7 +39,11 @@ const api = {
   mediaAudio: (dir: string, file: string): Promise<string> => ipcRenderer.invoke('media:audio', dir, file),
   mediaFrame: (dir: string, file: string, w: number, h: number, fps: number, index: number): Promise<Uint8Array> => ipcRenderer.invoke('media:frame', dir, file, w, h, fps, index),
   mediaMissing: (dir: string, files: string[]): Promise<string[]> => ipcRenderer.invoke('media:missing', dir, files),
-  mediaLocate: (dir: string, file: string, mode: 'link' | 'copy'): Promise<string | null> => ipcRenderer.invoke('media:locate', dir, file, mode),
+  mediaLocate: (dir: string, file: string, mode: 'link' | 'copy', folder?: boolean): Promise<string | null> => ipcRenderer.invoke('media:locate', dir, file, mode, folder),
+  /** Кадр последовательности записи: PNG — байты, TGA — RGBA сверху вниз. */
+  mediaSeqFrame: (dir: string, folder: string, name: string): Promise<SeqFrame> => ipcRenderer.invoke('media:seqFrame', dir, folder, name),
+  /** «Импорт → HLAE Take»: без root — диалог выбора папки; null — отменено. */
+  hlaeScan: (opts?: ImportOptions, root?: string): Promise<ImportPlan | null> => ipcRenderer.invoke('hlae:scan', opts, root),
   mediaCollect: (dir: string, files: string[]): Promise<Record<string, string>> => ipcRenderer.invoke('media:collect', dir, files),
   pathForFile: (f: File): string => webUtils.getPathForFile(f),
   autoOpen: (): Promise<string | null> => ipcRenderer.invoke('app:autoOpen'),

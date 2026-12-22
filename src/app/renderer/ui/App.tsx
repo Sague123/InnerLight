@@ -5,6 +5,7 @@ import type { AppModel } from '../model.js';
 import { barBeatLabel, formatTime } from '../timeline-math.js';
 import { actionForCombo, comboOf } from '../actions.js';
 import { ExportDialog } from './ExportDialog.js';
+import { HlaeImportDialog } from './HlaeImportDialog.js';
 import { ContextMenu } from './ContextMenu.js';
 import { Dock } from './Dock.js';
 import { Palette } from './Palette.js';
@@ -47,6 +48,7 @@ export function App({ model }: { model: AppModel }) {
       {model.project && model.hotkeysOpen && <HotkeysDialog model={model} />}
       {model.project && model.fxBrowser && <EffectBrowser model={model} />}
       {model.projectSetup && (model.projectSetup === 'new' || model.project) && <ProjectSettings model={model} mode={model.projectSetup} onClose={() => { model.projectSetup = null; model.changed(); }} />}
+      {model.project && model.hlae && <HlaeImportDialog model={model} />}
       {model.project && model.exportOpen && <ExportDialog model={model} onClose={() => { model.exportOpen = false; model.changed(); }} />}
       {model.project && model.missing.length > 0 && !model.missingHidden && (
         <div className="missing-files" role="alert" aria-label="Не найдены файлы">
@@ -107,7 +109,7 @@ function useKeys(model: AppModel) {
     const mac = window.innerlight.platform === 'darwin';
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (!model.project || model.menu || model.paletteOpen || model.exportOpen || model.lyricsOpen || model.helpOpen || model.hotkeysOpen || model.fxBrowser) return;
+      if (!model.project || model.menu || model.paletteOpen || model.exportOpen || model.hlae || model.lyricsOpen || model.helpOpen || model.hotkeysOpen || model.fxBrowser) return;
       const combo = comboOf(e, mac);
       // в полях ввода работает только палитра
       if (el.closest('input, select, textarea') && combo !== 'Mod+K') return;

@@ -8,8 +8,10 @@ export function ClipThumbnail({ dir, media }: { dir: string; media: MediaT }) {
     let disposed = false;
     let blob: string | null = null;
     setSrc(null);
+    // у последовательности кадров и трека камеры одного файла для миниатюры нет
+    if (media.kind === 'sequence' || media.kind === 'camtrack') return () => {};
     void (async () => {
-      const preview = await window.innerlight.mediaPreview(dir, media.file, media.kind, media.alpha);
+      const preview = await window.innerlight.mediaPreview(dir, media.file, media.kind as 'image' | 'gif' | 'video', media.alpha);
       if (preview.url) {
         if (!disposed) setSrc(preview.url);
         return;

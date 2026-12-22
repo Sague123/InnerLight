@@ -10,6 +10,7 @@ import { appendJournal, openProject, PROJECT_FILE, saveProject } from '../../nod
 import { registerClaudeIpc } from './claude.js';
 import { cancelExport, parseExportArgs, registerExportIpc, runExport, type ExportRequest } from './export.js';
 import { allowDoc, readable, registerMediaIpc, registerMediaScheme } from './media.js';
+import { registerHlaeIpc } from './hlae.js';
 
 registerMediaScheme();
 
@@ -97,6 +98,7 @@ function registerIpc() {
   ipcMain.handle('project:save', (_e, dir: string, doc: ProjectDoc, seq: number) => saveProject(dir, doc, seq));
 
   registerMediaIpc(() => win);
+  registerHlaeIpc(() => win);
 
   // папка проекта из командной строки (`InnerLight путь/к/проекту`) или INNERLIGHT_OPEN — для автотестов
   ipcMain.handle('app:autoOpen', async () => {

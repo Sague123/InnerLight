@@ -9,20 +9,33 @@ import type { MediaT, ProjectDoc } from '../../../core/schema.js';
 import { isData } from '../../../core/draw-order.js';
 import { scenesOf, type ShotFrame } from '../../../core/evaluate.js';
 import { seekVideo } from './video-seek.js';
+import { camTrackOf, loadCamTrack, sequenceFileName, streamFrameAt } from '../../../core/take.js';
+import type { SeqFrame } from '../../../node/hlae/seqframe.js';
 import { VideoPool, type Captured, type VideoPort, type VideoWant } from './video-pool.js';
 
 export interface MediaApi {
   readMedia(dir: string, file: string): Promise<Uint8Array>;
   mediaPreview(dir: string, file: string, kind: MediaT['kind'], alpha: boolean): Promise<{ read?: string; url?: string }>;
   mediaFrame?(dir: string, file: string, w: number, h: number, fps: number, index: number): Promise<Uint8Array>;
+  /** Кадр последовательности записи (папка + имя кадра). */
+  mediaSeqFrame?(dir: string, folder: string, name: string): Promise<SeqFrame>;
 }
+
+/** Сколько кадров последовательности держать на видеокарте (300 fps записи — ~0,3 с; на паузе хватает с запасом). */
+const SEQ_KEEP = 96;
+/** Сколько следующих кадров читать заранее при показе. */
+const SEQ_AHEAD = 6;
 
 type Entry =
   | { state: 'loading' }
   | { state: 'error'; error: string }
   | { state: 'image'; tex: THREE.Texture }
   | { state: 'gif'; frames: ImageBitmap[]; ends: number[]; texs: (THREE.Texture | undefined)[] }
-  | { state: 'video'; url: string };
+  | { state: 'video'; url: string }
+  /** Последовательность кадров: текстуры по номеру кадра (последние SEQ_KEEP), чтение — по запросу. */
+  | { state: 'sequence'; frames: Map<number, THREE.Texture>; loading: Map<number, Promise<void>>; failed: Map<number, string> }
+  /** Трек камеры: разобран в кэш ядра (core/take.ts), позы берёт evaluate. */
+  | { state: 'camtrack' };
 
 const key = (m: MediaT) => `${m.id}|${m.file}`;
 const mime = (file: string) => {
@@ -177,6 +190,15 @@ export class MediaTextures {
     const p = (async () => {
       try {
         if (m.kind === 'video' && this.exact) { this.#entries.set(k, { state: 'image', tex: new THREE.Texture() }); return; }
+        if (m.kind === 'sequence') { this.#entries.set(k, { state: 'sequence', frames: new Map(), loading: new Map(), failed: new Map() }); return; }
+        if (m.kind === 'camtrack') {
+          const text = new TextDecoder().decode(await this.api.readMedia(this.dir, m.file));
+          const cam = loadCamTrack(m, text);
+          const err = cam.issues.find((i) => i.level === 'error');
+          if (err || !camTrackOf(m)) throw new Error(err?.message ?? 'трек камеры не прочитан');
+          this.#entries.set(k, { state: 'camtrack' });
+          return;
+        }
         const pv = await this.api.mediaPreview(this.dir, m.file, m.kind, m.alpha);
         if (m.kind === 'video') {
           this.#entries.set(k, { state: 'video', url: pv.url! });
@@ -233,8 +255,81 @@ export class MediaTextures {
     if (!e || e.state === 'loading') { if (!e) void this.#load(m); this.#waiting = true; return null; }
     if (e.state === 'image') return e.tex;
     if (e.state === 'gif') return this.#gifFrame(e, t);
+    if (e.state === 'sequence') return this.#seqTexture(m, e, t, slot);
     if (e.state === 'video') return this.videos.get(this.#want(m, e.url, videoFrameIndex(m, t), t, this.sampling && !this.videos.playing ? `${slot}~${videoFrameIndex(m, t)}` : slot, clock));
     return null;
+  }
+
+  /** Показанный на месте slot кадр последовательности: пока нужный читается, держим прежний (без мигания), кадр — не готов. */
+  #seqShown = new Map<string, THREE.Texture>();
+  #seqTexture(m: MediaT, e: Extract<Entry, { state: 'sequence' }>, t: number, slot: string): THREE.Texture | null {
+    const f = streamFrameAt(m, t);
+    if (!f) return null;
+    const tex = e.frames.get(f.index);
+    if (!this.exact) for (let k = 1; k <= SEQ_AHEAD; k++) void this.#seqLoad(m, e, f.index + k);
+    if (tex) { this.#seqShown.set(slot, tex); return tex; }
+    if (e.failed.has(f.index)) { this.#entries.set(key(m), { state: 'error', error: e.failed.get(f.index)! }); return null; }
+    void this.#seqLoad(m, e, f.index);
+    this.#waiting = true;
+    return this.#seqShown.get(slot) ?? null;
+  }
+
+  /** Прочитать кадр k последовательности в текстуру (один раз; лишние старые — выбросить). */
+  #seqLoad(m: MediaT, e: Extract<Entry, { state: 'sequence' }>, k: number): Promise<void> {
+    const seq = m.seq;
+    if (!seq || k < 0 || k >= seq.count || seq.missing.includes(k) || e.frames.has(k) || e.failed.has(k)) return Promise.resolve();
+    const had = e.loading.get(k);
+    if (had) return had;
+    if (!this.api.mediaSeqFrame) { e.failed.set(k, 'кадры последовательности здесь не читаются'); return Promise.resolve(); }
+    const p = (async () => {
+      try {
+        const fr = await this.api.mediaSeqFrame!(this.dir, m.file, sequenceFileName(seq.pattern, seq.first + k));
+        let tex: THREE.Texture;
+        if (fr.kind === 'rgba') {
+          // кадр сверху вниз, WebGL ждёт снизу вверх
+          const flipped = new Uint8Array(fr.data.length), row = fr.w * 4;
+          for (let y = 0; y < fr.h; y++) flipped.set(fr.data.subarray(y * row, y * row + row), (fr.h - 1 - y) * row);
+          tex = new THREE.DataTexture(flipped, fr.w, fr.h, THREE.RGBAFormat);
+        } else {
+          const bmp = await createImageBitmap(new Blob([fr.bytes.slice().buffer]), { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
+          tex = new THREE.Texture(bmp);
+          tex.flipY = false;
+        }
+        videoTexture(tex).needsUpdate = true;
+        e.frames.set(k, tex);
+        // старые кадры — вон (кроме показанных сейчас)
+        const shown = new Set(this.#seqShown.values());
+        for (const [i, old] of e.frames) {
+          if (e.frames.size <= SEQ_KEEP) break;
+          if (shown.has(old) || i === k) continue;
+          old.dispose(); e.frames.delete(i);
+        }
+      } catch (err) {
+        e.failed.set(k, (err as Error).message);
+      } finally {
+        e.loading.delete(k);
+      }
+      // новый кадр — перерисовать, но готовый пререндер не сбрасывать (как кадр видео после перемотки)
+      this.onFrame();
+    })();
+    e.loading.set(k, p);
+    return p;
+  }
+
+  /** Камера с треком записи, который ещё не прочитан: начать чтение. true — все треки кадра готовы. */
+  #camReady(doc: ProjectDoc, layers: { type: string; source: string | null; pending?: boolean }[]): boolean {
+    let ok = true;
+    for (const l of layers) {
+      if (l.type !== 'camera' || !l.pending || !l.source?.startsWith('media:')) continue;
+      const m = doc.media.find((x) => x.id === l.source!.slice(6));
+      if (m) void this.#load(m);
+      ok = false;
+    }
+    return ok;
+  }
+  /** Рисование кадра: камера с непрочитанным треком — кадр не тот (в пререндер не класть). */
+  checkCameras(doc: ProjectDoc, top: ShotFrame[]) {
+    for (const sc of top.flatMap((x) => [...scenesOf(x)])) if (!this.#camReady(doc, sc.layers)) this.#waiting = true;
   }
 
   /** Кадр GIF: у каждого своя текстура — два экземпляра в одной сцене могут показывать разные кадры. */
@@ -255,9 +350,16 @@ export class MediaTextures {
   /** Пререндер: заказать кадры видео сцены. true — всё уже есть, можно рисовать. */
   ensure(doc: ProjectDoc, top: ShotFrame[]): boolean {
     let ok = true;
+    for (const sc of top.flatMap((x) => [...scenesOf(x)])) if (!this.#camReady(doc, sc.layers)) ok = false;
     for (const sc of top.flatMap((x) => [...scenesOf(x)])) for (const l of sc.layers) {
       if (l.type !== 'media' || isData(l)) continue;
       const m = mediaOf(doc, l), e = m && this.#entries.get(key(m));
+      if (m && e?.state === 'sequence') {
+        const t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
+        if (f && !e.frames.has(f.index) && !e.failed.has(f.index)) { void this.#seqLoad(m, e, f.index); ok = false; }
+        continue;
+      }
+      if (m && !e) { void this.#load(m); ok = false; continue; }
       if (!m || e?.state !== 'video') continue;
       const [i, next] = frameIndices(m, l.params, l.time), slot = `${sc.id}/${l.id}`;
       if (i !== undefined && !this.videos.ensure(this.#want(m, e.url, i, l.time ?? 0, slot))) ok = false;
@@ -282,6 +384,17 @@ export class MediaTextures {
       for (const index of frameIndices(m, l.params, l.time)) want.add(`${m.id}|${index}`);
     }
     for (const [k, tex] of this.#exact) if (!want.has(k)) { tex.dispose(); this.#exact.delete(k); }
+    // кадры последовательностей — дождаться все нужные (экспорт берёт ровно их)
+    const seqs: Promise<void>[] = [];
+    for (const shot of shots) for (const l of shot.layers) {
+      if (l.type !== 'media' || isData(l)) continue;
+      const m = mediaOf(doc, l);
+      if (!m || m.kind !== 'sequence') continue;
+      await this.#load(m);
+      const e = this.#entries.get(key(m)), t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
+      if (e?.state === 'sequence' && f) seqs.push(this.#seqLoad(m, e, f.index));
+    }
+    await Promise.all(seqs);
     for (const shot of shots) for (const l of shot.layers) {
       if (l.type !== 'media' || isData(l)) continue;
       const m = mediaOf(doc, l);
@@ -310,11 +423,13 @@ export class MediaTextures {
     for (const e of this.#entries.values()) {
       if (e.state === 'image') e.tex.dispose();
       if (e.state === 'gif') { for (const x of e.texs) x?.dispose(); for (const f of e.frames) f.close(); }
+      if (e.state === 'sequence') for (const x of e.frames.values()) x.dispose();
     }
     for (const x of this.#exact.values()) x.dispose();
     this.videos.dispose();
     this.#entries.clear();
     this.#exact.clear();
     this.#loading.clear();
+    this.#seqShown.clear();
   }
 }

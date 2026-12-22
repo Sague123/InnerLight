@@ -240,6 +240,8 @@ export class FrameRenderer {
     const r = this.renderer;
     this.#particleCounts.clear();
     this.#tick++;
+    // камера с непрочитанным треком записи: поза ещё не та — кадр не готов (в пререндер не идёт), трек начинает читаться
+    this.media?.checkCameras(doc, frame.tracks.flatMap((x) => x.shots));
     const focus = FrameRenderer.focusShot(frame, o.focus);
     let tracks = frame.tracks;
     if (o.soloTracks?.size) tracks = tracks.filter((tr) => o.soloTracks!.has(tr.id));

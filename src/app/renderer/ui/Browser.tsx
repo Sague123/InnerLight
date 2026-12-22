@@ -25,7 +25,7 @@ function Glyph({ name }: { name: string }) { return <Icon name={glyphAlias[name]
 /** Длительность для подписи: «00:06.12» (мин:сек.сотые). */
 const fmtDur = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 
-const KIND_LABEL: Record<MediaT['kind'], string> = { video: 'Видео', gif: 'GIF', image: 'Изображение' };
+const KIND_LABEL: Record<MediaT['kind'], string> = { video: 'Видео', gif: 'GIF', image: 'Изображение', sequence: 'Кадры', camtrack: 'Трек камеры' };
 const glyphOfMedia = (m: MediaT) => (m.kind === 'image' ? 'image' : 'film') as 'image' | 'film';
 const TAB_LABEL: Record<BrowserTab, string> = { all: 'Все', media: 'Медиа', shots: 'Шоты' };
 const isTab = (v: unknown): v is BrowserTab => v === 'all' || v === 'media' || v === 'shots';

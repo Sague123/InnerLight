@@ -20,6 +20,8 @@ import { loopTarget, playStart, rangeOf } from '../../core/range.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
 import { decodeGif, loadImage, MediaTextures } from './render/media.js';
 import { Command, compile } from '../../core/commands.js';
+import { takeImportCommands } from '../../core/hlae/import.js';
+import type { ImportOptions, ImportPlan } from '../../core/hlae/types.js';
 import { applyPatches } from '../../core/patch.js';
 import * as sx from './selection.js';
 import { DEFAULT_SNAP, snapTo, type SnapConfig, type SnapExclude, type SnapTarget } from './snap.js';
@@ -519,7 +521,9 @@ export class AppModel {
   async locateFile(file: string) {
     const doc = this.doc, dir = this.project?.dir;
     if (!doc || !dir) return;
-    const to = await this.api.mediaLocate(dir, file, doc.settings.media);
+    // последовательность кадров записи — папка
+    const folder = doc.media.some((m) => m.file === file && m.kind === 'sequence');
+    const to = await this.api.mediaLocate(dir, file, doc.settings.media, folder);
     if (!to) return;
     const cmds = this.#repath(doc, { [file]: to });
     if (cmds.length && this.dispatch(cmds, 'найти файл')) {
@@ -544,6 +548,60 @@ export class AppModel {
       this.toast(`Собрано в media/: ${Object.keys(map).length} ${Object.keys(map).length === 1 ? 'файл' : 'файлов'}. Проект можно переносить целиком.`);
     }
     await this.checkMissing();
+  }
+
+  /* ───────────── Импорт → HLAE Take ───────────── */
+
+  /** Открытый отчёт импорта: что найдено в папке записи и с какими настройками. null — окно закрыто. */
+  hlae: { plan: ImportPlan; take: number; opts: ImportOptions; busy: boolean; error: string | null } | null = null;
+  /** Выбрать папку записи (root — перетащенная папка или автотест) и показать отчёт. Исходники только читаются. */
+  async openHlaeImport(root?: string) {
+    const doc = this.doc;
+    if (!doc || !this.project) return;
+    const opts: ImportOptions = { projectFps: doc.comp.fps };
+    let plan: ImportPlan | null;
+    try { plan = await this.api.hlaeScan(opts, root); }
+    catch (e) { return this.toast(`Запись не прочиталась: ${(e as Error).message}`, 'error'); }
+    if (!plan) return;
+    this.hlae = { plan, take: 0, opts, busy: false, error: null };
+    this.changed();
+  }
+  /** Пересобрать отчёт с новыми настройками (ведущий проход, фаза, FPS и сдвиги потоков, роли). */
+  async rescanHlae(patch: Partial<ImportOptions>) {
+    const h = this.hlae;
+    if (!h) return;
+    const opts = { ...h.opts, ...patch };
+    this.hlae = { ...h, opts, busy: true };
+    this.changed();
+    try {
+      const plan = await this.api.hlaeScan(opts, h.plan.root);
+      if (this.hlae) this.hlae = { ...this.hlae, plan: plan ?? h.plan, busy: false, error: null };
+    } catch (e) {
+      if (this.hlae) this.hlae = { ...this.hlae, busy: false, error: (e as Error).message };
+    }
+    this.changed();
+  }
+  closeHlae() { this.hlae = null; this.changed(); }
+  /**
+   * Импортировать выбранный take: 3D-композиция, файлы записи, трек камеры и экземпляр на плейхеде — одной записью истории.
+   * false — не получилось (причина — в отчёте).
+   */
+  importHlaeTake(): boolean {
+    const h = this.hlae, doc = this.doc;
+    const take = h?.plan.takes[h.take];
+    if (!h || !doc || !take) return false;
+    let imp;
+    try { imp = takeImportCommands(doc, take, { at: r4(this.time), ...(this.activeVideoTrack ? { track: this.activeVideoTrack } : {}) }); }
+    catch (e) { this.hlae = { ...h, error: (e as Error).message }; this.changed(); return false; }
+    if (!this.dispatch(imp.commands, `импорт HLAE ${take.name}`)) return false;
+    this.hlae = null;
+    this.media?.load(this.doc!);
+    void this.loadAudio();
+    void this.checkMissing();
+    this.select({ kind: 'shot', id: imp.shot });
+    this.toast(`Запись «${take.name}» импортирована: 3D-композиция «${take.precomp.name}»${imp.notes.length ? `. ${imp.notes.join('. ')}` : ''}`);
+    this.changed();
+    return true;
   }
 
   async close() {

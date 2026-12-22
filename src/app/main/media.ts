@@ -21,7 +21,8 @@ const key = (p: string) => { const n = path.normalize(path.resolve(p)); return p
 export const allow = (p: string) => { allowed.add(key(p)); };
 /** Разрешить внешние файлы, на которые ссылается проект (при открытии и перед экспортом). */
 export function allowDoc(doc: ProjectDoc) {
-  for (const f of [...doc.media.map((m) => m.file), ...doc.audioAssets.map((a) => a.file), ...doc.audio.map((a) => a.file)]) if (f && isLinkedFile(f)) allow(f);
+  const local = doc.compositions.flatMap((c) => (c.audio ?? []).map((a) => a.file));
+  for (const f of [...doc.media.map((m) => m.file), ...doc.audioAssets.map((a) => a.file), ...doc.audio.map((a) => a.file), ...local]) if (f && isLinkedFile(f)) allow(f);
 }
 
 /** Путь документа → путь на диске, если окну можно его читать. */
@@ -157,7 +158,13 @@ export function registerMediaIpc(getWin: () => BrowserWindow | null) {
   });
 
   /** «Найти файл…»: человек показывает, где теперь лежит пропавший файл. */
-  ipcMain.handle('media:locate', async (_e, dir: string, file: string, mode: FileMode) => {
+  ipcMain.handle('media:locate', async (_e, dir: string, file: string, mode: FileMode, folder = false) => {
+    if (folder) {
+      // последовательность кадров записи — папка целиком
+      const r = await dialog.showOpenDialog(getWin()!, { title: `Где теперь папка «${path.basename(file.replace(/\\/g, '/'))}»?`, properties: ['openDirectory'] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      return take(dir, r.filePaths[0], mode);
+    }
     const ext = path.extname(file.replace(/\\/g, '/')).slice(1);
     const r = await dialog.showOpenDialog(getWin()!, { title: `Где теперь «${path.basename(file.replace(/\\/g, '/'))}»?`, properties: ['openFile'], ...(ext ? { filters: [{ name: ext.toUpperCase(), extensions: [ext, ext.toLowerCase(), ext.toUpperCase()] }, { name: 'Все файлы', extensions: ['*'] }] } : {}) });
     if (r.canceled || !r.filePaths[0]) return null;
