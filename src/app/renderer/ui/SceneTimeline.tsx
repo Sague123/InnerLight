@@ -3,11 +3,11 @@ import { applyPending } from '../curve-preview.js';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { evalContext, evaluateParam } from '../../../core/evaluate.js';
 import { getSpec, type ParamSpec } from '../../../core/registry.js';
-import type { KeyT, LayerT, ParamT, ProjectDoc, ShotT, ValueT } from '../../../core/schema.js';
+import type { KeyT, LayerT, LocalAudioT, ParamT, ProjectDoc, ShotT, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
-import { clampZoom, gridTicks, rulerMarks, snapTime, valueRange } from '../timeline-math.js';
+import { clampZoom, gridTicks, isMediaDrag, rulerMarks, snapTime, valueRange } from '../timeline-math.js';
 import { addKeyCommand, comps, dragHandleCommands, findKeys, handleGeoms, keySpan, keyVisible, moveKeysCommands, scaleAround, shiftBy, type HandleGeom, type KeyRef } from '../keys-edit.js';
 import { dragTarget, fitSpan, GRAB_RADIUS, pickPoint } from '../graph-math.js';
 import type { SnapExclude } from '../snap.js';
@@ -21,7 +21,7 @@ import { HeadTools } from './TimelineHead.js';
 import { useWheelZoom, ZoomMenu } from './Zoom.js';
 import { KeyStrip } from './KeyStrip.js';
 
-interface Row { id: string; kind: 'ruler' | 'layer' | 'param' | 'hint'; h: number; label: string; layer?: LayerT; path?: string; param?: ParamT; spec?: ParamSpec }
+interface Row { id: string; kind: 'ruler' | 'layer' | 'param' | 'hint' | 'sound'; sound?: LocalAudioT; h: number; label: string; layer?: LayerT; path?: string; param?: ParamT; spec?: ParamSpec }
 
 const EASE_LABEL: Record<KeyT['ease'], string> = { bezier: 'По ручкам', linear: 'Линейно', ease: 'Плавно', 'ease-in': 'Разгон', 'ease-out': 'Торможение', anticipate: 'С замахом', overshoot: 'С перелётом', hold: 'Ступенька' };
 const COLORS = ['#67A9FF', '#FF9F67', '#7BDA9F', '#D1A3FF', '#FF819C', '#E4D475', '#61D6D6', '#B7C2D0'];
@@ -84,48 +84,64 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const [bodyH, setBodyH] = useState(200);
   const [fit, setFit] = useState<[number, number] | null>(null);
   const [dragRange, setDragRange] = useState<[number, number] | null>(null);
-  const tc = timeContext(doc);
+  const tc = timeContext(doc), comp = graph ? null : model.composition;
 
   const rows: Row[] = [{ id: 'ruler', kind: 'ruler', h: 24, label: 'Время' }];
   if (shot) for (const l of shot.layers) {
-    rows.push({ id: l.id, kind: 'layer', h: doc.compositions.some((c) => c.id === model.activeComposition && c.kind === '2d') ? 38 : 26, label: l.name, layer: l });
+    rows.push({ id: l.id, kind: 'layer', h: comp?.kind === '2d' ? 38 : 26, label: l.name, layer: l });
     if (model.expanded.has(l.id)) {
       const pr = paramRows(shot, l, model.graphPath, model.activeComposition);
       rows.push(...(pr.length ? pr : [{ id: `${l.id}:hint`, kind: 'hint' as const, h: 22, label: 'нет анимации' }]));
     }
   }
+  for (const a of comp?.audio ?? []) rows.push({ id: `sound:${a.id}`, kind: 'sound', h: 26, label: a.name, sound: a });
   const top: Record<string, number> = {};
   let y = 0;
   for (const r of rows) { top[r.id] = y; y += r.h; }
   const height = graph ? Math.max(bodyH, 120) : Math.max(y, bodyH);
   const x = (t: number) => t * model.zoom;
-  const local2d = doc.compositions.find((c) => c.id === model.activeComposition && c.kind === '2d');
+  const local2d = comp?.kind === '2d' ? comp : undefined;
   /** Слои выделяются здесь так же, как клипы на монтаже: Ctrl/Cmd — добавить или убрать, Shift — диапазон. */
   const layerRef = (l: LayerT) => ({ kind: 'layer' as const, shot: shot?.id ?? '', id: l.id }), layerOrder = (shot?.layers ?? []).map(layerRef);
   const openNested = (l: LayerT) => { const id = model.nestedOf(l); if (id) model.switchComposition(id); };
   const [layerPreview, setLayerPreview] = useState<{ id: string; start: number; end: number } | null>(null);
+  const [soundPreview, setSoundPreview] = useState<{ id: string; offset: number } | null>(null);
   const dragLocalLayer = (e: React.MouseEvent, layer: LayerT, edge: 'move' | 'start' | 'end') => {
-    if (!local2d || e.button !== 0) return;
+    if (!comp || e.button !== 0) return;
     e.preventDefault(); e.stopPropagation();
     if (shot) {
       const mode = model.pickMode(e), ref = layerRef(layer);
       if (mode !== 'replace') { model.pick(ref, mode, layerOrder); return; } // с Ctrl или Shift — только выделение
       model.select(ref);
     }
-    const original = layer.localRange ?? { start: 0, end: local2d.duration };
+    const original = layer.localRange ?? { start: 0, end: comp.duration };
     const from = e.clientX;
     let next = { ...original };
     const move = (ev: MouseEvent) => {
       const dt = (ev.clientX - from) / model.zoom;
-      if (edge === 'move') { const d = Math.max(-original.start, Math.min(local2d.duration - original.end, dt)); next = { start: original.start + d, end: original.end + d }; }
-      else if (edge === 'start') next = { ...original, start: Math.max(0, Math.min(original.end - 1 / local2d.fps, original.start + dt)) };
-      else next = { ...original, end: Math.min(local2d.duration, Math.max(original.start + 1 / local2d.fps, original.end + dt)) };
+      if (edge === 'move') { const d = Math.max(-original.start, Math.min(comp.duration - original.end, dt)); next = { start: original.start + d, end: original.end + d }; }
+      else if (edge === 'start') next = { ...original, start: Math.max(0, Math.min(original.end - 1 / comp.fps, original.start + dt)) };
+      else next = { ...original, end: Math.min(comp.duration, Math.max(original.start + 1 / comp.fps, original.end + dt)) };
       setLayerPreview({ id: layer.id, ...next });
     };
     const up = () => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setLayerPreview(null);
       const start = Math.round(next.start * 10000) / 10000, end = Math.round(next.end * 10000) / 10000;
-      if (Math.abs(start - original.start) > 0.0001 || Math.abs(end - original.end) > 0.0001) model.dispatch([edge === 'move' ? { type: 'move_local_layer', comp: local2d.id, layer: layer.id, delta: Math.round((start - original.start) * 10000) / 10000 } : { type: 'set_local_layer_range', comp: local2d.id, layer: layer.id, start, end }], edge === 'move' ? 'переместить слой' : 'подрезать слой');
+      if (Math.abs(start - original.start) > 0.0001 || Math.abs(end - original.end) > 0.0001) model.dispatch([edge === 'move' ? { type: 'move_local_layer', comp: comp.id, layer: layer.id, delta: Math.round((start - original.start) * 10000) / 10000 } : { type: 'set_local_layer_range', comp: comp.id, layer: layer.id, start, end }], edge === 'move' ? 'переместить слой' : 'подрезать слой');
+    };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+  };
+  /** Звук композиции двигают за полоску; связанный с видео едет вместе с его слоем. */
+  const dragSound = (e: React.MouseEvent, a: LocalAudioT) => {
+    if (!comp || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    if (a.link) { if (shot) model.select({ kind: 'layer', shot: shot.id, id: a.link }); return; }
+    const from = e.clientX, at = (ev: MouseEvent) => Math.max(-a.in, Math.min(comp.duration - a.in - 1 / comp.fps, a.offset + (ev.clientX - from) / model.zoom));
+    const move = (ev: MouseEvent) => setSoundPreview({ id: a.id, offset: at(ev) });
+    const up = (ev: MouseEvent) => {
+      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setSoundPreview(null);
+      const offset = Math.round(at(ev) * 10000) / 10000;
+      if (Math.abs(offset - a.offset) > 0.0001) model.dispatch([{ type: 'set_local_audio', comp: comp.id, clip: a.id, offset }], 'сдвиг звука композиции');
     };
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
   };
@@ -507,13 +523,18 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
               onContextMenu={(e) => { if (r.kind === 'layer' && r.layer && shot) model.openMenu(e, 'layer', { kind: 'layer', shot: shot.id, id: r.layer.id }); else model.openMenu(e, 'sceneTimeline'); }}
               onDoubleClick={() => { if (r.kind === 'param' && r.path) model.openGraph(r.path); else if (r.layer) openNested(r.layer); }}
               title={r.kind === 'param' ? 'Клик — выбрать для graph editor, двойной — открыть его' : r.kind === 'layer' && model.nestedOf(r.layer) ? 'Двойной клик — открыть композицию; Ctrl/Shift — выделить несколько' : undefined}>
-              {r.kind === 'layer' ? <><span className="caret"><ControlIcon name={model.expanded.has(r.layer!.id) ? 'down' : 'right'} size={12} /></span>{r.label}</> : r.kind === 'param' ? <span className="pname">{r.label}</span> : r.kind === 'hint' ? <span className="quiet pname">{r.label}</span> : r.label}
+              {r.kind === 'layer' ? <><span className="caret"><ControlIcon name={model.expanded.has(r.layer!.id) ? 'down' : 'right'} size={12} /></span>{r.label}</> : r.kind === 'param' ? <span className="pname">{r.label}</span> : r.kind === 'hint' ? <span className="quiet pname">{r.label}</span> : r.kind === 'sound' ? <span className="quiet">♪ {r.label}</span> : r.label}
             </div>
           ))}
         </div>
         <div className="scroller" ref={scroller} onContextMenu={(e) => model.openMenu(e, 'sceneTimeline')}
-          onDragOver={(e) => { if (local2d && e.dataTransfer.types.includes('application/x-innerlight-media')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }}
-          onDrop={(e) => { const id = e.dataTransfer.getData('application/x-innerlight-media'); if (!local2d || !id) return; e.preventDefault(); const t = Math.max(0, (e.clientX - e.currentTarget.getBoundingClientRect().left + e.currentTarget.scrollLeft) / model.zoom); model.placeLibraryMedia(id, { t, track: '' }); }}>
+          onDragOver={(e) => { if (comp && isMediaDrag(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }}
+          onDrop={(e) => {
+            if (!comp || !isMediaDrag(e.dataTransfer)) return;
+            e.preventDefault(); e.stopPropagation();
+            const box = e.currentTarget.getBoundingClientRect();
+            void model.dropIntoComposition(e.dataTransfer, (e.clientX - box.left + e.currentTarget.scrollLeft) / model.zoom);
+          }}>
           <div className="content" style={{ width, height }}>
             <canvas className="bg" ref={canvas} />
             <div className="layer" style={{ width, height }}>
@@ -525,14 +546,20 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
                 if (r.kind === 'layer' && r.layer && shot) {
                   // сводка ключей слоя
                   const all = Object.values(r.layer.params).flatMap((p) => p.keys).concat(r.layer.stack.flatMap((i) => Object.values(i.params).flatMap((p) => p.keys)));
-                  const range = layerPreview?.id === r.layer.id ? layerPreview : r.layer.localRange ?? { start: 0, end: local2d?.duration ?? 0 };
+                  const range = layerPreview?.id === r.layer.id ? layerPreview : r.layer.localRange ?? { start: 0, end: comp?.duration ?? 0 };
                   return <Fragment key={r.id}>
-                    {local2d && <div className={`local-layer-block ${model.isSelected(layerRef(r.layer)) ? 'selected' : ''}`} role="button" aria-label={`Интервал слоя ${r.layer.name}`} style={{ left: x(range.start), width: x(range.end - range.start), top: top[r.id]! + 3 }} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'move')}
+                    {comp && (local2d || r.layer.localRange) && <div className={`local-layer-block ${model.isSelected(layerRef(r.layer)) ? 'selected' : ''}`} role="button" aria-label={`Интервал слоя ${r.layer.name}`} style={{ left: x(range.start), width: x(range.end - range.start), top: top[r.id]! + 3 }} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'move')}
                       onDoubleClick={() => openNested(r.layer!)} onContextMenu={(e) => model.openMenu(e, 'layer', layerRef(r.layer!))}>
                       <span className="local-layer-edge left" aria-label={`Начало слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'start')} />{r.layer.name}<span className="local-layer-edge right" aria-label={`Конец слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'end')} />
                     </div>}
                     {all.map((k, i) => <span key={`${r.id}:${i}`} className="kdot" style={{ left: x(resolveTime(tc, k.time)), top: top[r.id]! + (local2d ? 15 : 9) }} />)}
                   </Fragment>;
+                }
+                if (r.kind === 'sound' && r.sound && comp) {
+                  const a = r.sound, from = (soundPreview?.id === a.id ? soundPreview.offset : a.offset) + a.in, len = a.dur ?? Math.max(0, (model.fileDur(a.file) ?? comp.duration) - a.in);
+                  const left = Math.max(0, from), right = Math.min(comp.duration, from + len);
+                  return <div key={r.id} className={`local-sound-block ${a.muted ? 'muted' : ''} ${a.link ? 'linked' : ''}`} role="button" aria-label={`Звук ${a.name}`} title={a.link ? 'Звук видео: едет вместе со слоем' : 'Звук композиции: тяни, чтобы сдвинуть'}
+                    style={{ left: x(left), width: x(Math.max(0, right - left)), top: top[r.id]! + 3 }} onMouseDown={(e) => dragSound(e, a)}>{a.name}</div>;
                 }
                 if (r.kind !== 'param' || !r.param || !r.path) return null;
                 const path = r.path;

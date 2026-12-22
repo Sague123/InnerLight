@@ -196,16 +196,16 @@ export function Browser({ model }: { model: AppModel }) {
   };
 
   const audioRow = (asset: { ref: string; name: string; file: string }, depth: number): React.ReactNode => (
-    <div key={asset.ref} className={rowCls(asset.ref, view === 'tiles' ? 'card' : '')} style={{ '--depth': depth } as CSSProperties} data-ref={asset.ref} data-kind="audio" role="treeitem" aria-selected={activeKey === asset.ref} draggable={!model.activeComposition} onDragStart={(e) => dragItems(e, [asset.ref])}
+    <div key={asset.ref} className={rowCls(asset.ref, view === 'tiles' ? 'card' : '')} style={{ '--depth': depth } as CSSProperties} data-ref={asset.ref} data-kind="audio" role="treeitem" aria-selected={activeKey === asset.ref} draggable onDragStart={(e) => dragItems(e, [asset.ref])}
       onClick={() => pickRow(asset.ref)}
       onContextMenu={(e) => { pickRow(asset.ref); open(e, asset.name, [
-        { label: 'На аудиодорожку', disabled: !!model.activeComposition, run: choose(() => model.placeLibraryAudio({ file: asset.file, name: asset.name })) }, '-', copyEntry(asset.ref), '-', ...moveEntries([asset.ref]),
+        { label: model.activeComposition ? 'В прекомп' : 'На аудиодорожку', run: choose(() => model.placeLibraryAudio({ file: asset.file, name: asset.name })) }, '-', copyEntry(asset.ref), '-', ...moveEntries([asset.ref]),
       ]); }}
       title={`${asset.name}${model.fileDur(asset.file) ? `\n${fmtDur(model.fileDur(asset.file)!)}` : ''}\n${isLinkedFile(asset.file) ? `ссылка на файл: ${asset.file}` : `в проекте: ${asset.file}`}`}>
       {view === 'tiles' ? tileThumb(undefined, 'wave') : <>{lead(null)}<Glyph name="wave" /></>}
       <span className="br-name">{asset.name}</span>
       {missing(asset.file) && <small className="quiet">нет файла</small>}
-      <button className="br-add" disabled={!!model.activeComposition} title={model.activeComposition ? 'Аудио в композиции пока не поддерживается' : undefined} aria-label={`Добавить ${asset.name} на аудиодорожку`} onClick={(e) => { e.stopPropagation(); void model.placeLibraryAudio({ file: asset.file, name: asset.name }); }}>На аудио</button>
+      <button className="br-add" title={model.activeComposition ? 'Добавить звук в открытую композицию' : undefined} aria-label={model.activeComposition ? `Добавить ${asset.name} в прекомп` : `Добавить ${asset.name} на аудиодорожку`} onClick={(e) => { e.stopPropagation(); void model.placeLibraryAudio({ file: asset.file, name: asset.name }); }}>{model.activeComposition ? 'В прекомп' : 'На аудио'}</button>
     </div>
   );
 

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
 import { createProject } from '../src/core/defaults.js';
+import { playClips } from '../src/core/varispeed.js';
 import { Store } from '../src/core/store.js';
 import { evaluate, frameShot } from '../src/core/evaluate.js';
 import { migrate } from '../src/core/migrate.js';
@@ -97,4 +98,37 @@ it('добавляет медиа только в локальную компо�
  expect(s.undo().ok).toBe(true); expect(s.doc.compositions[0]!.layers[0]!.localRange).toEqual({start:2,end:4});
  const dir=await mkdtemp(path.join(os.tmpdir(),'inner-media-comp-'));
  try { await saveProject(dir,s.doc,0); const loaded=await loadProject(dir); expect(loaded.doc.compositions).toEqual(s.doc.compositions); } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+it('кладёт медиа и звук в 3D-композицию одной записью; звук видео едет за слоем', () => {
+  const s = new Store(createProject({ duration: 12, fps: 30 }));
+  const run = (...commands: unknown[]) => { const r = s.dispatch({ author: 'user', commands }); expect(r.ok, r.ok ? '' : r.error.message).toBe(true); };
+  run({ type: 'add_media', media: { id: 'v', name: 'Видео', file: 'v.mp4', kind: 'video', w: 640, h: 360, dur: 2, fps: 30, alpha: false, audio: true } },
+    { type: 'add_composition', id: 'c', name: 'Сцена', kind: '3d', duration: 6 }, { type: 'add_composition', id: 'flat', name: 'Плоская', kind: '2d', duration: 6 },
+    { type: 'add_local_layer', comp: 'c', layer: { id: 'txt', type: 'text3d', name: 'Текст' } },
+    { type: 'set_keys', target: 'compositions/c/layers/txt/params/scale', keys: [{ time: { s: 0 }, v: 1 }, { time: { s: 2 }, v: 2 }] },
+    { type: 'add_shot', id: 's', name: 'Сцена', start: { s: 2 }, end: { s: 8 }, comp: 'c' });
+  const comp = () => s.doc.compositions[0]!, before = structuredClone(s.doc);
+  run({ type: 'add_local_media', comp: 'c', media: 'v', start: 1, space: 'scene', sound: true });
+  const layer = comp().layers.at(-1)!, sound = comp().audio![0]!;
+  expect(comp().layers.slice(0, -1)).toEqual(before.compositions[0]!.layers);
+  expect([layer.params.space!.value, layer.localRange, layer.localOrigin]).toEqual(['scene', { start: 1, end: 3 }, 1]);
+  expect(sound).toMatchObject({ file: 'v.mp4', offset: 1, dur: 2, link: layer.id });
+  expect(playClips(s.doc).map((c) => [c.file, c.offset, c.dur])).toEqual([['v.mp4', 3, 2]]);
+  run({ type: 'move_local_layer', comp: 'c', layer: layer.id, delta: 0.5 });
+  expect(comp().audio![0]!.offset).toBe(1.5);
+  expect(s.undo().ok && s.undo().ok).toBe(true);
+  expect(s.doc).toEqual(before); // один Undo на бросок: и слой, и звук, и сам список звуков
+
+  run({ type: 'add_local_audio', comp: 'c', clip: { name: 'Удар', file: 'hit.wav', offset: 0.5, dur: 1 } });
+  run({ type: 'set_local_audio', comp: 'c', clip: comp().audio![0]!.id, offset: 2 });
+  expect(playClips(s.doc).map((c) => [c.file, c.offset])).toEqual([['hit.wav', 4]]);
+  const ok = structuredClone(s.doc);
+  for (const bad of [
+    { type: 'add_local_audio', comp: 'c', clip: { name: 'x', file: 'x.wav', offset: 6 } },
+    { type: 'add_local_audio', comp: 'c', clip: { name: 'x', file: 'x.wav', offset: 0, link: 'нет' } },
+    { type: 'add_local_media', comp: 'flat', media: 'v', start: 0, space: 'scene' },
+    { type: 'add_local_media', comp: 'c', media: 'v', start: 6 },
+  ]) expect(s.dispatch({ author: 'user', commands: [bad] }).ok).toBe(false);
+  expect(s.doc).toEqual(ok);
 });

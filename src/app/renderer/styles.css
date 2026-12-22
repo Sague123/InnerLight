@@ -257,6 +257,10 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); tex
 .local-layer-block.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: #344a5d; }
 .timeline.local-2d .local-layer-block { height: 30px; display: flex; align-items: center; }
 .composition-setting { display: grid; grid-template-columns: minmax(0,1fr) minmax(90px,1fr); align-items: center; gap: 8px; margin: 4px 0; color: var(--text2); font-size: 12px; }
+/* звук композиции: полоска другого цвета; связанный с видео не двигают отдельно */
+.local-sound-block { position: absolute; height: 20px; overflow: hidden; background: #3d5a4c; border: 1px solid #6d9180; border-radius: 3px; color: #e5e8eb; padding: 1px 9px; white-space: nowrap; cursor: grab; user-select: none; }
+.local-sound-block.linked { cursor: pointer; border-style: dashed; }
+.local-sound-block.muted { opacity: 0.5; }
 .local-layer-edge { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
 .local-layer-edge.left { left: 0; } .local-layer-edge.right { right: 0; }
 .kf.hold { border-radius: 0; background: #9aa0aa; }

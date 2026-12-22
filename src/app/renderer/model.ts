@@ -3,7 +3,7 @@ import { copyParameters, pasteParameters, pasteStack, type AnimationClipboard } 
 import { defaultParams } from '../../core/defaults.js';
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
 import type { Sensitivity } from '../../core/analysis/onsets.js';
-import type { LayerT, ProjectDoc } from '../../core/schema.js';
+import type { LayerT, LocalCompositionT, ProjectDoc } from '../../core/schema.js';
 import { collectIds, Store, type JournalEntry } from '../../core/store.js';
 import { isLinkedFile } from '../../core/media.js';
 import type { InnerlightApi, OpenedProject } from '../preload/preload.js';
@@ -14,7 +14,7 @@ import type { ValueT } from '../../core/schema.js';
 import type { ClaudeSession } from './claude/session.js';
 import { compAsShot, paramRef, previewDoc } from './params.js';
 import { newFolderName } from './browser.js';
-import { fadeClip, freeAudioTrack, mediaPlacement, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
+import { fadeClip, freeAudioTrack, isAudioPath, mediaPlacement, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
 import { clipSpan } from '../../core/audio.js';
 import { loopTarget, playStart, rangeOf } from '../../core/range.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
@@ -1205,9 +1205,10 @@ export class AppModel {
     const files = got.filter((g): g is Extract<typeof g, { info: unknown }> => 'info' in g);
     if (paths?.length && !got.length) this.toast('Это не фото и не видео: подходят PNG, JPG, WEBP, HEIC, AVIF, GIF, MP4, MOV, WEBM, MKV', 'error');
     if (!files.length) return;
-    const before = doc0.comp.duration;
+    const before = doc0.comp.duration, comp = libraryOnly ? null : this.composition, inComp: unknown[] = [];
     let t = r4(Math.max(0, at?.t ?? this.time));
     let selected: { kind: 'layer'; shot: string; id: string } | null = null;
+    const mediaIds: string[] = [];
     for (const f of files) {
       const info = { ...f.info };
       // фото: размер после поворота по EXIF (как его покажет браузер); GIF: длина по кадрам декодера
@@ -1216,7 +1217,7 @@ export class AppModel {
         if (info.kind === 'gif') { const g = await decodeGif(await this.api.readMedia(dir, f.file)); info.dur = g.ends[g.ends.length - 1]! || info.dur; for (const b of g.frames) b.close(); }
       } catch { /* остаётся то, что сказал FFmpeg */ }
       const doc = this.doc!;
-      const taken = collectIds(doc);
+      const taken = new Set([...collectIds(doc), ...mediaIds]);
       const fresh = (p: string) => { let n = 1; while (taken.has(`${p}${n}`)) n++; taken.add(`${p}${n}`); return `${p}${n}`; };
       const mediaId = fresh('m'), layerId = fresh('l');
       const len = info.kind === 'image' ? 1 : Math.max(1 / doc.comp.fps, r4(info.dur ?? 1));
@@ -1225,6 +1226,8 @@ export class AppModel {
         if (!doc.media.some((item) => item.file === f.file)) this.dispatch(cmds, `импорт ${f.name}`);
         continue;
       }
+      // открыта композиция — файлы становятся её слоями, все одной записью истории
+      if (comp) { mediaIds.push(mediaId); inComp.push(...cmds, this.#compMedia(comp, mediaId, t)); continue; }
       const layer = { id: layerId, type: 'media', name: f.name, source: `media:${mediaId}`, params: { ...(info.kind === 'gif' ? { end: 'loop' } : {}), ...(into === 'scene' ? { space: 'scene' } : {}) } };
       const here = into ? this.shotHere(t) : undefined;
       if (here) {
@@ -1248,6 +1251,7 @@ export class AppModel {
       selected = { kind: 'layer', shot: shotId, id: layerId };
       t = r4(place.end); // несколько файлов — друг за другом
     }
+    if (inComp.length) return this.#intoComp(comp!, inComp, files.length === 1 ? `медиа ${files[0]!.name}` : `медиа (${files.length})`);
     void this.loadAudio();
     this.media?.load(this.doc!);
     if (selected) this.select(selected);
@@ -1256,9 +1260,40 @@ export class AppModel {
     this.changed();
   }
 
+  /** Команда «файл библиотеки — слоем в композицию»: в 3D — плоскостью в сцене, как при броске во вьюпорт шота; звук видео — вместе с ним. */
+  #compMedia(comp: LocalCompositionT, media: string, start: number) {
+    return { type: 'add_local_media', comp: comp.id, media, start: Math.max(0, start), sound: true, ...(comp.kind === '3d' ? { space: 'scene' } : {}) };
+  }
+  /** Одна запись истории с новыми слоями или звуком композиции; последний новый слой выделяется. */
+  #intoComp(comp: LocalCompositionT, cmds: unknown[], label: string) {
+    const had = new Set(comp.layers.map((l) => l.id));
+    if (!this.dispatch(cmds, label)) return;
+    void this.loadAudio();
+    this.media?.load(this.doc!);
+    const added = this.doc!.compositions.find((c) => c.id === comp.id)?.layers.filter((l) => !had.has(l.id)).at(-1), shot = this.compositionShot;
+    if (added && shot && this.activeComposition === comp.id) this.select({ kind: 'layer', shot, id: added.id });
+    this.changed();
+  }
+  /** Звук — в открытую композицию: с момента start её времени. Композиция не удлиняется: от её длины зависят все экземпляры. */
+  #compAudio(comp: LocalCompositionT, files: { name: string; file: string }[], start: number) {
+    const doc = this.doc!, t = r4(Math.max(0, start));
+    let cut = false;
+    const cmds = files.flatMap((f) => {
+      const len = this.audio.duration(f.file) || undefined;
+      if (len && t + len > comp.duration + 1e-3) cut = true;
+      return [
+        ...(doc.audioAssets.some((a) => a.file === f.file) ? [] : [{ type: 'add_audio_asset', asset: { name: f.name, file: f.file } }]),
+        { type: 'add_local_audio', comp: comp.id, clip: { name: f.name, file: f.file, offset: t, ...(len ? { dur: r4(len) } : {}) } },
+      ];
+    });
+    this.#intoComp(comp, cmds, files.length === 1 ? `аудио ${files[0]!.name}` : `аудио (${files.length})`);
+    if (cut) this.toast(`Звук длиннее композиции «${comp.name}»: после её конца он не слышен`, 'info');
+  }
+
   async importAudio(paths?: string[], at?: { t: number; track?: string }, libraryOnly = false) {
     const dir = this.project?.dir;
     if (!dir) return;
+    const comp = this.composition;
     const files = await this.api.importAudio(dir, paths, this.doc?.settings.media ?? 'link');
     if (paths?.length && !files.length) this.toast('Это не аудио: подходят WAV, MP3, M4A, AAC, FLAC, OGG, OPUS, AIFF', 'error');
     if (!files.length) return;
@@ -1270,6 +1305,7 @@ export class AppModel {
       try { await this.audio.load(f.file, () => this.api.readMedia(dir, f.file)); }
       catch (e) { this.toast(`Не удалось прочитать «${f.name}»: ${(e as Error).message}`, 'error'); }
     }
+    if (comp) return this.#compAudio(comp, files, at?.t ?? this.time);
     const before = this.doc!.comp.duration;
     let t = at ? Math.max(0, at.t) : null;
     for (const f of files) {
@@ -1296,11 +1332,11 @@ export class AppModel {
   }
 
   async placeLibraryAudio(asset: { file: string; name: string }, at?: { t: number; track: string }) {
-    if (this.activeComposition) { this.toast('Аудио в композициях пока не поддерживается', 'error'); return; }
-    const doc = this.doc, dir = this.project?.dir;
+    const doc = this.doc, dir = this.project?.dir, comp = this.composition;
     if (!doc || !dir) return;
     try { await this.audio.load(asset.file, () => this.api.readMedia(dir, asset.file)); }
     catch (e) { this.toast(`Не удалось прочитать «${asset.name}»: ${(e as Error).message}`, 'error'); return; }
+    if (comp) return this.#compAudio(comp, [asset], at?.t ?? this.time);
     const len = this.audio.duration(asset.file) || undefined;
     const start = Math.max(0, at?.t ?? this.time);
     if (at && len && !trackFree(doc, at.track, start, start + len, null, (x) => (x ? this.audio.duration(x) || undefined : undefined))) { this.toast('На аудиодорожке занято', 'error'); return; }
@@ -1313,12 +1349,8 @@ export class AppModel {
   placeLibraryMedia(id: string, at?: { t: number; track: string }) {
     const doc = this.doc, media = doc?.media.find((m) => m.id === id);
     if (!doc || !media) return;
-    if (this.activeComposition) {
-      const comp = doc.compositions.find((c) => c.id === this.activeComposition);
-      if (comp?.kind !== '2d') { this.toast('Добавление медиа в 3D-композицию пока не поддержано', 'error'); return; }
-      this.dispatch([{ type: 'add_local_media', comp: comp.id, media: id, start: at?.t ?? this.time }], `медиа ${media.name}`);
-      return;
-    }
+    const comp = this.composition;
+    if (comp) return this.#intoComp(comp, [this.#compMedia(comp, id, at?.t ?? this.time)], `медиа ${media.name}`);
     const len = media.kind === 'image' ? 1 : Math.max(1 / doc.comp.fps, media.dur ?? 1);
     const place = mediaPlacement(doc, at?.t ?? this.time, len, at?.track ?? this.activeVideoTrack);
     if (at && (place.track !== at.track || Math.abs(place.start - at.t) > 0.0001)) { this.toast('На видеодорожке занято', 'error'); return; }
@@ -1333,6 +1365,18 @@ export class AppModel {
     cmds.push({ type: 'add_layer', shot, layer: { type: 'media', name: media.name, source: `media:${media.id}`, params: media.kind === 'gif' ? { end: 'loop' } : {} } });
     if (media.kind === 'video' && media.audio) cmds.push({ type: 'add_audio', clip: { name: media.name, file: media.file, role: 'sfx', offset: r4(place.start), dur: r4(len), link: shot } });
     if (this.dispatch(cmds, `медиа ${media.name}`)) { void this.loadAudio(); this.media?.load(this.doc!); }
+  }
+
+  /** Бросили файлы или строку браузера в открытую композицию. t — момент её времени (без него — плейхед). */
+  async dropIntoComposition(data: DataTransfer, t?: number) {
+    const at = t === undefined ? undefined : { t: Math.max(0, t), track: '' };
+    const media = data.getData('application/x-innerlight-media'), sound = data.getData('application/x-innerlight-audio');
+    const files = [...data.files].map((f) => window.innerlight.pathForFile(f)).filter(Boolean);
+    if (media) return this.placeLibraryMedia(media, at);
+    if (sound) { const a = [...this.doc!.audioAssets, ...this.doc!.audio].find((x) => x.file === sound); return this.placeLibraryAudio({ file: sound, name: a?.name ?? sound }, at); }
+    const audio = files.filter(isAudioPath), rest = files.filter((f) => !isAudioPath(f));
+    if (audio.length) await this.importAudio(audio, at);
+    if (rest.length) await this.importMedia(rest, at, 'scene');
   }
 
   /* ─── файл клипа ─── */

@@ -291,6 +291,8 @@ export function freeAudioTrack(doc: ProjectDoc, a: number, b: number, fileDur: (
 }
 
 /** Звук по расширению: такие файлы — на аудиодорожки, остальные — как медиа. */
+/** Тянут файлы или одну строку браузера с медиа или звуком. */
+export const isMediaDrag = (d: { types: readonly string[] }) => d.types.some((t) => t === 'Files' || t === 'application/x-innerlight-media' || t === 'application/x-innerlight-audio');
 export const isAudioPath = (p: string) => /\.(wav|mp3|m4a|aac|flac|ogg|oga|opus|aif|aiff)$/i.test(p);
 
 /** Подпись времени шота на клипе: «50%», «~%» (кривая скорости), «ремап»; пусто — 100 %. */

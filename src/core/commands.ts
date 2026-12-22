@@ -3,11 +3,11 @@ import { makeInstance, makeLayer, makeParam, makeShot } from './defaults.js';
 import { getAt, type Patch, type Path } from './patch.js';
 import { checkExpr } from './expr.js';
 import { evalContext, evaluateParam, shotSceneTime, timeWarp } from './evaluate.js';
-import { getSpec, isAnimatable, TIME_MODES, type NodeKind, type ParamSpec } from './registry.js';
+import { getSpec, isAnimatable, MEDIA_SPACES, TIME_MODES, type NodeKind, type ParamSpec } from './registry.js';
 import { remapToSpeed, speedToRemap, type PlainKey } from './timewarp.js';
 import {
   Analysis, Ease, Handle, nestedIds, NumList, Id, MacroDrive, MarkerTime, NoteStatus, TimeRef, Value,
-  type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type LocalCompositionT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
+  type AuthorT, type BehaviorT, type InstanceT, type KeyT, type LayerT, type LocalAudioT, type LocalCompositionT, type ParamT, type ProjectDoc, type ShotT, type TimeRefT,
 } from './schema.js';
 import { resolveTime, shiftTime, timeContext } from './time.js';
 import { PARTICLE_COMMAND_SCHEMAS } from './particle-system.js';
@@ -65,7 +65,8 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_local_layer_range'), comp: Id, layer: Id, start: z.number().min(0), end: z.number().positive() }).strict(),
   z.object({ type: z.literal('move_local_layer'), comp: Id, layer: Id, delta: z.number() }).strict(),
   z.object({ type: z.literal('add_local_layer'), comp: Id, layer: z.object({ id: Id.optional(), type: z.enum(LOCAL_LAYER_TYPES), name: z.string().max(200), params: Values.optional(), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional(), start: z.number().min(0).optional(), end: z.number().positive().optional() }).strict(), index: z.number().int().min(0).optional() }).strict(),
-  z.object({ type: z.literal('add_local_media'), comp: Id, media: Id, start: z.number().min(0) }).strict(),
+  /** space: scene — плоскостью в 3D-сцене в исходном размере (по умолчанию — вписать в кадр); sound — вместе со звуком видео, связанным со слоем. */
+  z.object({ type: z.literal('add_local_media'), comp: Id, media: Id, start: z.number().min(0), space: z.enum(MEDIA_SPACES).optional(), sound: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('remove_local_layer'), comp: Id, layer: Id }).strict(),
   z.object({ type: z.literal('move_local_layer_order'), comp: Id, layer: Id, index: z.number().int().min(0) }).strict(),
   z.object({ type: z.literal('set_local_layer'), comp: Id, layer: Id, name: z.string().max(200).optional(), enabled: z.boolean().optional(), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional() }).strict(),
@@ -91,8 +92,9 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('add_composition'), id: Id.optional(), name: z.string().min(1).max(200), kind: z.enum(['2d', '3d']), w: z.number().int().min(16).max(8192).optional(), h: z.number().int().min(16).max(8192).optional(), fps: z.number().positive().max(240).optional(), duration: z.number().positive().max(3600).optional(), background: z.string().max(100).optional(), camera: z.boolean().optional() }).strict(),
   /** Удалить композицию, на которую никто не ссылается. */
   z.object({ type: z.literal('remove_composition'), comp: Id }).strict(),
-  /** Звук внутри композиции (попадает туда вместе с клипами). */
-  z.object({ type: z.literal('set_local_audio'), comp: Id, clip: Id, name: z.string().max(200).optional(), file: z.string().min(1).max(4096).optional(), gain: z.number().min(0).max(4).optional(), muted: z.boolean().optional(), fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional() }).strict(),
+  /** Звук внутри композиции: offset — где во времени композиции стоит начало файла, link — слой «Медиа» с тем же файлом. */
+  z.object({ type: z.literal('add_local_audio'), comp: Id, clip: z.object({ id: Id.optional(), name: z.string().max(200), file: z.string().min(1).max(4096), role: z.enum(['music', 'sfx', 'voice']).optional(), offset: z.number(), in: z.number().min(0).optional(), dur: z.number().positive().nullable().optional(), gain: z.number().min(0).max(4).optional(), link: Id.nullable().optional() }).strict() }).strict(),
+  z.object({ type: z.literal('set_local_audio'), comp: Id, clip: Id, name: z.string().max(200).optional(), offset: z.number().optional(), file: z.string().min(1).max(4096).optional(), gain: z.number().min(0).max(4).optional(), muted: z.boolean().optional(), fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional() }).strict(),
   z.object({ type: z.literal('remove_local_audio'), comp: Id, clip: Id }).strict(),
   z.object({ type: z.literal('extract_composition'), shot: Id, id: Id.optional(), kind: z.enum(['2d', '3d']) }).strict(),
   z.object({ type: z.literal('remove_shot'), shot: Id }).strict(),
@@ -585,6 +587,15 @@ function removeClip(doc: ProjectDoc, id: string): Patch[] {
   return patches;
 }
 
+/** Звук композиции со значениями по умолчанию. */
+function localSound(id: string, c: { name: string; file: string; offset: number; role?: LocalAudioT['role'] | undefined; in?: number | undefined; dur?: number | null | undefined; gain?: number | undefined; link?: string | null | undefined }): LocalAudioT {
+  return { id, name: c.name, file: c.file, role: c.role ?? 'sfx', offset: c.offset, in: c.in ?? 0, dur: c.dur ?? null, gain: c.gain ?? 1, muted: false, fadeIn: 0, fadeOut: 0, link: c.link ?? null };
+}
+/** Дописать звук в композицию (списка в документе может не быть). */
+const addSound = (comp: LocalCompositionT, clip: LocalAudioT): Patch => (comp.audio
+  ? { op: 'insert', path: P('compositions', comp.id, 'audio'), index: comp.audio.length, value: clip }
+  : { op: 'set', path: P('compositions', comp.id, 'audio'), value: [clip] });
+
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   if (isParticleCommand(cmd)) return compileParticle(doc, cmd, ctx);
   if (isPrecompose(cmd)) return compilePrecompose(doc, cmd, ctx);
@@ -596,11 +607,18 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const start = Math.round(cmd.start * comp.fps) / comp.fps;
       if (start >= comp.duration) throw new CommandError('invalid', 'Медиа за пределами композиции');
       const length = media.kind === 'image' ? 1 : Math.max(1 / comp.fps, media.dur ?? 1);
-      const layer = makeLayer(ctx.newId('l'), 'media', media.name, { fit: 'fit', ...(media.kind === 'gif' ? { end: 'loop' } : {}) });
+      if (cmd.space === 'scene' && comp.kind !== '3d') throw new CommandError('invalid', 'в 2D-композиции нет 3D-сцены');
+      const layer = makeLayer(ctx.newId('l'), 'media', media.name, { ...(cmd.space === 'scene' ? { space: 'scene' } : { fit: 'fit' }), ...(media.kind === 'gif' ? { end: 'loop' } : {}) });
       layer.source = `media:${media.id}`;
       layer.localRange = { start, end: Math.min(comp.duration, start + length) };
       layer.localOrigin = start;
-      return { patches: [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: comp.layers.length, value: layer }], touched: [], created: [`compositions/${comp.id}/layers/${layer.id}`], where: { global: true } };
+      const patches: Patch[] = [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: comp.layers.length, value: layer }], created = [`compositions/${comp.id}/layers/${layer.id}`];
+      if (cmd.sound && media.kind === 'video' && media.audio) {
+        const clip = localSound(ctx.newId('a'), { name: media.name, file: media.file, offset: start, dur: length, link: layer.id });
+        patches.push(addSound(comp, clip));
+        created.push(`compositions/${comp.id}/audio/${clip.id}`);
+      }
+      return { patches, touched: [], created, where: { global: true } };
     }
     /* ─── клип ─── */
     case 'add_local_layer': {
@@ -675,6 +693,8 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         { op: 'set', path: [...base, 'localRange'], value: { start, end } },
         { op: 'set', path: [...base, 'localOrigin'], value: round((layer.localOrigin ?? 0) + cmd.delta) },
         ...params.filter(({p}) => p.keys.length).map(({p,path}) => ({ op: 'set' as const, path: [...path, 'keys'], value: p.keys.map((key) => ({ ...key, time: shiftTime(tc, key.time, cmd.delta) })) })),
+        // связанный звук едет вместе с картинкой, как у клипов на монтаже
+        ...(comp.audio ?? []).filter((a) => a.link === layer.id).map((a) => ({ op: 'set' as const, path: P('compositions', comp.id, 'audio', a.id, 'offset'), value: round(a.offset + cmd.delta) })),
       ];
       return { patches, touched: patches.map((p) => p.path.join('/')), where: { global: true } };
     }
@@ -737,12 +757,19 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       if (used.length) throw new CommandError('conflict', `композицию «${comp.name}» используют: ${used.map((x) => `«${x.name}»`).join(', ')}`);
       return { patches: [{ op: 'remove', path: P('compositions'), index: doc.compositions.indexOf(comp) }, ...ownerCleanup(doc, `compositions/${comp.id}`)], touched: [], where: { global: true } };
     }
+    case 'add_local_audio': {
+      const comp = compOf(doc, cmd.comp);
+      if (cmd.clip.offset + (cmd.clip.in ?? 0) >= comp.duration) throw new CommandError('invalid', 'звук за пределами композиции');
+      if (cmd.clip.link && !comp.layers.some((l) => l.id === cmd.clip.link)) throw new CommandError('not_found', `слой «${cmd.clip.link}» в композиции не найден`);
+      const clip = localSound(cmd.clip.id ?? ctx.newId('a'), cmd.clip);
+      return { patches: [addSound(comp, clip)], touched: [], created: [`compositions/${comp.id}/audio/${clip.id}`], where: { global: true } };
+    }
     case 'set_local_audio': case 'remove_local_audio': {
       const comp = compOf(doc, cmd.comp), index = comp.audio?.findIndex((a) => a.id === cmd.clip) ?? -1;
       if (index < 0) throw new CommandError('not_found', `звук «${cmd.clip}» в композиции не найден`);
       const base = P('compositions', comp.id, 'audio');
       if (cmd.type === 'remove_local_audio') return { patches: [{ op: 'remove', path: base, index }, ...ownerCleanup(doc, `compositions/${comp.id}/audio/${cmd.clip}`)], touched: [], where: { global: true } };
-      const patches: Patch[] = (['name', 'file', 'gain', 'muted', 'fadeIn', 'fadeOut'] as const).flatMap((k) => (cmd[k] !== undefined ? [{ op: 'set' as const, path: [...base, cmd.clip, k], value: cmd[k] }] : []));
+      const patches: Patch[] = (['name', 'file', 'offset', 'gain', 'muted', 'fadeIn', 'fadeOut'] as const).flatMap((k) => (cmd[k] !== undefined ? [{ op: 'set' as const, path: [...base, cmd.clip, k], value: cmd[k] }] : []));
       if (!patches.length) throw new CommandError('empty', 'нет изменений звука');
       return { patches, touched: [`compositions/${comp.id}/audio/${cmd.clip}`], where: { global: true } };
     }

@@ -12,7 +12,7 @@ import { Grid, type GridPlane } from '../render/grid.js';
 import { NavControls, OrthoNav } from '../render/nav-controls.js';
 import { handleCommand, handlePoint, keyMoveCommand, PathOverlay, sortedKeys } from '../render/path-edit.js';
 import { autoScale, QUALITY_SCALE, type PreviewQuality } from '../render/preview-cache.js';
-import { isAudioPath } from '../timeline-math.js';
+import { isAudioPath, isMediaDrag } from '../timeline-math.js';
 import { useModel } from './App.js';
 import { Icon } from './Icons.js';
 import { actualSize, clampFramePan, fitView, framePercent, wheelFactor, wheelIntent, zoomFrameAt, type FrameView } from '../frame-nav.js';
@@ -693,8 +693,10 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   const setQ = (v: PreviewQuality) => (primary ? model.setPreviewQuality(v) : model.setPaneQuality(index, v));
   return (
     <div className={`viewport ${multi && model.activePane === index ? 'active' : ''}`} ref={box} aria-label={`Вьюпорт ${index + 1}: ${viewName}`}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files') || (model.activeComposition && isMediaDrag(e.dataTransfer))) e.preventDefault(); }}
       onDrop={(e) => {
+        // открыта композиция — бросок попадает в неё, в плейхед
+        if (model.activeComposition) { e.preventDefault(); void model.dropIntoComposition(e.dataTransfer); return; }
         // во вьюпорт: фото и видео — плоскостью в 3D в шот под плейхедом (шота нет — новым шотом), звук — как обычно
         e.preventDefault();
         const paths = [...e.dataTransfer.files].map((f) => window.innerlight.pathForFile(f)).filter(Boolean);
