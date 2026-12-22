@@ -874,6 +874,26 @@ export class AppModel {
     this.dragDoc = copy;
     this.renderNow();
   }
+  /**
+   * Пипетка цвета (Chroma / Color Key / Despill): путь параметра цвета, пока она включена. Клик по кадру во вьюпорте записывает цвет слоя
+   * ДО этого эффекта одной записью истории (Undo возвращает прежний цвет); Esc или повторное нажатие кнопки выключают.
+   */
+  eyedropper: { path: string; label: string } | null = null;
+  toggleEyedropper(path: string, label: string) {
+    this.eyedropper = this.eyedropper?.path === path ? null : { path, label };
+    this.changed();
+  }
+  /** Клик пипетки по кадру: цвет приходит от вьюпорта (sRGB, 0…255) — пишем #RRGGBB одной командой. */
+  finishEyedropper(rgba: [number, number, number, number] | null): boolean {
+    const e = this.eyedropper;
+    if (!e) return false;
+    if (!rgba || rgba[3] < 8) { this.toast('Здесь у слоя прозрачно — выберите точку на его картинке', 'error'); return false; }
+    this.eyedropper = null;
+    const hex = `#${rgba.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+    const ok = this.commitParam(e.path, hex, `пипетка: ${e.label}`);
+    this.changed();
+    return ok;
+  }
   /** Правка пути во вьюпорте: ключи позиции и их пространственные ручки тянутся гизмо. */
   pathEdit = false;
   /** Что тянем в правке пути: ключ или его ручка (in — к предыдущему ключу, out — к следующему). */

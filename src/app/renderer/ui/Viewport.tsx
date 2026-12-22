@@ -5,6 +5,7 @@ import { cameraPose } from '../../../core/camera.js';
 import { evalContext, evaluate, frameShot, type Frame } from '../../../core/evaluate.js';
 import type { ProjectDoc, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
+import { parseEffectPath } from '../../../core/second-input.js';
 import type { AppModel, ViewKind } from '../model.js';
 import { paramRef } from '../params.js';
 import { FrameRenderer } from '../render/frame-renderer.js';
@@ -388,6 +389,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       ortho.updateMatrixWorld();
     };
 
+    /** Пипетка: кадр нужно построить заново (с пробой), а не взять из кэша готовых кадров. */
+    let skipCache = false;
     const draw = () => {
       const doc = model.renderDoc;
       if (!doc) return;
@@ -395,9 +398,9 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       // готовый кадр из пререндера — только в «Монтаже» (в «Сцене» поверх рисуется гизмо)
       // точный кадр Motion Blur (как в экспорте) — поверх живого, пока время и документ те же
       const exactBmp = primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' ? model.exactFor(t) : undefined;
-      if (exactBmp && showCached(exactBmp)) return;
-      if (primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) { if (model.temporalInfo) model.setTemporalInfo({ ...model.temporalInfo, cached: true }); return; }
-      showCached(undefined);
+      if (!skipCache && exactBmp && showCached(exactBmp)) return;
+      if (!skipCache && primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) { if (model.temporalInfo) model.setTemporalInfo({ ...model.temporalInfo, cached: true }); return; }
+      if (!skipCache) showCached(undefined);
       const frame = evaluate(doc, t);
       syncMedia(doc);
       const v = curView();
@@ -543,6 +546,23 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         return id ? { shot: shot.id, id } : null;
       } catch { return null; } // без WebGL выбрать нельзя — меню всё равно откроется
     };
+    /**
+     * Пипетка: клик по кадру → UV кадра (y вверх) из текущего положения канваса. Зум и сдвиг — CSS-преобразование канваса, поэтому его
+     * getBoundingClientRect уже учитывает их оба. Цвет берётся из слоя до эффекта (FxChain.probe), без тональной кривой, как у keyColor.
+     */
+    const eyedrop = (e: MouseEvent) => {
+      const eye = model.eyedropper, doc = model.renderDoc, at = eye ? parseEffectPath(eye.path) : null;
+      if (!eye || !doc || !at?.owner) { model.finishEyedropper(null); return; }
+      if (curView() !== 'camera') { model.toast('Пипетка работает в виде из камеры', 'error'); return; }
+      const r = el.getBoundingClientRect(), u = (e.clientX - r.left) / r.width, v = 1 - (e.clientY - r.top) / r.height;
+      if (u < 0 || u > 1 || v < 0 || v > 1) { model.toast('Кликните внутри кадра', 'error'); return; }
+      renderer.armProbe(at.owner, at.effect, u, v);
+      skipCache = true;
+      try { draw(); } finally { skipCache = false; }
+      model.finishEyedropper(renderer.takeProbe());
+    };
+    const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape' && model.eyedropper) { model.eyedropper = null; model.changed(); } };
+    window.addEventListener('keydown', onEsc);
     const onDown = (e: PointerEvent) => {
       if (model.activePane !== index) { model.activePane = index; model.changed(); }
       down = e.button === 0 && !e.altKey ? { x: e.clientX, y: e.clientY } : null;
@@ -562,6 +582,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       const moved = !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
       down = null;
       if (moved || e.button !== 0 || gizmo.dragging || (gizmo as unknown as { axis: string | null }).axis) return;
+      if (model.eyedropper) { eyedrop(e); return; }
       // правка пути: ключ или ручка под мышью
       if (model.mode === 'scene' && model.pathEdit) {
         const ray = new THREE.Raycaster();
@@ -644,7 +665,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       cubeEl?.removeEventListener('click', onCube);
       el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl); el.removeEventListener('contextmenu', noMenu); window.removeEventListener('keydown', onRKey, true);
       gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose(); pathOv.dispose();
-      window.removeEventListener('keydown', onAlt); window.removeEventListener('keyup', onAlt);
+      window.removeEventListener('keydown', onAlt); window.removeEventListener('keyup', onAlt); window.removeEventListener('keydown', onEsc);
       model.renderHooks.delete(draw);
       if (model.paneApi.get(index) === api) model.paneApi.delete(index);
       renderer.dispose();
@@ -687,7 +708,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   const q = primary ? model.previewQuality : pane?.quality ?? 'half';
   const setQ = (v: PreviewQuality) => (primary ? model.setPreviewQuality(v) : model.setPaneQuality(index, v));
   return (
-    <div className={`viewport ${multi && model.activePane === index ? 'active' : ''}`} ref={box} aria-label={`Вьюпорт ${index + 1}: ${viewName}`}
+    <div className={`viewport ${multi && model.activePane === index ? 'active' : ''} ${model.eyedropper ? 'eyedropping' : ''}`} ref={box} aria-label={`Вьюпорт ${index + 1}: ${viewName}`}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
       onDrop={(e) => {
         // во вьюпорт: фото и видео — плоскостью в 3D в шот под плейхедом (шота нет — новым шотом), звук — как обычно

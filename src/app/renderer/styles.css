@@ -775,3 +775,6 @@ button.br-twist[aria-expanded="false"] .br-glyph, .br-chev.shut .br-glyph { tran
 /* Единая толщина контура иконок при размере 16–20 CSS px. */
 .il-icon > * { vector-effect: non-scaling-stroke; }
 .layer-pick .warn { color: #f2c46d; }
+.viewport.eyedropping canvas { cursor: crosshair; }
+.param .eyedropper { margin-right: 6px; }
+.param .eyedropper.on { color: #f2c46d; }

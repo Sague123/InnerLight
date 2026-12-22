@@ -568,10 +568,17 @@ export class FrameRenderer {
 
   /** Цепочка эффектов от имени слоя (owner) — слой-карта не может сослаться на самого владельца и на цикл. */
   #runChain(owner: string | null, img: THREE.Texture, w: number, h: number, items: ChainItem[], t: number, post = false, scope: ShotFrame | null = null): THREE.Texture {
-    const o = this.#owner, sc = this.#scope;
+    const o = this.#owner, sc = this.#scope, pr = this.#chain.probe;
     this.#owner = owner; this.#scope = scope;
-    try { return this.#chain.run(img, w, h, items, t, post); } finally { this.#owner = o; this.#scope = sc; }
+    // пипетка читает только основной проход слоя в текущий момент: не вложенные карты и не выборки Motion Blur в прошлые моменты
+    this.#chain.probe = owner && !this.#sampling && !this.#mapDepth && this.#probe && this.#probe.layer === owner && !this.#probe.read.result ? this.#probe.read : null;
+    try { return this.#chain.run(img, w, h, items, t, post); } finally { this.#owner = o; this.#scope = sc; this.#chain.probe = pr; }
   }
+
+  /** Пипетка: взять цвет слоя layer в точке (u, v) кадра (v — вверх) на входе эффекта effect, до него. Работает со следующим render(); результат — takeProbe(). */
+  armProbe(layer: string, effect: string, u: number, v: number) { this.#probe = { layer, read: { effect, u, v, result: null } }; }
+  takeProbe(): [number, number, number, number] | null { const r = this.#probe?.read.result ?? null; this.#probe = null; return r; }
+  #probe: { layer: string; read: NonNullable<FxChain['probe']> } | null = null;
 
   #releaseChain() { this.#maps.clear(); this.#chain.release(); }
 

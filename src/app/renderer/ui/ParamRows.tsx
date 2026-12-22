@@ -191,6 +191,16 @@ export function Popover({ anchor, width = 232, label, onClose, children }: { anc
  * Меню — правый клик по строке или «⋯»; у анимированного параметра кривая раскрывается под строкой.
  */
 /** Выбор слоя-карты для эффекта со вторым входом (контракт — src/core/second-input.ts): слои той же сцены, кроме владельца; причину отказа видно сразу. */
+/** Пипетка цвета из вьюпорта: клик по кадру берёт цвет слоя до этого эффекта (камера-вид, любой зум и сдвиг). */
+function Eyedropper({ model, path, label }: { model: AppModel; path: string; label: string }) {
+  const on = model.eyedropper?.path === path;
+  return (
+    <button className={`ghost eyedropper ${on ? 'on' : ''}`} aria-label={`Пипетка: ${label}`} aria-pressed={on}
+      title={on ? 'Кликните по кадру во вьюпорте (Esc — отмена)' : 'Взять цвет из кадра: цвет слоя до этого эффекта'}
+      onClick={() => model.toggleEyedropper(path, label)}>{on ? 'Кликните по кадру…' : 'Пипетка'}</button>
+  );
+}
+
 function LayerPick({ model, path, spec, value }: { model: AppModel; path: string; spec: ParamSpec; value: string }) {
   const doc = model.doc!;
   const at = parseEffectPath(path);
@@ -245,6 +255,7 @@ export function ParamRow({ model, path, spec, param }: { model: AppModel; path: 
           {spec.unit && (spec.type === 'vec2' || spec.type === 'vec3') && <span className="pu">{spec.unit}</span>}
         </span>
         <div className="pv">
+          {spec.pick === 'viewport' && <Eyedropper model={model} path={path} label={spec.label} />}
           {spec.ref === 'layer'
             ? <LayerPick model={model} path={path} spec={spec} value={String(shown)} />
             : <ValueEditor spec={spec} value={shown} label={spec.label} xyOnly={path.endsWith('/position') && path.startsWith('compositions/') && model.doc!.compositions.some(c => c.id === model.activeComposition && c.kind === '2d')} {...(link ? { link } : {})}

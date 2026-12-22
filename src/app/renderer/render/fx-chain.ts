@@ -39,6 +39,14 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 const SHADERS = {
   copy: `void main() { gl_FragColor = texture2D(tex, vUv); }`,
+  /** Пипетка: цвет в точке center (UV кадра) — straight sRGB-кодированный, как у keyColor; пишется в 8-битную цель 1×1. HDR выше 1 срезается. */
+  pick: `uniform vec2 center;
+void main() {
+  vec4 c = texture2D(tex, center);
+  vec3 rgb = clamp(c.a > 1e-5 ? c.rgb / c.a : vec3(0.0), 0.0, 1.0);
+  rgb = mix(pow(rgb, vec3(1.0 / 2.4)) * 1.055 - 0.055, rgb * 12.92, step(rgb, vec3(0.0031308)));
+  gl_FragColor = vec4(rgb, c.a);
+}`,
   /** Линейный свет сцены → цвет на экране (ACES как в OutputPass + sRGB), premultiplied: карта смещения читается как картинка, а не как физическая яркость. */
   display: `
 const mat3 AIN = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
@@ -451,10 +459,23 @@ export class FxChain {
    * Прогнать эффекты по порядку. input — картинка слоя или кадра (premultiplied), размер w×h.
    * post — работа над целым кадром (жидкость берёт яркость, а не альфу). Возвращает цель с результатом.
    */
+  /** Одноразовая проба цвета (пипетка): на входе эффекта effect читается цвет точки (u, v) картинки ДО него. Результат — 0…255 RGBA (straight, sRGB). */
+  probe: { effect: string; u: number; v: number; result: [number, number, number, number] | null } | null = null;
+  #probeRT: THREE.WebGLRenderTarget | null = null;
+
+  #readPixel(tex: THREE.Texture, u: number, v: number): [number, number, number, number] {
+    this.#probeRT ??= new THREE.WebGLRenderTarget(1, 1, { type: THREE.UnsignedByteType, depthBuffer: false });
+    this.pass('pick', tex, this.#probeRT, { center: [u, v] });
+    const px = new Uint8Array(4);
+    this.renderer.readRenderTargetPixels(this.#probeRT, 0, 0, 1, 1, px);
+    return [px[0]!, px[1]!, px[2]!, px[3]!];
+  }
+
   run(input: THREE.Texture, w: number, h: number, items: ChainItem[], t: number, post = false, refH = h): THREE.Texture {
     let cur = input;
     for (const { fx, w: weight } of items) {
       if (weight <= 0.001 || fx.type === 'echo') continue;
+      if (this.probe && !this.probe.result && fx.id === this.probe.effect) this.probe.result = this.#readPixel(cur, this.probe.u, this.probe.v);
       const out = this.#effect(cur, w, h, fx, t, post, refH);
       if (!out) continue;
       if (weight < 0.999) {
@@ -582,6 +603,7 @@ export class FxChain {
   dispose() {
     for (const list of this.#pool.values()) for (const t of list) t.dispose();
     for (const t of this.#used) t.dispose();
+    this.#probeRT?.dispose();
     for (const m of this.#mats.values()) m.dispose();
     for (const m of this.#keyMats.values()) m.dispose();
     this.#quad.dispose();
