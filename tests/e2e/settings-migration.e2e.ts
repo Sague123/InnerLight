@@ -5,7 +5,7 @@
  * что новая версия их не трогает.
  *
  * Старая версия — настоящая сборка до окон панелей (file://): папка с package.json и dist/ в INNERLIGHT_OLD_APP
- * (например, git worktree от 7bfa718 + node scripts/build-app.mjs). Без неё тест пропускается.
+ * (например, git worktree от 7bfa718 или 6e00729 + node scripts/build-app.mjs). Без неё тест пропускается.
  */
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -62,7 +62,8 @@ describe.skipIf(!OLD)('обновление со старой версии (file
   it('настройки окна переезжают один раз, чужие ключи — нет; раскладка и проект не меняются', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'innerlight переезд проект '));
     const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'innerlight-ud-migrate-'));
-    await saveProject(dir, demoStore().doc, 0);
+    // старая сборка читает формат v4; в демо нет цветов ключа, поэтому v4 и v5 отличаются только номером
+    await saveProject(dir, { ...demoStore().doc, version: 4 } as never, 0);
 
     // 1. старая версия: правка проекта, раскладка, настройки окна
     const old = await launchOld(dir, userData);
@@ -97,8 +98,8 @@ describe.skipIf(!OLD)('обновление со старой версии (file
     await M(page, 'm.exportOpen = true; m.changed();');
     await expect.poll(() => page.getByRole('combobox', { name: 'Размер' }).inputValue()).toBe('0.5');
     await M(page, 'm.exportOpen = false; m.changed();');
-    // проект и раскладка — без изменений
-    expect(await M<string>(page, 'return JSON.stringify(m.doc);')).toBe(oldDoc);
+    // проект и раскладка — без изменений (кроме номера формата: v4 → v5)
+    expect(JSON.parse(await M<string>(page, 'return JSON.stringify(m.doc);'))).toEqual({ ...JSON.parse(oldDoc), version: 5 });
     expect(await M<string[]>(page, 'return m.dock.ids().sort();')).toEqual(oldIds);
     const prefsAfter = JSON.parse(await fs.readFile(path.join(userData, 'ui.json'), 'utf8')) as Record<string, unknown>;
     expect(prefsAfter.appOrigin).toBe('app');
@@ -108,15 +109,21 @@ describe.skipIf(!OLD)('обновление со старой версии (file
     await app.close();
     const projectAfter = await snapshot(dir);
     measure.projectFiles = { before: Object.keys(projectBefore).length, after: Object.keys(projectAfter).length, changed: Object.keys(projectBefore).filter((k) => projectBefore[k] !== projectAfter[k]) };
-    expect(projectAfter).toEqual(projectBefore); // открыть проект в новой версии — не значит переписать его
+    // открыть старый проект — значит один раз перевести project.json в v5; прежний файл лежит рядом байт в байт, остальное не тронуто
+    const BAK = 'project.v4.json.bak';
+    expect(projectAfter[BAK]).toBe(projectBefore['project.json']);
+    const rest = ({ 'project.json': _p, 'journal.jsonl': _j, [BAK]: _b, ...x }: Record<string, string>) => x;
+    expect(rest(projectAfter)).toEqual(rest(projectBefore));
 
     // 3. повторный запуск: перенос не повторяется и не затирает новое значение старым
     ({ app, page } = await launch(dir, userData));
     apps.push(app);
     expect(JSON.parse((await storage(page))['innerlight.export']!).format).toBe('mp4');
     await app.close();
+    expect(await snapshot(dir)).toEqual(projectAfter); // проект уже v5: второй раз его не переписывают
 
-    // 4. и обратно: старая версия открывает тот же проект (формат проекта не менялся)
+    // 4. и обратно: старая версия v5 не читает, но открывает тот же проект из резервной копии
+    await fs.copyFile(path.join(dir, BAK), path.join(dir, 'project.json'));
     const back = await launchOld(dir, userData);
     expect(await M<string>(back.page, 'return JSON.stringify(m.doc);')).toBe(oldDoc);
     await back.app.close();

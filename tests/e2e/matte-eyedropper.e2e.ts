@@ -43,7 +43,9 @@ it('Пипетка: клик по кадру пишет цвет слоя до �
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1920, 1080));
     // эталон — как этот же файл декодирует сам Chromium приложения (видео-элемент → canvas, sRGB), а не ffmpeg: матрицы YUV у них могут расходиться
     const chromium = await page.evaluate(async ({ file, quads }) => {
-      const v = document.createElement('video'); v.muted = true; v.src = `file://${file.replace(/\\/g, '/')}`;
+      // окно живёт в app://innerlight и file:// не видит: тот же адрес ilmedia://, по которому видео читает вьюпорт
+      const w = window as unknown as { __innerlight: { project: { dir: string } }; innerlight: { mediaPreview: (dir: string, file: string, kind: string, alpha: boolean) => Promise<{ url: string }> } };
+      const v = document.createElement('video'); v.muted = true; v.crossOrigin = 'anonymous'; v.src = (await w.innerlight.mediaPreview(w.__innerlight.project.dir, file, 'video', false)).url;
       await new Promise<void>((ok, bad) => { v.onloadeddata = () => ok(); v.onerror = () => bad(new Error('video')); });
       v.currentTime = 0.5; await new Promise<void>((ok) => { v.onseeked = () => ok(); });
       const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(v, 0, 0);

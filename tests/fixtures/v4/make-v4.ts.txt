@@ -1,0 +1,90 @@
+/**
+ * Чем сделаны проекты формата v4 в этой папке. Запускается НЕ в текущем коде, а в рабочей копии коммита 6e00729 (последний с форматом v4):
+ *   git worktree add ../old 6e00729 && cd ../old && npm ci && node scripts/build-app.mjs
+ *   cp <этот файл> tests/e2e/make-v4.e2e.ts && V4_OUT=<папка> npx vitest run --config vitest.e2e.config.ts tests/e2e/make-v4.e2e.ts
+ * Документ, журнал и эталонные кадры получены тем кодом; пути к медиа заменены на @ACC@ (синтетическая запись) и media/ (ролик из ffmpeg).
+ */
+import { spawnSync } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { expect, it } from 'vitest';
+import { createProject } from '../../src/core/defaults.js';
+import { Store } from '../../src/core/store.js';
+import { appendJournal, saveProject } from '../../src/node/project-file.js';
+import { resolveFfmpeg } from '../../src/node/export.js';
+import { scanRecording } from '../../src/node/hlae/scan.js';
+import { takeImportCommands } from '../../src/core/hlae/import.js';
+import { anchorCommands, facing, takeInComp } from '../../src/core/hlae/pick.js';
+import { sourceToThree } from '../../src/core/hlae/coords.js';
+import { accDir } from '../hlae/acc.js';
+import { launch } from './launch.js';
+
+const OUT = process.env.V4_OUT!;
+const ok = <R extends { ok: boolean; error?: { message: string } }>(r: R) => { if (!r.ok) throw new Error(r.error?.message); return r; };
+const user = (s: Store, ...commands: unknown[]) => ok(s.dispatch({ author: 'user', commands: commands as never }));
+
+/** Проект на диске, как после сбоя: project.json — до последней правки, она сама — только в журнале. */
+async function store(name: string, s: Store, tail: () => void, files: (dir: string) => Promise<void>, times: number[], w: number, sub: [string, string][] = []) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), `innerlight v4 ${name} `)), entries: never[] = [];
+  await files(dir);
+  await saveProject(dir, s.doc, s.seq);
+  s.subscribe((e) => { if (e.type === 'journal') entries.push(structuredClone(e.entry) as never); });
+  tail();
+  await appendJournal(dir, entries);
+  await fs.mkdir(path.join(OUT, name), { recursive: true });
+  for (const f of ['project.json', 'journal.jsonl']) {
+    let text = await fs.readFile(path.join(dir, f), 'utf8');
+    for (const [a, b] of sub) text = text.split(JSON.stringify(a).slice(1, -1)).join(b);
+    if (f === 'project.json') text = JSON.stringify(JSON.parse(text)) + '\n';
+    await fs.writeFile(path.join(OUT, name, f), text);
+  }
+  const { app, page } = await launch(dir);
+  await page.waitForTimeout(3000);
+  expect(await page.evaluate('window.__innerlight.doc.version')).toBe(4);
+  for (const t of times) await fs.writeFile(path.join(OUT, name, `${t.toFixed(4)}.png`), Buffer.from(await page.evaluate(`window.__frame(${t}, ${w})`) as string, 'base64'));
+  await app.close();
+}
+
+it('запись HLAE: камера, глубина EXR, пары, точка привязки, синхронизация; ключ внутри композиции', async () => {
+  const acc = await accDir(), take = path.join(acc, 'rec_layers', 'take0000');
+  const s = new Store(createProject({ duration: 4, fps: 60, w: 320, h: 180, bpm: 120 }));
+  const imp = takeImportCommands(s.doc, (await scanRecording(take, { phase: 'center', display: 'world' })).takes[0]!, { at: 0 });
+  user(s, ...imp.commands);
+  const comp = s.doc.compositions[0]!, depth = comp.layers.find((l) => l.params.role?.value === 'depth')!, cam = s.doc.media.find((m) => m.kind === 'camtrack')!;
+  user(s, { type: 'set_media_source', media: depth.source!.slice(6), depthMode: 'radial', depthScale: 1 });
+  const world = { metersPerUnit: cam.cam!.metersPerUnit, origin: cam.cam!.origin as [number, number, number] };
+  const p = sourceToThree([900, 0, 175], world), eye = sourceToThree([0, 0, 175], world), at = comp.layers.findIndex((l) => l.id === comp.sync!.display);
+  const t = takeInComp(s.doc, comp.id);
+  if (typeof t === 'string') throw new Error(t);
+  // плоскость за колонной с окклюзией; опора с привязанной фигурой
+  user(s, { type: 'add_local_layer', comp: comp.id, index: at + 1, layer: { id: 'wall', type: 'shape', name: 'Плоскость', params: { space: 'scene', position: p, rotation: facing(p, eye), size: [900, 500], fillColor: '#2A8F3A', kind: 'rect' } } },
+    { type: 'add_stack', target: `compositions/${comp.id}/layers/wall`, item: { id: 'occ', type: 'hlaeOcclusion', params: { reference: depth.id, softness: 0.05, bias: 0 } } },
+    ...anchorCommands(s.doc, t, { name: 'Точка', position: sourceToThree([700, -150, 120], world), label: 'depth' } as never, { id: 'anchor', attach: { kind: 'shape', id: 'dot' }, cameraAt: eye, size: 1.5, occlude: true }));
+  // серая плашка с дыркой по ключу: keyColor внутри композиции записи
+  user(s, { type: 'add_local_layer', comp: comp.id, layer: { id: 'plate', type: 'shape', name: 'Плашка с ключом', params: { kind: 'rect', size: [60, 40], position: [-120, 60, 0], fillColor: '#808080', stroke: true, strokeColor: '#FF3BD4', strokeWidth: 12 } } },
+    { type: 'add_stack', target: `compositions/${comp.id}/layers/plate`, item: { id: 'ck', type: 'colorKey', params: { keyColor: '#FFFFFF', tolerance: 0.12 } } });
+  await store('hlae', s, () => user(s, { type: 'set_param', target: `compositions/${comp.id}/layers/plate/stack/ck/params/keyColor`, value: '#7B7B7B' }), async () => {}, [10.5 / 300, 47.5 / 300, 70.5 / 300], 320, [[acc, '@ACC@']]);
+}, 300000);
+
+it('ключи: Chroma Key, Despill и Color Key в шоте и во вложенной композиции, правка в журнале', async () => {
+  const s = new Store(createProject({ duration: 4, fps: 30, w: 320, h: 180, bpm: 120 }));
+  user(s, { type: 'add_media', media: { id: 'green', name: 'green.mp4', file: 'media/green.mp4', kind: 'video', w: 320, h: 180, dur: 2, fps: 30, alpha: false, audio: false } });
+  for (const [id, at] of [['s', 0], ['n', 2]] as const) user(s,
+    { type: 'add_shot', id, name: id, start: { s: at }, end: { s: at + 2 }, camera: false },
+    { type: 'add_layer', shot: id, layer: { id: `${id}bg`, type: 'solid', name: 'Фон', params: { color: '#2040A0', size: [320, 180] } } },
+    { type: 'add_layer', shot: id, layer: { id: `${id}v`, type: 'media', name: 'Зелёный фон', source: 'media:green', params: { space: 'frame', fit: 'fill' } } },
+    { type: 'add_stack', target: `shots/${id}/layers/${id}v`, item: { id: `${id}ck`, type: 'chromaKey', params: { keyColor: '#00A33C', tolerance: 0.22, softness: 0.3 } } },
+    { type: 'add_stack', target: `shots/${id}/layers/${id}v`, item: { id: `${id}ds`, type: 'despill', params: { keyColor: '#00B140' } } });
+  user(s, { type: 'precompose', id: 'inner', item: 'inst', shot: 'n', layers: ['nv'] });
+  await store('keyed', s, () => user(s, { type: 'set_param', target: 'compositions/inner/layers/nv/stack/nds/params/keyColor', value: '#00A33C' }), async (dir) => {
+    await fs.mkdir(path.join(dir, 'media'), { recursive: true });
+    const r = spawnSync(resolveFfmpeg(), ['-v', 'error', '-y', ...KEYED_VIDEO, path.join(dir, 'media', 'green.mp4')]);
+    if (r.status !== 0) throw new Error(String(r.stderr));
+  }, [0.5, 2.5], 320);
+}, 300000);
+
+/** Ролик H.264: зелёный фон #00B140, едущий белый и оранжевый квадраты, серая полоса. */
+const KEYED_VIDEO = ['-f', 'lavfi', '-i', 'color=c=0x00B140:s=320x180:r=30:d=2', '-f', 'lavfi', '-i', 'color=c=0xFF8800:s=60x60:r=30:d=2',
+  '-filter_complex', '[0]drawbox=x=40:y=20:w=50:h=50:color=white:t=fill,drawbox=x=0:y=150:w=320:h=20:color=0x808080:t=fill[b];[b][1]overlay=x=100+40*t:y=60',
+  '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '1', '-crf', '10', '-t', '2'];
