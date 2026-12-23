@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { cameraPose } from '../../../core/camera.js';
-import { evalContext, evaluate, frameShot, type Frame } from '../../../core/evaluate.js';
+import { evalContext, evaluate, frameShot, type Frame, evaluateParam } from '../../../core/evaluate.js';
 import type { ProjectDoc, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import { frameQualityGap, gapSummary, type QualityGap } from '../../../core/distortion/quality.js';
@@ -102,7 +102,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), cached = useRef<HTMLCanvasElement>(null), cube = useRef<SVGSVGElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [edit, setEdit] = useState<{ path: string; text: string; x: number; y: number } | null>(null);
+  const [edit, setEdit] = useState<{ path: string; text: string; /** Несколько строк: Enter — перенос. */ lines: boolean; x: number; y: number } | null>(null);
   const primary = index === 0;
   const scene = model.mode === 'scene';
   const pane = model.panes[index];
@@ -638,10 +638,14 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         return;
       }
       if (!hit) return;
-      const layer = doc.shots.find((s) => s.id === hit.shot)?.layers.find((l) => l.id === hit.id);
-      if (layer?.type !== 'text3d') return;
-      const r = box.current!.getBoundingClientRect();
-      setEdit({ path: `${model.layerPath(hit.shot, hit.id)}/params/text`, text: String(layer.params.text?.value ?? 'ТЕКСТ'), x: e.clientX - r.left, y: e.clientY - r.top });
+      const layer = model.layerOf(hit);
+      if (layer?.type !== 'text3d' && layer?.type !== 'text2d') return;
+      if (layer.source?.startsWith('lyric:')) return model.toast('Слова этого слоя — из текста песни: правь их в «Текст песни…»');
+      const r = box.current!.getBoundingClientRect(), path = `${model.layerPath(hit.shot, hit.id)}/params/text`, ref = paramRef(doc, path);
+      const text = ref?.param?.keys.length ? evaluateParam(evalContext(doc), ref.param, model.time, path) : layer.params.text?.value;
+      model.select({ kind: 'layer', shot: hit.shot, id: hit.id });
+      // поле нескольких строк — у края вида, напротив места щелчка: сам текст виден и меняется сразу
+      setEdit({ path, text: String(text ?? 'ТЕКСТ'), lines: layer.type === 'text2d', x: layer.type !== 'text2d' ? e.clientX - r.left : Math.max(150, Math.min(r.width - 150, e.clientX - r.left)), y: layer.type !== 'text2d' ? e.clientY - r.top : e.clientY - r.top > r.height * 0.6 ? 8 : r.height - 8 });
     };
     /** Клик по оси куба: свободный вид смотрит вдоль неё, ортографический переключается на вид с этой стороны. */
     const onCube = (e: MouseEvent) => {
@@ -738,9 +742,14 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     // зависимости — только то, что меняет кадр: частые перерисовки (fps и т.п.) не должны сбрасывать таймер
   }, [primary, !!ti, exactShown, model.time, model.store?.seq, model.playing, !!model.prerender, model.exactBusy, model.previewQuality, model.mode]);
   const commitText = () => {
-    if (edit && paramRef(doc, edit.path)) model.commitParam(edit.path, edit.text, 'текст');
+    if (edit) {
+      const ref = model.doc && paramRef(model.doc, edit.path), was = ref?.param ? (ref.param.keys.length ? evaluateParam(evalContext(model.doc!), ref.param, model.time, edit.path) : ref.param.value) : undefined;
+      model.endPreview();
+      if (ref && edit.text !== String(was ?? '')) model.commitParam(edit.path, edit.text, 'текст');
+    }
     setEdit(null);
   };
+  const cancelText = () => { model.endPreview(); setEdit(null); };
   const prerenderPercent = model.prerender ? Math.round(((model.prerender.next - model.prerender.from) / (model.prerender.to - model.prerender.from + 1)) * 100) : 0;
   const viewName = VIEWS.find((v) => v[0] === view)![1];
   const q = primary ? model.previewQuality : pane?.quality ?? 'half';
@@ -807,7 +816,15 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           : <button onClick={() => model.startPrerender()} title="Отрендерить выделенный шот (или весь клип) в память — играет без рывков. Сбрасывается при любой правке.">Пререндер</button>)}
       </div>}
       {model.safeZones && scene && view === 'camera' && <div className="safe" aria-hidden><div style={{ inset: '5%' }} /><div style={{ inset: '10%' }} /></div>}
-      {edit && (
+      {edit?.lines && (
+        <div className={`text-edit lines ${edit.y > 8 ? 'low' : ''}`} style={{ left: edit.x, top: edit.y }}>
+          <textarea autoFocus aria-label="Текст слоя" rows={Math.min(5, Math.max(2, edit.text.split('\n').length))} value={edit.text} onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => { setEdit({ ...edit, text: e.target.value }); model.previewParam(edit.path, e.target.value); }} onBlur={commitText}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape') cancelText(); }} />
+          <span className="quiet small">Enter — новая строка · {window.innerlight.platform === 'darwin' ? '⌘' : 'Ctrl'}+Enter — готово · Esc — отмена · *слово* — акцент</span>
+        </div>
+      )}
+      {edit && !edit.lines && (
         <input className="text-edit" autoFocus aria-label="Текст слоя" style={{ left: edit.x, top: edit.y }} value={edit.text}
           onChange={(e) => setEdit({ ...edit, text: e.target.value })} onBlur={commitText}
           onKeyDown={(e) => { if (e.key === 'Enter') commitText(); if (e.key === 'Escape') setEdit(null); e.stopPropagation(); }} />

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { checkValue, getSpec, isAnimatable, type NodeKind, type NodeSpec } from './registry.js';
+import { checkValue, getSpec, isAnimatable, stackKind, type NodeKind, type NodeSpec } from './registry.js';
+import { bundledFont } from './text/bundled.js';
 
 /** Версия схемы документа. При изменении — миграция в migrate.ts. */
 export const SCHEMA_VERSION = 5 as const;
@@ -54,7 +55,14 @@ export const Param = z
 
 /** Элемент стека: эффект, модуль частиц или аниматор текста. */
 export const Instance = z
-  .object({ id: Id, type: z.string().min(1), enabled: z.boolean(), params: z.record(z.string(), Param) })
+  .object({
+    id: Id, type: z.string().min(1), enabled: z.boolean(), params: z.record(z.string(), Param),
+    /**
+     * Элемент поставил пресет текста: '<пресет>/<часть>'. Повторное применение заменяет только такие элементы, поставленное человеком остаётся.
+     * Добавлено позже и необязательно: в старых проектах его нет, версия схемы не менялась.
+     */
+    preset: z.string().min(1).max(120).optional(),
+  })
   .strict();
 
 /**
@@ -373,9 +381,51 @@ export const BrowserFolder = z
 export const BrowserNest = z.object({ parent: Id, child: Id }).strict();
 export const Browser = z.object({ folders: z.array(BrowserFolder), nests: z.array(BrowserNest) }).strict();
 
-type Issue = (msg: string) => void;
+/** Начертание внутри файла шрифта: по нему подбирается насыщенность и курсив до загрузки самого файла. */
+export const FontFace = z
+  .object({
+    /** Номер в коллекции .ttc (у обычного файла — 0). */
+    index: z.number().int().min(0).max(1023),
+    style: z.string().max(200),
+    weight: z.number().min(1).max(1000),
+    italic: z.boolean(),
+    /** Ось насыщенности вариативного шрифта. */
+    wght: z.object({ min: z.number(), max: z.number() }).strict().nullable(),
+    cyrillic: z.boolean(),
+  })
+  .strict();
+/**
+ * Шрифт проекта — одна гарнитура (все её начертания). На неё ссылается параметр «Шрифт» 2D-текста по id, а не по имени: имена у разных
+ * версий совпадают. id считается по содержимому первого файла и больше не меняется.
+ * source: project — файлы лежат в папке fonts/ проекта и переезжают вместе с ним; local — шрифт системы, который нельзя копировать:
+ * файла в проекте нет, на другой машине гарнитура ищется среди установленных.
+ * Список добавлен позже и необязателен (как comp.range): в проектах без своих шрифтов его нет, версия схемы не менялась.
+ */
+export const FontAsset = z
+  .object({
+    id: Id,
+    family: z.string().min(1).max(200),
+    source: z.enum(['project', 'local']),
+    /** Что разрешил правообладатель — словами, для карточки шрифта. */
+    note: z.string().max(500),
+    files: z.array(z.object({
+      /** Путь внутри папки проекта: fonts/<имя>. У шрифта системы — null. */
+      file: z.string().regex(/^fonts\/[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/, 'файл шрифта — только в папке fonts проекта').nullable(),
+      /** Имя исходного файла. */
+      name: z.string().min(1).max(300),
+      /** Отпечаток содержимого: другая версия шрифта с тем же именем не пройдёт незамеченной. */
+      hash: z.string().regex(/^[0-9a-f]{16}$/),
+      faces: z.array(FontFace).min(1).max(256),
+    }).strict()).min(1).max(256),
+  })
+  .strict();
+export type FontAssetT = z.infer<typeof FontAsset>;
 
-function checkParams(spec: NodeSpec, params: Record<string, z.infer<typeof Param>>, where: string, issue: Issue) {
+type Issue = (msg: string) => void;
+/** id шрифтов проекта для проверки ссылок (параметры с ref: 'font'). */
+type Fonts = ReadonlySet<string>;
+
+function checkParams(spec: NodeSpec, params: Record<string, z.infer<typeof Param>>, where: string, issue: Issue, fonts?: Fonts) {
   for (const [name, p] of Object.entries(params)) {
     const ps = spec.params[name];
     if (!ps) {
@@ -384,6 +434,7 @@ function checkParams(spec: NodeSpec, params: Record<string, z.infer<typeof Param
     }
     const bad = checkValue(ps, p.value);
     if (bad) issue(`${where}.${name}: ${bad}`);
+    if (ps.ref === 'font') for (const v of new Set([p.value, ...p.keys.map((k) => k.v)])) if (!bundledFont(String(v)) && !fonts?.has(String(v))) issue(`${where}.${name}: шрифта «${String(v)}» нет ни среди встроенных, ни в проекте`);
     if (!isAnimatable(ps) && (p.keys.length || p.behaviors.length)) issue(`${where}.${name}: параметр не анимируется`);
     for (const k of p.keys) {
       const kb = checkValue(ps, k.v);
@@ -421,6 +472,8 @@ export const Project = z
     audioAssets: z.array(z.object({ name: z.string().max(200), file: z.string().min(1).max(4096) }).strict()).default([]),
     /** Файлы медиа (фото, GIF, видео), на которые ссылаются слои «Медиа» (source: 'media:<id>'). */
     media: z.array(Media),
+    /** Шрифты проекта (импортированные и системные). Нет, пока не добавлен первый. */
+    fonts: z.array(FontAsset).optional(),
     compositions: z.array(LocalComposition).default([]),
     browser: Browser.default({ folders: [], nests: [] }),
     markers: z.array(Marker),
@@ -453,6 +506,11 @@ export const Project = z
     const vtracks = new Set(doc.videoTracks.map((t) => t.id));
     for (const a of doc.audio) claim(a.id, 'audio');
     for (const m of doc.media) claim(m.id, 'media');
+    const fonts = new Set((doc.fonts ?? []).map((f) => f.id));
+    for (const f of doc.fonts ?? []) {
+      claim(f.id, 'font');
+      for (const x of f.files) if ((x.file === null) !== (f.source === 'local')) issue(`шрифт «${f.family}»: у шрифта проекта есть файл, у шрифта системы — нет`);
+    }
     const media = new Set(doc.media.map((m) => m.id));
     const mediaKind = new Map(doc.media.map((m) => [m.id, m.kind]));
     const compIds = new Set(doc.compositions.map((c) => c.id));
@@ -481,13 +539,13 @@ export const Project = z
         const spec = getSpec('layer', l.type);
         if (!spec) { issue(`compositions/${c.id}: неизвестный тип слоя «${l.type}»`); continue; }
         if (l.parent && (!layerIds.has(l.parent) || l.parent === l.id)) issue(`compositions/${c.id}: неверный родитель слоя ${l.id}`);
-        checkParams(spec, l.params, `compositions/${c.id}/layers/${l.id}`, issue);
+        checkParams(spec, l.params, `compositions/${c.id}/layers/${l.id}`, issue, fonts);
         if (l.type === 'media' && (!l.source?.startsWith('media:') || !media.has(l.source.slice(6)))) issue(`compositions/${c.id}: нет медиа слоя ${l.id}`);
         if (l.type === 'media' && mediaKind.get(l.source?.slice(6) ?? '') === 'camtrack') issue(`compositions/${c.id}: трек камеры — источник камеры, а не слоя «Медиа» (${l.id})`);
         if (l.type === 'camera' && l.source !== null && mediaKind.get(l.source.startsWith('media:') ? l.source.slice(6) : '') !== 'camtrack') issue(`compositions/${c.id}: источник камеры ${l.id} — только трек камеры 'media:<id>'`);
         for (const inst of l.stack) {
           claim(inst.id, `stack в ${l.id}`);
-          const kind = (['effect', 'module', 'animator', 'material'] as const).find((k) => getSpec(k, inst.type) && spec.stack?.includes(k));
+          const kind = stackKind(l.type, inst.type);
           if (!kind) issue(`compositions/${c.id}: недопустимый элемент стека ${inst.type}`);
           else checkInstance(kind, inst, `compositions/${c.id}/layers/${l.id}/stack`, issue);
         }
@@ -553,7 +611,7 @@ export const Project = z
         const spec = getSpec('layer', l.type);
         if (!spec) { issue(`${where}: неизвестный тип слоя «${l.type}»`); continue; }
         if (l.parent && (!layerIds.has(l.parent) || l.parent === l.id)) issue(`${where}: родитель «${l.parent}» не найден в шоте`);
-        checkParams(spec, l.params, where, issue);
+        checkParams(spec, l.params, where, issue, fonts);
         if (l.type === 'media') {
           const id = l.source?.startsWith('media:') ? l.source.slice(6) : null;
           if (!id || !media.has(id)) issue(`${where}: слою «Медиа» нужен source 'media:<id>' существующего файла`);
@@ -562,7 +620,7 @@ export const Project = z
         if (l.type === 'camera' && l.source !== null && mediaKind.get(l.source.startsWith('media:') ? l.source.slice(6) : '') !== 'camtrack') issue(`${where}: источник камеры — только трек камеры 'media:<id>'`);
         for (const inst of l.stack) {
           claim(inst.id, `stack в ${l.id}`);
-          const kind = (['effect', 'module', 'animator', 'material'] as const).find((k) => getSpec(k, inst.type) && spec.stack?.includes(k));
+          const kind = stackKind(l.type, inst.type);
           if (!kind) { issue(`${where}: «${inst.type}» нельзя положить в стек слоя «${l.type}»`); continue; }
           checkInstance(kind, inst, `${where}/stack`, issue);
         }

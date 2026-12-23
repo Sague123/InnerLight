@@ -60,6 +60,7 @@ const shapes: Record<string, ReactNode> = {
   rotate: <path d="M16 7a6.5 6.5 0 1 0 .5 5M16 3v4h-4"/>, scale: <path d="M3 7V3h4m6 0h4v4M3 13v4h4m6 0h4v-4M6 6l3 3m5-3-3 3m-5 5 3-3m5 3-3-3"/>,
   opacity: <><circle cx="10" cy="10" r="7"/><path d="M10 3v14"/></>, blend: <><circle cx="7" cy="10" r="5"/><circle cx="13" cy="10" r="5"/></>,
   effects: <path d="M4 16c1 1 2 0 2.5-2l2-9C9 3 10 2 12 3M4 8h8m1 1 4 4m0-4-4 4"/>,
+  text2d: <><rect x="2.5" y="3" width="15" height="14" rx="1.5"/><path d="M6.5 8V6.5h7V8M10 6.5v7M8.5 13.5h3"/></>,
   text: <path d="M3 5V3h14v2M10 3v14M7 17h6"/>, camera: <><rect x="2" y="6" width="11" height="10" rx="1.5"/><path d="m13 9 5-3v10l-5-3"/></>,
   light: <><circle cx="10" cy="10" r="4"/><path d="M10 2v2m0 12v2M2 10h2m12 0h2M4.5 4.5l1.4 1.4m8.2 8.2 1.4 1.4m0-11-1.4 1.4m-8.2 8.2-1.4 1.4"/></>,
   object3d: <path d="m10 2 7 4v8l-7 4-7-4V6zM3 6l7 4 7-4m-7 4v8"/>,

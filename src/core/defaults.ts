@@ -17,8 +17,8 @@ export const makeLayer = (id: string, type: string, name: string, params: Record
   id, type, name, enabled: true, parent: null, source: null, params: defaultParams('layer', type, params), stack: [],
 });
 
-export const makeInstance = (kind: 'effect' | 'module' | 'animator' | 'material', id: string, type: string, params: Record<string, ValueT> = {}): InstanceT => ({
-  id, type, enabled: true, params: defaultParams(kind, type, params),
+export const makeInstance = (kind: 'effect' | 'module' | 'animator' | 'material', id: string, type: string, params: Record<string, ValueT> = {}, preset?: string): InstanceT => ({
+  id, type, enabled: true, params: defaultParams(kind, type, params), ...(preset ? { preset } : {}),
 });
 
 export const makeShot = (id: string, name: string, start: TimeRefT, end: TimeRefT, track: string): ShotT => ({

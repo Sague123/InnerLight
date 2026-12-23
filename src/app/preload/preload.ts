@@ -1,9 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { ProjectDoc } from '../../core/schema.js';
+import type { FontAssetT, ProjectDoc } from '../../core/schema.js';
 import type { ClaudeEvent } from '../../node/claude-cli.js';
 import type { ToolResult } from '../../node/mcp-http.js';
 import type { ProjectSetup } from '../shared/project-setup.js';
 import type { MediaInfo } from '../../node/media.js';
+import type { SystemFamily } from '../../node/fonts.js';
 import type { JournalEntry } from '../../core/store.js';
 import type { ImportOptions, ImportPlan } from '../../core/hlae/types.js';
 import type { SeqFrame } from '../../node/hlae/seqframe.js';
@@ -83,6 +84,12 @@ const api = {
   exportFinish: (error: string | null): Promise<void> => ipcRenderer.invoke('export:finish', error),
   readMedia: (dir: string, rel: string): Promise<Uint8Array> => ipcRenderer.invoke('media:read', dir, rel),
   importAsset: (dir: string, kind: 'hdri' | 'image', paths?: string[]): Promise<string | null> => ipcRenderer.invoke('media:importAsset', dir, kind, paths),
+  /* шрифты 2D-текста */
+  /** TTF, OTF, TTC → fonts/ проекта: без paths — диалог; null — отменено. */
+  importFonts: (dir: string, paths?: string[]): Promise<{ fonts: FontAssetT[]; errors: { name: string; error: string }[] } | null> => ipcRenderer.invoke('fonts:import', dir, paths),
+  systemFonts: (refresh?: boolean): Promise<SystemFamily[]> => ipcRenderer.invoke('fonts:system', refresh),
+  useSystemFont: (dir: string, family: string): Promise<FontAssetT[]> => ipcRenderer.invoke('fonts:useSystem', dir, family),
+  readFont: (dir: string, family: string, file: FontAssetT['files'][number]): Promise<{ bytes: Uint8Array; exact: boolean } | null> => ipcRenderer.invoke('fonts:read', dir, family, file),
   reveal: (dir: string): Promise<string> => ipcRenderer.invoke('app:reveal', dir),
   /** Обычное «вырезать/копировать/вставить/выделить всё» браузера — когда дело в поле ввода, а не в ключах. */
   editNative: (cmd: 'cut' | 'copy' | 'paste' | 'selectAll'): void => ipcRenderer.send('edit:native', cmd),

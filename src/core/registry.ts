@@ -3,6 +3,7 @@ import { SHAPE_KINDS, SHAPE_LABELS, STROKE_ALIGNS, STROKE_CAPS, STROKE_JOINS } f
 import { DISTORTION_SPECS, DISTORTION_TYPES, REGISTRY_HIDDEN_PARAMS, SECOND_INPUT_TYPES, type EffectType as DistortionType } from './distortion/params.js';
 import { MOTION_SPECS, type EffectType as MotionType } from './motion/params.js';
 import { KEYING_SPECS, SECOND_INPUT_KEYERS, type KeyerType } from './keying/params.js';
+import { ANIMATOR_PARAMS, ANIMATORS, TEXT2D_PARAMS, TEXT_LAYER } from './text/specs.js';
 /**
  * Реестр типов: слои, эффекты, модули частиц, аниматоры текста, поведения и переходы
  * описываются одинаково — набором параметров. Из описания строятся значения по умолчанию,
@@ -33,10 +34,12 @@ export interface ParamSpec {
   /** У вектора можно связать оси: правка одной двигает остальные пропорционально (размеры, масштабы). */
   link?: boolean;
   work?: [number, number];
-  /** Текстовый параметр — ссылка на другой объект документа: 'layer' — id слоя той же сцены (инспектор рисует выбор слоя). */
-  ref?: 'layer';
+  /** Текстовый параметр — ссылка: 'layer' — id слоя той же сцены, 'font' — id шрифта (встроенного или из fonts проекта). Инспектор рисует выбор. */
+  ref?: 'layer' | 'font';
   /** Цвет можно взять пипеткой из вьюпорта (цвет слоя до этого эффекта): Chroma / Color Key, Despill. */
   pick?: 'viewport';
+  /** Текст из нескольких строк: в инспекторе — поле с переносами. */
+  multiline?: true;
   hint?: string;
 }
 
@@ -51,6 +54,8 @@ export interface NodeSpec {
   fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; secondInput?: { param: string; role: 'map' | 'matte' }; pipeline: 'legacy-hybrid' | 'keying-multipass' | 'glow-multipass' | 'hlae-composite' | 'motion-multipass' | 'distortion-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
   stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
+  /** Для аниматоров: каким слоям они подходят. Нет — любому слою со стеком аниматоров. */
+  layers?: readonly string[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
   dynamic?: boolean;
   /**
@@ -85,6 +90,14 @@ export function register(spec: NodeSpec): void {
 export const getSpec = (kind: NodeKind, type: string): NodeSpec | undefined => specs.get(keyOf(kind, type));
 /** Типы, которые можно предлагать; withHidden — вместе с недоделанными (hidden). */
 export const listSpecs = (kind: NodeKind, withHidden = false): NodeSpec[] => [...specs.values()].filter((s) => s.kind === kind && (withHidden || !s.hidden));
+
+/**
+ * Вид элемента стека type для слоя layerType или null — такому слою он не подходит. Одно правило для схемы, команд, расчёта и списков.
+ */
+export function stackKind(layerType: string, type: string): Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'> | null {
+  for (const k of getSpec('layer', layerType)?.stack ?? []) { const s = getSpec(k, type); if (s && (!s.layers || s.layers.includes(layerType))) return k; }
+  return null;
+}
 
 export const isAnimatable = (p: ParamSpec) => p.animatable ?? (p.type === 'number' || p.type === 'vec2' || p.type === 'vec3' || p.type === 'color');
 
@@ -206,6 +219,9 @@ register({
     ...transform,
   },
 });
+
+/** 2D-текст: пиксели композиции, шрифты по id, аниматоры по буквам, словам и строкам (src/core/text). */
+register({ kind: 'layer', type: TEXT_LAYER, label: '2D-текст', stack: ['animator', 'effect'], params: { ...TEXT2D_PARAMS, guide: GUIDE } });
 
 register({
   kind: 'layer', type: 'light', label: 'Свет',
@@ -572,7 +588,7 @@ register({
 /* ───────────── Аниматоры текста ───────────── */
 
 register({
-  kind: 'animator', type: 'reveal', label: 'Появление',
+  kind: 'animator', type: 'reveal', label: 'Появление', layers: ['text3d'],
   params: {
     range: e('По', ['letter', 'word', 'line'], 'word', { ...main, animatable: false }),
     start: n('Начало', 0, { ...main, min: 0, unit: 'с' }),
@@ -585,6 +601,8 @@ register({
     ease: e('Кривая', ['linear', 'ease', 'ease-in', 'ease-out', 'anticipate', 'overshoot'], 'overshoot', { animatable: false }),
   },
 });
+
+for (const type of ANIMATORS) register({ kind: 'animator', type, label: ANIMATOR_PARAMS[type].label, layers: [TEXT_LAYER], params: ANIMATOR_PARAMS[type].params });
 
 /* ───────────── Модули частиц (порядок как в Niagara) ───────────── */
 

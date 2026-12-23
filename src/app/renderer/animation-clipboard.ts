@@ -1,4 +1,4 @@
-import { checkValue, getSpec, isAnimatable } from '../../core/registry.js';
+import { checkValue, getSpec, isAnimatable, stackKind } from '../../core/registry.js';
 import type { InstanceT, ParamT, ProjectDoc, ValueT } from '../../core/schema.js';
 import { resolveTime, timeContext } from '../../core/time.js';
 import { paramRef } from './params.js';
@@ -70,12 +70,11 @@ export function pasteStack(doc: ProjectDoc, clip: AnimationClipboard, target: st
   const shot = comp ? { ...comp, start: { s: 0 } } : doc.shots.find((s) => s.id === shotId);
   const layer = layerId ? shot?.layers.find((l) => l.id === layerId) : undefined;
   if (!shot || (layerId && !layer)) return [];
-  const kinds = layer ? getSpec('layer', layer.type)?.stack ?? [] : ['effect'] as const;
   const used = new Set((layer?.stack ?? shot.post).map((i) => i.id));
   const shift = resolveTime(timeContext(doc), shot.start) - clip.start;
   let serial = 0;
   return clip.items.flatMap((item) => {
-    const kind = kinds.find((k) => getSpec(k, item.type));
+    const kind = layer ? stackKind(layer.type, item.type) : getSpec('effect', item.type) ? 'effect' : null;
     if (!kind) return [];
     let id: string;
     do { id = `pasteFx${++serial}`; } while (used.has(id));

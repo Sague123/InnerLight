@@ -1,7 +1,7 @@
 import { Icon as ControlIcon } from './Icons.js';
 import { clipSpan } from '../../../core/audio.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { getSpec, listSpecs, type NodeKind } from '../../../core/registry.js';
+import { getSpec, listSpecs, stackKind, type NodeKind } from '../../../core/registry.js';
 import type { InstanceT, LayerT, LocalCompositionT, ProjectDoc, TimeRefT } from '../../../core/schema.js';
 import { rangeOf } from '../../../core/range.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
@@ -18,6 +18,9 @@ import { MATERIAL_PRESETS } from '../../../core/material-presets.js';
 import { BUILTIN_HDRI } from '../render/assets.js';
 import { clipLine, dbLabel, dbToGain, DB_FLOOR, DB_MAX, extOf, gainToDb } from '../inspector-math.js';
 import { Num, NumField, Params, Popover, Text } from './ParamRows.js';
+import { TextPresetBlock } from './TextPresets.js';
+import { TEXT_PRESETS } from '../../../core/text/presets.js';
+import { isTextAnimator } from '../../../core/text/specs.js';
 import { queryAllWindows } from '../host-windows.js';
 
 export { Params, Num, ValueEditor } from './ParamRows.js';
@@ -317,6 +320,11 @@ function layerSkip(layer: LayerT): string[] {
   const v = (name: string) => layer.params[name]?.value;
   switch (layer.type) {
     case 'text3d': return [...(layer.source?.startsWith('lyric:') ? ['text'] : []), ...(v('geometry') !== 'extruded' ? ['extrude', 'bevel', 'bevelShape'] : [])];
+    case 'text2d': return [
+      ...(layer.source?.startsWith('lyric:') ? ['text'] : []), ...(v('fill') === false ? ['fillColor', 'fillOpacity', 'accentColor'] : []),
+      ...(v('stroke') !== true ? ['strokeColor', 'strokeWidth', 'strokeOpacity', 'strokeAlign', 'strokeJoin'] : []),
+      ...(v('wrap') === 'none' && v('fit') === 'none' && v('align') !== 'justify' ? ['boxWidth'] : []), ...(v('fit') === 'none' ? ['maxSize'] : []),
+    ];
     case 'light': return LIGHT_SKIP[String(v('kind') ?? 'point')] ?? [];
     case 'environment': return ['hdri'];
     case 'shape': return [
@@ -326,6 +334,20 @@ function layerSkip(layer: LayerT): string[] {
     ];
     default: return [];
   }
+}
+
+/** Параметры аниматора текста, которые при этих настройках ни на что не влияют (с ключами — видны всегда). */
+function animatorSkip(item: InstanceT): string[] {
+  if (!isTextAnimator(item.type)) return [];
+  const v = (name: string) => item.params[name]?.value, src = String(v('source') ?? v('sync') ?? ''), hide: string[] = [];
+  if (src !== 'beat') hide.push('division');
+  if (src !== 'markers') hide.push('markers');
+  if (src !== 'times') hide.push('times');
+  if (!['kick', 'snare', 'hat', 'bass'].includes(src)) hide.push('track');
+  if (['start', 'end'].includes(src)) hide.push('per', 'land');
+  if (!v('scramble') && !item.params.scramble?.keys.length && !item.params.scramble?.behaviors.length) hide.push('glyphs', 'scrambleRate');
+  if (item.type === 'textRange' && v('shape') !== 'square') hide.push('feather');
+  return hide.filter((n) => !item.params[n]?.keys.length && !item.params[n]?.behaviors.length);
 }
 
 /** Эффекты слоя шота или композиции (base — путь слоя). */
@@ -358,7 +380,7 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
           </Row>
           {nested && <Row keys label=""><button aria-label="Открыть композицию" onClick={() => model.switchComposition(nested)}>Открыть во вкладке</button></Row>}
         </>}
-        {layer.type === 'text3d' && (
+        {(layer.type === 'text3d' || layer.type === 'text2d') && (
           <Row keys label="Текст берётся">
             <select aria-label="Откуда текст" value={layer.source?.startsWith('lyric:') ? (['lyric:line', 'lyric:build'].includes(layer.source) ? layer.source : 'lyric:word') : ''}
               onChange={(e) => set({ source: e.target.value || null }, 'источник текста')}>
@@ -370,7 +392,8 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
           </Row>
         )}
       </div>
-      {layer.type === 'text3d' && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
+      {(layer.type === 'text3d' || layer.type === 'text2d') && layer.source?.startsWith('lyric:') && !model.doc!.words.length && <p className="quiet small">Слов пока нет — «Текст песни…» на таймлайне.</p>}
+      {layer.type === 'text2d' && <TextPresetBlock model={model} shot={shot} layer={layer} />}
       {isParticleLayer(layer.type) && <button className="primary" style={{ marginBottom: 10 }} onClick={() => model.openParticles(shot, layer.id)}>Редактор частиц…</button>}
       {layer.type === 'light' && (
         <div className="group">
@@ -398,10 +421,10 @@ function LayerPanel({ model, shot, layer }: { model: AppModel; shot: string; lay
         <div className="section">
           <div className="label">{layer.type === 'emitter' ? 'Модули' : 'Аниматоры'}</div>
           {layer.stack.map((it, i) => {
-            const kind = kinds.find((k) => getSpec(k, it.type)) ?? 'effect';
+            const kind = stackKind(layer.type, it.type) ?? 'effect';
             return kind === 'effect' || kind === 'material' ? null : <StackItem key={it.id} model={model} target={base} item={it} kind={kind} layerType={layer.type} index={i} total={layer.stack.length} />;
           })}
-          <Picker label="Добавить в стек" text={layer.type === 'emitter' ? '+ модуль…' : '+ аниматор…'} items={itemsOf(kinds.filter((k) => k !== 'effect' && k !== 'material'))}
+          <Picker label="Добавить в стек" text={layer.type === 'emitter' ? '+ модуль…' : '+ аниматор…'} items={itemsOf(kinds.filter((k) => k !== 'effect' && k !== 'material'), (type) => stackKind(layer.type, type) !== null)}
             onPick={(type) => model.dispatch([{ type: 'add_stack', target: base, item: { type } }], 'стек')} />
         </div>
       )}
@@ -423,6 +446,7 @@ export function StackItem({ model, target, item, kind, layerType, index, total, 
   const [menu, setMenu] = useState<{ x: number; top: number; bottom: number } | null>(null);
   const spec = getSpec(kind, item.type);
   const label = spec?.label ?? item.type;
+  const preset = TEXT_PRESETS.find((p) => p.id === item.preset?.split('/')[0]);
   const upTo = up !== undefined ? up : index !== undefined && index > 0 ? index - 1 : null;
   const downTo = down !== undefined ? down : index !== undefined && index < total! - 1 ? index + 1 : null;
   const note = kind === 'effect' && item.type === 'echo' ? 'Эхо складывает копии слоя из прошлого до остальных эффектов.'
@@ -453,8 +477,9 @@ export function StackItem({ model, target, item, kind, layerType, index, total, 
         </Popover>
       )}
       {open && <div className="fxbody">
+        {preset && <p className="quiet small" style={{ marginTop: 0 }} title="При повторном применении пресета значения этого аниматора вернутся к пресету; ваши ключи и поведения останутся">Из пресета «{preset.name}»</p>}
         {note && <p className="quiet small" style={{ marginTop: 0 }}>{note}</p>}
-        <Params model={model} kind={kind} type={item.type} base={`${target}/${target.includes('/layers/') ? 'stack' : 'post'}/${item.id}`} params={item.params} />
+        <Params model={model} kind={kind} type={item.type} base={`${target}/${target.includes('/layers/') ? 'stack' : 'post'}/${item.id}`} params={item.params} skip={animatorSkip(item)} />
       </div>}
     </div>
   );

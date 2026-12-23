@@ -4,7 +4,7 @@ import { getAt, type Patch, type Path } from './patch.js';
 import { checkExpr } from './expr.js';
 import { remapReferences } from './second-input.js';
 import { evalContext, evaluateParam, shotSceneTime, timeWarp, onTrackClock } from './evaluate.js';
-import { getSpec, isAnimatable, MEDIA_SPACES, TIME_MODES, type NodeKind, type ParamSpec } from './registry.js';
+import { getSpec, isAnimatable, MEDIA_SPACES, stackKind, TIME_MODES, type NodeKind, type ParamSpec } from './registry.js';
 import { remapToSpeed, speedToRemap, type PlainKey } from './timewarp.js';
 import {
   Analysis, CamTrackInfo, DepthInfo, Ease, Handle, nestedIds, NumList, Id, MacroDrive, MarkerTime, NoteStatus, SequenceInfo, SourceTiming, TimeRef, Value,
@@ -14,6 +14,8 @@ import { resolveTime, shiftTime, timeContext } from './time.js';
 import { PARTICLE_COMMAND_SCHEMAS } from './particle-system.js';
 import { compileParticle, isParticleCommand } from './particle-commands.js';
 import { compilePrecompose, convertShot, isPrecompose } from './precompose.js';
+import { FONT_COMMAND_SCHEMAS, isFontCommand } from './text/fonts.js';
+import { compileFont } from './text/font-commands.js';
 
 /* ───────────── Ошибки ───────────── */
 
@@ -29,7 +31,7 @@ export class CommandError extends Error {
 /* ───────────── Схемы команд ───────────── */
 
 /** Что можно положить в композицию; свет, камера и окружение — только в 3D. */
-export const LOCAL_LAYER_TYPES = ['text3d', 'light', 'camera', 'environment', 'null', 'emitter', 'media', 'solid', 'shape', 'comp'] as const;
+export const LOCAL_LAYER_TYPES = ['text2d', 'text3d', 'light', 'camera', 'environment', 'null', 'emitter', 'media', 'solid', 'shape', 'comp'] as const;
 const ONLY_3D: ReadonlySet<string> = new Set(['light', 'camera', 'environment', 'null', 'emitter']);
 
 /** Путь к параметру слоя, элемента стека слоя или поста шота. */
@@ -39,6 +41,8 @@ const ParamTarget = z.string().regex(
 );
 /** Владелец стека: слой (shots/<шот>/layers/<слой>) или пост шота (shots/<шот>); то же у композиции (compositions/<id>…). */
 const StackTarget = z.string().regex(/^(?:shots|compositions)\/[^/]+(\/layers\/[^/]+)?$/, 'target: шот или композиция (пост) или их слой');
+/** Начало id ключей и поведений, которые поставил пресет текста: по нему они отличаются от поставленных человеком. */
+export const PRESET_KEY = 'tpk';
 const Values = z.record(z.string(), Value);
 /** Ручки ключа: не указаны — остаются прежние, null — убрать. */
 const NewKey = z.object({
@@ -132,7 +136,7 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set_layer'), shot: Id, layer: Id, name: z.string().max(200).optional(), enabled: z.boolean().optional(), parent: Id.nullable().optional(), source: z.string().max(500).nullable().optional() }).strict(),
   z.object({ type: z.literal('move_layer'), shot: Id, layer: Id, index: z.number().int().min(0) }).strict(),
   // стек: эффекты, модули частиц, аниматоры текста, пост шота
-  z.object({ type: z.literal('add_stack'), target: StackTarget, index: z.number().int().min(0).optional(), item: z.object({ id: Id.optional(), type: z.string().min(1), params: Values.optional() }).strict() }).strict(),
+  z.object({ type: z.literal('add_stack'), target: StackTarget, index: z.number().int().min(0).optional(), /** preset — элемент ставит пресет текста: '<пресет>/<часть>' (text/presets.ts). */ item: z.object({ id: Id.optional(), type: z.string().min(1), params: Values.optional(), preset: z.string().min(1).max(120).optional() }).strict() }).strict(),
   z.object({ type: z.literal('remove_stack'), target: StackTarget, item: Id }).strict(),
   z.object({ type: z.literal('move_stack'), target: StackTarget, item: Id, index: z.number().int().min(0) }).strict(),
   z.object({ type: z.literal('set_stack'), target: StackTarget, item: Id, enabled: z.boolean() }).strict(),
@@ -238,6 +242,8 @@ export const Command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('resolve_note'), note: Id, status: NoteStatus }).strict(),
   // система частиц: система → эмиттеры → модули по стадиям (particle-system.ts, particle-commands.ts)
   ...PARTICLE_COMMAND_SCHEMAS,
+  // шрифты 2D-текста (text/fonts.ts)
+  ...FONT_COMMAND_SCHEMAS,
 ]);
 
 export type CommandT = z.infer<typeof Command>;
@@ -309,8 +315,7 @@ function stackKindFor(layer: LayerT | null, type: string): NodeKind {
     if (getSpec('effect', type)?.fx?.targets.includes('shot-post')) return 'effect';
     throw new CommandError('invalid', `«${type}» нельзя положить в пост шота — только эффекты`);
   }
-  const spec = getSpec('layer', layer.type);
-  const kind = (spec?.stack ?? []).find((k) => getSpec(k, type));
+  const kind = stackKind(layer.type, type);
   if (!kind) throw new CommandError('invalid', `«${type}» нельзя положить в стек слоя «${layer.type}»`);
   return kind;
 }
@@ -615,6 +620,7 @@ const addSound = (comp: LocalCompositionT, clip: LocalAudioT): Patch => (comp.au
 export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compiled {
   if (isParticleCommand(cmd)) return compileParticle(doc, cmd, ctx);
   if (isPrecompose(cmd)) return compilePrecompose(doc, cmd, ctx);
+  if (isFontCommand(cmd)) return compileFont(doc, cmd, ctx);
   switch (cmd.type) {
     case 'add_local_media': {
       const comp = doc.compositions.find((c) => c.id === cmd.comp);
@@ -693,7 +699,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       if (source.parent || comp.layers.some((l) => l.parent === source.id) || [source.params, ...source.stack.filter((i) => !onTrackClock(i)).map((i) => i.params)].flatMap((ps) => Object.values(ps)).some((p) => p.expr || p.behaviors.length || p.keys.some((k) => !('s' in k.time))) || doc.macros.some((m) => m.drives.some((d) => d.path.startsWith(prefix + '/')))) throw new CommandError('conflict', 'дублирование объектов со связями, привязанными ключами или выражениями пока не поддержано');
       const copy = structuredClone(source); copy.id = ctx.newId('l'); copy.name = `${source.name} копия`.slice(0, 200); delete copy.transition;
       for (const item of copy.stack) item.id = ctx.newId('fx');
-      for (const ps of [copy.params, ...copy.stack.map((i) => i.params)]) for (const param of Object.values(ps)) for (const key of param.keys) key.id = ctx.newId('k');
+      for (const ps of [copy.params, ...copy.stack.map((i) => i.params)]) for (const param of Object.values(ps)) for (const key of param.keys) key.id = ctx.newId(key.id.startsWith(PRESET_KEY) ? PRESET_KEY : 'k');
       return { patches: [{ op: 'insert', path: P('compositions', comp.id, 'layers'), index: index + 1, value: copy }], touched: [], created: [`compositions/${comp.id}/layers/${copy.id}`], where: { global: true } };
     }
     case 'move_local_layer': {
@@ -836,6 +842,8 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
         post: shot.post.map((i) => ({ ...structuredClone(i), id: ctx.newId('fx') })),
       };
       remapReferences(second.post, copy.ids);
+      // 2D-текст продолжает анимацию с места разреза: его начало осталось там же, где было
+      for (const l of second.layers) if (l.type === 'text2d' && !l.localRange) l.localOrigin = r4((l.localOrigin ?? 0) - (cmd.at - resolveTime(tc, shot.start)));
       // правая часть видео продолжает файл с места разреза, сцена замедленного шота — с того же момента
       const cut = cmd.at - resolveTime(tc, shot.start);
       const off = sceneOffsetFor(doc, shot, cmd.at);
@@ -1010,7 +1018,7 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const st = stackOf(doc, cmd.target);
       const kind = stackKindFor(st.layer, cmd.item.type) as 'effect' | 'module' | 'animator' | 'material';
       const id = cmd.item.id ?? ctx.newId('fx');
-      const item = makeInstance(kind, id, cmd.item.type, cmd.item.params ?? {});
+      const item = makeInstance(kind, id, cmd.item.type, cmd.item.params ?? {}, cmd.item.preset);
       const index = Math.min(cmd.index ?? st.items.length, st.items.length);
       return { patches: [{ op: 'insert', path: st.segs, index, value: item }], touched: [], created: [`${st.segs.join('/')}/${id}`], where: where(st.shot, st.layer?.id) };
     }

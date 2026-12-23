@@ -7,13 +7,15 @@
  */
 import { clipOnsets } from './audio.js';
 import { evalExpr, type ExprScope } from './expr.js';
-import { getSpec, type NodeKind, type ParamSpec } from './registry.js';
+import { getSpec, stackKind as kindIn, type NodeKind, type ParamSpec } from './registry.js';
 import type { BehaviorT, CompSyncT, InstanceT, KeyT, LayerT, LocalCompositionT, MediaT, ParamT, ProjectDoc, ShotT, ValueT } from './schema.js';
 import { camTrackParams, frameMidTime, layerStream, takeFrames, type StreamFrame } from './take.js';
-import { lyricText } from './lyrics.js';
+import { lineTimes, lyricText } from './lyrics.js';
 import { pathPoint, segmentProgress } from './curves.js';
 import { beatLength, resolveTime, timeContext, type TimeContext } from './time.js';
 import { integrate } from './timewarp.js';
+import type { TextClock } from './text/clock.js';
+import { isTextAnimator, TEXT_LAYER } from './text/specs.js';
 
 /* ───────────── Кривые ───────────── */
 
@@ -69,12 +71,14 @@ export interface EvalContext {
   comps: Map<string, LocalCompositionT>;
   /** Файлы медиа по id (потоки записи: видео, последовательности, треки камеры). */
   media: Map<string, MediaT>;
+  /** Когда начинаются и кончаются слои текста (по пути экземпляра). */
+  textSpans: Map<string, TextSpan>;
 }
 
 export function evalContext(doc: ProjectDoc): EvalContext {
   const macroDrives = new Map<string, number>();
   for (const m of doc.macros) for (const d of m.drives) macroDrives.set(d.path, d.min + (d.max - d.min) * m.value);
-  return { doc, time: timeContext(doc), macroDrives, events: new Map(), shotSpan: new Map(), comps: new Map(doc.compositions.map((c) => [c.id, c])), media: new Map(doc.media.map((m) => [m.id, m])) };
+  return { doc, time: timeContext(doc), macroDrives, events: new Map(), shotSpan: new Map(), comps: new Map(doc.compositions.map((c) => [c.id, c])), media: new Map(doc.media.map((m) => [m.id, m])), textSpans: new Map() };
 }
 
 /**
@@ -118,6 +122,8 @@ export function eventTimes(ctx: EvalContext, params: Record<string, ValueT | und
     out = doc.markers.filter((m) => !ids.length || ids.includes(m.id)).map((m) => resolveTime(ctx.time, m.time));
   } else if (source === 'times') {
     out = Array.isArray(params.times) ? [...params.times] : [];
+  } else if (source === 'words') {
+    out = doc.words.map((w) => resolveTime(ctx.time, w.t));
   }
   out.sort((a, b) => a - b);
   ctx.events.set(key, out);
@@ -416,6 +422,67 @@ export function childScene(ctx: EvalContext, up: SceneRef, layerId: string): Sce
   };
 }
 
+/* ───────────── Время слоя 2D-текста ───────────── */
+
+/** Начало и конец слоя: по часам сцены (start, end) и на таймлайне (from, to). */
+export interface TextSpan { start: number; end: number; from: number; to: number }
+
+/**
+ * Когда слой текста начинается и кончается. Начало — начало видимого интервала, иначе — начало слоя (у правой части разрезанного шота оно
+ * раньше его края: анимация продолжается, а не начинается заново). Моменты таймлайна при ускорении, ремапе и вложенности ищутся по часам
+ * сцены; у стоп-кадра и реверса это края экземпляра — события при этом стоят на таймлайне и попадают в свой момент всегда.
+ */
+export function textSpan(ctx: EvalContext, sceneId: string, l: LayerT): TextSpan {
+  const key = `${sceneId}|${l.id}`, hit = ctx.textSpans.get(key);
+  if (hit) return hit;
+  const up = sceneRef(ctx, sceneId);
+  let out: TextSpan;
+  if (!up) out = { start: 0, end: ctx.doc.comp.duration, from: 0, to: ctx.doc.comp.duration };
+  else {
+    const start = l.localRange?.start ?? up.zero + (l.localOrigin ?? 0);
+    const last = up.comp ? up.comp.duration : up.clock(up.end);
+    const natural = last > up.zero + 1e-6 ? last : up.zero + (up.end - up.start);
+    const end = Math.max(start + 1e-3, l.localRange?.end ?? natural);
+    if (up.shift !== null) out = { start, end, from: start - up.shift, to: Math.min(up.end, end - up.shift) };
+    else {
+      const STEP = 1 / 60, at = up.start, x0 = up.clock(at), slope = (up.clock(at + 1e-3) - x0) / 1e-3;
+      /** Первый момент, когда часы сцены дошли до x. */
+      const reach = (x: number): number | null => {
+        for (let t = at; t < up.end; t += STEP) {
+          let hi = Math.min(up.end, t + STEP), lo = t;
+          if (up.clock(hi) < x) continue;
+          for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (up.clock(m) >= x) hi = m; else lo = m; }
+          return Math.round(hi * 1e6) / 1e6;
+        }
+        return null;
+      };
+      // сцена уже шла (левая часть отрезана): начало было раньше края — на той же скорости
+      const from = x0 > start + 1e-6 ? (slope > 1e-6 ? at - (x0 - start) / slope : at) : x0 > start - 1e-6 ? at : reach(start) ?? up.end;
+      out = { start, end, from, to: (slope >= 0 && x0 < end ? reach(end) : null) ?? up.end };
+    }
+  }
+  ctx.textSpans.set(key, out);
+  return out;
+}
+
+/** Часы и события слоя текста в момент t. */
+function textClock(ctx: EvalContext, sc: { id: string; base: string }, l: LayerT, stack: readonly InstanceFrame[], sceneTime: number, t: number): TextClock {
+  // строка песни меняется целиком: каждая новая начинается со своего первого слова
+  const line = l.source === 'lyric:line' ? lineTimes(ctx.doc, ctx.time, t) : null;
+  const span = textSpan(ctx, sc.id, l), from = line?.[0] ?? span.from, events: Record<string, readonly number[]> = {};
+  for (const i of stack) {
+    if (!isTextAnimator(i.type)) continue;
+    const source = i.params.source ?? i.params.sync;
+    if (typeof source !== 'string' || source === 'start' || source === 'end') continue;
+    events[i.id] = source === 'words' && line ? line : eventTimes(ctx, { ...i.params, source });
+  }
+  const path = l.salt ?? phaseOf(ctx, `${sc.base}/layers/${l.id}`).path;
+  return {
+    local: sceneTime - span.start, dur: span.end - span.start, track: { local: t - from, dur: span.to - from },
+    real: t, realStart: from, seed: (ctx.doc.comp.seed + strHash(path)) | 0, events,
+  };
+}
+
 /* ───────────── Кадр ───────────── */
 
 export interface InstanceFrame { id: string; type: string; params: Record<string, ValueT> }
@@ -440,6 +507,8 @@ export interface LayerFrame {
   pending?: boolean;
   /** Прежний путь слоя (зерно шума), если он отличается от нынешнего. */
   salt?: string;
+  /** Только у 2D-текста: часы слоя и моменты событий его аниматоров. */
+  text?: TextClock;
 }
 /** Сцена в кадре: шот или вложенная композиция (тогда id — путь экземпляров 'шот/слой/…', comp и size заданы). */
 export interface ShotFrame {
@@ -520,8 +589,7 @@ function evalParams(ctx: EvalContext, kind: NodeKind, type: string, params: Reco
 }
 
 function stackKind(layerType: string, instType: string): NodeKind {
-  const spec = getSpec('layer', layerType);
-  return (spec?.stack ?? []).find((k) => getSpec(k, instType)) ?? 'effect';
+  return kindIn(layerType, instType) ?? 'effect';
 }
 
 function evalInstance(ctx: EvalContext, kind: NodeKind, inst: InstanceT, t: number, base: string, real = t): InstanceFrame {
@@ -539,7 +607,7 @@ function evalLayers(ctx: EvalContext, sc: { id: string; base: string; zero: numb
     const lb = `${sc.base}/layers/${l.id}`;
     const params = evalParams(ctx, 'layer', l.type, l.params, sceneTime, lb, t);
     // текст из слов песни (одно слово, строка или строка по мере пения)
-    const lyric = l.type === 'text3d' ? lyricText(ctx.doc, ctx.time, l.source, t) : null;
+    const lyric = l.type === 'text3d' || l.type === TEXT_LAYER ? lyricText(ctx.doc, ctx.time, l.source, t) : null;
     if (lyric !== null) params.text = lyric;
     const out: LayerFrame = {
       id: l.id, type: l.type, name: l.name, parent: l.parent, source: l.source,
@@ -548,6 +616,7 @@ function evalLayers(ctx: EvalContext, sc: { id: string; base: string; zero: numb
       ...(l.salt ? { salt: l.salt } : {}),
     };
     const from = sc.zero + (l.localOrigin ?? 0);
+    if (l.type === TEXT_LAYER) out.text = textClock(ctx, sc, l, out.stack, sceneTime, t);
     if (l.type === 'media') out.time = mediaFileTime(ctx, lb, l, sceneTime, from);
     const fr = frames?.get(l.id), stream = fr && layerStream(ctx.media, l);
     if (fr && stream) {

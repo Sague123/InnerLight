@@ -26,6 +26,12 @@ import { ACES_INVERSE_GLSL } from './aces.js';
 import type { MediaTextures } from './media.js';
 import { syncShape, worldPerPixel } from './shapes.js';
 import { SHAPE_PX_PER_M } from '../../../core/shape.js';
+import { textFrame } from '../../../core/text/animate.js';
+import { layoutText as layoutText2D, textStyle } from '../../../core/text/layout.js';
+import { TEXT_LAYER } from '../../../core/text/specs.js';
+import { textFonts } from './text-fonts.js';
+import { drawText, textSheet } from './text-raster.js';
+import { TextImages, textMaterial } from './text2d.js';
 
 /**
  * Рисует Frame из evaluate(doc, t). Сам ничего не анимирует: всё, что меняется во времени,
@@ -176,12 +182,17 @@ export class FrameRenderer {
   #setSceneT(t: number) { this.#sceneT = t; this.#st.chain.context.sceneT = t; }
   #view: THREE.Camera | null = null;
   #textPts = new Map<string, Float32Array>();
+  /** Документ кадра, который сейчас рисуется (шрифты источника частиц). */
+  #docNow: ProjectDoc | null = null;
+  #fontsVersion = textFonts.book.version;
   #hiddenNow: ReadonlySet<string> | undefined;
   #particleCounts = new Map<string, number>();
   /** Сколько частиц нарисовано у каждого эмиттера в последнем render() (по id слоя) — счётчик Particle Editor. */
   get particleCounts(): ReadonlyMap<string, number> { return this.#particleCounts; }
   /** Файлы проекта (HDRI, текстуры); read задаёт тот, кто знает папку проекта. */
   readonly assets = new AssetStore();
+  /** Картинки слоёв 2D-текста: память ограничена (text2d.ts). */
+  readonly textImages: TextImages;
   /** Текстуры фото, GIF и видео (превью или точные кадры экспорта); null — медиа не рисуется. */
   media: MediaTextures | null = null;
   #env: EnvCache;
@@ -213,6 +224,7 @@ export class FrameRenderer {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     RectAreaLightUniformsLib.init();
     this.#env = new EnvCache(this.renderer, this.assets);
+    this.textImages = new TextImages(this.renderer);
     this.#blend = new TrackBlend(this.renderer);
     this.#hlae = new HlaeComposite(this.renderer);
     this.#main = this.#st = this.#newStage(true);
@@ -280,6 +292,10 @@ export class FrameRenderer {
     this.temporalInfo = null;
     this.#particleCounts.clear();
     this.#tick++;
+    this.textImages.begin();
+    this.#docNow = doc;
+    // шрифты догрузились — частицы, рождённые из 2D-текста, считаются заново от его настоящих букв
+    if (this.#fontsVersion !== textFonts.book.version) { this.#fontsVersion = textFonts.book.version; this.#sim = new ParticleSim(); }
     // камера с непрочитанным треком записи: поза ещё не та — кадр не готов (в пререндер не идёт), трек начинает читаться
     this.media?.checkCameras(doc, frame.tracks.flatMap((x) => x.shots));
     const focus = FrameRenderer.focusShot(frame, o.focus);
@@ -401,7 +417,7 @@ export class FrameRenderer {
   async prepare(doc: ProjectDoc): Promise<void> {
     const fonts = new Set<string>();
     for (const s of [...doc.shots, ...doc.compositions]) for (const l of s.layers) if (l.type === 'text3d' && l.params.geometry?.value === 'extruded') fonts.add(String(l.params.font?.value ?? 'Unbounded'));
-    await Promise.all([this.assets.prepare(doc), ...[...fonts].map(loadGlyphFont)]);
+    await Promise.all([this.assets.prepare(doc), textFonts.prepare(doc), ...[...fonts].map(loadGlyphFont)]);
   }
 
   /** Слой под точкой (NDC −1…1) или null. */
@@ -445,6 +461,7 @@ export class FrameRenderer {
     this.#hlae.dispose();
     this.#depthRT?.dispose();
     this.#env.dispose();
+    this.textImages.dispose();
     this.renderer.dispose();
   }
 
@@ -843,6 +860,7 @@ export class FrameRenderer {
     const old = this.#tick - 120;
     for (const [k, s] of this.#stages) if (s.used < old) { s.dispose(); this.#stages.delete(k); }
     for (const [k, x] of this.#nested) if (x.used < old) { x.rt.dispose(); this.#nested.delete(k); }
+    this.textImages.sweep();
   }
 
   /** Слой «Композиция»: плоскость с её картинкой — в кадре (пиксели) или в сцене (SHAPE_PX_PER_M пикселей на метр). */
@@ -981,6 +999,10 @@ export class FrameRenderer {
     }
     if (l.type === 'text3d') {
       this.#text(obj as THREE.Group, l, shot, doc);
+      return;
+    }
+    if (l.type === TEXT_LAYER) {
+      this.#text2d(obj as THREE.Group, l, shot, doc);
       return;
     }
     if (l.type === 'emitter') {
@@ -1133,6 +1155,65 @@ export class FrameRenderer {
     mat.depthTest = true;
     mat.depthWrite = (u.uOpacity!.value as number) >= 0.999;
     // фигуры в одной плоскости: позже в списке — выше, без мерцания глубины
+    mat.polygonOffset = true;
+    mat.polygonOffsetUnits = -8 * shot.layers.findIndex((x) => x.id === l.id);
+    mesh.renderOrder = 0;
+  }
+
+  /**
+   * «2D-текст». В кадре место, поворот, масштаб и прозрачность уже в картинке: пиксель картинки ложится ровно в пиксель кадра, буквы резкие
+   * при любом наезде. В сцене — плоскость, SHAPE_PX_PER_M пикселей на метр; подробность картинки — по размеру на экране, ступенями.
+   */
+  #text2d(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
+    const p = l.params, font = str(p.font, '');
+    group.visible = false;
+    textFonts.sync(doc);
+    if (!l.text || !textFonts.ready(doc, font)) return;
+    const f = textFrame(p, l.stack, l.text, textFonts.book), scene = p.space === 'scene', F = shot.size ?? doc.comp, W = this.#st.w, H = this.#st.h;
+    if (!f.glyphs.length || f.place.opacity < 0.002 || f.place.scale <= 0) return;
+    const slot = `${shot.id}/${l.id}`, scale = f.place.scale;
+    let img, view: number;
+    if (scene) {
+      const dist = Math.max(0.1, this.camera.position.distanceTo(new THREE.Vector3(...v3(p.position))));
+      const want = scale / SHAPE_PX_PER_M / (worldPerPixel(this.#view ?? this.camera, H) * dist);
+      const box = Math.max(1, f.layout.box.x1 - f.layout.box.x0, f.layout.box.y1 - f.layout.box.y0);
+      // ступени в √2 раза с запасом: при наезде камеры буквы не перерисовываются каждый кадр
+      view = Math.min(4, 2800 / box, 2 ** (Math.ceil(2 * Math.log2(Math.max(want, 1 / 16))) / 2));
+      img = this.textImages.get(slot, f, [view, 0, 0, view, 0, 0], null, true);
+    } else {
+      view = H / F.h;
+      const r = deg(-f.place.rotation), c = Math.cos(r) * scale * view, n = Math.sin(r) * scale * view;
+      img = this.textImages.get(slot, f, [c, n, -n, c, f.place.x * view, -f.place.y * view], [W / 2, H / 2], false);
+    }
+    if (!img) return;
+    let mesh = group.userData.mesh as THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> | undefined;
+    if (!mesh) {
+      mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), textMaterial());
+      mesh.userData.layer = l.id;
+      group.add(mesh);
+      group.userData.mesh = mesh;
+    }
+    group.visible = true;
+    mesh.material.uniforms.map!.value = img.tex;
+    (mesh.material.uniforms.uvMax!.value as THREE.Vector2).set(img.w / img.tw, img.h / img.th);
+    // центр картинки, y вверх, в пикселях композиции
+    const cx = (img.x + img.w / 2) / view, cy = -(img.y + img.h / 2) / view;
+    mesh.scale.set(img.w / view, img.h / view, 1);
+    if (!scene) {
+      // группа стоит в точке слоя и повёрнута с ним (гизмо); поворот уже нарисован — плоскость поворачивается обратно
+      this.#placeInFrame(group, mesh, l, shot, doc, 1, 1);
+      const r = deg(f.place.rotation), dx = cx - f.place.x, dy = cy - f.place.y;
+      mesh.rotation.z = -r;
+      mesh.position.set(dx * Math.cos(r) + dy * Math.sin(r), -dx * Math.sin(r) + dy * Math.cos(r), 0);
+      return;
+    }
+    mesh.rotation.z = 0;
+    mesh.position.set(cx, cy, 0);
+    group.position.set(...v3(p.position));
+    group.rotation.set(...(v3(p.rotation).map(deg) as [number, number, number]), 'YXZ');
+    group.scale.setScalar(scale / SHAPE_PX_PER_M);
+    const mat = mesh.material;
+    mat.depthTest = true;
     mat.polygonOffset = true;
     mat.polygonOffsetUnits = -8 * shot.layers.findIndex((x) => x.id === l.id);
     mesh.renderOrder = 0;
@@ -1342,12 +1423,35 @@ export class FrameRenderer {
 
   /** Точки формы «Текст»: непрозрачные пиксели атласа слоя-источника в его координатах. */
   #pointsOf(src: import('../../../core/schema.js').LayerT): Float32Array | null {
+    if (src.type === TEXT_LAYER) return this.#points2d(src);
     if (src.type !== 'text3d') return null;
     const v = (k: string, d: unknown) => src.params[k]?.value ?? d;
     const key = JSON.stringify([v('text', ''), v('font', 'Unbounded'), v('tracking', 0), v('align', 'center'), v('size', 1)]);
     let pts = this.#textPts.get(key);
     if (!pts) {
       pts = textPoints(String(v('text', '')), String(v('font', 'Unbounded')), Number(v('tracking', 0)), String(v('align', 'center')) as 'center', Number(v('size', 1)));
+      if (this.#textPts.size > 50) this.#textPts.clear();
+      this.#textPts.set(key, pts);
+    }
+    return pts;
+  }
+
+  /** То же у 2D-текста: раскладка его значений, метры — как у текста в сцене (SHAPE_PX_PER_M пикселей на метр). */
+  #points2d(src: import('../../../core/schema.js').LayerT): Float32Array | null {
+    const doc = this.#docNow, params = Object.fromEntries(Object.entries(src.params).map(([k, x]) => [k, x.value]));
+    if (!doc) return null;
+    textFonts.sync(doc);
+    if (!textFonts.ready(doc, str(params.font, ''))) return null;
+    const style = textStyle(params), key = `2d|${textFonts.book.version}|${JSON.stringify(style)}`;
+    let pts = this.#textPts.get(key);
+    if (!pts) {
+      const layout = layoutText2D(style, textFonts.book), b = layout.box, k = Math.min(1, 900 / Math.max(1, b.x1 - b.x0, b.y1 - b.y0)), w = Math.max(1, Math.ceil((b.x1 - b.x0) * k)), h = Math.max(1, Math.ceil((b.y1 - b.y0) * k));
+      const still = { local: 0, dur: 1, track: { local: 0, dur: 1 }, real: 0, realStart: 0, seed: 0, events: {} };
+      const c = textSheet(w, h);
+      drawText(c, textFrame({ ...params, position: [0, 0, 0], rotation: [0, 0, 0], scale: 1, opacity: 1 }, [], still, textFonts.book), [k, 0, 0, k, -b.x0 * k, -b.y0 * k], w, h);
+      const px = c.getImageData(0, 0, w, h).data, out: number[] = [], m = 1 / k / SHAPE_PX_PER_M;
+      for (let y = 0; y < h; y += 3) for (let x = 0; x < w; x += 3) if (px[(y * w + x) * 4 + 3]! >= 128) out.push((x + b.x0 * k) * m, -(y + b.y0 * k) * m, 0);
+      pts = new Float32Array(out);
       if (this.#textPts.size > 50) this.#textPts.clear();
       this.#textPts.set(key, pts);
     }

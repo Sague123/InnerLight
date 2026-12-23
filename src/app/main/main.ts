@@ -9,6 +9,7 @@ import { PrefsStore } from '../../node/prefs.js';
 import { appendJournal, openProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
 import { registerClaudeIpc } from './claude.js';
 import { cancelExport, parseExportArgs, registerExportIpc, runExport, type ExportRequest } from './export.js';
+import { registerFontIpc } from './fonts.js';
 import { allowDoc, readable, registerMediaIpc } from './media.js';
 import { registerHlaeIpc } from './hlae.js';
 import { appUrl, guardWindows, handleAppScheme, registerSchemes, SECURE_PREFS } from './app-scheme.js';
@@ -115,6 +116,7 @@ function registerIpc() {
   ipcMain.handle('project:save', (_e, dir: string, doc: ProjectDoc, seq: number) => saveProject(dir, doc, seq));
 
   registerMediaIpc(() => win);
+  registerFontIpc(() => win);
   registerHlaeIpc(() => win);
 
   // папка проекта из командной строки (`InnerLight путь/к/проекту`) или INNERLIGHT_OPEN — для автотестов

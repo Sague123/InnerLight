@@ -2,7 +2,7 @@ import { Icon as ControlIcon } from './Icons.js';
 import { applyPending } from '../curve-preview.js';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { evalContext, evaluateParam } from '../../../core/evaluate.js';
-import { getSpec, type ParamSpec } from '../../../core/registry.js';
+import { getSpec, stackKind, type ParamSpec } from '../../../core/registry.js';
 import type { KeyT, LayerT, LocalAudioT, ParamT, ProjectDoc, ShotT, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import type { AppModel } from '../model.js';
@@ -39,7 +39,7 @@ function paramRows(shot: ShotT, layer: LayerT, graphPath: string | null, composi
     if (show(path, p)) out.push({ id: path, kind: 'param', h: 22, label: spec.label, path, ...(p ? { param: p } : {}), spec });
   }
   for (const it of layer.stack) {
-    const kind = (lspec?.stack ?? []).find((k) => getSpec(k, it.type)) ?? 'effect';
+    const kind = stackKind(layer.type, it.type) ?? 'effect';
     const ispec = getSpec(kind, it.type);
     for (const [name, spec] of Object.entries(ispec?.params ?? {})) {
       const path = `${base}/stack/${it.id}/params/${name}`, p = it.params[name];

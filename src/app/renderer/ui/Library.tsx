@@ -6,12 +6,15 @@ import { starterParams, uniqueLayerId } from '../params.js';
 import { newShotRange } from '../timeline-math.js';
 import { PARTICLE_PRESETS } from '../particle-presets.js';
 import { SPARKS_AND_DUST, systemPresetCommand } from '../../../core/particle-system.js';
+import { TEXT_PRESETS } from '../../../core/text/presets.js';
+import { applyTextPreset } from '../text-actions.js';
+import { PresetThumb, TextPresetOptions } from './TextPresets.js';
 import { LIGHT_PRESETS } from '../light-presets.js';
 
 type Cat = 'Шоты' | 'Текст' | 'Фигуры' | 'Свет и фон' | 'Реакции' | 'Частицы' | 'Переходы';
 const CATS: Cat[] = ['Шоты', 'Текст', 'Фигуры', 'Свет и фон', 'Реакции', 'Частицы', 'Переходы'];
 /** words — слова для поиска (синонимы, по-английски). */
-interface Tile { name: string; mark: string; bg: string; cat: Cat; words?: string; run: (m: AppModel) => void }
+interface Tile { name: string; mark: string; bg: string; cat: Cat; words?: string; /** Пресет 2D-текста: вместо метки — живое превью. */ preset?: string; hint?: string; run: (m: AppModel) => void }
 
 function withShot(m: AppModel, fn: (shot: string) => unknown[] | null, reason: string) {
   const shot = targetShot(m);
@@ -53,6 +56,10 @@ const TILES: Tile[] = [
     name: '3D-текст', mark: 'TEXT', bg: '#2E2420', cat: 'Текст', words: 'text title надпись слово',
     run: (m) => withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'text3d', name: 'Текст', params: { ...starterParams('text3d'), text: 'ТЕКСТ' } } }], 'текст'),
   },
+  { name: '2D-текст', mark: '2D', bg: '#1C2A33', cat: 'Текст', words: 'text title надпись титр типографика слово шрифт', run: (m) => { addLayerHere(m, 'text2d'); } },
+  ...TEXT_PRESETS.map((p): Tile => ({
+    name: p.name, mark: 'TXT', bg: '#101216', cat: 'Текст', words: `text preset пресет типографика титр анимация появление ${p.tags.join(' ')} ${p.hint}`, preset: p.id, hint: p.hint, run: (m) => { applyTextPreset(m, p.id); },
+  })),
   { name: 'Строка песни', mark: 'LYRIC', bg: '#2E2420', cat: 'Текст', words: 'lyrics текст песни строка караоке слова', run: (m) => {
     if (!m.doc!.words.length) { m.lyricsOpen = true; m.changed(); return m.toast('Сначала вставь текст песни и разложи по долям'); }
     withShot(m, (shot) => [{ type: 'add_layer', shot, layer: { type: 'text3d', name: 'Строка песни', source: 'lyric:build', params: { ...starterParams('text3d'), text: 'ТЕКСТ' } } }], 'строка песни');
@@ -121,7 +128,9 @@ export function Library({ model }: { model: AppModel }) {
   const [q, setQ] = useState('');
   const [cat, setCat] = useState<Cat | null>(loadPref<Cat | null>('libraryCat', null));
   const pick = (c: Cat | null) => { setCat(c); savePref('libraryCat', c); };
-  const shown = TILES.filter((t) => (q ? tileMatches(t, q) : !cat || t.cat === cat));
+  const shown = TILES.filter((t) => (q ? tileMatches(t, q) : !cat || t.cat === cat))
+    // пресеты текста — после обычных плиток: Enter в поиске запускает то же, что и раньше
+    .sort((a, b) => Number(!!a.preset) - Number(!!b.preset));
   return (
     <div>
       <h3>Библиотека</h3>
@@ -131,11 +140,12 @@ export function Library({ model }: { model: AppModel }) {
         <button className={!cat && !q ? 'on' : ''} aria-pressed={!cat} onClick={() => { pick(null); setQ(''); }}>Все</button>
         {CATS.map((c) => <button key={c} className={cat === c && !q ? 'on' : ''} aria-pressed={cat === c} onClick={() => { pick(c); setQ(''); }}>{c}</button>)}
       </div>
+      {shown.some((t) => t.preset) && (cat === 'Текст' || !!q) && <TextPresetOptions model={model} />}
       {!shown.length && <p className="quiet small">Ничего не нашлось по «{q}».</p>}
       <div className="tiles">
         {shown.map((t) => (
-          <button key={t.name} className="tile" onClick={() => t.run(model)} disabled={t.name.startsWith('Шот') && !room}>
-            <span className="thumb" style={{ background: t.bg }}>{t.mark}</span>
+          <button key={t.name} className="tile" title={t.hint} onClick={() => t.run(model)} disabled={t.name.startsWith('Шот') && !room}>
+            {t.preset ? <PresetThumb id={t.preset} bg={t.bg} /> : <span className="thumb" style={{ background: t.bg }}>{t.mark}</span>}
             <span className="small">{t.name}</span>
           </button>
         ))}

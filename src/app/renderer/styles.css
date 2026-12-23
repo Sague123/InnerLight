@@ -801,3 +801,30 @@ button.br-twist[aria-expanded="false"] .br-glyph, .br-chev.shut .br-glyph { tran
 .viewport.eyedropping canvas { cursor: crosshair; }
 .param .eyedropper { margin-right: 6px; }
 .param .eyedropper.on { color: #f2c46d; }
+
+/* 2D-текст: поле правки во вьюпорте, выбор шрифта, пресеты */
+.text-edit.lines { display: flex; flex-direction: column; gap: 4px; width: 280px; transform: translate(-50%, 0); padding: 6px; border-radius: 8px; background: rgba(16, 18, 22, 0.92); border: 1px solid var(--line); }
+.text-edit.lines.low { transform: translate(-50%, -100%); }
+.text-edit.lines textarea, .prow .pv textarea { width: 100%; resize: vertical; font: inherit; font-size: 13px; line-height: 1.4; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; }
+.font-pick { width: 100%; min-width: 0; }
+.font-now { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; font-size: 13px; text-align: left; }
+.font-now span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-pop { width: 340px; max-height: none; }
+.font-row { display: flex; align-items: center; gap: 2px; border-radius: 5px; }
+.font-row:hover { background: var(--bg); }
+.font-row.hi { outline: 1px solid var(--accent); outline-offset: -1px; }
+.font-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; padding: 5px 8px; border: 0; background: none; color: var(--text); text-align: left; }
+.font-main .warn { flex-basis: 100%; }
+.font-sample { font-size: 16px; white-space: nowrap; }
+.font-swap { padding: 6px; }
+.font-swap select { width: 100%; }
+.preset-opts { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.preset-opts p { margin: 0; }
+.preset-opts select { flex: 1; min-width: 0; }
+.text-preset .row select { flex: 1; min-width: 0; }
+.text-preset .preset-opts { margin: 8px 0 0; }
+.tile .thumb.preset { padding: 0; overflow: hidden; }
+.tile .thumb.preset canvas { width: 100%; height: 100%; display: block; }
+.missing-fonts { top: auto; bottom: 64px; width: max-content; max-width: min(860px, 94vw); }
+.missing-fonts li > span:first-child { white-space: normal; }
+.missing-fonts li .row { flex-shrink: 0; flex-wrap: nowrap; }

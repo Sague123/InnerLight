@@ -4,6 +4,7 @@ import { evaluate, visibleShots } from '../../../core/evaluate.js';
 import type { ProjectDoc } from '../../../core/schema.js';
 import { FrameRenderer, prepareSamples } from '../render/frame-renderer.js';
 import { MediaTextures } from '../render/media.js';
+import { textFonts } from '../render/text-fonts.js';
 
 let r: FrameRenderer | null = null;
 let canvas: HTMLCanvasElement | null = null;
@@ -13,6 +14,7 @@ let media: MediaTextures | null = null;
 async function frameFor(doc: ProjectDoc, dir: string | null, t: number) {
   const frame = evaluate(doc, Math.max(0, Math.min(doc.comp.duration, t)));
   if (!r) return frame;
+  await textFonts.prepare(doc);
   if (!dir) { r.media = null; return frame; }
   if (media?.dir !== dir) { media?.dispose(); media = new MediaTextures(window.innerlight, dir, true); }
   r.media = media;
@@ -94,4 +96,4 @@ export async function measureLayer(doc: ProjectDoc, dir: string | null, t: numbe
 /** Для автотестов: сколько промежуточных целей выделил рендерер замеров (не растёт с числом выборок Motion Blur). */
 export const fxTargetCount = () => r?.fxTargetCount ?? 0;
 /** Для автотестов: цели цепочки, GL-текстуры и точные кадры видео рендерера замеров. */
-export const fxStats = () => ({ quality: r?.fxQuality ?? null, targets: r?.fxTargetCount ?? 0, textures: r?.renderer.info.memory.textures ?? 0, exactFrames: media?.exactCount ?? 0 });
+export const fxStats = () => ({ quality: r?.fxQuality ?? null, targets: r?.fxTargetCount ?? 0, textures: r?.renderer.info.memory.textures ?? 0, exactFrames: media?.exactCount ?? 0, textBytes: r?.textImages.bytes ?? 0, textImages: r?.textImages.size ?? 0, textRasters: r?.textImages.rasters ?? 0 });
