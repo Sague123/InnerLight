@@ -520,6 +520,8 @@ export class AppModel {
   startPrerender() {
     const doc = this.doc;
     if (!doc) return;
+    // без контекста пререндер тут же остановился бы, и молча: сообщение о потере уже было
+    if (this.#gpuDown) { this.toast('Видеокарта ещё восстанавливается — запустите пререндер через несколько секунд.', 'error'); return; }
     if (this.playing) this.pause();
     const sel = this.selection;
     const span = sel?.kind === 'shot' ? shotSpans(doc).find((s) => s.shot.id === sel.id) : sel?.kind === 'layer' ? shotSpans(doc).find((s) => s.shot.id === sel.shot) : undefined;

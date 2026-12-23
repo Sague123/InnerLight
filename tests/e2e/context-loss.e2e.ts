@@ -164,6 +164,10 @@ describe('потеря WebGL-контекста', () => {
     expect(state.cached).toBe(0);
     expect(state.toasts.join('\n')).toMatch(/Пререндер остановлен на кадре (10|11) из 48 .*потерян WebGL-контекст/);
     await expect.poll(() => page.locator('[data-testid=gpu-lost]').count(), { timeout: 30000 }).toBe(1);
+    // пока контекста нет, новый пререндер не начинается — и об этом сказано
+    const early = await page.evaluate(() => { const m = (window as any).__innerlight; m.startPrerender(); return { running: !!m.prerender, last: m.toasts.at(-1)?.text as string }; });
+    expect(early.running).toBe(false);
+    expect(early.last).toContain('ещё восстанавливается');
 
     await page.evaluate(() => (window as any).__ext.restoreContext());
     await expect.poll(() => page.locator('[data-testid=gpu-lost]').count(), { timeout: 30000 }).toBe(0);
