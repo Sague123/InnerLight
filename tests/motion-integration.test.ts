@@ -53,7 +53,7 @@ describe('Motion FX 25C в общем FX-реестре', () => {
     expect(motion.map((p) => p.name).sort()).toEqual(['808 Pulse', 'Bass Impact', 'Kill Impact', 'Snare Hit', 'Whip Transition']);
     expect(new Set(all.map((p) => p.id)).size).toBe(all.length);
     expect(Object.keys(BASE_FX_PRESETS).filter((k) => BASE_FX_PRESETS[k]!.some((p) => p.launch && p.id.startsWith('motion-'))).sort()).toEqual(['directionalBlur', 'shake', 'zoomPunch']);
-    expect(all.every((p) => p.version === 1)).toBe(true);
+    expect(all.every((p) => p.version === 2 && p.keyColorEncoding === 'screen')).toBe(true);
     for (const id of IDS) expect(motionPresetShortId(id)).toBe(id.replace('motion-', ''));
     expect(motionPresetShortId('glow-soft')).toBeNull();
   });

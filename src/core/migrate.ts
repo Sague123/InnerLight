@@ -5,7 +5,7 @@ import { ProjectV1, type ProjectV1Doc } from './schema-v1.js';
 import { ProjectV2, type ProjectV2Doc } from './schema-v2.js';
 import { ProjectV3, type ProjectV3Doc, type ShotV3T } from './schema-v3.js';
 import { ProjectV4, type ProjectV4Doc } from './schema-v4.js';
-import { hexToRgb, keyerToScreen, rgbToHex } from './keying/color.js';
+import { KEY_COLOR_EFFECTS, legacyKeyColorToScreen } from './keying/color.js';
 
 export class MigrationError extends Error {
   override name = 'MigrationError';
@@ -211,8 +211,6 @@ export function migrateV3(v3: ProjectV3Doc): MigrationResult<ProjectV4Doc> {
   };
 }
 
-const KEY_COLOR_TYPES = new Set(['chromaKey', 'colorKey', 'despill']);
-
 /**
  * v4 → v5: `keyColor` ключей был в значениях цепочки эффектов (там медиа лежит под обратной тональной кривой), стал цветом
  * «как на экране» — так его задаёт пипетка. Старое значение пересчитывается прямой кривой, чтобы ключ выглядел как раньше
@@ -222,12 +220,12 @@ const KEY_COLOR_TYPES = new Set(['chromaKey', 'colorKey', 'despill']);
 export function migrateV4(v4: ProjectV4Doc): MigrationResult {
   const doc = structuredClone(v4) as unknown as Record<string, unknown>;
   let n = 0;
-  const convert = (hex: string) => rgbToHex(keyerToScreen(hexToRgb(hex, [0, 0.69, 0.25])));
+  const convert = legacyKeyColorToScreen;
   const walk = (x: unknown): void => {
     if (Array.isArray(x)) { for (const el of x) walk(el); return; }
     if (!x || typeof x !== 'object') return;
     const o = x as Record<string, unknown>;
-    if (typeof o.type === 'string' && KEY_COLOR_TYPES.has(o.type) && o.params && typeof o.params === 'object') {
+    if (typeof o.type === 'string' && KEY_COLOR_EFFECTS.has(o.type) && o.params && typeof o.params === 'object') {
       const params = o.params as Record<string, unknown>;
       const k = params.keyColor;
       if (typeof k === 'string') { params.keyColor = convert(k); n++; }

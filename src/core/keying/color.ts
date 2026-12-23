@@ -64,6 +64,14 @@ export function keyerToScreen(c: Vec3): Vec3 {
   return encodeV(acesForward(decodeV(c)));
 }
 
+/** Эффекты, у которых `keyColor` — цвет ключа (смысл «как на экране» с формата v5 / пресетов v2). */
+export const KEY_COLOR_EFFECTS: ReadonlySet<string> = new Set(['chromaKey', 'colorKey', 'despill']);
+
+/** Прежний keyColor (значение в цепочке эффектов) → цвет «как на экране», чтобы ключ выглядел как раньше. Применяется ОДИН раз при миграции проекта v4→v5 и импорте пресета без пометки. */
+export function legacyKeyColorToScreen(hex: string): string {
+  return rgbToHex(keyerToScreen(hexToRgb(hex, [0, 0.69, 0.25])));
+}
+
 export function rgbToHex(c: Vec3): string {
   const h = (v: number) => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0');
   return `#${h(c[0])}${h(c[1])}${h(c[2])}`.toUpperCase();
