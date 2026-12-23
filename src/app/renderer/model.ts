@@ -490,6 +490,40 @@ export class AppModel {
   /** Идёт пререндер: кадры [from, to] и следующий. */
   prerender: { from: number; to: number; next: number } | null = null;
 
+  /** Растёт с каждой потерей WebGL-контекста: кадры, заказанные до неё, в кеш не идут. */
+  gpuEpoch = 0;
+  #gpuDown = false;
+  /**
+   * Видеокарта сбросилась: всё, что снято с неё, могло испортиться — готовые кадры пререндера и точный кадр выбрасываются,
+   * пререндер останавливается. Зовут все вьюпорты (и проверки кадра раньше события) — сообщение одно.
+   */
+  gpuLost() {
+    this.gpuEpoch++;
+    this.cache.clear();
+    this.#clearExactFrame();
+    const pr = this.prerender;
+    this.prerender = null;
+    if (!this.#gpuDown) {
+      this.#gpuDown = true;
+      const fps = this.doc?.comp.fps ?? 60;
+      this.toast(pr
+        ? `Пререндер остановлен на кадре ${pr.next - pr.from + 1} из ${pr.to - pr.from + 1} (${(pr.next / fps).toFixed(3)} с): потерян WebGL-контекст. Готовые кадры сброшены — запустите пререндер ещё раз.`
+        : 'Видеокарта сбросилась (потерян WebGL-контекст): готовые кадры превью сброшены, восстанавливаю.', 'error');
+    }
+    this.changed();
+  }
+  /** Контекст вернулся: кадры и текстуры медиа заводятся заново (снимки видео и картинки GPU после сброса могли пропасть). */
+  gpuRestored() {
+    if (this.#gpuDown) {
+      this.#gpuDown = false;
+      this.#media?.dispose();
+      this.#media = null;
+      this.cache.clear();
+    }
+    this.renderNow();
+    this.changed();
+  }
+
   /** Какая система частиц открыта в пространстве «Частицы» (src/app/renderer/particles): слой системы или эмиттера; comp — композиция, где он лежит. */
   particles: { shot: string; layer: string; comp: string | null } | null = null;
   /** Откуда пришли в «Частицы» — туда же вернёт закрытие редактора. */
@@ -604,6 +638,8 @@ export class AppModel {
   startPrerender() {
     const doc = this.doc;
     if (!doc) return;
+    // без контекста пререндер тут же остановился бы, и молча: сообщение о потере уже было
+    if (this.#gpuDown) { this.toast('Видеокарта ещё восстанавливается — запустите пререндер через несколько секунд.', 'error'); return; }
     if (this.playing) this.pause();
     const sel = this.selection;
     const span = sel?.kind === 'shot' ? shotSpans(doc).find((s) => s.shot.id === sel.id) : sel?.kind === 'layer' ? shotSpans(doc).find((s) => s.shot.id === sel.shot) : undefined;

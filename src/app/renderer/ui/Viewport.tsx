@@ -9,6 +9,7 @@ import { frameQualityGap, gapSummary, type QualityGap } from '../../../core/dist
 import { parseEffectPath } from '../../../core/second-input.js';
 import type { AppModel, ViewKind } from '../model.js';
 import { paramRef } from '../params.js';
+import { SequencePrefetch } from '../render/seq-prefetch.js';
 import { FrameRenderer, inFrame, PLANES } from '../render/frame-renderer.js';
 import { Grid, type GridPlane } from '../render/grid.js';
 import { NavControls, OrthoNav } from '../render/nav-controls.js';
@@ -103,19 +104,25 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   const overlay = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [edit, setEdit] = useState<{ path: string; text: string; /** Несколько строк: Enter — перенос. */ lines: boolean; x: number; y: number } | null>(null);
+  const [gpuDown, setGpuDown] = useState(false);
   const primary = index === 0;
   const scene = model.mode === 'scene';
   const pane = model.panes[index];
   const view: ViewKind = scene ? pane?.view ?? 'camera' : 'camera';
 
   useEffect(() => {
+    /** Рендер со всеми ресурсами видеокарты. После потери контекста строится заново (см. onRestored). */
+    const makeRenderer = () => {
+      const r = new FrameRenderer(canvas.current!);
+      r.assets.read = (rel) => window.innerlight.readMedia(model.project!.dir, rel);
+      r.assets.onReady = () => { model.cache.clear(); model.renderNow(); };
+      return r;
+    };
     let renderer: FrameRenderer;
-    try { renderer = new FrameRenderer(canvas.current!); } catch (e) {
+    try { renderer = makeRenderer(); } catch (e) {
       setFailed(e instanceof Error ? e.message : String(e));
       return;
     }
-    renderer.assets.read = (rel) => window.innerlight.readMedia(model.project!.dir, rel);
-    renderer.assets.onReady = () => { model.cache.clear(); model.renderNow(); };
     /** Медиа превью: загрузка всего из документа, видео играет вместе с плеером. */
     const syncMedia = (doc: ProjectDoc, playing = model.playing) => {
       const media = model.media;
@@ -224,6 +231,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
 
     let raf = 0, frames = 0, since = performance.now();
     const size = { w: 0, h: 0 };
+    const prefetch = new SequencePrefetch();
     /** Что нарисовано сейчас — чтобы на паузе не перерисовывать один и тот же кадр каждый тик. */
     let lastKey = '', lastDown = 0, lastCacheNotify = 0, scale = 1;
     const cache = model.cache;
@@ -238,6 +246,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     };
     /** Один кадр пререндера в память. */
     const prerenderStep = (doc: ProjectDoc, i: number): boolean => {
+      const gl = renderer.renderer.getContext();
+      if (gl.isContextLost()) { model.gpuLost(); return false; }
       const frame = evaluate(doc, i / doc.comp.fps);
       syncMedia(doc, false);
       // кадры видео этого и следующего кадра — заказать заранее; пока их нет, не рисуем
@@ -249,11 +259,13 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       renderer.render(frame, doc, {});
       // видео ещё перематывается — кадр не готов, повторим после перемотки
       if (renderer.media?.stale) return false;
-      const key = cache.key;
+      // на потерянном контексте кадр не нарисован: в кеш не класть
+      if (gl.isContextLost()) { model.gpuLost(); return false; }
+      const key = cache.key, epoch = model.gpuEpoch;
       void createImageBitmap(canvas.current!).then((bmp) => {
-        if (cache.key !== key) { bmp.close(); return; }
+        if (cache.key !== key || model.gpuEpoch !== epoch || gl.isContextLost()) { bmp.close(); if (gl.isContextLost()) model.gpuLost(); return; }
         if (!cache.put(i, bmp) && model.prerender) { model.prerender = null; model.toast('Пререндер остановлен: кончилась память под кадры (1,5 ГБ). Возьми отрезок короче или качество ½.', 'error'); }
-      });
+      }).catch(() => { if (gl.isContextLost()) model.gpuLost(); });
       return true;
     };
     const viewCam = () => { const v = curView(); return v === 'camera' ? undefined : v === 'free' ? persp : ortho; };
@@ -415,8 +427,10 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     let skipCache = false;
     const draw = () => {
       const doc = model.renderDoc;
-      if (!doc) return;
-      const t = model.activeComposition ? Math.min(Math.max(0, Math.ceil(doc.comp.duration * doc.comp.fps) - 1), Math.floor(model.time * doc.comp.fps + 1e-6)) / doc.comp.fps : model.time;
+      if (!doc || renderer.renderer.getContext().isContextLost()) return;
+      // с записью HLAE воспроизведение идёт по сетке кадров клипа, как экспорт: только такие кадры записи можно прочитать заранее
+      const takes = doc.media.some((m) => m.kind === 'sequence');
+      const t = model.activeComposition || (takes && model.playing) ? Math.min(Math.max(0, Math.ceil(doc.comp.duration * doc.comp.fps) - 1), Math.floor(model.time * doc.comp.fps + 1e-6)) / doc.comp.fps : model.time;
       // готовый кадр из пререндера — только в «Монтаже» (в «Сцене» поверх рисуется гизмо)
       // точный кадр Motion Blur (как в экспорте) — поверх живого, пока время и документ те же
       const exactBmp = primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' ? model.exactFor(t) : undefined;
@@ -450,6 +464,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       }
       syncCube(model.mode === 'scene' ? free : undefined);
       renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers, focus: model.focusShotId, soloTracks: model.activeComposition ? NO_SOLO : model.videoSolo });
+      // кадры записи ближайших показов — заранее; заказы, ставшие ненужными (seek, другой кадр), отменяются
+      if (primary && takes && model.media) prefetch.run(model.media, doc, model.dragDoc ? null : `${model.store?.seq ?? 0}|${model.activeComposition ?? ''}`, t, model.playing);
       if (primary) model.fxQuality = renderer.fxQuality;
       if (primary) model.setTemporalInfo(renderer.temporalInfo);
     };
@@ -503,9 +519,28 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     };
     model.paneApi.set(index, api);
 
+    // потеря контекста: на нём ничего не рисуется — кадры выбросить; вернулся — построить ресурсы заново
+    let contextDown = false;
+    const onLost = (e: Event) => {
+      e.preventDefault(); // без этого браузер не вернёт контекст
+      contextDown = true; setGpuDown(true); showCached(undefined); model.gpuLost();
+      renderer.dispose(); // пока контекст потерян, удаления ничего не стоят; объекты прошлого контекста потом не удалить
+    };
+    const onRestored = () => {
+      renderer = makeRenderer();
+      size.w = size.h = 0;
+      lastKey = '';
+      contextDown = false;
+      setGpuDown(false);
+      fit();
+      model.gpuRestored();
+    };
+    el.addEventListener('webglcontextlost', onLost);
+    el.addEventListener('webglcontextrestored', onRestored);
+
     const loop = () => {
       const doc = model.renderDoc;
-      if (doc) {
+      if (doc && !contextDown) {
         let t = model.time;
         if (primary && model.playing && model.loopPlayback(t)) t = model.time;
         const lim = primary && model.playing ? model.sceneLimit() : null;
@@ -699,6 +734,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       bx.removeEventListener('wheel', onWheel); bx.removeEventListener('pointerdown', onPanDown); bx.removeEventListener('pointermove', onPanMove);
       bx.removeEventListener('pointerup', onPanUp); bx.removeEventListener('pointercancel', onPanUp); bx.removeEventListener('mousedown', noAutoscroll);
       cubeEl?.removeEventListener('click', onCube);
+      el.removeEventListener('webglcontextlost', onLost); el.removeEventListener('webglcontextrestored', onRestored);
       el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl); el.removeEventListener('contextmenu', noMenu); allWindows.removeEventListener('keydown', onRKey, true);
       gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose(); pathOv.dispose();
       allWindows.removeEventListener('keydown', onAlt); allWindows.removeEventListener('keyup', onAlt); allWindows.removeEventListener('keydown', onEsc);
@@ -829,6 +865,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
           onChange={(e) => setEdit({ ...edit, text: e.target.value })} onBlur={commitText}
           onKeyDown={(e) => { if (e.key === 'Enter') commitText(); if (e.key === 'Escape') setEdit(null); e.stopPropagation(); }} />
       )}
+      {gpuDown && <div className="empty" data-testid="gpu-lost">Видеокарта сбросилась (потерян WebGL-контекст) — восстанавливаю превью.<br /><span className="small quiet">Если превью не вернётся, перезапустите InnerLight. Проект сохранён.</span></div>}
       {failed && <div className="empty">Не удалось включить WebGL — превью недоступно.<br />Обнови драйвер видеокарты. Монтаж и сохранение работают.<br /><span className="small quiet">{failed}</span></div>}
       {primary && !doc.shots.length && <div className="empty">Шотов пока нет.<br />Поставь плейхед и нажми «+ Шот» внизу или плитку «Шот» слева.</div>}
     </div>

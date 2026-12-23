@@ -28,6 +28,8 @@ export interface ExportRequest {
   shutterRule?: ShutterRule;
   /** Только отрезок вход/выход проекта (если он не задан — весь клип). */
   range?: boolean;
+  /** Потоки H.264: по умолчанию 4; 1 — эталонный режим (сверки), медленнее. */
+  x264Threads?: number;
 }
 /** first — номер первого кадра клипа (у отрезка не ноль), frames — сколько кадров рисовать. */
 export interface ExportJob { doc: ProjectDoc; dir: string; w: number; h: number; fps: number; first: number; frames: number; mb: number; shutter: number; /** Локальный Motion Blur слоёв не применяется: действует глобальный затвор. */ localOff: boolean }
@@ -84,7 +86,7 @@ export async function runExport(req: ExportRequest, preload: string, page: strin
   };
   // связанный звук видео с изменённым временем картинки — «как пластинка», посчитанным WAV
   const audio = await exportAudio(doc, req.dir, first / doc.comp.fps);
-  const sink = await FrameSink.open({ format: req.format, out: path.resolve(req.out), width: job.w, height: job.h, fps: job.fps, frames: job.frames, audio }, resolveFfmpeg());
+  const sink = await FrameSink.open({ format: req.format, out: path.resolve(req.out), width: job.w, height: job.h, fps: job.fps, frames: job.frames, audio, ...(req.x264Threads ? { x264Threads: req.x264Threads } : {}) }, resolveFfmpeg());
   const win = new BrowserWindow({
     show: false, width: 400, height: 300, paintWhenInitiallyHidden: true,
     webPreferences: { preload, ...SECURE_PREFS, backgroundThrottling: false },
@@ -122,6 +124,8 @@ export function parseExportArgs(argv: string[]): ExportRequest | null {
     out: path.resolve(get('--out') ?? path.join(dir, format === 'png' ? 'export-frames' : `export${exportExt(format)}`)),
     scale: Number(get('--scale') ?? 1), mb: Number(get('--mb') ?? 1), shutter: Number(get('--shutter') ?? 180),
     range: argv.includes('--range'),
+    // эталонный режим: один поток кодировщика
+    ...(get('--x264-threads') ? { x264Threads: Math.max(1, Math.min(16, Math.round(Number(get('--x264-threads'))) || 1)) } : {}),
     shutterRule: get('--shutter-rule') === 'global' || get('--shutter-rule') === 'local' ? (get('--shutter-rule') as ShutterRule) : undefined,
   };
 }

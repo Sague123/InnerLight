@@ -93,6 +93,27 @@ describe('экспорт через FFmpeg', () => {
     expect(Math.abs(onset(path.join(out, 'audio.wav')) - 0.15)).toBeLessThan(1 / 48000 + 1e-9);
   }, 60000);
 
+  it('отмена PNG-секвенции убирает только свои кадры: чужие файлы в выбранной папке целы', async () => {
+    const write = async (out: string, frames: number) => {
+      const sink = await FrameSink.open({ format: 'png', out, width: W, height: H, fps: FPS, frames: N, audio: [] });
+      for (let i = 0; i < frames; i++) await sink.write(frame(i));
+      // дождаться, пока FFmpeg допишет хотя бы первый кадр на диск
+      await expect.poll(() => fs.stat(path.join(out, 'frame_00001.png')).then((s) => s.size > 0, () => false), { timeout: 20000 }).toBe(true);
+      await sink.abort();
+    };
+    // папка уже была: в ней посторонний файл, подпапка и кадр от прошлого экспорта с номером дальше отмены
+    const kept = path.join(dir, 'чужая папка');
+    await fs.mkdir(path.join(kept, 'вложенная'), { recursive: true });
+    await fs.writeFile(path.join(kept, 'заметки.txt'), 'не трогать');
+    await fs.writeFile(path.join(kept, 'frame_99999.png'), 'прошлый экспорт');
+    await write(kept, 8);
+    expect((await fs.readdir(kept)).sort()).toEqual(['frame_99999.png', 'вложенная', 'заметки.txt'].sort());
+    // папку создал сам экспорт — не остаётся ничего
+    const fresh = path.join(dir, 'новая папка');
+    await write(fresh, 8);
+    await expect(fs.access(fresh)).rejects.toThrow();
+  }, 60000);
+
   it('отмена удаляет недописанный файл', async () => {
     const out = path.join(dir, 'cancel.mp4');
     const sink = await FrameSink.open({ format: 'mp4', out, width: W, height: H, fps: FPS, frames: N, audio: [] });
@@ -100,4 +121,59 @@ describe('экспорт через FFmpeg', () => {
     await sink.abort();
     await expect(fs.access(out)).rejects.toThrow();
   });
+});
+
+describe('H.264 в 4 потока против эталонного 1', () => {
+  const w = 640, h = 368, n = 90;
+  /** Движение, градиент и зерно — чтобы кодировщику было что решать (и что путать при гонках). */
+  const busy = (i: number) => {
+    const f = new Uint8Array(w * h * 4);
+    let seed = 1 + i;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      seed = (seed * 48271) % 2147483647;
+      const box = Math.hypot(x - ((i * 7) % w), y - h / 2) < 60 ? 160 : 0;
+      f.set([((x + i * 4) & 255) ^ box, (y + (seed & 15)) & 255, ((x + y) >> 2) + box, 255], (y * w + x) * 4);
+    }
+    return f;
+  };
+  const frames = Array.from({ length: n }, (_, i) => busy(i));
+  const source = () => path.join(dir, 'source.rgba');
+  const encode = async (out: string, x264Threads?: number) => {
+    const sink = await FrameSink.open({ format: 'mp4', out, width: w, height: h, fps: 30, frames: n, audio: [], ...(x264Threads ? { x264Threads } : {}) });
+    for (const f of frames) await sink.write(f);
+    await sink.finish();
+    return fs.readFile(out);
+  };
+  const psnr = (file: string) => {
+    const r = spawnSync(ffmpeg, ['-i', file, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${w}x${h}`, '-r', '30', '-i', source(),
+      '-lavfi', '[0:v]format=yuv420p[a];[1:v]vflip,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[b];[a][b]psnr', '-f', 'null', '-'], { encoding: 'utf8' });
+    return Number(/PSNR .*average:([\d.]+)/.exec(r.stderr)?.[1]);
+  };
+
+  beforeAll(async () => { await fs.writeFile(source(), Buffer.concat(frames)); });
+
+  it('по умолчанию 4 потока, эталон — 1', () => {
+    const base: ExportSpec = { format: 'mp4', out: 'x.mp4', width: W, height: H, fps: FPS, frames: N, audio: [] };
+    expect(ffmpegArgs(base).join(' ')).toContain('-x264-params threads=4');
+    expect(ffmpegArgs({ ...base, x264Threads: 1 }).join(' ')).toContain('-x264-params threads=1');
+  });
+
+  it('повторяемость: одинаковые файлы при повторах, в том числе когда кодировщики мешают друг другу', async () => {
+    const out = (k: string) => path.join(dir, `t4-${k}.mp4`);
+    const alone = await encode(out('a'));
+    const [b, c, d] = await Promise.all([encode(out('b')), encode(out('c')), encode(out('d'))]);
+    for (const other of [b!, c!, d!, await encode(out('e'))]) expect(Buffer.compare(alone, other)).toBe(0);
+    const one = await encode(path.join(dir, 't1-a.mp4'), 1), again = await encode(path.join(dir, 't1-b.mp4'), 1);
+    expect(Buffer.compare(one, again)).toBe(0);
+  }, 180000);
+
+  it('качество не хуже эталона (PSNR к исходнику) и размер почти тот же', async () => {
+    const four = path.join(dir, 'q4.mp4'), one = path.join(dir, 'q1.mp4');
+    const a = await encode(four), b = await encode(one, 1);
+    const p4 = psnr(four), p1 = psnr(one);
+    console.log(`[x264] PSNR 4 потока ${p4} дБ, 1 поток ${p1} дБ; размер ${a.length} против ${b.length}`);
+    expect(p1).toBeGreaterThan(30);
+    expect(p4).toBeGreaterThan(p1 - 0.1);
+    expect(a.length).toBeLessThan(b.length * 1.05);
+  }, 180000);
 });

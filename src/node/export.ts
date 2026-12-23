@@ -32,7 +32,14 @@ export interface ExportSpec {
   audio: AudioInput[];
   /** Качество H.264 (меньше — лучше), по умолчанию 16. */
   crf?: number;
+  /**
+   * Потоки кодировщика H.264: по умолчанию X264_THREADS; 1 — эталон (для сверок). Число задано явно, а не по ядрам:
+   * при одном и том же числе x264 даёт один и тот же файл на любой машине с любым числом ядер.
+   */
+  x264Threads?: number;
 }
+
+export const X264_THREADS = 4;
 
 /**
  * Клипы для сведения: с файлом и слышимые (клип и его дорожка не заглушены); пути — внутри папки проекта.
@@ -91,7 +98,7 @@ export function ffmpegArgs(s: ExportSpec): string[] {
     a.push('-map', '[vout]');
     if (hasAudio) a.push('-map', '[aout]');
     a.push('-c:v', 'libx264', '-preset', 'medium', '-crf', String(s.crf ?? 16), '-pix_fmt', 'yuv420p',
-      '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-x264-params', 'threads=1');
+      '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-x264-params', `threads=${s.x264Threads ?? X264_THREADS}`);
     if (hasAudio) a.push('-c:a', 'aac', '-b:a', '320k');
     a.push('-t', dur.toFixed(6), '-movflags', '+faststart', ...exact, s.out);
   } else if (s.format === 'prores') {
@@ -135,7 +142,7 @@ export class FrameSink {
   readonly expected: number;
   written = 0;
 
-  private constructor(readonly spec: ExportSpec, ffmpeg: string) {
+  private constructor(readonly spec: ExportSpec, ffmpeg: string, readonly before: Map<string, number> | null) {
     this.expected = spec.width * spec.height * 4;
     this.#proc = spawn(ffmpeg, ffmpegArgs(spec), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.#proc.stderr.on('data', (d: Buffer) => { this.#err = (this.#err + d.toString()).slice(-4000); });
@@ -147,9 +154,13 @@ export class FrameSink {
   }
 
   static async open(spec: ExportSpec, ffmpeg = resolveFfmpeg()): Promise<FrameSink> {
-    if (spec.format === 'png') await fs.mkdir(spec.out, { recursive: true });
-    else await fs.mkdir(path.dirname(spec.out), { recursive: true });
-    return new FrameSink(spec, ffmpeg);
+    // папка PNG может уже существовать и быть не пустой: запомнить, что в ней было, чтобы отмена не тронула чужое
+    let before: Map<string, number> | null = null;
+    if (spec.format === 'png') {
+      before = await snapshotDir(spec.out);
+      await fs.mkdir(spec.out, { recursive: true });
+    } else await fs.mkdir(path.dirname(spec.out), { recursive: true });
+    return new FrameSink(spec, ffmpeg, before);
   }
 
   async write(frame: Uint8Array): Promise<void> {
@@ -174,6 +185,22 @@ export class FrameSink {
     this.#aborted = true;
     this.#proc.kill('SIGKILL');
     await this.#done.catch(() => {});
-    await fs.rm(this.spec.out, { recursive: true, force: true }).catch(() => {});
+    if (this.spec.format === 'png') await this.#removeSequence().catch(() => {});
+    else await fs.rm(this.spec.out, { force: true }).catch(() => {});
   }
+
+  /** PNG: убрать только то, что записал этот экспорт (кадры и звук — новые или переписанные), папку — если создали сами. */
+  async #removeSequence() {
+    for (const [name, mtime] of (await snapshotDir(this.spec.out)) ?? []) {
+      if (/^(frame_\d{5}\.png|audio\.wav)$/.test(name) && this.before?.get(name) !== mtime) await fs.rm(path.join(this.spec.out, name), { force: true });
+    }
+    if (!this.before) await fs.rmdir(this.spec.out);
+  }
+}
+
+/** Имена в папке и время их изменения; null — папки нет. */
+async function snapshotDir(dir: string): Promise<Map<string, number> | null> {
+  const names = await fs.readdir(dir).catch(() => null);
+  if (!names) return null;
+  return new Map(await Promise.all(names.map(async (n) => [n, (await fs.stat(path.join(dir, n)).catch(() => null))?.mtimeMs ?? 0] as const)));
 }

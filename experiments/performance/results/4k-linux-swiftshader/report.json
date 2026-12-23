@@ -1,0 +1,640 @@
+{
+  "format": 1,
+  "label": "4k-linux-swiftshader",
+  "profile": "4k",
+  "settings": {
+    "w": 3840,
+    "h": 2160,
+    "fps": 60,
+    "takeFps": 300,
+    "takeDistinct": 8,
+    "particleRate": 12000,
+    "segment": 1,
+    "seeks": 1,
+    "steps": 1,
+    "soakMin": 0,
+    "reopen": 3,
+    "cycles": 6,
+    "exportSeconds": 0.1
+  },
+  "phases": [
+    "core",
+    "open",
+    "play",
+    "seek",
+    "prerender",
+    "export"
+  ],
+  "gl": "swiftshader",
+  "window": "3920x2400",
+  "mb": 1,
+  "scenario": {
+    "version": 3,
+    "fingerprint": "a97ee80986c33b9d",
+    "duration": 7,
+    "segments": [
+      {
+        "id": "video",
+        "title": "Видео со звуком",
+        "a": 0,
+        "b": 1
+      },
+      {
+        "id": "timewarp",
+        "title": "Ramp / реверс / стоп-кадр",
+        "a": 1,
+        "b": 2
+      },
+      {
+        "id": "nested",
+        "title": "Вложенные композиции, 6 копий видео",
+        "a": 2,
+        "b": 3
+      },
+      {
+        "id": "fx",
+        "title": "Эффекты, кеинг, эхо, 3D-текст",
+        "a": 3,
+        "b": 4
+      },
+      {
+        "id": "particles",
+        "title": "Частицы",
+        "a": 4,
+        "b": 5
+      },
+      {
+        "id": "hlae",
+        "title": "HLAE-запись: 3 прохода TGA + глубина EXR",
+        "a": 5,
+        "b": 6
+      },
+      {
+        "id": "combined",
+        "title": "Всё сразу на трёх дорожках",
+        "a": 6,
+        "b": 7
+      }
+    ],
+    "generateMs": 22
+  },
+  "harness": {
+    "commit": "6e00729",
+    "node": "v22.24.0"
+  },
+  "target": {
+    "exe": null,
+    "root": "/home/user/InnerLight",
+    "commit": "6e00729",
+    "dirty": false,
+    "asar": null
+  },
+  "startedAt": "2026-12-23T11:12:17.178Z",
+  "failures": [
+    "чтения кадров записи при проходе подряд: не уложилось в 10 мин — остановлено стендом",
+    "пререндер всего клипа (проверка бюджета памяти): пропадал WebGL-контекст или падал процесс — числа этого замера недействительны"
+  ],
+  "errors": [
+    "console: Loading the font 'data:…' violates the following Content Security Policy directive: \"default-src 'self'\". Note that 'font-src' was not explicitly set, so 'default-src' is used as a fallback. The action has been blocked.",
+    "упал процесс GPU: killed (код 9)"
+  ],
+  "segments": {
+    "video": {
+      "play": {
+        "loopFps": 0.77,
+        "presentedFps": 1.54,
+        "exactFps": 0.77,
+        "expected": 60,
+        "presented": 2,
+        "exact": 1,
+        "dropped": 58,
+        "droppedPct": 96.67,
+        "stalePct": 50,
+        "interval": {
+          "n": 1,
+          "avg": 1295.2,
+          "p50": 1295.2,
+          "p95": 1295.2,
+          "max": 1295.2
+        },
+        "longestMs": 1295.2,
+        "clockRate": 0.06,
+        "playCallMs": 13.9,
+        "cpu": {
+          "n": 2,
+          "avg": 620.45,
+          "p50": 4.3,
+          "p95": 1236.6,
+          "max": 1236.6
+        },
+        "textureUploadMBps": 7.9,
+        "longTaskMs": 1238,
+        "seqReads": 0,
+        "seqReadMB": 0,
+        "seqReadAvgMs": 0,
+        "seqReadsPerShownFrame": 0,
+        "seqMaxInFlight": 0,
+        "peakAppMB": 1837,
+        "peakRendererMB": 355,
+        "peakMainMB": 288,
+        "decoders": 1,
+        "videoCacheMB": 15.8,
+        "seqCacheMB": 0,
+        "previewScale": 1
+      },
+      "seek": {
+        "n": 1,
+        "avg": 2305.8,
+        "p50": 2305.8,
+        "p95": 2305.8,
+        "max": 2305.8,
+        "timeouts": 0
+      },
+      "step": {
+        "n": 1,
+        "avg": 5327.7,
+        "p50": 5327.7,
+        "p95": 5327.7,
+        "max": 5327.7,
+        "timeouts": 0
+      },
+      "prerender": {
+        "ms": 60617,
+        "wanted": 60,
+        "cached": 48,
+        "cacheMB": 1519,
+        "stoppedByBudget": true,
+        "timedOut": false,
+        "msPerFrame": 1262.8,
+        "peakTreeMB": 3569,
+        "peakRendererMB": 582
+      },
+      "playPrerendered": {
+        "loopFps": 9.38,
+        "presentedFps": 9.38,
+        "exactFps": 9.38,
+        "expected": 60,
+        "presented": 10,
+        "exact": 10,
+        "dropped": 50,
+        "droppedPct": 83.33,
+        "stalePct": 0,
+        "interval": {
+          "n": 9,
+          "avg": 118.44,
+          "p50": 102,
+          "p95": 308.8,
+          "max": 308.8
+        },
+        "longestMs": 308.8,
+        "clockRate": 0.8,
+        "playCallMs": 29.6,
+        "cpu": {
+          "n": 11,
+          "avg": 18.88,
+          "p50": 0.2,
+          "p95": 205.1,
+          "max": 205.1
+        },
+        "textureUploadMBps": 7.9,
+        "longTaskMs": 0,
+        "seqReads": 0,
+        "seqReadMB": 0,
+        "seqReadAvgMs": 0,
+        "seqReadsPerShownFrame": 0,
+        "seqMaxInFlight": 0,
+        "peakAppMB": 3594,
+        "peakRendererMB": 474,
+        "peakMainMB": 211,
+        "decoders": 2,
+        "videoCacheMB": 253.1,
+        "seqCacheMB": 0,
+        "previewScale": 1
+      },
+      "export": {
+        "ms": 14125,
+        "startupMs": 5597,
+        "frames": 6,
+        "expected": 6,
+        "framesOk": true,
+        "hasAudio": true,
+        "fps": 0.42,
+        "perFrame": {
+          "n": 5,
+          "avg": 1148.86,
+          "p50": 1153.6,
+          "p95": 1179.4,
+          "max": 1179.4
+        },
+        "readPixelsMsPerRead": 966.5,
+        "exportTexturePeakMB": 168,
+        "sizeMB": 1.7,
+        "peakTreeMB": 4791,
+        "peakFfmpegMB": 1344
+      }
+    },
+    "timewarp": {},
+    "nested": {},
+    "fx": {},
+    "particles": {},
+    "hlae": {
+      "play": {
+        "loopFps": 0,
+        "presentedFps": 0,
+        "exactFps": 0,
+        "expected": 60,
+        "presented": 0,
+        "exact": 0,
+        "dropped": 60,
+        "droppedPct": 100,
+        "stalePct": 0,
+        "interval": {
+          "n": 0,
+          "avg": 0,
+          "p50": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "longestMs": 0,
+        "clockRate": 0,
+        "playCallMs": 0.9,
+        "cpu": {
+          "n": 1,
+          "avg": 1.1,
+          "p50": 1.1,
+          "p95": 1.1,
+          "max": 1.1
+        },
+        "textureUploadMBps": 31.6,
+        "longTaskMs": 32379,
+        "seqReads": 16,
+        "seqReadMB": 506.3,
+        "seqReadAvgMs": 9778.6,
+        "seqReadsPerShownFrame": 16,
+        "seqMaxInFlight": 16,
+        "peakAppMB": 4298,
+        "peakRendererMB": 1466,
+        "peakMainMB": 709,
+        "decoders": 1,
+        "videoCacheMB": 31.6,
+        "seqCacheMB": 379.7,
+        "previewScale": 1
+      },
+      "seek": {
+        "n": 1,
+        "avg": 118762.7,
+        "p50": 118762.7,
+        "p95": 118762.7,
+        "max": 118762.7,
+        "timeouts": 0
+      },
+      "step": {
+        "n": 1,
+        "avg": 262890.4,
+        "p50": 262890.4,
+        "p95": 262890.4,
+        "max": 262890.4,
+        "timeouts": 0
+      },
+      "prerender": {
+        "ms": 295544,
+        "wanted": 60,
+        "cached": 48,
+        "cacheMB": 1519,
+        "stoppedByBudget": true,
+        "timedOut": false,
+        "msPerFrame": 6157.2,
+        "peakTreeMB": 6065,
+        "peakRendererMB": 1709
+      },
+      "playPrerendered": {
+        "loopFps": 0.5,
+        "presentedFps": 0.24,
+        "exactFps": 0.14,
+        "expected": 60,
+        "presented": 23,
+        "exact": 13,
+        "dropped": 37,
+        "droppedPct": 61.67,
+        "stalePct": 43.48,
+        "interval": {
+          "n": 22,
+          "avg": 4331.17,
+          "p50": 171.2,
+          "p95": 24246.9,
+          "max": 53704.7
+        },
+        "longestMs": 53704.7,
+        "clockRate": 0.01,
+        "playCallMs": 3.7,
+        "cpu": {
+          "n": 41,
+          "avg": 124.35,
+          "p50": 0.2,
+          "p95": 36.8,
+          "max": 4878.2
+        },
+        "textureUploadMBps": 40,
+        "longTaskMs": 4879,
+        "seqReads": 93,
+        "seqReadMB": 2942.6,
+        "seqReadAvgMs": 58261.8,
+        "seqReadsPerShownFrame": 4,
+        "seqMaxInFlight": 322,
+        "peakAppMB": 7881,
+        "peakRendererMB": 1750,
+        "peakMainMB": 2688,
+        "decoders": 0,
+        "videoCacheMB": 253.1,
+        "seqCacheMB": 379.7,
+        "previewScale": 1
+      },
+      "export": {
+        "ms": 43629,
+        "startupMs": 9804,
+        "frames": 6,
+        "expected": 6,
+        "framesOk": true,
+        "hasAudio": true,
+        "fps": 0.14,
+        "perFrame": {
+          "n": 5,
+          "avg": 6060.26,
+          "p50": 6160.3,
+          "p95": 6383.7,
+          "max": 6383.7
+        },
+        "readPixelsMsPerRead": 4563.9,
+        "exportTexturePeakMB": 898,
+        "sizeMB": 0.4,
+        "peakTreeMB": 5026,
+        "peakFfmpegMB": 500
+      }
+    },
+    "combined": {}
+  },
+  "core": {
+    "source": "6e00729",
+    "ofTarget": true,
+    "segments": {
+      "video": {
+        "evaluate": {
+          "n": 60,
+          "avg": 0.05,
+          "p50": 0.02,
+          "p95": 0.09,
+          "max": 1.23
+        },
+        "topLayers": 1
+      },
+      "timewarp": {
+        "evaluate": {
+          "n": 60,
+          "avg": 0.04,
+          "p50": 0.03,
+          "p95": 0.07,
+          "max": 0.22
+        },
+        "topLayers": 1
+      },
+      "nested": {
+        "evaluate": {
+          "n": 60,
+          "avg": 0.22,
+          "p50": 0.14,
+          "p95": 0.32,
+          "max": 2.57
+        },
+        "topLayers": 6
+      },
+      "fx": {
+        "evaluate": {
+          "n": 60,
+          "avg": 0.13,
+          "p50": 0.13,
+          "p95": 0.17,
+          "max": 0.45
+        },
+        "topLayers": 4
+      },
+      "particles": {
+        "evaluate": {
+          "n": 60,
+          "avg": 0.08,
+          "p50": 0.06,
+          "p95": 0.13,
+          "max": 1.09
+        },
+        "topLayers": 3
+      },
+      "hlae": {
+        "evaluate": {
+          "n": 60,
+          "avg": 0.09,
+          "p50": 0.08,
+          "p95": 0.14,
+          "max": 0.64
+        },
+        "topLayers": 7
+      },
+      "combined": {
+        "evaluate": {
+          "n": 60,
+          "avg": 0.23,
+          "p50": 0.21,
+          "p95": 0.28,
+          "max": 1.1
+        },
+        "topLayers": 16
+      }
+    },
+    "emitters": {
+      "sim": {
+        "n": 60,
+        "avg": 18.61,
+        "p50": 7.62,
+        "p95": 24.68,
+        "max": 581.33
+      },
+      "liveMax": 23910
+    },
+    "tgaDecode": {
+      "n": 10,
+      "avg": 64.13,
+      "p50": 50.67,
+      "p95": 106.33,
+      "max": 106.33
+    },
+    "tgaFlip": {
+      "n": 10,
+      "avg": 13.98,
+      "p50": 13,
+      "p95": 19.38,
+      "max": 19.38
+    },
+    "tgaMB": 23.7,
+    "varispeed": [
+      {
+        "clip": "a2",
+        "seconds": 1,
+        "ms": 19.2
+      }
+    ]
+  },
+  "machine": {
+    "platform": "linux",
+    "arch": "x64",
+    "osRelease": "Linux 6.18.44-fc-v5705",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cores": 4,
+    "ramGB": 16,
+    "gpu": "0:0",
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "features": {
+      "2d_canvas": "enabled",
+      "direct_rendering_display_compositor": "disabled_off_ok",
+      "gpu_compositing": "enabled",
+      "multiple_raster_threads": "enabled_on",
+      "opengl": "enabled_on",
+      "rasterization": "enabled",
+      "raw_draw": "disabled_off_ok",
+      "skia_graphite": "disabled_off",
+      "trees_in_viz": "disabled_off",
+      "video_decode": "enabled",
+      "video_encode": "disabled_software",
+      "vulkan": "disabled_off",
+      "webgl": "enabled",
+      "webgpu": "unavailable_software",
+      "webgpu_on_vk_via_gl_interop": "disabled_off",
+      "webnn": "disabled_off"
+    },
+    "software": true,
+    "electron": "45.7.0",
+    "chrome": "156.0.8078.129",
+    "appVersion": "0.7.1",
+    "displayHz": null,
+    "onBattery": null,
+    "translated": false
+  },
+  "open": {
+    "cold": {
+      "launchMs": 21629,
+      "mediaMs": 2047,
+      "frameMs": 14124,
+      "errors": [],
+      "memory": {
+        "treeMB": 1521,
+        "rendererMB": 484,
+        "gpuMB": 554,
+        "mainMB": 227,
+        "ffmpegMB": 0,
+        "processes": 7
+      }
+    },
+    "warm": {
+      "launchMs": 3819,
+      "mediaMs": 2,
+      "frameMs": 8,
+      "errors": []
+    }
+  },
+  "canvas": {
+    "w": 3840,
+    "h": 2160
+  },
+  "memoryIdle": {
+    "treeMB": 2180,
+    "rendererMB": 569,
+    "gpuMB": 1066,
+    "mainMB": 289,
+    "ffmpegMB": 0,
+    "processes": 7,
+    "jsHeapMB": 25,
+    "textureMB": 144,
+    "texturePeakMB": 144,
+    "textureCount": 10,
+    "renderbufferMB": 63,
+    "renderbufferPeakMB": 63,
+    "prerenderMB": 0,
+    "videoCacheMB": 16,
+    "seqCacheMB": 0,
+    "decoders": 1,
+    "contextLost": 0,
+    "lostLog": []
+  },
+  "playWholeAuto": {
+    "loopFps": 0.62,
+    "presentedFps": 0.71,
+    "exactFps": 0.29,
+    "expected": 420,
+    "presented": 5,
+    "exact": 2,
+    "dropped": 415,
+    "droppedPct": 98.81,
+    "stalePct": 60,
+    "interval": {
+      "n": 4,
+      "avg": 1613.45,
+      "p50": 95.6,
+      "p95": 3246.2,
+      "max": 3246.2
+    },
+    "longestMs": 3246.2,
+    "clockRate": 0.53,
+    "playCallMs": 3.4,
+    "cpu": {
+      "n": 7,
+      "avg": 537.97,
+      "p50": 3.3,
+      "p95": 3069.2,
+      "max": 3069.2
+    },
+    "textureUploadMBps": 0.7,
+    "longTaskMs": 6634,
+    "seqReads": 0,
+    "seqReadMB": 0,
+    "seqReadAvgMs": 0,
+    "seqReadsPerShownFrame": 0,
+    "seqMaxInFlight": 0,
+    "peakAppMB": 3600,
+    "peakRendererMB": 1025,
+    "peakMainMB": 214,
+    "decoders": 6,
+    "videoCacheMB": 79.1,
+    "seqCacheMB": 379.7,
+    "previewScale": 0.25
+  },
+  "memoryAfterPlay": {
+    "treeMB": 3534,
+    "rendererMB": 1111,
+    "gpuMB": 1974,
+    "mainMB": 194,
+    "ffmpegMB": 0,
+    "processes": 7,
+    "jsHeapMB": 25,
+    "textureMB": 1011,
+    "texturePeakMB": 1073,
+    "textureCount": 45,
+    "renderbufferMB": 127,
+    "renderbufferPeakMB": 538,
+    "prerenderMB": 0,
+    "videoCacheMB": 95,
+    "seqCacheMB": 380,
+    "decoders": 6,
+    "contextLost": 0,
+    "lostLog": []
+  },
+  "prerenderWhole": {
+    "ms": 59841,
+    "wanted": 420,
+    "cached": 48,
+    "cacheMB": 1519,
+    "stoppedByBudget": true,
+    "timedOut": false,
+    "msPerFrame": 1246.7,
+    "peakTreeMB": 2171,
+    "peakRendererMB": 973,
+    "invalid": true
+  },
+  "finishedAt": "2026-12-23T11:45:59.822Z"
+}

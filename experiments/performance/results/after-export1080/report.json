@@ -1,0 +1,259 @@
+{
+  "format": 1,
+  "label": "after-export1080",
+  "profile": "quick",
+  "settings": {
+    "w": 1920,
+    "h": 1080,
+    "fps": 60,
+    "takeFps": 300,
+    "takeDistinct": 24,
+    "particleRate": 6000,
+    "segment": 2,
+    "seeks": 6,
+    "steps": 10,
+    "soakMin": 1,
+    "reopen": 2,
+    "cycles": 4,
+    "exportSeconds": 1
+  },
+  "phases": [
+    "export"
+  ],
+  "gl": "swiftshader",
+  "window": "2000x1320",
+  "mb": 1,
+  "scenario": {
+    "version": 3,
+    "fingerprint": "25c29d41c4467c86",
+    "duration": 14,
+    "segments": [
+      {
+        "id": "video",
+        "title": "Видео со звуком",
+        "a": 0,
+        "b": 2
+      },
+      {
+        "id": "timewarp",
+        "title": "Ramp / реверс / стоп-кадр",
+        "a": 2,
+        "b": 4
+      },
+      {
+        "id": "nested",
+        "title": "Вложенные композиции, 6 копий видео",
+        "a": 4,
+        "b": 6
+      },
+      {
+        "id": "fx",
+        "title": "Эффекты, кеинг, эхо, 3D-текст",
+        "a": 6,
+        "b": 8
+      },
+      {
+        "id": "particles",
+        "title": "Частицы",
+        "a": 8,
+        "b": 10
+      },
+      {
+        "id": "hlae",
+        "title": "HLAE-запись: 3 прохода TGA + глубина EXR",
+        "a": 10,
+        "b": 12
+      },
+      {
+        "id": "combined",
+        "title": "Всё сразу на трёх дорожках",
+        "a": 12,
+        "b": 14
+      }
+    ],
+    "generateMs": 15
+  },
+  "harness": {
+    "commit": "817fccb",
+    "node": "v22.24.0"
+  },
+  "target": {
+    "exe": null,
+    "root": "/home/user/InnerLight",
+    "commit": "817fccb",
+    "dirty": false,
+    "asar": null
+  },
+  "startedAt": "2026-12-23T14:53:20.959Z",
+  "failures": [],
+  "errors": [
+    "console: Loading the font 'data:…' violates the following Content Security Policy directive: \"default-src 'self'\". Note that 'font-src' was not explicitly set, so 'default-src' is used as a fallback. The action has been blocked."
+  ],
+  "segments": {
+    "video": {
+      "export": {
+        "ms": 33771,
+        "startupMs": 5362,
+        "frames": 60,
+        "expected": 60,
+        "framesOk": true,
+        "hasAudio": true,
+        "fps": 1.78,
+        "perFrame": {
+          "n": 59,
+          "avg": 426.37,
+          "p50": 427.4,
+          "p95": 498.4,
+          "max": 531.5
+        },
+        "readPixelsMsPerRead": 357.6,
+        "exportTexturePeakMB": 50,
+        "sizeMB": 4.4,
+        "peakTreeMB": 3235,
+        "peakFfmpegMB": 769
+      }
+    },
+    "timewarp": {},
+    "nested": {},
+    "fx": {},
+    "particles": {},
+    "hlae": {
+      "export": {
+        "ms": 114921,
+        "startupMs": 8239,
+        "frames": 60,
+        "expected": 60,
+        "framesOk": true,
+        "hasAudio": true,
+        "fps": 0.52,
+        "perFrame": {
+          "n": 59,
+          "avg": 1766.75,
+          "p50": 1753.5,
+          "p95": 1959.3,
+          "max": 2039.1
+        },
+        "readPixelsMsPerRead": 1551.5,
+        "exportTexturePeakMB": 518,
+        "sizeMB": 1.6,
+        "peakTreeMB": 3981,
+        "peakFfmpegMB": 525
+      }
+    },
+    "combined": {}
+  },
+  "machine": {
+    "platform": "linux",
+    "arch": "x64",
+    "osRelease": "Linux 6.18.44-fc-v5705",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cores": 4,
+    "ramGB": 16,
+    "gpu": "0:0",
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "features": {
+      "2d_canvas": "enabled",
+      "direct_rendering_display_compositor": "disabled_off_ok",
+      "gpu_compositing": "enabled",
+      "multiple_raster_threads": "enabled_on",
+      "opengl": "enabled_on",
+      "rasterization": "enabled",
+      "raw_draw": "disabled_off_ok",
+      "skia_graphite": "disabled_off",
+      "trees_in_viz": "disabled_off",
+      "video_decode": "enabled",
+      "video_encode": "disabled_software",
+      "vulkan": "disabled_off",
+      "webgl": "enabled",
+      "webgpu": "unavailable_software",
+      "webgpu_on_vk_via_gl_interop": "disabled_off",
+      "webnn": "disabled_off"
+    },
+    "software": true,
+    "electron": "45.7.0",
+    "chrome": "156.0.8078.129",
+    "appVersion": "0.7.1",
+    "displayHz": null,
+    "onBattery": null,
+    "translated": false
+  },
+  "open": {
+    "cold": {
+      "launchMs": 19215,
+      "mediaMs": 5491,
+      "frameMs": 10206,
+      "errors": [],
+      "memory": {
+        "treeMB": 1112,
+        "rendererMB": 325,
+        "gpuMB": 325,
+        "mainMB": 208,
+        "ffmpegMB": 0,
+        "processes": 7
+      }
+    },
+    "warm": {
+      "launchMs": 3644,
+      "mediaMs": 3,
+      "frameMs": 11,
+      "errors": []
+    }
+  },
+  "canvas": {
+    "w": 1920,
+    "h": 1080
+  },
+  "memoryIdle": {
+    "treeMB": 1664,
+    "rendererMB": 630,
+    "gpuMB": 469,
+    "mainMB": 308,
+    "ffmpegMB": 0,
+    "processes": 7,
+    "jsHeapMB": 30,
+    "textureMB": 32,
+    "texturePeakMB": 32,
+    "textureCount": 2,
+    "renderbufferMB": 16,
+    "renderbufferPeakMB": 16,
+    "prerenderMB": 0,
+    "videoCacheMB": 16,
+    "seqCacheMB": 0,
+    "decoders": 1,
+    "contextLost": 0,
+    "lostLog": []
+  },
+  "previewVsExport": [
+    {
+      "t": 1,
+      "diff": 3.36
+    },
+    {
+      "t": 7,
+      "diff": 8.33
+    },
+    {
+      "t": 11,
+      "diff": 0.4
+    }
+  ],
+  "integrity": {
+    "sameDocument": true,
+    "frameDiff": 54.86,
+    "perFrame": [
+      {
+        "t": 1,
+        "diff": 0
+      },
+      {
+        "t": 7,
+        "diff": 54.86
+      },
+      {
+        "t": 11,
+        "diff": 0
+      }
+    ]
+  },
+  "finishedAt": "2026-12-23T15:01:36.127Z"
+}

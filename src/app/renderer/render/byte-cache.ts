@@ -8,6 +8,8 @@ export class ByteCache<K, V> {
   #total = 0;
   constructor(public budget: number, public maxItems: number, readonly free: (v: V) => void) {}
 
+  /** Сколько из предела занято тем, что ещё читается (в кэш не положено): кэш держится на столько меньше. */
+  reserved = 0;
   get bytes() { return this.#total; }
   get size() { return this.#m.size; }
   has(k: K) { return this.#m.has(k); }
@@ -30,7 +32,7 @@ export class ByteCache<K, V> {
   /** Вытеснить до предела. */
   trim(keep: ReadonlySet<V> = new Set(), fresh?: K) {
     for (const [k, e] of this.#m) {
-      if (this.#total <= this.budget && this.#m.size <= this.maxItems) break;
+      if (this.#total <= this.budget - this.reserved && this.#m.size <= this.maxItems) break;
       if (k === fresh || keep.has(e.v)) continue;
       this.#m.delete(k); this.#total -= e.bytes; this.free(e.v);
     }

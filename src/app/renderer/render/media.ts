@@ -16,6 +16,8 @@ import { occlusionFrameStatus } from '../../../core/hlae/occlusion.js';
 import { takePlacement } from '../../../core/hlae/frame-rect.js';
 import { occlusionOf } from '../../../core/draw-order.js';
 import { ByteCache } from './byte-cache.js';
+import { ReadQueue } from './read-queue.js';
+import { decodeTgaOffThread } from './tga-decoder.js';
 import { VideoPool, type Captured, type VideoPort, type VideoWant } from './video-pool.js';
 
 export interface MediaApi {
@@ -35,8 +37,16 @@ const SEQ_KEEP = 192;
  * (картинки и глубина): большая запись с восемью проходами не съедает память видеокарты.
  */
 export const SEQ_BYTES = 384 * 1024 * 1024;
-/** Сколько следующих кадров читать заранее при показе. */
-const SEQ_AHEAD = 6;
+/** Сколько кадров записи читать одновременно (картинки и глубина вместе). */
+export const SEQ_READS = 8;
+
+/** Кадр записи, который понадобится: медиа, номер кадра, картинка или глубина. */
+export interface SeqWant { m: MediaT; k: number; depth: boolean }
+const wantKey = (w: SeqWant) => `${key(w.m)}#${w.depth ? 'd' : ''}${w.k}`;
+/** Кадр в памяти: RGBA8 или float32 — по 4 байта на пиксель. */
+const wantBytes = (m: MediaT) => Math.max(1, m.w * m.h * 4);
+/** Ошибка чтения кадра записи: экспорт с ней останавливается, а не рисует соседний кадр. */
+export class SequenceFrameError extends Error { override name = 'SequenceFrameError'; }
 
 type Entry =
   | { state: 'loading' }
@@ -44,8 +54,8 @@ type Entry =
   | { state: 'image'; tex: THREE.Texture }
   | { state: 'gif'; frames: ImageBitmap[]; ends: number[]; texs: (THREE.Texture | undefined)[] }
   | { state: 'video'; url: string }
-  /** Последовательность кадров: текстуры по номеру кадра (последние SEQ_KEEP), чтение — по запросу. */
-  | { state: 'sequence'; loading: Map<number, Promise<void>>; failed: Map<number, string>; dLoading: Map<number, Promise<void>>; dFailed: Map<number, string> }
+  /** Последовательность кадров: текстуры по номеру кадра (последние SEQ_KEEP), чтение — по запросу (ReadQueue). */
+  | { state: 'sequence'; failed: Map<number, string>; dFailed: Map<number, string> }
   /** Трек камеры: разобран в кэш ядра (core/take.ts), позы берёт evaluate. */
   | { state: 'camtrack' };
 
@@ -210,7 +220,7 @@ export class MediaTextures {
   }
 
   /** Начало прохода рисования. playing — превью играет (видео вперёд тогда идёт само, а не перематывается каждый кадр). */
-  begin(playing: boolean) { this.#waiting = false; this.videos.begin(playing); }
+  begin(playing: boolean) { this.#waiting = false; this.#pass++; this.videos.begin(playing); }
   /** В этом проходе показано не всё или не то: файл грузится, кадр видео ещё не встал. Такой кадр нельзя класть в пререндер. */
   get stale() { return this.#waiting || this.videos.stale; }
 
@@ -234,7 +244,7 @@ export class MediaTextures {
     const p = (async () => {
       try {
         if (m.kind === 'video' && this.exact) { this.#entries.set(k, { state: 'image', tex: new THREE.Texture() }); return; }
-        if (m.kind === 'sequence') { this.#entries.set(k, { state: 'sequence', loading: new Map(), failed: new Map(), dLoading: new Map(), dFailed: new Map() }); return; }
+        if (m.kind === 'sequence') { this.#entries.set(k, { state: 'sequence', failed: new Map(), dFailed: new Map() }); return; }
         if (m.kind === 'camtrack') {
           const text = new TextDecoder().decode(await this.api.readMedia(this.dir, m.file));
           const cam = loadCamTrack(m, text);
@@ -260,6 +270,7 @@ export class MediaTextures {
       } catch (e) {
         this.#entries.set(k, { state: 'error', error: (e as Error).message });
       }
+      this.#loaded++;
       this.onReady();
     })();
     this.#loading.set(k, p);
@@ -326,56 +337,112 @@ export class MediaTextures {
   /** Сколько сейчас держит кэш кадров последовательностей (для замеров и тестов). */
   get seqCache() { return { bytes: this.#frames.bytes, size: this.#frames.size, budget: this.#frames.budget, maxItems: this.#frames.maxItems }; }
   /** Поменять предел (тест производительности, настройка под видеокарту). */
-  setSeqBudget(bytes: number, items = SEQ_KEEP) { this.#frames.budget = bytes; this.#frames.maxItems = items; this.#frames.trim(this.#keep()); }
+  setSeqBudget(bytes: number, items = SEQ_KEEP) { this.#frames.budget = bytes; this.#frames.maxItems = items; this.#queue.aheadBytes = bytes / 4; this.#frames.trim(this.#keep()); }
+  /** Чтения кадров записи: не больше SEQ_READS сразу; заготовки читают не больше четверти предела кэша одновременно. */
+  #queue = new ReadQueue(SEQ_READS, 2, SEQ_BYTES / 4);
+  /** Номер прохода рисования (begin): старые заказы, не повторённые в новом проходе, отменяются. */
+  #pass = 0;
+  /** Кадры, которых ждёт само рисование (не заготовки): прочитался — перерисовать. */
+  #awaited = new Set<string>();
+  /** Экспорт: кадры, которых не оказалось при рисовании (settle дочитает их и кадр нарисуется заново). */
+  #missed = new Map<string, SeqWant>();
+  #disposed = false;
+  /** Растёт с каждым загруженным файлом: от трека камеры зависит, какой кадр глубины нужен. */
+  get loadedCount() { return this.#loaded; }
+  #loaded = 0;
+  /** Сколько чтений идёт и ждёт (для замеров и тестов). */
+  get seqReads() { return { active: this.#queue.active, queued: this.#queue.queued }; }
+
+  /**
+   * Заготовить кадры ближайших показов (upcoming[0] — следующий показ, дальше по порядку) и отменить заказы прошлых проходов,
+   * которые больше не нужны. Заготовок — не больше половины предела кэша: иначе они вытесняли бы друг друга.
+   */
+  prefetch(upcoming: SeqWant[][]) {
+    const seen = new Set<string>();
+    let bytes = 0;
+    for (const [i, wants] of upcoming.entries()) {
+      if (bytes > this.#frames.budget / 2) break;
+      for (const w of wants) {
+        const id = wantKey(w);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        bytes += wantBytes(w.m);
+        if (bytes > this.#frames.budget / 2) break;
+        const e = this.#entries.get(key(w.m));
+        if (!e) void this.#load(w.m);
+        else if (e.state === 'sequence') void this.#read(w.m, e, w.k, w.depth, i + 1);
+      }
+    }
+    this.#queue.cancelBefore(this.#pass);
+  }
+
+  /** Кадры записи, нужные сценам (проходы в кадре и глубина окклюзии) — для prefetch. */
+  sequenceWants(doc: ProjectDoc, top: ShotFrame[]): SeqWant[] {
+    const out: SeqWant[] = [];
+    for (const sc of top.flatMap((x) => [...scenesOf(x)])) {
+      for (const l of pictures(sc)) {
+        const m = mediaOf(doc, l);
+        if (!m || m.kind !== 'sequence' || !isPicture(m)) continue;
+        const t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
+        if (f) out.push({ m, k: f.index, depth: false });
+      }
+      for (const { m, k } of this.#depthWants(doc, sc)) out.push({ m, k, depth: true });
+    }
+    return out;
+  }
+
+  /** Заказать кадр k (картинку или глубину); уже в кэше, нет на диске или не читается — нечего делать. */
+  #read(m: MediaT, e: Extract<Entry, { state: 'sequence' }>, k: number, depth: boolean, rank: number): Promise<void> {
+    const seq = m.seq, id = wantKey({ m, k, depth });
+    const failed = depth ? e.dFailed : e.failed;
+    if (!seq || (depth && !m.depth) || k < 0 || k >= seq.count || seq.missing.includes(k) || this.#frames.has(id) || failed.has(k)) return Promise.resolve();
+    if (depth ? !this.api.hlaeDepthFrame : !this.api.mediaSeqFrame) { failed.set(k, `${depth ? 'глубина записи' : 'кадры последовательности'} здесь не ${depth ? 'читается' : 'читаются'}`); return Promise.resolve(); }
+    if (!rank) this.#awaited.add(id);
+    return this.#queue.request({ key: id, bytes: wantBytes(m), rank, pass: this.#pass, run: async () => {
+      try {
+        const name = sequenceFileName(seq.pattern, seq.first + k);
+        const tex = depth ? await this.#depthTex(m, name) : await this.#pictureTex(m, name);
+        if (this.#disposed) { tex.tex.dispose(); return; }
+        this.#frames.reserved = Math.max(0, this.#queue.activeBytes - wantBytes(m));
+        // старые кадры — вон по пределу байт (кроме показанных сейчас)
+        this.#frames.set(id, tex.tex, tex.bytes, this.#keep());
+      } catch (err) {
+        failed.set(k, (err as Error).message);
+      }
+      // нужный кадр пришёл — перерисовать, но готовый пререндер не сбрасывать (как кадр видео после перемотки)
+      if (this.#awaited.delete(id)) this.onFrame();
+    } });
+  }
+
+  async #pictureTex(m: MediaT, name: string): Promise<{ tex: THREE.Texture; bytes: number }> {
+    const fr = await this.api.mediaSeqFrame!(this.dir, m.file, name);
+    let tex: THREE.Texture, w: number, h: number;
+    if (fr.kind === 'tga') {
+      // разбор и переворот под WebGL — в отдельном потоке
+      const d = await decodeTgaOffThread(fr.bytes);
+      tex = new THREE.DataTexture(d.data, (w = d.w), (h = d.h), THREE.RGBAFormat);
+    } else {
+      const bmp = await createImageBitmap(new Blob([fr.bytes.slice().buffer]), { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
+      tex = new THREE.Texture(bmp);
+      tex.flipY = false;
+      w = bmp.width; h = bmp.height;
+    }
+    videoTexture(tex).needsUpdate = true;
+    return { tex, bytes: w * h * 4 };
+  }
+
   #seqTexture(m: MediaT, e: Extract<Entry, { state: 'sequence' }>, t: number, slot: string): THREE.Texture | null {
     const f = streamFrameAt(m, t);
     if (!f) return null;
     const tex = this.#frames.get(`${key(m)}#${f.index}`);
     // выборка затвора: лишних чтений не заводим — ближайший из готовых кадров
     if (this.sampling === 'shutter') return tex ?? nearest(this.#frames.keys(), `${key(m)}#`, f.index, (k) => this.#frames.get(k)!) ?? this.#seqShown.get(slot) ?? null;
-    if (!this.exact) for (let k = 1; k <= SEQ_AHEAD; k++) void this.#seqLoad(m, e, f.index + k);
     if (tex) { this.#seqShown.set(slot, tex); return tex; }
     if (e.failed.has(f.index)) { this.#entries.set(key(m), { state: 'error', error: e.failed.get(f.index)! }); return null; }
-    void this.#seqLoad(m, e, f.index);
+    if (this.exact) this.#missed.set(wantKey({ m, k: f.index, depth: false }), { m, k: f.index, depth: false });
+    void this.#read(m, e, f.index, false, 0);
     this.#waiting = true;
     return this.#seqShown.get(slot) ?? null;
-  }
-
-  /** Прочитать кадр k последовательности в текстуру (один раз; лишние старые — выбросить). */
-  #seqLoad(m: MediaT, e: Extract<Entry, { state: 'sequence' }>, k: number): Promise<void> {
-    const seq = m.seq;
-    if (!seq || k < 0 || k >= seq.count || seq.missing.includes(k) || this.#frames.has(`${key(m)}#${k}`) || e.failed.has(k)) return Promise.resolve();
-    const had = e.loading.get(k);
-    if (had) return had;
-    if (!this.api.mediaSeqFrame) { e.failed.set(k, 'кадры последовательности здесь не читаются'); return Promise.resolve(); }
-    const p = (async () => {
-      try {
-        const fr = await this.api.mediaSeqFrame!(this.dir, m.file, sequenceFileName(seq.pattern, seq.first + k));
-        let tex: THREE.Texture;
-        if (fr.kind === 'rgba') {
-          // кадр сверху вниз, WebGL ждёт снизу вверх
-          const flipped = new Uint8Array(fr.data.length), row = fr.w * 4;
-          for (let y = 0; y < fr.h; y++) flipped.set(fr.data.subarray(y * row, y * row + row), (fr.h - 1 - y) * row);
-          tex = new THREE.DataTexture(flipped, fr.w, fr.h, THREE.RGBAFormat);
-        } else {
-          const bmp = await createImageBitmap(new Blob([fr.bytes.slice().buffer]), { imageOrientation: 'flipY', premultiplyAlpha: 'none' });
-          tex = new THREE.Texture(bmp);
-          tex.flipY = false;
-        }
-        videoTexture(tex).needsUpdate = true;
-        // старые кадры — вон по пределу байт (кроме показанных сейчас)
-        const w = fr.kind === 'rgba' ? fr.w : (tex.image as ImageBitmap).width, h = fr.kind === 'rgba' ? fr.h : (tex.image as ImageBitmap).height;
-        this.#frames.set(`${key(m)}#${k}`, tex, w * h * 4, this.#keep());
-      } catch (err) {
-        e.failed.set(k, (err as Error).message);
-      } finally {
-        e.loading.delete(k);
-      }
-      // новый кадр — перерисовать, но готовый пререндер не сбрасывать (как кадр видео после перемотки)
-      this.onFrame();
-    })();
-    e.loading.set(k, p);
-    return p;
   }
 
   /**
@@ -390,7 +457,8 @@ export class MediaTextures {
     if (tex) return tex;
     if (e.dFailed.has(k)) return null;
     if (this.sampling === 'shutter') return nearest(this.#frames.keys(), `${key(m)}#d`, k, (x) => this.#frames.get(x)!);
-    void this.#depthLoad(m, e, k);
+    if (this.exact) this.#missed.set(wantKey({ m, k, depth: true }), { m, k, depth: true });
+    void this.#read(m, e, k, true, 0);
     this.#waiting = true;
     return null;
   }
@@ -398,33 +466,17 @@ export class MediaTextures {
     const e = this.#entries.get(key(m));
     return e?.state === 'sequence' ? e.dFailed.get(k) ?? null : null;
   }
-  #depthLoad(m: MediaT, e: Extract<Entry, { state: 'sequence' }>, k: number): Promise<void> {
-    const seq = m.seq, enc = m.depth;
-    if (!seq || !enc || k < 0 || k >= seq.count || seq.missing.includes(k) || this.#frames.has(`${key(m)}#d${k}`) || e.dFailed.has(k)) return Promise.resolve();
-    const had = e.dLoading.get(k);
-    if (had) return had;
-    if (!this.api.hlaeDepthFrame) { e.dFailed.set(k, 'глубина записи здесь не читается'); return Promise.resolve(); }
-    const p = (async () => {
-      try {
-        const fr = await this.api.hlaeDepthFrame!(this.dir, m.file, sequenceFileName(seq.pattern, seq.first + k), enc.channel);
-        // строки сверху вниз → снизу вверх; float как есть (без нормализации и тонмаппинга)
-        const data = new Float32Array(fr.width * fr.height);
-        for (let y = 0; y < fr.height; y++) data.set(fr.data.subarray(y * fr.width, (y + 1) * fr.width), (fr.height - 1 - y) * fr.width);
-        const tex = new THREE.DataTexture(data, fr.width, fr.height, THREE.RedFormat, THREE.FloatType);
-        tex.minFilter = tex.magFilter = THREE.NearestFilter;
-        tex.generateMipmaps = false;
-        tex.colorSpace = THREE.NoColorSpace;
-        tex.needsUpdate = true;
-        this.#frames.set(`${key(m)}#d${k}`, tex, fr.width * fr.height * 4, this.#keep());
-      } catch (err) {
-        e.dFailed.set(k, (err as Error).message);
-      } finally {
-        e.dLoading.delete(k);
-      }
-      this.onFrame();
-    })();
-    e.dLoading.set(k, p);
-    return p;
+  async #depthTex(m: MediaT, name: string): Promise<{ tex: THREE.Texture; bytes: number }> {
+    const fr = await this.api.hlaeDepthFrame!(this.dir, m.file, name, m.depth!.channel);
+    // строки сверху вниз → снизу вверх; float как есть (без нормализации и тонмаппинга)
+    const data = new Float32Array(fr.width * fr.height);
+    for (let y = 0; y < fr.height; y++) data.set(fr.data.subarray(y * fr.width, (y + 1) * fr.width), (fr.height - 1 - y) * fr.width);
+    const tex = new THREE.DataTexture(data, fr.width, fr.height, THREE.RedFormat, THREE.FloatType);
+    tex.minFilter = tex.magFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return { tex, bytes: fr.width * fr.height * 4 };
   }
   /** Кадры глубины, нужные окклюзии слоёв сцены в этот момент (медиа и номер кадра). */
   #depthWants(doc: ProjectDoc, sc: ShotFrame): { m: MediaT; k: number }[] {
@@ -477,14 +529,14 @@ export class MediaTextures {
     for (const sc of top.flatMap((x) => [...scenesOf(x)])) for (const { m, k } of this.#depthWants(doc, sc)) {
       const e = this.#entries.get(key(m));
       if (!e) { void this.#load(m); ok = false; continue; }
-      if (e.state === 'sequence' && !this.#frames.has(`${key(m)}#d${k}`) && !e.dFailed.has(k)) { void this.#depthLoad(m, e, k); ok = false; }
+      if (e.state === 'sequence' && !this.#frames.has(`${key(m)}#d${k}`) && !e.dFailed.has(k)) { void this.#read(m, e, k, true, 0); ok = false; }
     }
     for (const sc of top.flatMap((x) => [...scenesOf(x)])) for (const l of pictures(sc)) {
       const m = mediaOf(doc, l), e = m && this.#entries.get(key(m));
       if (m && !isPicture(m)) continue;
       if (m && e?.state === 'sequence') {
         const t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
-        if (f && !this.#frames.has(`${key(m)}#${f.index}`) && !e.failed.has(f.index)) { void this.#seqLoad(m, e, f.index); ok = false; }
+        if (f && !this.#frames.has(`${key(m)}#${f.index}`) && !e.failed.has(f.index)) { void this.#read(m, e, f.index, false, 0); ok = false; }
         continue;
       }
       if (m && !e) { void this.#load(m); ok = false; continue; }
@@ -516,20 +568,19 @@ export class MediaTextures {
     }
     for (const [k, tex] of this.#exact) if (!want.has(k)) { tex.dispose(); this.#exact.delete(k); }
     // кадры последовательностей — дождаться все нужные (экспорт берёт ровно их)
-    const seqs: Promise<void>[] = [];
+    const wants = new Map<string, SeqWant>();
     for (const shot of shots) for (const l of pictures(shot)) {
       const m = mediaOf(doc, l);
       if (!m || m.kind !== 'sequence' || !isPicture(m)) continue;
       await this.#load(m);
-      const e = this.#entries.get(key(m)), t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
-      if (e?.state === 'sequence' && f) seqs.push(this.#seqLoad(m, e, f.index));
+      const t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
+      if (f) wants.set(wantKey({ m, k: f.index, depth: false }), { m, k: f.index, depth: false });
     }
     for (const shot of shots) for (const { m, k } of this.#depthWants(doc, shot)) {
       await this.#load(m);
-      const e = this.#entries.get(key(m));
-      if (e?.state === 'sequence') seqs.push(this.#depthLoad(m, e, k));
+      wants.set(wantKey({ m, k, depth: true }), { m, k, depth: true });
     }
-    await Promise.all(seqs);
+    await this.#readAll([...wants.values()]);
     for (const shot of shots) for (const l of pictures(shot)) {
       const m = mediaOf(doc, l);
       if (!m || m.kind !== 'video' || !m.fps) continue;
@@ -551,6 +602,30 @@ export class MediaTextures {
         this.#exact.set(k, tex);
       }
     }
+  }
+
+  /** Прочитать все кадры (без отмен и заготовок). Не прочитался хоть один — SequenceFrameError. */
+  async #readAll(wants: SeqWant[]) {
+    await Promise.all(wants.map((w) => {
+      const e = this.#entries.get(key(w.m));
+      return e?.state === 'sequence' ? this.#read(w.m, e, w.k, w.depth, 0) : Promise.resolve();
+    }));
+    for (const w of wants) {
+      const e = this.#entries.get(key(w.m)), why = e?.state === 'sequence' ? (w.depth ? e.dFailed : e.failed).get(w.k) : e?.state === 'error' ? e.error : undefined;
+      if (why !== undefined) throw new SequenceFrameError(`не прочитан кадр записи ${w.m.seq ? sequenceFileName(w.m.seq.pattern, w.m.seq.first + w.k) : w.k} (${w.m.file}): ${why}`);
+    }
+  }
+
+  /**
+   * Экспорт: дочитать кадры записи, которых не оказалось при рисовании. true — кадр надо нарисовать заново.
+   */
+  async settle(): Promise<boolean> {
+    if (!this.#missed.size) return false;
+    const wants = [...this.#missed.values()];
+    this.#missed.clear();
+    for (const w of wants) this.#pins.add(wantKey(w));
+    await this.#readAll(wants);
+    return true;
   }
 
   /** Какие кадры файлов нужны сцене: видео и последовательности — картинкой, глубина — окклюзии. key — ключ в кэше последовательностей. */
@@ -585,6 +660,10 @@ export class MediaTextures {
   }
 
   dispose() {
+    this.#disposed = true;
+    this.#queue.clear();
+    this.#awaited.clear();
+    this.#missed.clear();
     for (const e of this.#entries.values()) {
       if (e.state === 'image') e.tex.dispose();
       if (e.state === 'gif') { for (const x of e.texs) x?.dispose(); for (const f of e.frames) f.close(); }
