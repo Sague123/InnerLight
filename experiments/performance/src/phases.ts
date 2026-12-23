@@ -110,12 +110,17 @@ export async function play(s: Session, a: number, b: number, fps: number, limits
     const api = media.api;
     const seq = { calls: 0, bytes: 0, ms: 0, inFlight: 0, maxInFlight: 0 };
     if (api.mediaSeqFrame) {
+      // «одновременно» — картинки и глубина вместе: это общая очередь чтений записи
+      const flying = () => { seq.maxInFlight = Math.max(seq.maxInFlight, ++seq.inFlight); };
       media.api = { ...api, mediaSeqFrame: async (...x: unknown[]) => {
         const t = performance.now();
-        seq.maxInFlight = Math.max(seq.maxInFlight, ++seq.inFlight);
+        flying();
         const fr = await api.mediaSeqFrame(...x).finally(() => seq.inFlight--);
         seq.calls++; seq.ms += performance.now() - t; seq.bytes += (fr.data ?? fr.bytes).byteLength;
         return fr;
+      }, hlaeDepthFrame: async (...x: unknown[]) => {
+        flying();
+        return api.hlaeDepthFrame(...x).finally(() => seq.inFlight--);
       } };
     }
     const before = P ? { up: P.uploadBytes, n: P.uploads, lt: P.longTaskMs } : null;
@@ -391,14 +396,15 @@ export async function contextLoss(s: Session, seg: Segment, fps: number, out: st
     m.pause();
     m.cache.clear();
     const before = await show();
-    const ext = (P.contexts as WebGL2RenderingContext[]).find((c) => c.canvas === view)?.getExtension('WEBGL_lose_context');
+    // тот же контекст, что у приложения: getContext на холсте с контекстом отдаёт его же
+    const ext = view.getContext('webgl2')?.getExtension('WEBGL_lose_context');
     if (!ext) throw new Error('не нашёл WebGL-контекст вьюпорта');
     const toastsBefore = m.toasts.length;
     ext.loseContext();
     await sleep(300);
     m.startPrerender();
     const t0 = performance.now();
-    while (m.prerender && performance.now() - t0 < 120000) await sleep(50);
+    while (m.prerender && performance.now() - t0 < 10000) await sleep(50);
     await sleep(500);
     ext.restoreContext();
     await sleep(1500);
