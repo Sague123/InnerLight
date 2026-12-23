@@ -54,6 +54,8 @@ describe('контракт FX 25A', () => {
     for (const spec of listSpecs('effect')) {
       expect(spec.fx, spec.type).toMatchObject({ version: 1, category: expect.any(String), enabled: true, mix: false, requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' } });
       if (spec.fx?.pipeline === 'keying-multipass' || spec.fx?.pipeline === 'glow-multipass' || spec.fx?.pipeline === 'hlae-composite') expect(spec.fx).toMatchObject({ targets: ['layer'], alpha: 'premultiplied' });
+      else if (spec.fx?.pipeline === 'motion-multipass') expect(spec.fx).toMatchObject({ targets: spec.type === 'motionBlur' ? ['layer'] : ['layer', 'shot-post'], alpha: 'premultiplied' });   // временной Motion Blur — только слой
+      else if (spec.fx?.pipeline === 'distortion-multipass') expect(spec.fx).toMatchObject({ targets: ['layer', 'shot-post'], alpha: 'premultiplied' });
       else expect(spec.fx).toMatchObject({ targets: ['layer', 'shot-post'], alpha: 'legacy-per-effect' });
     }
     expect(listBuiltInFxPresets().every((p) => p.version === 1)).toBe(true);

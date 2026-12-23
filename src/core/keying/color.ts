@@ -6,6 +6,8 @@
  * «linear» — линейный свет; веса яркости — Rec.709 (как `luma()` в fx-chain.ts).
  */
 
+import { acesForward, acesInverse } from '../aces.js';
+
 export type Vec3 = [number, number, number];
 
 export const clamp = (x: number, a: number, b: number): number => Math.min(Math.max(x, a), b);
@@ -49,6 +51,19 @@ export function hexToRgb(hex: string, fallback: Vec3 = [0, 0, 0]): Vec3 {
   const n = parseInt(m[1]!, 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
+/**
+ * Цвет ключа «как на экране» ↔ значение в цепочке эффектов. Кейер сравнивает цвета в цепочке: медиа там лежит как
+ * acesInverse(свет файла), чтобы после тональной кривой выйти цветом файла. Поэтому пипетка и #RRGGBB ключа — это цвет
+ * на экране (sRGB после ACES), а кейеру он переводится обратной кривой; значения за пределами 0…1 (HDR) не режутся.
+ */
+export function screenToKeyer(hex: string, fallback: Vec3 = [0, 0, 0]): Vec3 {
+  return encodeV(acesInverse(decodeV(hexToRgb(hex, fallback))));
+}
+/** Обратное: значение цепочки (sRGB-кодированное) → цвет на экране. */
+export function keyerToScreen(c: Vec3): Vec3 {
+  return encodeV(acesForward(decodeV(c)));
+}
+
 export function rgbToHex(c: Vec3): string {
   const h = (v: number) => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0');
   return `#${h(c[0])}${h(c[1])}${h(c[2])}`.toUpperCase();

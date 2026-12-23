@@ -1,5 +1,5 @@
 import { Icon as ControlIcon } from './Icons.js';
-import { IMAGE_LAYER_TYPES, SECOND_INPUT_STATUS_TEXT, parseEffectPath, scopeDocLayers, secondInputStatusAt } from '../../../core/second-input.js';
+import { IMAGE_LAYER_TYPES, SECOND_INPUT_STATUS_TEXT, parseEffectPath, scopeDocLayers, secondInputNotesAt, secondInputStatusAt } from '../../../core/second-input.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { evalContext, evaluateParam, exprRuntimeError } from '../../../core/evaluate.js';
 import { checkExpr } from '../../../core/expr.js';
@@ -194,12 +194,24 @@ export function Popover({ anchor, width = 232, label, onClose, children }: { anc
  * Ромб ставит/убирает ключ в этом кадре (правка при ключах тоже ставит ключ, как в AE).
  * Меню — правый клик по строке или «⋯»; у анимированного параметра кривая раскрывается под строкой.
  */
-/** Выбор слоя-карты для эффекта со вторым входом (контракт — src/core/second-input.ts): слои той же сцены, кроме владельца; причину отказа видно сразу. */
+/** Пипетка цвета из вьюпорта: клик по кадру берёт цвет слоя до этого эффекта (камера-вид, любой зум и сдвиг). */
+function Eyedropper({ model, path, label }: { model: AppModel; path: string; label: string }) {
+  const on = model.eyedropper?.path === path;
+  return (
+    <button className={`ghost eyedropper ${on ? 'on' : ''}`} aria-label={`Пипетка: ${label}`} aria-pressed={on}
+      title={on ? 'Кликните по кадру во вьюпорте (Esc — отмена)' : 'Взять цвет из кадра: цвет слоя до этого эффекта'}
+      onClick={() => model.toggleEyedropper(path, label)}>{on ? 'Кликните по кадру…' : 'Пипетка'}</button>
+  );
+}
+
+/** Выбор слоя-источника для эффекта со вторым входом (контракт — src/core/second-input.ts): слои той же сцены, кроме владельца; причину отказа видно сразу. */
 function LayerPick({ model, path, spec, value }: { model: AppModel; path: string; spec: ParamSpec; value: string }) {
   const doc = model.doc!;
   const at = parseEffectPath(path);
   const layers = at ? scopeDocLayers(doc, at.scope).filter((l) => l.id !== at.owner && IMAGE_LAYER_TYPES.has(l.type)) : [];
-  const status = secondInputStatusAt(doc, path.replace(/\/params\/reference$/, ''));
+  const fxPath = path.replace(/\/params\/reference$/, '');
+  const status = secondInputStatusAt(doc, fxPath);
+  const notes = secondInputNotesAt(doc, fxPath);
   return (
     <div className="layer-pick">
       <select aria-label={spec.label} title={spec.hint} value={value} onChange={(e) => model.commitParam(path, e.target.value, spec.label)}>
@@ -207,8 +219,9 @@ function LayerPick({ model, path, spec, value }: { model: AppModel; path: string
         {value && !layers.some((l) => l.id === value) && <option value={value}>{value} (слоя нет)</option>}
         {layers.map((l) => <option key={l.id} value={l.id}>{l.name}{l.enabled ? '' : ' (выключен)'}{(l.params.guide as { value?: unknown } | undefined)?.value === true ? ' · только источник' : ''}</option>)}
       </select>
-      {status && status !== 'ok' && <div className="quiet small" role="status" aria-label={`Слой-карта: ${status}`}>{SECOND_INPUT_STATUS_TEXT[status]}</div>}
-      {status === 'ok' && (() => { const note = model.hlaeFxNote(path.replace(/\/params\/reference$/, '')); return note && <div className="quiet small" role="status" aria-label="Состояние в этом кадре">{note}</div>; })()}
+      {status && status !== 'ok' && <div className="quiet small" role="status" aria-label={`${spec.label}: ${status}`}>{SECOND_INPUT_STATUS_TEXT[status]}</div>}
+      {status === 'ok' && (() => { const note = model.hlaeFxNote(fxPath); return note && <div className="quiet small" role="status" aria-label="Состояние в этом кадре">{note}</div>; })()}
+      {notes.map((n) => <div key={n.text} className={`quiet small ${n.level}`} role="status" aria-label={`${spec.label}: ${n.level === 'warn' ? 'предупреждение' : 'примечание'}`}>{n.level === 'warn' ? '⚠' : 'ℹ'} {n.text}</div>)}
     </div>
   );
 }
@@ -247,6 +260,7 @@ export function ParamRow({ model, path, spec, param }: { model: AppModel; path: 
           {spec.unit && (spec.type === 'vec2' || spec.type === 'vec3') && <span className="pu">{spec.unit}</span>}
         </span>
         <div className="pv">
+          {spec.pick === 'viewport' && <Eyedropper model={model} path={path} label={spec.label} />}
           {spec.ref === 'layer'
             ? <LayerPick model={model} path={path} spec={spec} value={String(shown)} />
             : <ValueEditor spec={spec} value={shown} label={spec.label} xyOnly={path.endsWith('/position') && path.startsWith('compositions/') && model.doc!.compositions.some(c => c.id === model.activeComposition && c.kind === '2d')} {...(link ? { link } : {})}

@@ -1,16 +1,18 @@
 import * as THREE from 'three';
-import { drawOrder, inFrame, inScene, isData, needsChain, occlusionOf, ownBlend, pairOf, PLANES } from '../../../core/draw-order.js';
+import { dataSources, drawOrder, inFrame, inScene, isData, isGuide, needsChain, occlusionOf, ownBlend, pairOf, PLANES, VISUAL } from '../../../core/draw-order.js';
+import { secondInputStatus } from '../../../core/second-input.js';
+import { temporalTaps, type TemporalTaps } from '../../../core/motion/temporal.js';
 import { occlusionFrameStatus } from '../../../core/hlae/occlusion.js';
 import { cameraForRect, takePlacement } from '../../../core/hlae/frame-rect.js';
 import { HlaeComposite } from './hlae.js';
 import { pairFrameStatus } from '../../../core/hlae/bw.js';
-import { evaluate, frameShot, trackOfShot, visibleShot, visibleShots } from '../../../core/evaluate.js';
+import { evaluate, frameShot, scenesOf, trackOfShot, visibleShot, visibleShots } from '../../../core/evaluate.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { attenuation, kelvinTint, spotFactor } from '../../../core/light.js';
 import { AssetStore, EnvCache } from './assets.js';
 import { buildText3D, glyphFontReady, glyphFontTried, loadGlyphFont } from './glyphs.js';
 import { defaultMaterial, syncMaterial, type AnyMaterial } from './materials.js';
-import { CHAIN_FX, POST_CHAIN_ONLY, type ChainItem } from './fx-chain.js';
+import { CHAIN_FX, POST_CHAIN_ONLY, type ChainItem, type FxChain } from './fx-chain.js';
 import { bokehAlphaOf, nestedMaterial, setAdditive, Stage, TrackBlend, type NestedImage } from './nested.js';
 import { cameraPose, type CameraPose } from '../../../core/camera.js';
 import { ParticleSim, type ParticleFrame } from '../../../core/particles.js';
@@ -64,6 +66,11 @@ void main() {
 }`;
 
 const BLACK = new THREE.Color(0x0b0b0e);
+/**
+ * Каналы three.js (их 32): 0 — сцена целиком, 1…MAX_CHANNEL — группы сведения, MAP_CHANNEL — сюда на время чтения переносится слой-источник,
+ * PARK_CHANNEL — слои «только источник», которым своего канала не хватило: в кадр они не попадают.
+ */
+const MAX_CHANNEL = 29, MAP_CHANNEL = 30, PARK_CHANNEL = 31;
 
 export { inFrame, needsChain, PLANES };
 const fxOf = (l: LayerFrame) => l.stack.filter((i) => CHAIN_FX.has(i.type));
@@ -83,6 +90,8 @@ function setChannel(obj: THREE.Object3D, ch: number, root = true) {
   else obj.layers.set(ch);
   for (const c of obj.children) setChannel(c, ch, false);
 }
+/** Канал, на котором слой стоит сейчас. */
+const channelOf = (obj: THREE.Object3D) => Math.max(0, 31 - Math.clz32(obj.layers.mask));
 /** Частицы: круглый спрайт с мягким краем, размер — в единицах мира (диаметр). */
 const POINT_VERT = /* glsl */ `
 attribute float psize;
@@ -163,6 +172,8 @@ export class FrameRenderer {
   #t = 0;
   /** Время сцены шота, который сейчас собирается (для анимации материалов). */
   #sceneT = 0;
+  /** Время сцены шота: им живут эффекты с часами scene (Distortion FX) — цепочка должна видеть то же значение. */
+  #setSceneT(t: number) { this.#sceneT = t; this.#st.chain.context.sceneT = t; }
   #view: THREE.Camera | null = null;
   #textPts = new Map<string, Float32Array>();
   #hiddenNow: ReadonlySet<string> | undefined;
@@ -179,6 +190,19 @@ export class FrameRenderer {
   #hlae: HlaeComposite;
   #postChain: ChainItem[] = [];
   #ctx: { doc: ProjectDoc; shot: ShotFrame; hidden?: ReadonlySet<string>; t: number; cam: THREE.Camera } | null = null;
+  /** Экспорт с глобальным затвором (`mb > 1`) ставит true: локальный Motion Blur тогда ничего не размывает (нет двойного размытия). */
+  globalShutter = false;
+  /** Выделено промежуточных целей цепочек эффектов, вместе с вложенными композициями (диагностика/тесты памяти). */
+  get fxTargetCount(): number { return [this.#main, ...this.#stages.values()].reduce((n, s) => n + s.chain.targetCount, 0); }
+  /** Бюджет Distortion FX последнего кадра: preview — живой просмотр и пререндер, final — экспорт и точный кадр. */
+  get fxQuality(): 'draft' | 'preview' | 'final' { return this.#main.chain.context.quality; }
+  /**
+   * Временной Motion Blur в последнем кадре: сколько слоёв, сколько выборок использовано из полного числа и взяты ли кадры видео по выборкам.
+   * null — в кадре нет локального Motion Blur. `exact` — кадр построен как в экспорте (все выборки, точные кадры видео).
+   */
+  temporalInfo: { layers: number; used: number; full: number; exact: boolean } | null = null;
+  /** Собирается сцена другого момента (выборка затвора или эхо): вложенный Motion Blur не запускается, пипетка не читает. */
+  #sampling = false;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -195,7 +219,9 @@ export class FrameRenderer {
   }
 
   #newStage(output: boolean): Stage {
-    return new Stage(this.renderer, this.camera, { layers: (write, read) => this.#composeLayers(write, read), post: (write, read) => this.#runPostChain(write, read) }, output);
+    const st = new Stage(this.renderer, this.camera, { layers: (write, read) => this.#composeLayers(write, read), post: (write, read) => this.#runPostChain(write, read) }, output);
+    st.chain.secondInputs = { get: (ref, w, h, space) => this.#secondInput(ref, w, h, space) };
+    return st;
   }
 
   setSize(w: number, h: number, pixelRatio = 1) {
@@ -251,6 +277,7 @@ export class FrameRenderer {
    */
   render(frame: Frame, doc: ProjectDoc, o: RenderOptions = {}) {
     const r = this.renderer;
+    this.temporalInfo = null;
     this.#particleCounts.clear();
     this.#tick++;
     // камера с непрочитанным треком записи: поза ещё не та — кадр не готов (в пререндер не идёт), трек начинает читаться
@@ -315,7 +342,8 @@ export class FrameRenderer {
     const pose = shot ? this.#pose(shot, shot.time, doc) : null;
     const cam = o.view ?? this.camera;
     this.#t = t;
-    this.#sceneT = shot?.time ?? t;
+    this.#st.chain.context = { fps: doc.comp.fps, seed: doc.comp.seed, sceneT: shot?.time ?? t, quality: this.media?.exact ? 'final' : 'preview' };
+    this.#setSceneT(shot?.time ?? t);
     this.#view = cam;
     this.#hiddenNow = o.hidden;
     const scene = shot ? this.#build(shot, doc, o.hidden).scene : this.#empty;
@@ -383,7 +411,9 @@ export class FrameRenderer {
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, camera);
     ray.layers.enableAll();
-    const hits = ray.intersectObjects([...entry.objects.values()], true).filter((h) => h.object.visible && h.object.userData.layer && this.#solidAt(h, shotId));
+    // слой «только источник» в кадре не виден — и мышь его не ловит (выбирается в списке слоёв)
+    const unseen = new Set([...entry.objects].filter(([, o]) => { const l = o.userData.layerFrame as LayerFrame | undefined; return !!l && (isGuide(l) || isData(l)); }).map(([id]) => id));
+    const hits = ray.intersectObjects([...entry.objects.values()], true).filter((h) => h.object.visible && h.object.userData.layer && !unseen.has(h.object.userData.layer as string) && this.#solidAt(h, shotId));
     // слои «в кадре» лежат в одной плоскости: сверху тот, что рисуется позже; фоновые — под объектами сцены
     const rank = (h: THREE.Intersection) => (Math.abs(h.object.renderOrder) >= 500 ? h.object.renderOrder : 0);
     hits.sort((a, b) => rank(b) - rank(a) || a.distance - b.distance);
@@ -429,11 +459,12 @@ export class FrameRenderer {
     this.#groups = [];
     if (!objects) return;
     const channel = new Map<string, number>();
-    const { items, ordered } = drawOrder(shot.layers.filter((l) => objects.get(l.id)?.visible));
+    const { items, ordered } = drawOrder(shot.layers.filter((l) => objects.get(l.id)?.visible), shot.post);
     let ch = 0, run = 0;
     for (const it of items) {
-      if (it.solo && ch < 31) { channel.set(it.l.id, ++ch); this.#groups.push({ ch, l: it.l, blend: it.blend, ...(it.guide ? { guide: true } : {}) }); run = -1; continue; }
-      if (ordered && run < 0 && ch < 31) { run = ++ch; this.#groups.push({ ch, l: null, blend: false }); }
+      if (it.guide && ch >= MAX_CHANNEL) { channel.set(it.l.id, PARK_CHANNEL); continue; }
+      if (it.solo && ch < MAX_CHANNEL) { channel.set(it.l.id, ++ch); this.#groups.push({ ch, l: it.l, blend: it.blend, ...(it.guide ? { guide: true } : {}) }); run = -1; continue; }
+      if (ordered && run < 0 && ch < MAX_CHANNEL) { run = ++ch; this.#groups.push({ ch, l: null, blend: false }); }
       channel.set(it.l.id, Math.max(0, run));
     }
     for (const l of shot.layers) { const obj = objects.get(l.id); if (obj) setChannel(obj, channel.get(l.id) ?? 0); }
@@ -445,7 +476,8 @@ export class FrameRenderer {
     const scene = this.#scenes.get(ctx.shot.id)!.scene;
     const r = this.renderer;
     const cam = ctx.cam, mask = cam.layers.mask, bg = scene.background;
-    if (ch < 0) cam.layers.enableAll(); else { cam.layers.set(ch); scene.background = null; }
+    // вся сцена (эхо поста) — без слоёв «только источник»
+    if (ch < 0) { cam.layers.enableAll(); cam.layers.disable(PARK_CHANNEL); for (const g of this.#groups) if (g.guide) cam.layers.disable(g.ch); } else { cam.layers.set(ch); scene.background = null; }
     r.setRenderTarget(this.#st.iso);
     r.setClearColor(0x0b0b0e, ch < 0 && this.#opaque ? 1 : 0);
     r.clear();
@@ -457,35 +489,183 @@ export class FrameRenderer {
     return out.texture;
   }
 
+  /** Прозрачная картинка: слоя в этот момент нет. */
+  #blank(w: number, h: number): THREE.Texture {
+    const e = this.#st.chain.rt(w, h);
+    this.renderer.setRenderTarget(e);
+    this.renderer.setClearColor(0, 0);
+    this.renderer.clear();
+    return e.texture;
+  }
+
+  /**
+   * Собрать сцену шота на другой момент (выборка эха или затвора) или вернуть её в текущий: вместе с картинками вложенных композиций.
+   * Камера остаётся в текущем моменте кадра.
+   */
+  #sceneAt(shot: ShotFrame, t: number) {
+    const ctx = this.#ctx!;
+    this.#t = t;
+    this.#setSceneT(shot.time);
+    this.#renderNested(shot, t, ctx.doc, ctx.hidden, this.#opaque);
+    this.#pose(ctx.shot, ctx.shot.time, ctx.doc);
+    const scene = this.#build(shot, ctx.doc, ctx.hidden).scene;
+    this.#lightText(shot, scene);
+    this.#assignChannels(shot);
+  }
+
+  /** Выборки другого момента: пометить режим (для медиа и вложенного Motion Blur), выполнить, вернуть сцену в текущий момент кадра. */
+  #sampled<T>(mode: 'echo' | 'shutter', run: () => T): T {
+    const was = this.#sampling, media = this.media, mediaWas = media?.sampling ?? false;
+    this.#sampling = true;
+    // внутри выборки затвора точных кадров для эха нет — и оно берёт ближайшие
+    if (media && mediaWas !== 'shutter') media.sampling = mode;
+    try { return run(); } finally {
+      this.#sampling = was;
+      if (media) media.sampling = mediaWas;
+      this.#sceneAt(this.#ctx!.shot, this.#ctx!.t);
+    }
+  }
+
   /** Кадры из прошлого для эха: собрать сцену на момент t − k·delay и отрисовать слой (или всю сцену). Моменты — echoTimes. */
   #echoFrames(layerId: string | null, echo: InstanceFrame, w: number, h: number): THREE.Texture[] {
     const ctx = this.#ctx!;
-    const out: THREE.Texture[] = [];
-    if (this.media) this.media.sampling = true;
-    for (const t of echoTimes(echo, ctx.t)) {
+    return this.#sampled('echo', () => echoTimes(echo, ctx.t).map((t) => {
       const past = t >= 0 ? frameShot(evaluate(ctx.doc, t), ctx.shot.id) : undefined;
-      if (!past || (layerId && !past.layers.some((l) => l.id === layerId))) { const e = this.#st.chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
-      this.#t = t;
-      this.#sceneT = past.time;
-      this.#renderNested(past, t, ctx.doc, ctx.hidden, this.#opaque);
-      this.#pose(ctx.shot, ctx.shot.time, ctx.doc);
-      const scene = this.#build(past, ctx.doc, ctx.hidden).scene;
-      this.#lightText(past, scene);
-      this.#assignChannels(past);
+      if (!past || (layerId && !past.layers.some((l) => l.id === layerId))) return this.#blank(w, h);
+      this.#sceneAt(past, t);
       const ch = layerId ? this.#groups.find((x) => x.l?.id === layerId)?.ch : -1;
-      if (ch === undefined) { const e = this.#st.chain.rt(w, h); this.renderer.setRenderTarget(e); this.renderer.setClearColor(0, 0); this.renderer.clear(); out.push(e.texture); continue; }
-      out.push(this.#isolate(ch, w, h));
+      return ch === undefined ? this.#blank(w, h) : this.#isolate(ch, w, h);
+    }));
+  }
+
+  /* ─── временной Motion Blur слоя ─── */
+
+  /** Качество выборок затвора: экспорт и замеры (точные кадры видео) — все выборки, живое превью — половина. */
+  get #temporalQuality(): 'final' | 'preview' { return this.media?.exact ? 'final' : 'preview'; }
+
+  #tapsFor(mb: InstanceFrame, doc: ProjectDoc, t: number): TemporalTaps {
+    return temporalTaps(mb.params, { fps: doc.comp.fps, duration: doc.comp.duration, quality: this.#temporalQuality, globalShutter: this.globalShutter }, t);
+  }
+
+  /**
+   * Моменты, в которые кадру нужны выборки затвора (временной Motion Blur слоёв, в том числе внутри вложенных композиций). Экспорт заранее
+   * подгружает кадры видео на эти моменты (`MediaTextures.prepareFrame`): сам рендер синхронный и ждать декодер не может.
+   */
+  temporalTimes(frame: Frame, doc: ProjectDoc): number[] {
+    const out = new Set<number>();
+    for (const tr of frame.tracks) for (const top of tr.shots) for (const shot of scenesOf(top)) for (const l of shot.layers) {
+      const mb = l.stack.find((i) => i.type === 'motionBlur');
+      // слой «только как источник» в кадр не кладётся, его Motion Blur не применяется — выборки для него не нужны
+      if (mb && needsChain(l) && !isGuide(l) && !isData(l)) for (const x of this.#tapsFor(mb, doc, frame.t).times) out.add(x);
     }
-    if (this.media) this.media.sampling = false;
-    // вернуть сцену в текущий момент
-    this.#t = ctx.t;
-    this.#sceneT = ctx.shot.time;
-    this.#renderNested(ctx.shot, ctx.t, ctx.doc, ctx.hidden, this.#opaque);
-    this.#pose(ctx.shot, ctx.shot.time, ctx.doc);
-    const scene = this.#build(ctx.shot, ctx.doc, ctx.hidden).scene;
-    this.#lightText(ctx.shot, scene);
-    this.#assignChannels(ctx.shot);
+    return [...out];
+  }
+
+  /**
+   * Кадр слоя как среднее выборок затвора. Каждая выборка — `evaluate(doc, t_k)`: сцена шота пересобирается на этот момент
+   * (скорость, ремап, реверс и стоп-кадр шота, композиций и слоя берутся из документа), слой изолируется и проходит эффекты, стоящие ДО
+   * Motion Blur (Shake, Keying, Glow… двигаются вместе со слоем и тоже размываются); эффекты ПОСЛЕ него применяются к накопленному кадру один раз.
+   * Накопление последовательное — память ограничена аккумулятором и одной выборкой.
+   */
+  #temporalLayer(l: LayerFrame, mb: InstanceFrame, taps: TemporalTaps, w: number, h: number): THREE.Texture {
+    const ctx = this.#ctx!, chain = this.#st.chain;
+    const exact = !!this.media?.exact, full = temporalTaps(mb.params, { fps: ctx.doc.comp.fps, duration: ctx.doc.comp.duration, quality: 'final' }, ctx.t).times.length;
+    const prev = this.temporalInfo;
+    this.temporalInfo = { layers: (prev?.layers ?? 0) + 1, used: Math.min(prev?.used ?? Infinity, taps.times.length), full: Math.max(prev?.full ?? 0, full), exact: exact && (prev?.exact ?? true) };
+    const maps = this.#maps;
+    try {
+      return this.#sampled('shutter', () => chain.accumulate(w, h, taps.weights, (k) => {
+        // картинки второго входа живут одну выборку: после неё их цели возвращаются в пул, и держать на них ссылку нельзя
+        this.#maps = new Map();
+        const tk = taps.times[k]!;
+        const past = Math.abs(tk - ctx.t) < 1e-9 ? ctx.shot : frameShot(evaluate(ctx.doc, tk), ctx.shot.id);
+        const pl = past?.layers.find((x) => x.id === l.id);
+        if (!past || !pl) return this.#blank(w, h);       // слоя в этот момент нет — вклад прозрачный (слой появляется/исчезает внутри затвора)
+        this.#sceneAt(past, tk);
+        const ch = this.#groups.find((x) => x.l?.id === l.id)?.ch;
+        if (!ch) return this.#blank(w, h);
+        const list = fxOf(pl), at = list.findIndex((i) => i.id === mb.id);
+        const before = (at < 0 ? list : list.slice(0, at)).filter((i) => i.type !== 'motionBlur');
+        return this.#runChain(l.id, this.#isolate(ch, w, h), w, h, before.map((fx) => ({ fx, w: 1 })), tk, false, past);
+      }));
+    } finally { this.#maps = maps; }
+  }
+
+  /* ─── второй вход эффектов (слой-источник), контракт — src/core/second-input.ts ─── */
+
+  /** Владелец цепочки в этот момент (слой или null — пост шота) и кадр шота, по которому ищется слой-источник (при выборках затвора — прошлый). */
+  #owner: string | null = null;
+  #scope: ShotFrame | null = null;
+  /** Уже прочитанные источники этого прохода сведения (у каждой вложенной композиции и выборки затвора — свои). */
+  #maps = new Map<string, { tex: THREE.Texture; w: number; h: number } | null>();
+  #mapDepth = 0;
+
+  /** Цепочка эффектов от имени слоя (owner) — слой-источник не может сослаться на самого владельца и на цикл. */
+  #runChain(owner: string | null, img: THREE.Texture, w: number, h: number, items: ChainItem[], t: number, post = false, scope: ShotFrame | null = null): THREE.Texture {
+    const chain = this.#st.chain, o = this.#owner, sc = this.#scope, pr = chain.probe;
+    this.#owner = owner; this.#scope = scope;
+    chain.probe = owner ? this.#probeFor(owner) : null;
+    try { return chain.run(img, w, h, items, t, post); } finally { this.#owner = o; this.#scope = sc; chain.probe = pr; }
+  }
+
+  /**
+   * Пипетка: взять цвет слоя layer в точке (u, v) кадра (v — вверх) на входе эффекта effect, до него. scope — где лежит слой (`shots/<id>` или
+   * `compositions/<id>`): копия слоя с тем же id в другой сцене не читается. Работает со следующим render(); результат — takeProbe().
+   */
+  armProbe(layer: string, effect: string, u: number, v: number, scope?: string) { this.#probe = { layer, scope: scope ?? null, read: { effect, u, v, result: null } }; }
+  takeProbe(): [number, number, number, number] | null { const r = this.#probe?.read.result ?? null; this.#probe = null; return r; }
+  #probe: { layer: string; scope: string | null; read: NonNullable<FxChain['probe']> } | null = null;
+  /** Пипетка читает только основной проход слоя в текущий момент: не карты, не выборки прошлых моментов и не вложенные композиции (у них свои координаты кадра). */
+  #probeFor(owner: string): FxChain['probe'] {
+    const p = this.#probe, shot = this.#ctx?.shot;
+    if (!p || p.layer !== owner || p.read.result || this.#sampling || this.#mapDepth || this.#depth || !shot) return null;
+    return p.scope === null || p.scope === `shots/${shot.id}` || (!!shot.comp && p.scope === `compositions/${shot.comp}`) ? p.read : null;
+  }
+
+  #releaseChain() { this.#maps.clear(); this.#st.chain.release(); }
+
+  /**
+   * Картинка слоя-источника: тот же момент сцены и размер кадра, слой читается вместе со своими эффектами, цвет — «как на экране» (display)
+   * или свет сцены (linear). Источник — любой слой с картинкой: и плашка, и фигура, и композиция, и маска записи.
+   * Ссылка на пустой/отсутствующий/выключенный слой, на сам слой-владелец и цикл, глубина EXR — картинки нет (эффект тождествен).
+   */
+  #secondInput(ref: string, w: number, h: number, space: 'display' | 'linear'): { tex: THREE.Texture; w: number; h: number } | null {
+    const ctx = this.#ctx;
+    if (!ctx || this.#mapDepth > 8) return null;
+    const shot = this.#scope ?? ctx.shot;
+    const layers = shot.layers.map((l) => ({ id: l.id, visual: VISUAL.has(l.type), stack: l.stack.map((i) => ({ type: i.type, ref: String(i.params.reference ?? '') })) }));
+    if (secondInputStatus(layers, this.#owner, ref) !== 'ok') return null;
+    const key = `${this.#t}|${ref}|${w}x${h}|${space}`;
+    if (this.#maps.has(key)) return this.#maps.get(key)!;
+    const layer = shot.layers.find((l) => l.id === ref)!;
+    const obj = this.#scenes.get(shot.id)?.objects.get(ref);
+    // глубина записи — числа, а не картинка: её читает только окклюзия
+    if (!obj || (layer.type === 'media' && mediaOf(ctx.doc, layer)?.seq?.format === 'exr')) { this.#maps.set(key, null); return null; }
+    const chain = this.#st.chain;
+    // своя группа — свой канал; слой из общей сцены на время чтения переносится на отдельный и возвращается обратно
+    const own = this.#groups.find((x) => x.l?.id === ref), was = channelOf(obj), ch = own?.ch ?? MAP_CHANNEL;
+    if (!own) setChannel(obj, ch);
+    let img: THREE.Texture;
+    try { img = this.#withAlpha(obj, () => this.#isolate(ch, w, h)); } finally { if (!own) setChannel(obj, was); }
+    const list = needsChain(layer) ? fxOf(layer).filter((i) => i.type !== 'motionBlur' && i.type !== 'echo') : [];
+    if (list.length) {
+      this.#mapDepth++;
+      try { img = this.#runChain(ref, img, w, h, list.map((fx) => ({ fx, w: 1 })), this.#t, false, this.#scope); } finally { this.#mapDepth--; }
+    }
+    // композиция со своим сведением рисуется непрозрачной: её прозрачность применяет сведение, а здесь — мы
+    const k = ownBlend(layer) ? Math.max(0, Math.min(1, num(layer.params.opacity, 1))) : 1;
+    if (k < 0.999) { const m = chain.rt(w, h); chain.pass('mix', img, m, { base: this.#blank(w, h), w: k }); img = m.texture; }
+    const out = { tex: space === 'display' ? chain.toDisplay(img, w, h) : img, w, h };
+    this.#maps.set(key, out);
     return out;
+  }
+
+  /** Внутри композиции свет со сложением не пишет альфу (см. setAdditive), а источнику она нужна: по ней читается матте. */
+  #withAlpha<T>(obj: THREE.Object3D, run: () => T): T {
+    const mats = new Set<THREE.Material>();
+    if (this.#lightOnly) obj.traverse((o) => { const m = (o as THREE.Mesh).material; for (const x of Array.isArray(m) ? m : m ? [m] : []) if (x.blending === THREE.CustomBlending && x.blendSrcAlpha === THREE.ZeroFactor) mats.add(x); });
+    for (const m of mats) setAdditive(m, false);
+    try { return run(); } finally { for (const m of mats) setAdditive(m, true); }
   }
 
   #composeLayers(write: THREE.WebGLRenderTarget, read: THREE.WebGLRenderTarget) {
@@ -510,10 +690,16 @@ export class FrameRenderer {
         base = out.texture;
         return;
       }
-      let img = this.#isolate(ch, w, h);
-      const echo = l?.stack.find((x) => x.type === 'echo');
+      // эффекты, которые слой не нарисовал сам (плоский текст сам умеет свечение, размытие и вспышку)
+      const list = l && needsChain(l) ? fxOf(l) : [];
+      // временной Motion Blur: до него — внутри выборок, после — на накопленном кадре; вложенный запуск и тождественные настройки пропускаются
+      const mbAt = this.#sampling ? -1 : list.findIndex((x) => x.type === 'motionBlur');
+      const taps = mbAt >= 0 ? this.#tapsFor(list[mbAt]!, this.#ctx!.doc, this.#ctx!.t) : null, blur = !!taps && !taps.identity;
+      let img = l && blur ? this.#temporalLayer(l, list[mbAt]!, taps, w, h) : this.#isolate(ch, w, h);
+      const echo = list.find((x) => x.type === 'echo');
       if (l && echo) img = this.#st.chain.composeEcho(img, this.#echoFrames(l.id, echo, w, h), w, h, echo);
-      if (l) img = this.#st.chain.run(img, w, h, fxOf(l).map((fx) => ({ fx, w: 1 })), this.#ctx!.t);
+      const rest = (blur ? list.slice(mbAt + 1) : list).filter((x) => x.type !== 'motionBlur');
+      if (l && rest.length) img = this.#runChain(l.id, img, w, h, rest.map((fx) => ({ fx, w: 1 })), this.#ctx!.t);
       const out = last ? write : this.#st.chain.rt(w, h);
       // окклюзия по глубине записи: только при статусе ok, иначе — обычное «поверх» (ложной окклюзии нет)
       const occ = l ? this.#occlusion(l) : null;
@@ -527,13 +713,9 @@ export class FrameRenderer {
       base = out.texture;
     });
     if (!groups.length) this.#st.chain.copy(read.texture, write);
-    this.#st.chain.release();
+    this.#releaseChain();
   }
 
-  /**
-   * Канал прохода «на белом» для пары слоя l, или null — сводить нечем: ссылки нет, слоя нет или он выключен,
-   * или кадра одного из проходов нет в записи (пропуск: показан соседний — чёрный и белый разных моментов дали бы ложную альфу).
-   */
   /** Окклюзия слоя l в этом кадре: текстура глубины записи и параметры, или null — не закрывать (см. OCCLUSION_STATUS_TEXT). */
   #occlusion(l: LayerFrame) {
     const fx = occlusionOf(l), ctx = this.#ctx;
@@ -583,6 +765,10 @@ export class FrameRenderer {
     return rt.depthTexture!;
   }
 
+  /**
+   * Канал прохода «на белом» для пары слоя l, или null — сводить нечем: ссылки нет, слоя нет или он выключен,
+   * или кадра одного из проходов нет в записи (пропуск: показан соседний — чёрный и белый разных моментов дали бы ложную альфу).
+   */
   #pairPartner(l: LayerFrame): number | null {
     const { status, partner } = pairFrameStatus(this.#ctx?.shot.layers ?? [], l);
     if (status !== 'ok' || !partner) return null;
@@ -598,9 +784,9 @@ export class FrameRenderer {
       const eco = this.#st.chain.composeEcho(img, past, w, h, echo.fx);
       if (echo.w < 0.999) { const m = this.#st.chain.rt(w, h); this.#st.chain.pass('mix', eco, m, { base: img, w: echo.w }); img = m.texture; } else img = eco;
     }
-    img = this.#st.chain.run(img, w, h, this.#postChain, this.#ctx?.t ?? 0, true);
+    img = this.#runChain(null, img, w, h, this.#postChain, this.#ctx?.t ?? 0, true);
     this.#st.chain.copy(img, write);
-    this.#st.chain.release();
+    this.#releaseChain();
   }
 
   /* ─── вложенные композиции ─── */
@@ -613,8 +799,9 @@ export class FrameRenderer {
     const comps = shot.layers.filter((l) => l.type === 'comp' && l.scene && !hidden?.has(l.id));
     if (!comps.length) return;
     const parent = this.#st, F = shot.size ?? doc.comp;
-    const was = { t: this.#t, sceneT: this.#sceneT, view: this.#view, hidden: this.#hiddenNow, ctx: this.#ctx, groups: this.#groups, post: this.#postChain, opaque: this.#opaque, light: this.#lightOnly };
-    const { bottom } = drawOrder(shot.layers.filter((l) => !hidden?.has(l.id)));
+    const was = { t: this.#t, sceneT: this.#sceneT, view: this.#view, hidden: this.#hiddenNow, ctx: this.#ctx, groups: this.#groups, post: this.#postChain, opaque: this.#opaque, light: this.#lightOnly, owner: this.#owner, scope: this.#scope, maps: this.#maps, mapDepth: this.#mapDepth };
+    this.#owner = this.#scope = null; this.#maps = new Map(); this.#mapDepth = 0;
+    const { bottom } = drawOrder(shot.layers.filter((l) => !hidden?.has(l.id)), shot.post);
     this.#depth++;
     try {
       for (const l of comps) {
@@ -647,6 +834,7 @@ export class FrameRenderer {
       this.#st = parent;
       this.#t = was.t; this.#sceneT = was.sceneT; this.#view = was.view; this.#hiddenNow = was.hidden; this.#ctx = was.ctx;
       this.#groups = was.groups; this.#postChain = was.post; this.#opaque = was.opaque; this.#lightOnly = was.light;
+      this.#owner = was.owner; this.#scope = was.scope; this.#maps = was.maps; this.#mapDepth = was.mapDepth;
     }
   }
 
@@ -810,7 +998,8 @@ export class FrameRenderer {
       this.#compLayer(obj as THREE.Group, l, shot, doc);
       return;
     }
-    if (l.type === 'media' && isData(l)) { obj.visible = false; return; }
+    // глубина и маски в кадр не кладутся; рисуется отдельно только та, которую читает эффект другого слоя (drawOrder)
+    if (l.type === 'media' && isData(l) && !dataSources(shot.layers, shot.post).has(l.id)) { obj.visible = false; return; }
     if (l.type === 'media') {
       this.#mediaLayer(obj as THREE.Group, l, shot, doc);
       return;
@@ -1239,6 +1428,15 @@ export function echoSamples(doc: ProjectDoc, frame: Frame, limit = 64): ShotFram
   };
   for (const tr of frame.tracks) for (const s of tr.shots) visit(s, frame.t);
   return out;
+}
+
+/**
+ * Сцены других моментов, которые понадобятся точному кадру: extra — копии эха (точно), taps — выборки затвора (число кадров на файл ограничено).
+ * Одинаково для экспорта, точного кадра и снимков Claude.
+ */
+export async function prepareSamples(r: FrameRenderer, media: MediaTextures, doc: ProjectDoc, frame: Frame) {
+  const taps = r.temporalTimes(frame, doc).flatMap((t) => evaluate(doc, t).tracks.flatMap((x) => x.shots));
+  await media.prepareFrame(doc, frame.tracks.flatMap((x) => x.shots), echoSamples(doc, frame), taps);
 }
 
 function disposeText(t: TextCache) {

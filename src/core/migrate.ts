@@ -4,6 +4,8 @@ import { Project, SCHEMA_VERSION, type BehaviorT, type InstanceT, type LayerT, t
 import { ProjectV1, type ProjectV1Doc } from './schema-v1.js';
 import { ProjectV2, type ProjectV2Doc } from './schema-v2.js';
 import { ProjectV3, type ProjectV3Doc, type ShotV3T } from './schema-v3.js';
+import { ProjectV4, type ProjectV4Doc } from './schema-v4.js';
+import { hexToRgb, keyerToScreen, rgbToHex } from './keying/color.js';
 
 export class MigrationError extends Error {
   override name = 'MigrationError';
@@ -195,7 +197,7 @@ export function migrateV2(v2: ProjectV2Doc): MigrationResult<ProjectV3Doc> {
  * файлов медиа нет, аудиоклипы ни с чем не связаны.
  * Настройки проекта: файлы в старых проектах уже лежат в media/, поэтому новые тоже копируются (поменять — в настройках проекта).
  */
-export function migrateV3(v3: ProjectV3Doc): MigrationResult {
+export function migrateV3(v3: ProjectV3Doc): MigrationResult<ProjectV4Doc> {
   const ids = allIds(v3);
   let n = 0;
   let track: string;
@@ -204,9 +206,38 @@ export function migrateV3(v3: ProjectV3Doc): MigrationResult {
   const { version: _v, shots: _s, audio: _a, ...rest } = v3;
   const audio = v3.audio.map((c) => ({ ...c, link: null }));
   return {
-    doc: { ...rest, version: SCHEMA_VERSION, settings: { media: 'copy', exportFormat: 'mp4' }, videoTracks: [{ id: track, name: 'V1', hidden: false, locked: false }], shots, audio, media: [], audioAssets: [], compositions: [], browser: { folders: [], nests: [] } },
+    doc: { ...rest, version: 4 as const, settings: { media: 'copy', exportFormat: 'mp4' }, videoTracks: [{ id: track, name: 'V1', hidden: false, locked: false }], shots, audio, media: [], audioAssets: [], compositions: [], browser: { folders: [], nests: [] } },
     warnings: [],
   };
+}
+
+const KEY_COLOR_TYPES = new Set(['chromaKey', 'colorKey', 'despill']);
+
+/**
+ * v4 → v5: `keyColor` ключей был в значениях цепочки эффектов (там медиа лежит под обратной тональной кривой), стал цветом
+ * «как на экране» — так его задаёт пипетка. Старое значение пересчитывается прямой кривой, чтобы ключ выглядел как раньше
+ * (цвет хранится 8-битным #RRGGBB, поэтому пересчёт точен до округления; за пределами 0…1 значение прижимается).
+ * Обходит любые экземпляры эффектов в документе (шоты, слои, дорожки, композиции), а не только известные пути.
+ */
+export function migrateV4(v4: ProjectV4Doc): MigrationResult {
+  const doc = structuredClone(v4) as unknown as Record<string, unknown>;
+  let n = 0;
+  const convert = (hex: string) => rgbToHex(keyerToScreen(hexToRgb(hex, [0, 0.69, 0.25])));
+  const walk = (x: unknown): void => {
+    if (Array.isArray(x)) { for (const el of x) walk(el); return; }
+    if (!x || typeof x !== 'object') return;
+    const o = x as Record<string, unknown>;
+    if (typeof o.type === 'string' && KEY_COLOR_TYPES.has(o.type) && o.params && typeof o.params === 'object') {
+      const params = o.params as Record<string, unknown>;
+      const k = params.keyColor;
+      if (typeof k === 'string') { params.keyColor = convert(k); n++; }
+      else if (k && typeof k === 'object' && typeof (k as { value?: unknown }).value === 'string') { (k as { value: string }).value = convert((k as { value: string }).value); n++; }
+    }
+    for (const v of Object.values(o)) walk(v);
+  };
+  walk(doc);
+  doc.version = SCHEMA_VERSION;
+  return { doc: doc as unknown as ProjectDoc, warnings: n > 0 ? [`цвет ключа (${n}) пересчитан в «как на экране»: вид кадра сохранён, значение в инспекторе могло слегка измениться`] : [] };
 }
 
 /** Привести проект любой поддерживаемой версии к текущей. */
@@ -217,7 +248,7 @@ export function migrateWithReport(raw: unknown): MigrationResult {
   if (version > SCHEMA_VERSION) throw new MigrationError(`проект создан более новой версией (${version}), обнови приложение`);
   let result: MigrationResult;
   if (version >= 1 && version <= 3) {
-    // цепочка: v1 → v2 → v3 → v4; предупреждения копятся
+    // цепочка: v1 → v2 → v3 → v4 → v5; предупреждения копятся
     let warnings: string[] = [];
     let v3: ProjectV3Doc;
     if (version === 3) {
@@ -240,7 +271,12 @@ export function migrateWithReport(raw: unknown): MigrationResult {
       warnings = [...warnings, ...r3.warnings];
     }
     const r4 = migrateV3(v3);
-    result = { doc: r4.doc, warnings: [...warnings, ...r4.warnings] };
+    const r5 = migrateV4(r4.doc);
+    result = { doc: r5.doc, warnings: [...warnings, ...r4.warnings, ...r5.warnings] };
+  } else if (version === 4) {
+    const p = ProjectV4.safeParse(raw);
+    if (!p.success) throw new MigrationError(`проект v4 повреждён: ${p.error.issues[0]?.message ?? ''}`);
+    result = migrateV4(raw as ProjectV4Doc);
   } else if (version === SCHEMA_VERSION) {
     result = { doc: raw as ProjectDoc, warnings: [] };
   } else throw new MigrationError(`нет миграции из версии ${version}`);

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { makeInstance, makeLayer, makeParam, makeShot } from './defaults.js';
 import { getAt, type Patch, type Path } from './patch.js';
 import { checkExpr } from './expr.js';
+import { remapReferences } from './second-input.js';
 import { evalContext, evaluateParam, shotSceneTime, timeWarp, onTrackClock } from './evaluate.js';
 import { getSpec, isAnimatable, MEDIA_SPACES, TIME_MODES, type NodeKind, type ParamSpec } from './registry.js';
 import { remapToSpeed, speedToRemap, type PlainKey } from './timewarp.js';
@@ -440,14 +441,17 @@ export function markerRefs(doc: ProjectDoc, marker: string): { path: Path; s: nu
   return out;
 }
 
-function cloneLayers(layers: LayerT[], ctx: CompileCtx): LayerT[] {
+/** Копии слоёв под новыми id; родители и ссылки эффектов (второй вход) — на копии. ids — прежний id → новый. */
+function cloneLayers(layers: LayerT[], ctx: CompileCtx): { layers: LayerT[]; ids: Map<string, string> } {
   const map = new Map(layers.map((l) => [l.id, ctx.newId('l')]));
-  return layers.map((l) => ({
+  const copies = layers.map((l) => ({
     ...structuredClone(l),
     id: map.get(l.id)!,
     parent: l.parent ? map.get(l.parent) ?? null : null,
     stack: l.stack.map((i) => ({ ...structuredClone(i), id: ctx.newId('fx') })),
   }));
+  for (const l of copies) remapReferences(l.stack, map);
+  return { layers: copies, ids: map };
 }
 
 const where = (shot: string, layer?: string): Where => (layer ? { shot, layer } : { shot });
@@ -822,14 +826,16 @@ export function compile(doc: ProjectDoc, cmd: CommandT, ctx: CompileCtx): Compil
       const tc = at(doc);
       if (!(cmd.at > resolveTime(tc, shot.start) && cmd.at < resolveTime(tc, shot.end))) throw new CommandError('invalid', `точка разреза ${cmd.at} вне шота ${shot.id}`);
       const id = cmd.newId ?? ctx.newId('s');
+      const copy = cloneLayers(shot.layers, ctx);
       const second: ShotT = {
         ...makeShot(id, `${shot.name} (2)`, { s: cmd.at }, structuredClone(shot.end), shot.track),
         transition: structuredClone(shot.transition),
         comp: shot.comp,
         params: structuredClone(shot.params),
-        layers: cloneLayers(shot.layers, ctx),
+        layers: copy.layers,
         post: shot.post.map((i) => ({ ...structuredClone(i), id: ctx.newId('fx') })),
       };
+      remapReferences(second.post, copy.ids);
       // правая часть видео продолжает файл с места разреза, сцена замедленного шота — с того же момента
       const cut = cmd.at - resolveTime(tc, shot.start);
       const off = sceneOffsetFor(doc, shot, cmd.at);

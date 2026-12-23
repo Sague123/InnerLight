@@ -1,6 +1,8 @@
 import { GLOW_SPECS } from './glow/params.js';
 import { SHAPE_KINDS, SHAPE_LABELS, STROKE_ALIGNS, STROKE_CAPS, STROKE_JOINS } from './shape.js';
-import { KEYING_SPECS, type KeyerType } from './keying/params.js';
+import { DISTORTION_SPECS, DISTORTION_TYPES, REGISTRY_HIDDEN_PARAMS, SECOND_INPUT_TYPES, type EffectType as DistortionType } from './distortion/params.js';
+import { MOTION_SPECS, type EffectType as MotionType } from './motion/params.js';
+import { KEYING_SPECS, SECOND_INPUT_KEYERS, type KeyerType } from './keying/params.js';
 /**
  * Реестр типов: слои, эффекты, модули частиц, аниматоры текста, поведения и переходы
  * описываются одинаково — набором параметров. Из описания строятся значения по умолчанию,
@@ -33,6 +35,8 @@ export interface ParamSpec {
   work?: [number, number];
   /** Текстовый параметр — ссылка на другой объект документа: 'layer' — id слоя той же сцены (инспектор рисует выбор слоя). */
   ref?: 'layer';
+  /** Цвет можно взять пипеткой из вьюпорта (цвет слоя до этого эффекта): Chroma / Color Key, Despill. */
+  pick?: 'viewport';
   hint?: string;
 }
 
@@ -44,7 +48,7 @@ export interface NodeSpec {
   label: string;
   params: Record<string, ParamSpec>;
   /** Метаданные текущего FX-пути; идентификатор type остаётся форматом документа. */
-  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; secondInput?: { param: string; role: 'map' | 'matte' }; pipeline: 'legacy-hybrid' | 'keying-multipass' | 'glow-multipass' | 'hlae-composite'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
+  fx?: { version: 1; category: string; targets: readonly ('layer' | 'shot-post')[]; secondInput?: { param: string; role: 'map' | 'matte' }; pipeline: 'legacy-hybrid' | 'keying-multipass' | 'glow-multipass' | 'hlae-composite' | 'motion-multipass' | 'distortion-multipass'; requirements: { api: 'webgl2'; intermediate: 'rgba16f'; depth: 'effect-specific' }; alpha: 'legacy-per-effect' | 'premultiplied'; enabled: true; mix: false };
   /** Для слоёв: какие элементы можно класть в стек (эффекты, модули частиц, аниматоры текста). */
   stack?: readonly Exclude<NodeKind, 'layer' | 'behavior' | 'transition' | 'shot'>[];
   /** Параметры не фиксированы (код-слой: их задаёт модуль). */
@@ -123,8 +127,8 @@ const b = (label: string, def: boolean, o: Partial<ParamSpec> = {}): ParamSpec =
 const e = (label: string, options: readonly string[], def: string, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'enum', label, options, default: def, ...o });
 const txt = (label: string, def: string, o: Partial<ParamSpec> = {}): ParamSpec => ({ type: 'text', label, default: def, ...o });
 const main = { tier: 'main' as const };
-/** Слой-источник для эффектов со вторым входом: сам в кадр не выводится, но читается эффектами других слоёв. */
-const GUIDE = b('Только как источник', false, { tier: 'all', animatable: false, hint: 'Слой не показывается в кадре и в экспорте, но его картинка доступна другим слоям как второй вход (например, проход HLAE «на белом» для пары чёрный/белый).' });
+/** Слой-источник для эффектов со вторым входом (Displacement Map, матте, пара HLAE): сам в кадр не выводится, но читается эффектами других слоёв. */
+const GUIDE = b('Только как источник', false, { tier: 'all', animatable: false, hint: 'Слой не показывается в кадре и в экспорте, но его картинка доступна другим слоям как второй вход: карта (Displacement Map), матте, проход HLAE «на белом» для пары чёрный/белый.' });
 
 const transform = {
   position: v3('Позиция', [0, 0, 0], main),
@@ -320,6 +324,7 @@ const sizeHint = 'Пиксели композиции; в 3D-сцене 100 px =
 register({
   kind: 'layer', type: 'solid', label: 'Плашка', stack: ['effect'],
   params: {
+    guide: GUIDE,
     space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false, optionLabels: SPACE_LABELS }),
     color: col('Цвет', '#FFFFFF', main),
     size: v2('Размер', [1920, 1080], { ...main, min: 0, link: true, unit: 'px', hint: sizeHint }),
@@ -334,6 +339,7 @@ register({
 register({
   kind: 'layer', type: 'shape', label: 'Фигура', stack: ['effect'],
   params: {
+    guide: GUIDE,
     kind: e('Фигура', SHAPE_KINDS, 'rect', { ...main, animatable: false, optionLabels: SHAPE_LABELS }),
     space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false, optionLabels: SPACE_LABELS }),
     size: v2('Размер', [400, 400], { ...main, min: 0, link: true, unit: 'px', hint: sizeHint }),
@@ -361,6 +367,7 @@ register({
 register({
   kind: 'layer', type: 'comp', label: 'Композиция', stack: ['effect'],
   params: {
+    guide: GUIDE,
     space: e('Где', MEDIA_SPACES, 'frame', { ...main, animatable: false, optionLabels: SPACE_LABELS }),
     ...plane,
     blend: e('Наложение', BLEND_MODES, 'normal', main),
@@ -446,6 +453,17 @@ for (const type of KEYING_TYPES) {
   } });
 }
 
+// Track Matte и Difference Matte: второй вход — слой этой же сцены (контракт — src/core/second-input.ts). Матте — по премультиплицированному кадру слоя.
+for (const type of SECOND_INPUT_KEYERS) {
+  const def = KEYING_SPECS[type as KeyerType];
+  const params = Object.fromEntries(Object.entries(def.params).map(([key, { work: _work, ...spec }]) => [key, spec]));
+  register({ kind: 'effect', type, label: def.label, params, fx: {
+    version: 1, category: 'Keying & Matte', targets: ['layer'], pipeline: 'keying-multipass', secondInput: { param: 'reference', role: 'matte' },
+    requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+    alpha: 'premultiplied', enabled: true, mix: false,
+  } });
+}
+
 // Световые эффекты имеют новые ID; прежний flash и transition не меняются.
 export const GLOW_TYPES = ['deepGlow', 'lightStreaks', 'lightSweep', 'flashPro'] as const;
 for (const type of GLOW_TYPES) {
@@ -480,6 +498,46 @@ register({
   },
   fx: { version: 1, category: 'HLAE', targets: ['layer'], secondInput: { param: 'reference', role: 'matte' }, pipeline: 'hlae-composite', requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' }, alpha: 'premultiplied', enabled: true, mix: false },
 });
+
+// Motion FX 25C: новые ID; старые blur / zoomBlur не меняются. Временной motionBlur подключается отдельно (см. MOTION_TEMPORAL).
+export const MOTION_TYPES = ['shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur'] as const;
+const MOTION_CATEGORY: Record<(typeof MOTION_TYPES)[number], string> = { shake: 'Движение', zoomPunch: 'Движение', directionalBlur: 'Размытие', radialBlur: 'Размытие', vectorMotionBlur: 'Размытие' };
+for (const type of MOTION_TYPES) {
+  const def = MOTION_SPECS[type as MotionType];
+  register({ kind: 'effect', type, label: def.label, params: def.params, fx: {
+    version: 1, category: MOTION_CATEGORY[type], targets: ['layer', 'shot-post'], pipeline: 'motion-multipass',
+    requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+    alpha: 'premultiplied', enabled: true, mix: false,
+  } });
+}
+
+// Временной Motion Blur — ЛОКАЛЬНЫЙ эффект слоя: рендерер собирает сцену в моменты затвора и накапливает кадры слоя (см. core/motion/temporal.ts).
+// В пост шота его нет намеренно: размытие всей сцены по времени — это глобальный затвор экспорта, подменять им локальный эффект нельзя.
+register({ kind: 'effect', type: 'motionBlur', label: MOTION_SPECS.motionBlur.label, params: MOTION_SPECS.motionBlur.params, fx: {
+  version: 1, category: 'Размытие', targets: ['layer'], pipeline: 'motion-multipass',
+  requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+  alpha: 'premultiplied', enabled: true, mix: false,
+} });
+
+// Distortion FX 25D: новые ID; старые displace / goo / chromatic не меняются. Displacement Map регистрируется отдельно (нужен второй вход).
+for (const type of DISTORTION_TYPES) {
+  const def = DISTORTION_SPECS[type as DistortionType];
+  register({ kind: 'effect', type, label: def.label, params: def.params, fx: {
+    version: 1, category: 'Искажение', targets: ['layer', 'shot-post'], pipeline: 'distortion-multipass',
+    requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+    alpha: 'premultiplied', enabled: true, mix: false,
+  } });
+}
+
+// Displacement Map: второй вход — слой этой же сцены (контракт — src/core/second-input.ts; им же воспользуются Track Matte и Difference Matte).
+for (const type of SECOND_INPUT_TYPES) {
+  const def = DISTORTION_SPECS[type as DistortionType], hide = new Set(REGISTRY_HIDDEN_PARAMS[type as DistortionType] ?? []);
+  register({ kind: 'effect', type, label: def.label, params: Object.fromEntries(Object.entries(def.params).filter(([k]) => !hide.has(k))), fx: {
+    version: 1, category: 'Искажение', targets: ['layer', 'shot-post'], pipeline: 'distortion-multipass', secondInput: { param: 'reference', role: 'map' },
+    requirements: { api: 'webgl2', intermediate: 'rgba16f', depth: 'effect-specific' },
+    alpha: 'premultiplied', enabled: true, mix: false,
+  } });
+}
 
 /* ───────────── Материал (свойство объекта) ───────────── */
 

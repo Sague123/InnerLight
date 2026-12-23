@@ -3,6 +3,7 @@
  * (тот же FrameRenderer, что и превью, но в полном размере), кадры уходят в FFmpeg.
  * Тот же путь работает без интерфейса: `InnerLight --export <папка проекта> --out <файл>`.
  */
+import { resolveShutter, type ShutterRule } from '../../core/motion/shutter-rule.js';
 import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 import path from 'node:path';
 import type { ProjectDoc } from '../../core/schema.js';
@@ -23,11 +24,13 @@ export interface ExportRequest {
   mb: number;
   /** Угол затвора, ° (180 — как у кино). */
   shutter: number;
+  /** Какой затвор использовать, если в проекте есть локальный Motion Blur, а глобальный включён (иначе экспорт откажется стартовать). */
+  shutterRule?: ShutterRule;
   /** Только отрезок вход/выход проекта (если он не задан — весь клип). */
   range?: boolean;
 }
 /** first — номер первого кадра клипа (у отрезка не ноль), frames — сколько кадров рисовать. */
-export interface ExportJob { doc: ProjectDoc; dir: string; w: number; h: number; fps: number; first: number; frames: number; mb: number; shutter: number }
+export interface ExportJob { doc: ProjectDoc; dir: string; w: number; h: number; fps: number; first: number; frames: number; mb: number; shutter: number; /** Локальный Motion Blur слоёв не применяется: действует глобальный затвор. */ localOff: boolean }
 export interface ExportProgress { frame: number; frames: number }
 
 interface Run {
@@ -73,9 +76,11 @@ export async function runExport(req: ExportRequest, preload: string, page: strin
   allowDoc(doc); // экспорт без окна (из командной строки) читает внешние файлы проекта
   const scale = Math.max(0.1, Math.min(1, req.scale));
   const { first, count } = exportFrames(doc, !!req.range);
+  const shutterRes = resolveShutter(doc, Math.max(1, Math.min(64, Math.round(req.mb))), req.shutterRule);
+  if (shutterRes.error) throw new Error(shutterRes.error);
   const job: ExportJob = {
     doc, dir: req.dir, w: even(doc.comp.w * scale), h: even(doc.comp.h * scale), fps: doc.comp.fps, first, frames: count,
-    mb: Math.max(1, Math.min(64, Math.round(req.mb))), shutter: Math.max(0, Math.min(360, req.shutter)),
+    mb: shutterRes.mb, shutter: Math.max(0, Math.min(360, req.shutter)), localOff: shutterRes.localOff,
   };
   // связанный звук видео с изменённым временем картинки — «как пластинка», посчитанным WAV
   const audio = await exportAudio(doc, req.dir, first / doc.comp.fps);
@@ -117,5 +122,6 @@ export function parseExportArgs(argv: string[]): ExportRequest | null {
     out: path.resolve(get('--out') ?? path.join(dir, format === 'png' ? 'export-frames' : `export${exportExt(format)}`)),
     scale: Number(get('--scale') ?? 1), mb: Number(get('--mb') ?? 1), shutter: Number(get('--shutter') ?? 180),
     range: argv.includes('--range'),
+    shutterRule: get('--shutter-rule') === 'global' || get('--shutter-rule') === 'local' ? (get('--shutter-rule') as ShutterRule) : undefined,
   };
 }

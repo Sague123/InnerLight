@@ -5,6 +5,12 @@ import { KEYING_COMMON, KEYING_HEAD, KEYING_PASSES } from '../../../core/keying/
 import { planKeyer } from '../../../core/keying/plan.js';
 import { lastReads } from '../../../core/keying/liveness.js';
 import type { KeyerType, ParamValues } from '../../../core/keying/params.js';
+import { FX_HEAD as MOTION_HEAD, FX_PASSES as MOTION_PASSES, NEAREST_SAMPLERS as MOTION_NEAREST } from '../../../core/motion/glsl.js';
+import { isIdentityPlan, planFor as planMotion } from '../../../core/motion/plan.js';
+import type { EffectType as MotionType, ParamValues as MotionParams } from '../../../core/motion/params.js';
+import { FX_HEAD as DIST_HEAD, FX_PASSES as DIST_PASSES, NEAREST_SAMPLERS as DIST_NEAREST } from '../../../core/distortion/glsl.js';
+import { DISTORTION_TYPES, SECOND_INPUT_TYPES, type EffectType as DistortionType } from '../../../core/distortion/params.js';
+import { effectTime, planEffect as planDistortion, type Quality as DistortionQuality } from '../../../core/distortion/plan.js';
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import type { InstanceFrame } from '../../../core/evaluate.js';
@@ -33,6 +39,37 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 const SHADERS = {
   copy: `void main() { gl_FragColor = texture2D(tex, vUv); }`,
+  /** Пипетка: цвет слоя в точке center (UV кадра) КАК НА ЭКРАНЕ — straight sRGB после тональной кривой ACES (то же, что рисует вьюпорт; HDR не режется до кривой, как и у `display`). Пишется в 8-битную цель 1×1; кейер переводит его обратно (`keyOnScreen`). */
+  pick: `uniform vec2 center;
+const mat3 AIN = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+const mat3 AOUT = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+vec3 acesDisplay(vec3 v) {
+  v = AIN * (v / 0.6);   // без обрезки до матрицы: у насыщенных цветов компоненты цепочки бывают отрицательными, и настоящий выход (OutputPass) их сохраняет
+  vec3 a = v * (v + 0.0245786) - 0.000090537, b = v * (0.983729 * v + 0.4329510) + 0.238081;
+  return clamp(AOUT * (a / b), 0.0, 1.0);
+}
+void main() {
+  vec4 c = texture2D(tex, center);
+  vec3 rgb = c.a > 1e-5 ? acesDisplay(c.rgb / c.a) : vec3(0.0);
+  rgb = mix(pow(rgb, vec3(1.0 / 2.4)) * 1.055 - 0.055, rgb * 12.92, step(rgb, vec3(0.0031308)));
+  gl_FragColor = vec4(rgb, c.a);
+}`,
+  /** Линейный свет сцены → цвет на экране (ACES как в OutputPass + sRGB), premultiplied: карта смещения читается как картинка, а не как физическая яркость. */
+  display: `
+const mat3 AIN = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+const mat3 AOUT = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+vec3 acesDisplay(vec3 v) {
+  v = AIN * (max(v, vec3(0.0)) / 0.6);
+  vec3 a = v * (v + 0.0245786) - 0.000090537, b = v * (0.983729 * v + 0.4329510) + 0.238081;
+  return clamp(AOUT * (a / b), 0.0, 1.0);
+}
+void main() {
+  vec4 c = texture2D(tex, vUv);
+  vec3 rgb = c.a > 1e-5 ? c.rgb / c.a : vec3(0.0);
+  rgb = acesDisplay(rgb);
+  rgb = mix(pow(rgb, vec3(1.0 / 2.4)) * 1.055 - 0.055, rgb * 12.92, step(rgb, vec3(0.0031308)));
+  gl_FragColor = vec4(rgb * c.a, c.a);
+}`,
   /**
    * Сведение видеодорожек: на основу tex (непрозрачная) ложится кадр дорожки top (premultiplied) с непрозрачностью w.
    * mode: 0 обычный, 1 сложение, 2 экран, 3 умножение, 4 перекрытие. Свечение без альфы (a≈0, rgb>0) в обычном,
@@ -175,9 +212,9 @@ void main() {
 type ShaderName = keyof typeof SHADERS;
 
 /** Эффекты, которые цепочка умеет (эхо — вместе с FrameRenderer). */
-export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro']);
+export const CHAIN_FX = new Set(['glow', 'bloom', 'blur', 'zoomBlur', 'chromatic', 'goo', 'displace', 'flash', 'grade', 'grain', 'vignette', 'letterbox', 'glitch', 'mirror', 'pixelate', 'echo', 'chromaKey', 'colorKey', 'lumaKey', 'despill', 'matteRefine', 'differenceMatte', 'trackMatte', 'deepGlow', 'lightStreaks', 'lightSweep', 'flashPro', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur', 'motionBlur', ...DISTORTION_TYPES, ...SECOND_INPUT_TYPES]);
 /** Эффекты поста, которых нет в финальном шейдере — их пост прогоняет через цепочку. */
-export const POST_CHAIN_ONLY = new Set(['goo', 'glitch', 'mirror', 'pixelate', 'echo']);
+export const POST_CHAIN_ONLY = new Set(['goo', 'glitch', 'mirror', 'pixelate', 'echo', 'shake', 'zoomPunch', 'directionalBlur', 'radialBlur', 'vectorMotionBlur', ...DISTORTION_TYPES, ...SECOND_INPUT_TYPES]);
 
 export interface ChainItem { fx: InstanceFrame; w: number }
 
@@ -192,6 +229,11 @@ export class FxChain {
   #mats = new Map<ShaderName, THREE.ShaderMaterial>();
   #pool = new Map<string, THREE.WebGLRenderTarget[]>();
   #used: THREE.WebGLRenderTarget[] = [];
+
+  /** Параметры проекта для эффектов движения: частота кадров (окно затвора) и сид композиции (случайность только из comp.seed). */
+  /** Второй вход эффектов (слой-карта): рендерер отдаёт готовую текстуру слоя этой сцены; null — источника нет (эффект тождествен). */
+  secondInputs: { get(ref: string, w: number, h: number, space: 'display' | 'linear'): { tex: THREE.Texture; w: number; h: number } | null } | null = null;
+  context: { fps: number; seed: number; /** Время сцены шота (часы `scene`). */ sceneT: number; /** preview — живой просмотр и пререндер, final — экспорт и точный кадр. */ quality: DistortionQuality } = { fps: 30, seed: 0, sceneT: 0, quality: 'preview' };
 
   constructor(readonly renderer: THREE.WebGLRenderer) {}
 
@@ -228,6 +270,9 @@ export class FxChain {
     return t;
   }
 
+  /** Сколько целей (в пуле и в работе) выделено — для проверки, что память не растёт с числом выборок затвора. */
+  get targetCount(): number { let n = this.#used.length; for (const l of this.#pool.values()) n += l.length; return n; }
+
   /** Вернуть все временные цели в пул (кроме keep). */
   release(keep: THREE.WebGLRenderTarget[] = []) {
     for (const t of this.#used) if (!keep.includes(t)) this.#pool.get(`${t.width}x${t.height}`)!.push(t);
@@ -243,7 +288,7 @@ export class FxChain {
   }
 
   /** Единый исполнитель для многопроходных FX. Каждая цель живёт до последнего чтения. */
-  #multipass(input: THREE.Texture, w: number, h: number, steps: readonly { shader: string; inputs: Record<string, string>; output: string; uniforms: Record<string, number | number[]>; size?: [number, number] }[], shaders: Record<string, string>, head: string, nearest: (shader: string, sampler: string) => boolean, family: string): THREE.Texture {
+  #multipass(input: THREE.Texture, w: number, h: number, steps: readonly { shader: string; inputs: Record<string, string>; output: string; uniforms: Record<string, number | number[]>; size?: [number, number] }[], shaders: Record<string, string>, head: string, nearest: (shader: string, sampler: string) => boolean, family: string, externals: Record<string, THREE.Texture> = {}): THREE.Texture {
     const previous = new Set(this.#used);
     try {
       const last = lastReads(steps);
@@ -271,9 +316,9 @@ export class FxChain {
         set('res', new THREE.Vector2(tw, th));
         const changed = new Map<THREE.Texture, [THREE.MinificationTextureFilter, THREE.MagnificationTextureFilter]>();
         for (const [sampler, id] of Object.entries(step.inputs)) {
-          const sourceBuffer = buffers.get(id);
-          if (!sourceBuffer) throw new Error(`FX: нет входа ${id} для ${name}`);
-          const tex = sourceBuffer.texture;
+          // внешний вход (второй вход эффекта: слой-карта) принадлежит вызывающему, в пул не возвращается
+          const tex = buffers.get(id)?.texture ?? externals[id];
+          if (!tex) throw new Error(`FX: нет входа ${id} для ${name}`);
           if (nearest(step.shader, sampler) && !changed.has(tex)) {
             changed.set(tex, [tex.minFilter, tex.magFilter]);
             tex.minFilter = THREE.NearestFilter; tex.magFilter = THREE.NearestFilter; tex.needsUpdate = true;
@@ -292,7 +337,8 @@ export class FxChain {
         }
         buffers.set(step.output, target);
         for (const id of new Set(Object.values(step.inputs))) if (last.get(id) === i) {
-          const obsolete = buffers.get(id)!; buffers.delete(id); this.#retire(obsolete);
+          const obsolete = buffers.get(id); if (!obsolete) continue;   // внешний вход вызывающему и остаётся
+          buffers.delete(id); this.#retire(obsolete);
         }
       }
       const result = buffers.get('out');
@@ -304,15 +350,89 @@ export class FxChain {
     }
   }
 
-  #keying(input: THREE.Texture, w: number, h: number, type: KeyerType, params: Record<string, unknown>): THREE.Texture {
-    const plan = planKeyer(type, params as Partial<ParamValues>, { srcLinear: true, premulIn: true, premulOut: true, scale: h / 1080 });
-    return this.#multipass(input, w, h, plan, KEYING_PASSES, KEYING_HEAD + KEYING_COMMON, () => true, 'key');
+  #keying(input: THREE.Texture, w: number, h: number, type: KeyerType, params: Record<string, unknown>): THREE.Texture | null {
+    // второй вход (эталон Difference Matte, слой-матте Track Matte): нет источника (пусто, удалён, выключен, цикл…) — эффект тождествен, причину показывает инспектор
+    // Difference Matte сравнивает в линейном свете, как кадр; Track Matte читает яркость «как на экране» (белое непрозрачно)
+    const second = type === 'differenceMatte' || type === 'trackMatte' ? this.secondInputs?.get(String(params.reference ?? ''), w, h, type === 'trackMatte' ? 'display' : 'linear') ?? null : null;
+    if ((type === 'differenceMatte' || type === 'trackMatte') && !second) return null;
+    const plan = planKeyer(type, params as Partial<ParamValues>, { srcLinear: true, premulIn: true, premulOut: true, scale: h / 1080, keyOnScreen: true });
+    return this.#multipass(input, w, h, plan, KEYING_PASSES, KEYING_HEAD + KEYING_COMMON, () => true, 'key', second ? { ref: second.tex } : {});
   }
 
   #glow(input: THREE.Texture, w: number, h: number, type: GlowType, params: Record<string, unknown>): THREE.Texture {
     // Один final-план для превью и экспорта: draft не меняет вид проекта.
     const plan = planGlow(type, params as Partial<GlowParams>, { width: w, height: h, quality: 'final' });
     return this.#multipass(input, w, h, plan.passes, GLOW_PASSES, GLOW_HEAD + GLOW_COMMON, (shader, sampler) => NEAREST_SAMPLERS[shader]?.includes(sampler) ?? false, 'glow');
+  }
+
+  /** Motion FX: Shake, Zoom Punch, Directional / Radial / Vector Motion Blur — один план, общий multipass-исполнитель. Тождественный план пропускается. */
+  #motion(input: THREE.Texture, w: number, h: number, type: MotionType, params: Record<string, unknown>, t: number): THREE.Texture | null {
+    const p = { ...params } as Record<string, unknown>;
+    if (type === 'shake') {
+      // непрерывная тряска «двигается сама»: время кадра — фаза шума (как у displace/glitch), `time` сдвигает её; удар читает только свой возраст
+      if (p.mode !== 'impact') p.time = num(p.time, 0) + t;
+      p.seed = (((Math.round(num(p.seed, 0)) + this.context.seed) % 10000) + 10000) % 10000;
+    }
+    // Один final-план для превью и экспорта: вид не зависит от режима просмотра.
+    const plan = planMotion(type, p as Partial<MotionParams>, { width: w, height: h, quality: 'final', fps: this.context.fps });
+    if (isIdentityPlan(plan.passes)) return null;
+    return this.#multipass(input, w, h, plan.passes, MOTION_PASSES, MOTION_HEAD, (shader, sampler) => MOTION_NEAREST[shader]?.includes(sampler) ?? false, 'motion');
+  }
+
+  /** Один шаг накопления времени: out = tex·w (+ acc). Читает по центрам текселей. */
+  #accumulate(tex: THREE.Texture, acc: THREE.Texture | null, out: THREE.WebGLRenderTarget, w: number) {
+    const name = 'motion:' + (acc ? 'mAcc' : 'mAccFirst');
+    let mat = this.#keyMats.get(name);
+    if (!mat) {
+      mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: MOTION_HEAD + MOTION_PASSES[acc ? 'mAcc' : 'mAccFirst'], depthTest: false, depthWrite: false, transparent: false, blending: THREE.NoBlending, toneMapped: false, uniforms: { tex: { value: tex }, acc: { value: tex }, uW: { value: 1 }, res: { value: new THREE.Vector2(1, 1) } } });
+      this.#keyMats.set(name, mat);
+    }
+    const u = mat.uniforms;
+    u.tex!.value = tex; u.acc!.value = acc ?? tex; u.uW!.value = w; (u.res!.value as THREE.Vector2).set(out.width, out.height);
+    const nearest = [tex, ...(acc ? [acc] : [])], saved = nearest.map((x) => [x.minFilter, x.magFilter] as const);
+    for (const x of nearest) { x.minFilter = THREE.NearestFilter; x.magFilter = THREE.NearestFilter; x.needsUpdate = true; }
+    try {
+      this.#quad.material = mat;
+      this.renderer.setRenderTarget(out);
+      this.#quad.render(this.renderer);
+    } finally { nearest.forEach((x, i) => { x.minFilter = saved[i]![0]; x.magFilter = saved[i]![1]; x.needsUpdate = true; }); }
+  }
+
+  /**
+   * Временное накопление: out = Σ weights[k]·sample(k) (premultiplied, линейный свет, half-float — HDR не клипуется).
+   * Последовательно: в памяти только аккумулятор и текущая выборка; всё, что выборка создала в пуле, возвращается сразу после добавления.
+   */
+  accumulate(w: number, h: number, weights: readonly number[], sample: (k: number) => THREE.Texture): THREE.Texture {
+    let acc: THREE.WebGLRenderTarget | null = null;
+    for (let k = 0; k < weights.length; k++) {
+      const before = new Set(this.#used);
+      const tex = sample(k);
+      const out = this.rt(w, h);
+      this.#accumulate(tex, acc?.texture ?? null, out, weights[k]!);
+      for (const t of this.#used.slice()) if (!before.has(t) && t !== out) this.#retire(t);
+      if (acc) this.#retire(acc);
+      acc = out;
+    }
+    if (!acc) throw new Error('motionBlur: нет выборок');
+    return acc.texture;
+  }
+
+  /**
+   * Distortion FX: Turbulent Displace, Wave Warp, Ripple, Bulge/Pinch, Twirl — один полноразмерный проход «обратного отображения».
+   * Время кадра по «Часам» (scene — время сцены шота, track — родительский таймлайн) всегда прибавляется к параметру `time`:
+   * непрерывные эффекты (Heat Haze, Liquid Warp) двигаются сами, без выражений. Сид = сид эффекта + comp.seed.
+   * Бюджет: просмотр (`preview`) считает ≤ 4 октавы шума и 1 подвыборку на пиксель; экспорт и точный кадр (`final`) — до 8 октав и сетку 2×2…3×3.
+   * Нулевая сила даёт тождественный план — проход пропускается.
+   */
+  #distortion(input: THREE.Texture, w: number, h: number, type: DistortionType, params: Record<string, unknown>, t: number): THREE.Texture | null {
+    const p = { ...params };
+    p.time = effectTime(p.time, p.clock, t, this.context.sceneT);
+    // второй вход (Displacement Map): картинка слоя-карты в размер кадра; нет карты (пусто, нет слоя, цикл…) — эффект тождествен
+    const map = type === 'displacementMap' ? this.secondInputs?.get(String(p.reference ?? ''), w, h, 'display') ?? null : null;
+    if (type === 'displacementMap' && !map) return null;
+    const plan = planDistortion(type, p as Parameters<typeof planDistortion>[1], { width: w, height: h, quality: this.context.quality, fps: this.context.fps }, { compSeed: this.context.seed, ...(map ? { mapSize: [map.w, map.h] as [number, number] } : {}) });
+    if (plan.identity) return null;
+    return this.#multipass(input, w, h, plan.passes, DIST_PASSES, DIST_HEAD, (shader, sampler) => DIST_NEAREST[shader]?.includes(sampler) ?? false, 'dist', map ? { map: map.tex } : {});
   }
 
   /** Один проход: шейдер name над tex → out (null — экран/текущая цель не меняется). */
@@ -346,17 +466,35 @@ export class FxChain {
    * Прогнать эффекты по порядку. input — картинка слоя или кадра (premultiplied), размер w×h.
    * post — работа над целым кадром (жидкость берёт яркость, а не альфу). Возвращает цель с результатом.
    */
+  /** Одноразовая проба цвета (пипетка): на входе эффекта effect читается цвет точки (u, v) картинки ДО него. Результат — 0…255 RGBA (straight, sRGB). */
+  probe: { effect: string; u: number; v: number; result: [number, number, number, number] | null } | null = null;
+  #probeRT: THREE.WebGLRenderTarget | null = null;
+
+  #readPixel(tex: THREE.Texture, u: number, v: number): [number, number, number, number] {
+    this.#probeRT ??= new THREE.WebGLRenderTarget(1, 1, { type: THREE.UnsignedByteType, depthBuffer: false });
+    this.pass('pick', tex, this.#probeRT, { center: [u, v] });
+    const px = new Uint8Array(4);
+    this.renderer.readRenderTargetPixels(this.#probeRT, 0, 0, 1, 1, px);
+    return [px[0]!, px[1]!, px[2]!, px[3]!];
+  }
+
   run(input: THREE.Texture, w: number, h: number, items: ChainItem[], t: number, post = false, refH = h): THREE.Texture {
     let cur = input;
     for (const { fx, w: weight } of items) {
       if (weight <= 0.001 || fx.type === 'echo') continue;
+      if (this.probe && !this.probe.result && fx.id === this.probe.effect) this.probe.result = this.#readPixel(cur, this.probe.u, this.probe.v);
       const out = this.#effect(cur, w, h, fx, t, post, refH);
       if (!out) continue;
       if (weight < 0.999) {
         const m = this.rt(w, h);
         this.pass('mix', out, m, { base: cur, w: weight });
         cur = m.texture;
-      } else cur = out;
+      } else {
+        // Промежуточный результат предыдущего эффекта цепочки больше никому не нужен: цель сразу возвращается в пул,
+        // поэтому память цепочки из N эффектов не растёт на цель за эффект (вход run и результат эффекта не трогаем).
+        if (cur !== input && cur !== out) { const done = this.#used.find((x) => x.texture === cur); if (done) this.#retire(done); }
+        cur = out;
+      }
     }
     return cur;
   }
@@ -367,10 +505,14 @@ export class FxChain {
     const p = fx.params;
     const out = () => this.rt(w, h);
     switch (fx.type) {
-      case 'chromaKey': case 'colorKey': case 'lumaKey': case 'despill': case 'matteRefine':
+      case 'chromaKey': case 'colorKey': case 'lumaKey': case 'despill': case 'matteRefine': case 'differenceMatte': case 'trackMatte':
         return this.#keying(tex, w, h, fx.type, p);
       case 'deepGlow': case 'lightStreaks': case 'lightSweep': case 'flashPro':
         return this.#glow(tex, w, h, fx.type, p);
+      case 'shake': case 'zoomPunch': case 'directionalBlur': case 'radialBlur': case 'vectorMotionBlur':
+        return this.#motion(tex, w, h, fx.type, p, t);
+      case 'turbulentDisplace': case 'waveWarp': case 'ripple': case 'bulgePinch': case 'twirl': case 'displacementMap':
+        return this.#distortion(tex, w, h, fx.type, p, t);
       case 'blur': {
         const amount = num(p.amount, 0.2);
         if (amount <= 0) return null;
@@ -462,10 +604,13 @@ export class FxChain {
   }
 
   copy(tex: THREE.Texture, out: THREE.WebGLRenderTarget | null) { this.pass('copy', tex, out); }
+  /** Картинка слоя «как на экране» (для второго входа эффектов). */
+  toDisplay(tex: THREE.Texture, w: number, h: number): THREE.Texture { const o = this.rt(w, h); this.pass('display', tex, o); return o.texture; }
 
   dispose() {
     for (const list of this.#pool.values()) for (const t of list) t.dispose();
     for (const t of this.#used) t.dispose();
+    this.#probeRT?.dispose();
     for (const m of this.#mats.values()) m.dispose();
     for (const m of this.#keyMats.values()) m.dispose();
     this.#quad.dispose();

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createProject } from '../src/core/defaults.js';
+import { DISTORTION_TYPES, SECOND_INPUT_TYPES } from '../src/core/distortion/params.js';
 import { drawOrder, LAYER_CHAIN_FX, TEXT_NATIVE_FX } from '../src/core/draw-order.js';
 import { evalContext, evaluate, frameShot, sceneRef, scenesOf, visibleShots, type Frame, type LayerFrame, type ShotFrame } from '../src/core/evaluate.js';
 import { ParticleSim } from '../src/core/particles.js';
@@ -394,7 +395,8 @@ it('правило порядка знает те же эффекты, что и
   const { readFile } = await import('node:fs/promises');
   const read = async (file: string, name: string) => {
     const m = new RegExp(`${name}[^=]*= new Set\\(\\[([^\\]]*)\\]`).exec(await readFile(path.join('src', 'app', 'renderer', 'render', file), 'utf8'));
-    return [...m![1]!.matchAll(/'([^']+)'/g)].map((x) => x[1]!).sort();
+    const spread: Record<string, readonly string[]> = { DISTORTION_TYPES, SECOND_INPUT_TYPES };
+    return [...[...m![1]!.matchAll(/'([^']+)'/g)].map((x) => x[1]!), ...[...m![1]!.matchAll(/\.\.\.(\w+)/g)].flatMap((x) => spread[x[1]!]!)].sort();
   };
   expect(await read('fx-chain.ts', 'CHAIN_FX')).toEqual([...LAYER_CHAIN_FX].sort());
   expect(await read('post.ts', 'TEXT_FX_NATIVE')).toEqual([...TEXT_NATIVE_FX].sort());

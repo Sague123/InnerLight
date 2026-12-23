@@ -10,9 +10,11 @@ import { cameraPose } from './camera.js';
 import { CommandError, compOf, layerOf, ownerCleanup, shotOf, type CommandT, type CompileCtx, type Compiled } from './commands.js';
 import { makeLayer, makeShot } from './defaults.js';
 import { drawOrder, inScene, VISUAL } from './draw-order.js';
+import { referenceOf } from './second-input.js';
 import { evalContext, evaluate, frameShot, type LayerFrame, type ShotFrame, onTrackClock } from './evaluate.js';
 import type { Patch, Path } from './patch.js';
 import type { AudioClipT, InstanceT, KeyT, LayerT, LocalAudioT, LocalCompositionT, ParamT, ProjectDoc, ShotT } from './schema.js';
+import { getSpec } from './registry.js';
 import { resolveTime, timeContext } from './time.js';
 
 export type PrecomposeCommandT = Extract<CommandT, { type: 'precompose' }>;
@@ -129,9 +131,16 @@ function layers(doc: ProjectDoc, cmd: PrecomposeCommandT, ctx: CompileCtx): Comp
     const name = shape?.params.source?.value;
     const src = typeof name === 'string' ? all.find((x) => x.id === name) ?? all.find((x) => x.name === name) : undefined;
     if (src && sel.includes(l) !== sel.includes(src)) why.push(`частицы «${l.name}» берут форму у текста «${src.name}» — выдели оба`);
+    // второй вход эффекта (карта, матте, пара и глубина HLAE) — слой той же сцены: порознь они друг друга не увидят
+    for (const i of l.stack) {
+      const from = all.find((x) => x.id === referenceOf(i));
+      if (from && from !== l && sel.includes(l) !== sel.includes(from)) why.push(`эффект «${getSpec('effect', i.type)?.label ?? i.type}» слоя «${l.name}» читает слой «${from.name}» — выдели оба`);
+    }
     const tr = l.transition && all.find((x) => x.id === l.transition!.to);
     if (tr && sel.includes(l) !== sel.includes(tr)) why.push(`между «${l.name}» и «${tr.name}» переход — выдели оба`);
   }
+
+  for (const i of host.post) { const from = sel.find((x) => x.id === referenceOf(i)); if (from) why.push(`эффект поста «${getSpec('effect', i.type)?.label ?? i.type}» читает слой «${from.name}» — выбери в нём другой слой или оставь этот снаружи`); }
 
   /* 3D: камера, свет, глубина */
   const val = (l: LayerT, k: string) => l.params[k]?.value;

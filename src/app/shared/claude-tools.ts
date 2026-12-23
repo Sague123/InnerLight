@@ -33,8 +33,13 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'apply_fx_preset',
-    description: 'Применить встроенный пресет одной записью Undo через те же команды и права, что apply. target — shots/<id> или shots/<id>/layers/<id>.',
-    inputSchema: obj({ id: str('ID встроенного пресета'), target: str('путь к шоту или слою') }, ['id', 'target']),
+    description: 'Применить встроенный пресет одной записью Undo через те же команды и права, что apply. target — shots/<id> или shots/<id>/layers/<id>. Ударные пресеты (list_fx_presets: launch: true — motion-bass-impact, motion-pulse-808, motion-snare-hit, motion-kill-impact, motion-whip-transition, distortion-shockwave, distortion-beat-distortion) запускаются на ударах: укажи at (секунды) и/или markers (id меток); ключи ставятся на параметры эффектов, всё — одна запись Undo. intensity — множитель силы, attack/decay — огибающая в секундах.',
+    inputSchema: obj({
+      id: str('ID встроенного пресета'), target: str('путь к шоту или слою'),
+      at: { type: 'array', items: { type: 'number' }, maxItems: 300, description: 'пресеты движения: моменты ударов, секунды' },
+      markers: { type: 'array', items: { type: 'string' }, maxItems: 300, description: 'пресеты движения: id меток проекта (ключи привязаны к метке)' },
+      intensity: { type: 'number', description: 'пресеты движения: множитель силы, 0.1…4' }, attack: { type: 'number' }, decay: { type: 'number' },
+    }, ['id', 'target']),
   },
   {
     name: 'apply',

@@ -1,4 +1,5 @@
 import { fxPresetCommands } from '../../core/effect-presets.js';
+import { launchFxPreset, type LaunchOptions } from '../../core/fx-launch.js';
 import { copyParameters, pasteParameters, pasteStack, type AnimationClipboard } from './animation-clipboard.js';
 import { defaultParams } from '../../core/defaults.js';
 import { tapTempo, type AnalyzeResult } from '../../core/analysis/analyze.js';
@@ -35,6 +36,7 @@ import { DEFAULT_SNAP, snapTo, type SnapConfig, type SnapExclude, type SnapTarge
 import type { MenuTarget } from './actions.js';
 import type { ObjectRef, PickMode, Ref, SelectionSet } from './selection.js';
 import { copyKeys, deleteKeysCommands, KEY_OPERATIONS, keyOperationCommands, type KeyOperation, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
+import { frameBase64 } from './claude/snapshot.js';
 import { PARTICLES_WS } from './particles/workspace.js';
 import { activeWorkspace, addWorkspace, checkName, normalizeWorkspaces, removeWorkspace, resetActive, withLayout, workspaceForMode, type PanelKind, type WorkMode, type WorkspaceState } from './panels.js';
 
@@ -277,6 +279,23 @@ export class AppModel {
     if (ok) for (const i of this.stackOf(target)) if (!before.has(i.id)) this.fxOpen.set(`${target}/${i.id}`, true);
     return ok;
   }
+  /** Выбранные метки (для запуска пресетов движения): id по порядку выделения. */
+  get selectedMarkerIds(): string[] { return this.selectedObjects.filter((r): r is Extract<ObjectRef, { kind: 'marker' }> => r.kind === 'marker').map((r) => r.id); }
+  /**
+   * Запуск ударного пресета (Motion FX или Distortion FX: Shockwave, Beat Distortion) на плейхеде (`playhead`) или на выбранных метках (`markers`): эффекты и ключи одной командой,
+   * одна запись Undo. Ключи ссылаются на метки — сдвиг метки двигает удар. Возвращает false и показывает причину, если запуск невозможен.
+   */
+  launchMotionFx(target: string, id: string, mode: 'playhead' | 'markers', opts: LaunchOptions = {}, reason = 'пресет движения'): boolean {
+    const doc = this.doc;
+    if (!doc) return false;
+    const hits = mode === 'playhead' ? [{ s: Math.max(0, Math.round(this.time * 10000) / 10000) }] : this.selectedMarkerIds.map((marker) => ({ marker }));
+    if (!hits.length) { this.toast('Выберите метки на таймлайне или поставьте плейхед', 'error'); return false; }
+    const r = launchFxPreset(doc, id, target, hits, opts);
+    if (!r.ok) { this.toast(r.error, 'error'); return false; }
+    const ok = this.dispatch(r.commands, reason);
+    if (ok) for (const fx of r.ids) this.fxOpen.set(`${target}/${fx}`, true);
+    return ok;
+  }
   /** Положить эффекты (один или набор из пресета) в стек одной записью истории. */
   addEffects(target: string, items: { type: string; params?: Record<string, unknown> }[], reason = 'эффект') {
     const before = new Set(this.stackOf(target).map((i) => i.id));
@@ -333,6 +352,51 @@ export class AppModel {
       this.#media.onFrame = () => { if (!this.prerender) this.renderNow(); };
     }
     return this.#media;
+  }
+  /**
+   * Временной Motion Blur в показанном кадре превью (null — его нет). Живое превью и пререндер приблизительны: часть выборок, видео — один кадр.
+   * Точный кадр (`renderExact`) строится как в экспорте и показывается поверх, пока не сменились время и документ.
+   */
+  /** Бюджет Distortion FX основного вьюпорта в последнем кадре (preview — живой просмотр; диагностика и тесты). */
+  fxQuality: 'draft' | 'preview' | 'final' = 'preview';
+  temporalInfo: { layers: number; used: number; full: number; exact: boolean; cached?: boolean } | null = null;
+  #tiKey = '';
+  setTemporalInfo(i: AppModel['temporalInfo']) {
+    const k = JSON.stringify(i);
+    if (k === this.#tiKey) return;
+    this.#tiKey = k; this.temporalInfo = i; this.changed();
+  }
+  exactFrame: { t: number; seq: number; bmp: ImageBitmap; ms: number } | null = null;
+  exactBusy = false;
+  /** Версия открытого проекта: результаты асинхронного рендера чужого проекта больше не актуальны. */
+  #exactProjectEpoch = 0;
+  #clearExactFrame() {
+    this.#exactProjectEpoch++;
+    this.exactFrame?.bmp.close();
+    this.exactFrame = null;
+    this.setTemporalInfo(null);
+  }
+  /** Точный кадр на момент t, если он ещё актуален (время и версия документа те же). */
+  exactFor(t: number): ImageBitmap | undefined {
+    const e = this.exactFrame;
+    return e && Math.abs(e.t - t) < 1e-9 && e.seq === (this.store?.seq ?? 0) ? e.bmp : undefined;
+  }
+  /** Построить кадр как в экспорте (все выборки Motion Blur, точные кадры видео) и показать его во вьюпорте. */
+  async renderExact() {
+    const doc = this.renderDoc;
+    if (!doc || this.exactBusy) return;
+    if (this.playing) this.pause();
+    const t = this.time, store = this.store, seq = store?.seq ?? 0, epoch = this.#exactProjectEpoch, t0 = performance.now();
+    this.exactBusy = true; this.changed();
+    try {
+      const b64 = await frameBase64(doc, this.project?.dir ?? null, t, doc.comp.w, doc.comp.w);
+      // без fetch(data:…): CSP окна не разрешает connect к data-URL
+      const bin = atob(b64), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      if (this.#exactProjectEpoch === epoch && this.store === store && this.time === t && (this.store?.seq ?? 0) === seq) { this.exactFrame?.bmp.close(); this.exactFrame = { t, seq, bmp, ms: Math.round(performance.now() - t0) }; } else bmp.close();
+    } catch (e) { if (this.#exactProjectEpoch === epoch) this.toast(`Точный кадр не получился: ${(e as Error).message}`, 'error'); }
+    finally { this.exactBusy = false; this.changed(); this.renderNow(); }
   }
   /** Идёт пререндер: кадры [from, to] и следующий. */
   prerender: { from: number; to: number; next: number } | null = null;
@@ -753,8 +817,11 @@ export class AppModel {
   }
 
   async close() {
+    this.#clearExactFrame();
     this.pause();
     await this.flush();
+    // Во время ожидания flush старый viewport ещё может запросить новый кадр.
+    this.#clearExactFrame();
     this.#unsub?.();
     this.store = null;
     this.project = null;
@@ -1081,6 +1148,26 @@ export class AppModel {
     } catch { return; }
     this.dragDoc = copy;
     this.renderNow();
+  }
+  /**
+   * Пипетка цвета (Chroma / Color Key / Despill): путь параметра цвета, пока она включена. Клик по кадру во вьюпорте записывает цвет слоя
+   * ДО этого эффекта одной записью истории (Undo возвращает прежний цвет); Esc или повторное нажатие кнопки выключают.
+   */
+  eyedropper: { path: string; label: string } | null = null;
+  toggleEyedropper(path: string, label: string) {
+    this.eyedropper = this.eyedropper?.path === path ? null : { path, label };
+    this.changed();
+  }
+  /** Клик пипетки по кадру: цвет приходит от вьюпорта (sRGB, 0…255) — пишем #RRGGBB одной командой. */
+  finishEyedropper(rgba: [number, number, number, number] | null): boolean {
+    const e = this.eyedropper;
+    if (!e) return false;
+    if (!rgba || rgba[3] < 8) { this.toast('Здесь у слоя прозрачно — выберите точку на его картинке', 'error'); return false; }
+    this.eyedropper = null;
+    const hex = `#${rgba.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+    const ok = this.commitParam(e.path, hex, `пипетка: ${e.label}`);
+    this.changed();
+    return ok;
   }
   /** Правка пути во вьюпорте: ключи позиции и их пространственные ручки тянутся гизмо. */
   pathEdit = false;

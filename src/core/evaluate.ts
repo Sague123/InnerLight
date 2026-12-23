@@ -525,6 +525,7 @@ function stackKind(layerType: string, instType: string): NodeKind {
 }
 
 function evalInstance(ctx: EvalContext, kind: NodeKind, inst: InstanceT, t: number, base: string, real = t): InstanceFrame {
+  // «Часы: track» (эффекты Motion): параметры идут по времени родительского таймлайна, а не сцены шота — удар на метке не зависит от скорости шота и вложенных композиций
   const track = onTrackClock(inst);
   return { id: inst.id, type: inst.type, params: evalParams(ctx, kind, inst.type, inst.params, track ? real : t, `${base}/${inst.id}`, real, track) };
 }

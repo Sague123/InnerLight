@@ -4,7 +4,7 @@
  */
 import { evaluate, type Frame } from '../../core/evaluate.js';
 import { fontsReady } from './fonts.js';
-import { echoSamples, FrameRenderer } from './render/frame-renderer.js';
+import { FrameRenderer, prepareSamples } from './render/frame-renderer.js';
 import { MediaTextures } from './render/media.js';
 
 async function main() {
@@ -22,9 +22,12 @@ async function main() {
     const media = new MediaTextures(api, job.dir, true);
     r.media = media;
     await media.prepare(job.doc);
+    // явное правило экспорта (resolveShutter): при выбранном «глобальном» затворе локальный Motion Blur слоёв не применяется (двойного размытия нет)
+    r.globalShutter = job.localOff;
     const frameAt = async (t: number): Promise<Frame> => {
       const f = evaluate(job.doc, t);
-      await media.prepareFrame(job.doc, f.tracks.flatMap((x) => x.shots), echoSamples(job.doc, f));
+      // кадры видео на моменты эха и выборок затвора локального Motion Blur подгружаются заранее (рендер синхронный)
+      await prepareSamples(r, media, job.doc, f);
       return f;
     };
     const gl = r.renderer.getContext();

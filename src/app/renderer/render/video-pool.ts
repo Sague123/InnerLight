@@ -135,6 +135,12 @@ export class VideoPool<T> {
     this.#ask(key, w, s);
     return false;
   }
+  /** Выборка затвора: точный кадр, если он уже есть, иначе то, что место показывает сейчас. Ничего не просит и не перематывает. */
+  near(w: VideoWant): T | null {
+    const tex = this.#near(w, this.#slot(w));
+    if (!tex) this.stale = true;
+    return tex;
+  }
   /** Готовый кадр по номеру (для смешивания соседних), без просьбы. */
   peek(file: string, index: number): T | null {
     const it = this.#frames.get(`${file}|${index}`);

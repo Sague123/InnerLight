@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { frameCountOf, mediaOf, mediaTime, videoFrameIndex } from '../../../core/media.js';
 import type { MediaT, ProjectDoc } from '../../../core/schema.js';
-import { isData } from '../../../core/draw-order.js';
+import { dataSources, isData } from '../../../core/draw-order.js';
 import { scenesOf, type ShotFrame } from '../../../core/evaluate.js';
 import { seekVideo } from './video-seek.js';
 import { camTrackOf, loadCamTrack, sequenceFileName, streamFrameAt } from '../../../core/take.js';
@@ -90,6 +90,17 @@ export async function decodeGif(bytes: Uint8Array): Promise<{ frames: ImageBitma
   return { frames, ends, w, h };
 }
 
+/** Сколько разных кадров на файл готовим сверх текущих под выборки затвора (память: кадр до 4K ≈ 33 МБ). */
+const MAX_EXTRA = 8;
+
+/** Слой «Медиа», картинка которого нужна этой сцене: виден сам либо это маска или глубина, которую читает эффект другого слоя (второй вход). */
+function pictures(sc: ShotFrame) {
+  const read = dataSources(sc.layers, sc.post);
+  return sc.layers.filter((l) => l.type === 'media' && (!isData(l) || read.has(l.id)));
+}
+/** Глубина EXR — числа, а не картинка: её читает только окклюзия (depthTexture), как карта или матте она не показывается. */
+const isPicture = (m: MediaT) => m.seq?.format !== 'exr';
+
 /** Кадры видео, нужные слою в этот момент: текущий и, при смешивании (слоумо), следующий. */
 function frameIndices(m: MediaT, params: Record<string, unknown>, time: number | undefined): number[] {
   const t = mediaTime(m, params as never, time);
@@ -158,6 +169,18 @@ class VideoElementPort implements VideoPort<THREE.Texture> {
   dispose() { this.el.pause(); this.el.removeAttribute('src'); this.el.load(); this.tex.dispose(); }
 }
 
+/** Ближайший по номеру готовый кадр файла: ключи — prefix + номер. null — ни одного нет. */
+function nearest<T>(keys: Iterable<string>, prefix: string, index: number, get: (k: string) => T): T | null {
+  let best: string | null = null, bd = Infinity;
+  for (const k of keys) {
+    if (!k.startsWith(prefix)) continue;
+    const n = Number(k.slice(prefix.length));
+    const d = Math.abs(n - index);
+    if (Number.isFinite(n) && d < bd) { bd = d; best = k; }
+  }
+  return best === null ? null : get(best);
+}
+
 export class MediaTextures {
   #entries = new Map<string, Entry>();
   /** Новая текстура готова — перерисовать. */
@@ -169,8 +192,17 @@ export class MediaTextures {
   /** Декодеры и кадры видео превью. */
   readonly videos = new VideoPool<THREE.Texture>(() => new VideoElementPort());
   #waiting = false;
-  /** Рисуется не текущий момент, а выборка другого (эхо): при воспроизведении видео под неё не перематывается. */
-  sampling = false;
+  /** Кадры последовательностей, нужные нынешнему кадру экспорта: кэш их не вытесняет, пока он рисуется. */
+  #pins = new Set<string>();
+  /**
+   * Рисуется не текущий момент, а выборка другого:
+   *  - 'echo' — копия эха: на паузе и в экспорте — точный кадр, при воспроизведении видео под неё не перематывается;
+   *  - 'shutter' — выборка затвора (временной Motion Blur): превью видео под неё не перематывает (показывает кадр места), экспорт берёт
+   *    ближайший из подготовленных кадров, если точного на этот момент нет (см. `prepareFrame(..., taps)`).
+   */
+  sampling: false | 'echo' | 'shutter' = false;
+  /** Сколько точных кадров видео сейчас держит экспорт/замер (диагностика памяти затвора). */
+  get exactCount(): number { return this.#exact.size; }
 
   constructor(readonly api: MediaApi, readonly dir: string, readonly exact = false) {
     this.videos.onFrame = () => this.onFrame();
@@ -244,6 +276,7 @@ export class MediaTextures {
     if (w <= 1e-4 || i + 1 >= frameCountOf(m)) return null;
     let tex: THREE.Texture | null | undefined;
     if (this.exact) tex = this.#exact.get(`${m.id}|${i + 1}`);
+    else if (this.sampling === 'shutter') tex = this.videos.peek(key(m), i + 1);
     else {
       const e = this.#entries.get(key(m));
       if (e?.state !== 'video' || this.videos.playing) return null;
@@ -254,7 +287,7 @@ export class MediaTextures {
   }
 
   #want(m: MediaT, url: string, index: number, time: number, slot: string, clock?: number): VideoWant {
-    return { slot, file: key(m), url, fps: m.fps ?? 30, index, time, clock, sampling: this.sampling };
+    return { slot, file: key(m), url, fps: m.fps ?? 30, index, time, clock, sampling: this.sampling !== false };
   }
 
   /**
@@ -262,13 +295,21 @@ export class MediaTextures {
    * у двух экземпляров одного файла время разное, и кадр одного никогда не достаётся другому. clock — время трека (скорость прокси).
    */
   texture(m: MediaT, t: number, slot: string, clock?: number): THREE.Texture | null {
-    if (m.kind === 'video' && this.exact) return this.#exact.get(`${m.id}|${videoFrameIndex(m, t)}`) ?? null;
+    if (!isPicture(m)) return null;
+    if (m.kind === 'video' && this.exact) {
+      const i = videoFrameIndex(m, t), hit = this.#exact.get(`${m.id}|${i}`) ?? null;
+      return hit || this.sampling !== 'shutter' ? hit : nearest(this.#exact.keys(), `${m.id}|`, i, (k) => this.#exact.get(k)!);
+    }
     const e = this.#entries.get(key(m));
     if (!e || e.state === 'loading') { if (!e) void this.#load(m); this.#waiting = true; return null; }
     if (e.state === 'image') return e.tex;
     if (e.state === 'gif') return this.#gifFrame(e, t);
     if (e.state === 'sequence') return this.#seqTexture(m, e, t, slot);
-    if (e.state === 'video') return this.videos.get(this.#want(m, e.url, videoFrameIndex(m, t), t, this.sampling && !this.videos.playing ? `${slot}~${videoFrameIndex(m, t)}` : slot, clock));
+    if (e.state === 'video') {
+      const i = videoFrameIndex(m, t);
+      if (this.sampling === 'shutter') return this.videos.near(this.#want(m, e.url, i, t, slot, clock));
+      return this.videos.get(this.#want(m, e.url, i, t, this.sampling && !this.videos.playing ? `${slot}~${i}` : slot, clock));
+    }
     return null;
   }
 
@@ -276,14 +317,22 @@ export class MediaTextures {
   #seqShown = new Map<string, THREE.Texture>();
   /** Кадры последовательностей (картинки и глубина) всех потоков: предел в байтах. */
   #frames = new ByteCache<string, THREE.Texture>(SEQ_BYTES, SEQ_KEEP, (t) => t.dispose());
+  /** Что нельзя вытеснять: показанные сейчас кадры и всё, что нужно нынешнему кадру экспорта. */
+  #keep(): Set<THREE.Texture> {
+    const keep = new Set(this.#seqShown.values());
+    for (const k of this.#pins) { const t = this.#frames.get(k); if (t) keep.add(t); }
+    return keep;
+  }
   /** Сколько сейчас держит кэш кадров последовательностей (для замеров и тестов). */
   get seqCache() { return { bytes: this.#frames.bytes, size: this.#frames.size, budget: this.#frames.budget, maxItems: this.#frames.maxItems }; }
   /** Поменять предел (тест производительности, настройка под видеокарту). */
-  setSeqBudget(bytes: number, items = SEQ_KEEP) { this.#frames.budget = bytes; this.#frames.maxItems = items; this.#frames.trim(new Set(this.#seqShown.values())); }
+  setSeqBudget(bytes: number, items = SEQ_KEEP) { this.#frames.budget = bytes; this.#frames.maxItems = items; this.#frames.trim(this.#keep()); }
   #seqTexture(m: MediaT, e: Extract<Entry, { state: 'sequence' }>, t: number, slot: string): THREE.Texture | null {
     const f = streamFrameAt(m, t);
     if (!f) return null;
     const tex = this.#frames.get(`${key(m)}#${f.index}`);
+    // выборка затвора: лишних чтений не заводим — ближайший из готовых кадров
+    if (this.sampling === 'shutter') return tex ?? nearest(this.#frames.keys(), `${key(m)}#`, f.index, (k) => this.#frames.get(k)!) ?? this.#seqShown.get(slot) ?? null;
     if (!this.exact) for (let k = 1; k <= SEQ_AHEAD; k++) void this.#seqLoad(m, e, f.index + k);
     if (tex) { this.#seqShown.set(slot, tex); return tex; }
     if (e.failed.has(f.index)) { this.#entries.set(key(m), { state: 'error', error: e.failed.get(f.index)! }); return null; }
@@ -316,7 +365,7 @@ export class MediaTextures {
         videoTexture(tex).needsUpdate = true;
         // старые кадры — вон по пределу байт (кроме показанных сейчас)
         const w = fr.kind === 'rgba' ? fr.w : (tex.image as ImageBitmap).width, h = fr.kind === 'rgba' ? fr.h : (tex.image as ImageBitmap).height;
-        this.#frames.set(`${key(m)}#${k}`, tex, w * h * 4, new Set(this.#seqShown.values()));
+        this.#frames.set(`${key(m)}#${k}`, tex, w * h * 4, this.#keep());
       } catch (err) {
         e.failed.set(k, (err as Error).message);
       } finally {
@@ -340,6 +389,7 @@ export class MediaTextures {
     const tex = this.#frames.get(`${key(m)}#d${k}`);
     if (tex) return tex;
     if (e.dFailed.has(k)) return null;
+    if (this.sampling === 'shutter') return nearest(this.#frames.keys(), `${key(m)}#d`, k, (x) => this.#frames.get(x)!);
     void this.#depthLoad(m, e, k);
     this.#waiting = true;
     return null;
@@ -365,7 +415,7 @@ export class MediaTextures {
         tex.generateMipmaps = false;
         tex.colorSpace = THREE.NoColorSpace;
         tex.needsUpdate = true;
-        this.#frames.set(`${key(m)}#d${k}`, tex, fr.width * fr.height * 4, new Set(this.#seqShown.values()));
+        this.#frames.set(`${key(m)}#d${k}`, tex, fr.width * fr.height * 4, this.#keep());
       } catch (err) {
         e.dFailed.set(k, (err as Error).message);
       } finally {
@@ -429,9 +479,9 @@ export class MediaTextures {
       if (!e) { void this.#load(m); ok = false; continue; }
       if (e.state === 'sequence' && !this.#frames.has(`${key(m)}#d${k}`) && !e.dFailed.has(k)) { void this.#depthLoad(m, e, k); ok = false; }
     }
-    for (const sc of top.flatMap((x) => [...scenesOf(x)])) for (const l of sc.layers) {
-      if (l.type !== 'media' || isData(l)) continue;
+    for (const sc of top.flatMap((x) => [...scenesOf(x)])) for (const l of pictures(sc)) {
       const m = mediaOf(doc, l), e = m && this.#entries.get(key(m));
+      if (m && !isPicture(m)) continue;
       if (m && e?.state === 'sequence') {
         const t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
         if (f && !this.#frames.has(`${key(m)}#${f.index}`) && !e.failed.has(f.index)) { void this.#seqLoad(m, e, f.index); ok = false; }
@@ -448,15 +498,18 @@ export class MediaTextures {
 
   /**
    * Экспорт: загрузить точные кадры видео для всех медиа-слоёв, видимых в кадре (лишние из прошлых кадров — выбросить).
-   * extra — сцены других моментов, которые кадр тоже рисует (копии эха, см. echoSamples).
+   * extra — сцены других моментов, которые кадр тоже рисует точно (копии эха, см. echoSamples).
+   * taps — сцены выборок затвора (FrameRenderer.temporalTimes): не больше MAX_EXTRA новых кадров на файл, остальные возьмут ближайший.
    */
-  async prepareFrame(doc: ProjectDoc, current: ShotFrame[], extra: ShotFrame[] = []) {
+  async prepareFrame(doc: ProjectDoc, current: ShotFrame[], extra: ShotFrame[] = [], taps: ShotFrame[] = []) {
     if (!this.exact || !this.api.mediaFrame) return;
     // вместе со всем, что лежит во вложенных композициях
-    const shots = [...current, ...extra].flatMap((s) => [...scenesOf(s)]);
+    const flat = (list: ShotFrame[]) => list.flatMap((s) => [...scenesOf(s)]);
+    const exactShots = flat([...current, ...extra]);
+    const shots = [...exactShots, ...this.#limitTaps(doc, flat(taps), exactShots)];
+    this.#pins = new Set(shots.flatMap((sc) => this.#frameKeys(doc, sc).filter((x) => x.key).map((x) => x.key!)));
     const want = new Set<string>();
-    for (const shot of shots) for (const l of shot.layers) {
-      if (l.type !== 'media' || isData(l)) continue;
+    for (const shot of shots) for (const l of pictures(shot)) {
       const m = mediaOf(doc, l);
       if (!m || m.kind !== 'video' || !m.fps) continue;
       for (const index of frameIndices(m, l.params, l.time)) want.add(`${m.id}|${index}`);
@@ -464,10 +517,9 @@ export class MediaTextures {
     for (const [k, tex] of this.#exact) if (!want.has(k)) { tex.dispose(); this.#exact.delete(k); }
     // кадры последовательностей — дождаться все нужные (экспорт берёт ровно их)
     const seqs: Promise<void>[] = [];
-    for (const shot of shots) for (const l of shot.layers) {
-      if (l.type !== 'media' || isData(l)) continue;
+    for (const shot of shots) for (const l of pictures(shot)) {
       const m = mediaOf(doc, l);
-      if (!m || m.kind !== 'sequence') continue;
+      if (!m || m.kind !== 'sequence' || !isPicture(m)) continue;
       await this.#load(m);
       const e = this.#entries.get(key(m)), t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
       if (e?.state === 'sequence' && f) seqs.push(this.#seqLoad(m, e, f.index));
@@ -478,8 +530,7 @@ export class MediaTextures {
       if (e?.state === 'sequence') seqs.push(this.#depthLoad(m, e, k));
     }
     await Promise.all(seqs);
-    for (const shot of shots) for (const l of shot.layers) {
-      if (l.type !== 'media' || isData(l)) continue;
+    for (const shot of shots) for (const l of pictures(shot)) {
       const m = mediaOf(doc, l);
       if (!m || m.kind !== 'video' || !m.fps) continue;
       for (const index of frameIndices(m, l.params, l.time)) {
@@ -500,6 +551,37 @@ export class MediaTextures {
         this.#exact.set(k, tex);
       }
     }
+  }
+
+  /** Какие кадры файлов нужны сцене: видео и последовательности — картинкой, глубина — окклюзии. key — ключ в кэше последовательностей. */
+  #frameKeys(doc: ProjectDoc, sc: ShotFrame): { file: string; index: number; key?: string }[] {
+    const out: { file: string; index: number; key?: string }[] = [];
+    for (const l of pictures(sc)) {
+      const m = mediaOf(doc, l);
+      if (!m || !isPicture(m)) continue;
+      if (m.kind === 'video' && m.fps) for (const index of frameIndices(m, l.params, l.time)) out.push({ file: m.id, index });
+      if (m.kind === 'sequence') {
+        const t = mediaTime(m, l.params as never, l.time), f = t === null ? null : streamFrameAt(m, t);
+        if (f) out.push({ file: m.id, index: f.index, key: `${key(m)}#${f.index}` });
+      }
+    }
+    for (const { m, k } of this.#depthWants(doc, sc)) out.push({ file: `${m.id}#d`, index: k, key: `${key(m)}#d${k}` });
+    return out;
+  }
+  /** Выборки затвора: оставить сцены, дающие не больше MAX_EXTRA новых кадров на файл (остальные возьмут ближайший подготовленный). */
+  #limitTaps(doc: ProjectDoc, taps: ShotFrame[], current: ShotFrame[]): ShotFrame[] {
+    const seen = new Map<string, Set<number>>(), extra = new Map<string, number>();
+    const fresh = (sc: ShotFrame) => this.#frameKeys(doc, sc).filter((x) => !seen.get(x.file)?.has(x.index));
+    const note = (list: { file: string; index: number }[]) => { for (const x of list) { const set = seen.get(x.file) ?? new Set<number>(); set.add(x.index); seen.set(x.file, set); } };
+    for (const sc of current) note(fresh(sc));
+    return taps.filter((sc) => {
+      const add = fresh(sc), per = new Map<string, Set<number>>();
+      for (const x of add) per.set(x.file, (per.get(x.file) ?? new Set<number>()).add(x.index));
+      if ([...per].some(([file, set]) => (extra.get(file) ?? 0) + set.size > MAX_EXTRA)) return false;
+      for (const [file, set] of per) extra.set(file, (extra.get(file) ?? 0) + set.size);
+      note(add);
+      return true;
+    });
   }
 
   dispose() {

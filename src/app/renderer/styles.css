@@ -374,6 +374,10 @@ input.search { width: 100%; margin-bottom: 8px; }
 .view-actions { position: absolute; right: 12px; top: 8px; display: flex; align-items: center; gap: 6px; z-index: 6; }
 .view-actions select, .view-actions button { height: 24px; padding: 2px 8px; font-size: 11px; background: rgba(11,11,14,0.72); }
 /* пока курсор не на вьюпорте, кадр чистый: действия видны при наведении, а прогресс пререндера — всегда, пока он идёт */
+.view-actions .mb-badge { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view-actions .mb-badge.warn { border-color: #d9a441; color: #f2c46d; }
+.view-actions .mb-badge.ok { border-color: #4f9d69; color: #8fd3a8; }
+.shutter-conflict { display: grid; gap: 4px; margin: 8px 0 0; padding: 6px 8px; border: 1px solid #d9a441; border-radius: 6px; }
 .view-actions .on-hover { opacity: 0; transition: opacity 0.15s; }
 .viewport:hover .view-actions .on-hover, .view-actions:has(:focus-visible) .on-hover { opacity: 1; }
 .view-actions .prerender { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -793,3 +797,7 @@ button.br-twist[aria-expanded="false"] .br-glyph, .br-chev.shut .br-glyph { tran
 .dock-group-actions:empty { display: none; }
 .dock-popout { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 20px; padding: 0; color: var(--text2); }
 .dock-popout:hover { color: var(--text); }
+.layer-pick .warn { color: #f2c46d; }
+.viewport.eyedropping canvas { cursor: crosshair; }
+.param .eyedropper { margin-right: 6px; }
+.param .eyedropper.on { color: #f2c46d; }

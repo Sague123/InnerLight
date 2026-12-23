@@ -11,6 +11,7 @@ export class ByteCache<K, V> {
   get bytes() { return this.#total; }
   get size() { return this.#m.size; }
   has(k: K) { return this.#m.has(k); }
+  keys(): K[] { return [...this.#m.keys()]; }
   /** Взять и отметить как нужный сейчас (в конец очереди вытеснения). */
   get(k: K): V | undefined {
     const e = this.#m.get(k);

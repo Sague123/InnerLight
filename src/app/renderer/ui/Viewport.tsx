@@ -5,6 +5,8 @@ import { cameraPose } from '../../../core/camera.js';
 import { evalContext, evaluate, frameShot, type Frame } from '../../../core/evaluate.js';
 import type { ProjectDoc, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
+import { frameQualityGap, gapSummary, type QualityGap } from '../../../core/distortion/quality.js';
+import { parseEffectPath } from '../../../core/second-input.js';
 import type { AppModel, ViewKind } from '../model.js';
 import { paramRef } from '../params.js';
 import { FrameRenderer, inFrame, PLANES } from '../render/frame-renderer.js';
@@ -409,13 +411,18 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       ortho.updateMatrixWorld();
     };
 
+    /** Пипетка: кадр нужно построить заново (с пробой), а не взять из кэша готовых кадров. */
+    let skipCache = false;
     const draw = () => {
       const doc = model.renderDoc;
       if (!doc) return;
       const t = model.activeComposition ? Math.min(Math.max(0, Math.ceil(doc.comp.duration * doc.comp.fps) - 1), Math.floor(model.time * doc.comp.fps + 1e-6)) / doc.comp.fps : model.time;
       // готовый кадр из пререндера — только в «Монтаже» (в «Сцене» поверх рисуется гизмо)
-      if (primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) return;
-      showCached(undefined);
+      // точный кадр Motion Blur (как в экспорте) — поверх живого, пока время и документ те же
+      const exactBmp = primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' ? model.exactFor(t) : undefined;
+      if (!skipCache && exactBmp && showCached(exactBmp)) return;
+      if (!skipCache && primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' && showCached(cache.get(Math.floor(t * doc.comp.fps + 1e-6)))) { if (model.temporalInfo) model.setTemporalInfo({ ...model.temporalInfo, cached: true }); return; }
+      if (!skipCache) showCached(undefined);
       const frame = evaluate(doc, t);
       syncMedia(doc);
       const v = curView();
@@ -443,6 +450,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       }
       syncCube(model.mode === 'scene' ? free : undefined);
       renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers, focus: model.focusShotId, soloTracks: model.activeComposition ? NO_SOLO : model.videoSolo });
+      if (primary) model.fxQuality = renderer.fxQuality;
+      if (primary) model.setTemporalInfo(renderer.temporalInfo);
     };
     model.renderHooks.add(draw);
 
@@ -559,6 +568,23 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         return id ? { shot: shot.id, id } : null;
       } catch { return null; } // без WebGL выбрать нельзя — меню всё равно откроется
     };
+    /**
+     * Пипетка: клик по кадру → UV кадра (y вверх) из текущего положения канваса. Зум и сдвиг — CSS-преобразование канваса, поэтому его
+     * getBoundingClientRect уже учитывает их оба. Цвет берётся из слоя до эффекта (FxChain.probe), без тональной кривой, как у keyColor.
+     */
+    const eyedrop = (e: MouseEvent) => {
+      const eye = model.eyedropper, doc = model.renderDoc, at = eye ? parseEffectPath(eye.path) : null;
+      if (!eye || !doc || !at?.owner) { model.finishEyedropper(null); return; }
+      if (curView() !== 'camera') { model.toast('Пипетка работает в виде из камеры', 'error'); return; }
+      const r = el.getBoundingClientRect(), u = (e.clientX - r.left) / r.width, v = 1 - (e.clientY - r.top) / r.height;
+      if (u < 0 || u > 1 || v < 0 || v > 1) { model.toast('Кликните внутри кадра', 'error'); return; }
+      renderer.armProbe(at.owner, at.effect, u, v, at.scope);
+      skipCache = true;
+      try { draw(); } finally { skipCache = false; }
+      model.finishEyedropper(renderer.takeProbe());
+    };
+    const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape' && model.eyedropper) { model.eyedropper = null; model.changed(); } };
+    allWindows.addEventListener('keydown', onEsc);
     const onDown = (e: PointerEvent) => {
       if (model.activePane !== index) { model.activePane = index; model.changed(); }
       down = e.button === 0 && !e.altKey ? { x: e.clientX, y: e.clientY } : null;
@@ -586,6 +612,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
         if (f) void model.hlaeClick(f.fx, f.fy);
         return;
       }
+      if (model.eyedropper) { eyedrop(e); return; }
       // правка пути: ключ или ручка под мышью
       if (model.mode === 'scene' && model.pathEdit) {
         const ray = new THREE.Raycaster();
@@ -670,7 +697,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       cubeEl?.removeEventListener('click', onCube);
       el.removeEventListener('pointerdown', onDown); el.removeEventListener('pointerup', onUp); el.removeEventListener('dblclick', onDbl); el.removeEventListener('contextmenu', noMenu); allWindows.removeEventListener('keydown', onRKey, true);
       gizmo.dispose(); nav.dispose(); orthoNav.dispose(); grid.dispose(); pathOv.dispose();
-      allWindows.removeEventListener('keydown', onAlt); allWindows.removeEventListener('keyup', onAlt);
+      allWindows.removeEventListener('keydown', onAlt); allWindows.removeEventListener('keyup', onAlt); allWindows.removeEventListener('keydown', onEsc);
       model.renderHooks.delete(draw);
       if (model.paneApi.get(index) === api) model.paneApi.delete(index);
       renderer.dispose();
@@ -695,6 +722,21 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   }, [primary]);
 
   const doc = model.renderDoc!;
+  // Motion Blur в превью приблизителен; на паузе в полном качестве точный кадр (как в экспорте) строится сам, в остальных случаях — кнопкой
+  const ti = primary ? model.temporalInfo : null;
+  const exactShown = !!ti && !!model.exactFor(model.time);
+  // Distortion: в живом превью и пререндере проще, чем в экспорте (сглаживание, октавы) — кадр помечается; «Точный кадр» строится как экспорт
+  const exactNow = !!model.exactFor(model.time);
+  const gapKey = `${model.store?.seq ?? 0}|${model.time}|${model.dragDoc ? 1 : 0}|${model.renderDoc?.comp.w}x${model.renderDoc?.comp.h}`;
+  const gapMemo = useRef<{ key: string; gap: QualityGap | null }>({ key: '', gap: null });
+  if (primary && model.mode !== 'scene' && gapMemo.current.key !== gapKey) gapMemo.current = { key: gapKey, gap: frameQualityGap(evaluate(doc, model.time), doc.comp.w, doc.comp.h) };
+  const dGap = primary && model.mode !== 'scene' ? gapMemo.current.gap : null;
+  useEffect(() => {
+    if (!primary || !ti || exactShown || model.playing || model.prerender || model.exactBusy || model.previewQuality !== 'full' || model.mode === 'scene') return;
+    const h = setTimeout(() => void model.renderExact(), 700);
+    return () => clearTimeout(h);
+    // зависимости — только то, что меняет кадр: частые перерисовки (fps и т.п.) не должны сбрасывать таймер
+  }, [primary, !!ti, exactShown, model.time, model.store?.seq, model.playing, !!model.prerender, model.exactBusy, model.previewQuality, model.mode]);
   const commitText = () => {
     if (edit && paramRef(doc, edit.path)) model.commitParam(edit.path, edit.text, 'текст');
     setEdit(null);
@@ -704,7 +746,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
   const q = primary ? model.previewQuality : pane?.quality ?? 'half';
   const setQ = (v: PreviewQuality) => (primary ? model.setPreviewQuality(v) : model.setPaneQuality(index, v));
   return (
-    <div className={`viewport ${multi && model.activePane === index ? 'active' : ''}`} ref={box} aria-label={`Вьюпорт ${index + 1}: ${viewName}`}
+    <div className={`viewport ${multi && model.activePane === index ? 'active' : ''} ${model.eyedropper ? 'eyedropping' : ''}`} ref={box} aria-label={`Вьюпорт ${index + 1}: ${viewName}`}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files') || (model.activeComposition && isMediaDrag(e.dataTransfer))) e.preventDefault(); }}
       onDrop={(e) => {
         // открыта композиция — бросок попадает в неё, в плейхед
@@ -722,6 +764,18 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       {primary && <canvas ref={cached} className="cached" aria-hidden style={{ visibility: 'hidden' }} />}
       {((scene && view !== 'camera') || multi) && <span className="hud">{[scene && (view !== 'camera' || multi) ? viewName : '', model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}
       <div className="view-actions">
+        {primary && ti && model.mode !== 'scene' && (
+          <button className={`mb-badge ${exactShown ? 'ok' : 'warn'}`} disabled={model.exactBusy || exactShown} onClick={() => void model.renderExact()}
+            title="Временной Motion Blur (β): живое превью и пререндер приблизительны — часть выборок, видео показывает один кадр. «Точный кадр» строится как экспорт: все выборки, до 8 дополнительных кадров видео на файл, остальные — ближайшие подготовленные. Сбрасывается при смене времени или правке.">
+            {exactShown ? 'Motion Blur: точный кадр' : model.exactBusy ? 'Motion Blur: считаю точный кадр…' : `Motion Blur ≈ превью (${ti.cached ? 'пререндер, ' : ''}${ti.used} из ${ti.full} выборок) · Точный кадр`}
+          </button>
+        )}
+        {dGap && dGap.effects > 0 && (
+          <button className={`mb-badge ${exactNow ? 'ok' : 'warn'}`} data-testid="distortion-quality" disabled={model.exactBusy || exactNow} onClick={() => void model.renderExact()}
+            title="Distortion: живое превью и пререндер считают проще (меньше подвыборок сглаживания и октав шума), экспорт и «Точный кадр» — в полном качестве. Форма и движение те же, различается тонкая детализация и сглаживание краёв.">
+            {exactNow ? 'Distortion: точный кадр (как в экспорте)' : model.exactBusy ? 'Distortion: считаю точный кадр…' : `Distortion ≈ превью (${gapSummary(dGap)}) · Точный кадр`}
+          </button>
+        )}
         {primary && <>
           <select className="on-hover" aria-label="Качество превью" title="Качество превью" value={model.previewQuality} onChange={(e) => model.setPreviewQuality(e.target.value as PreviewQuality)}><option value="auto">Авто</option><option value="full">Полное</option><option value="half">½</option><option value="quarter">¼</option></select>
           {model.prerender
