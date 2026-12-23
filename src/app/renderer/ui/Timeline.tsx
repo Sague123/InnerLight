@@ -130,7 +130,7 @@ export function Timeline({ model }: { model: AppModel }) {
     return () => { sc.removeEventListener('scroll', remember); };
   }, [model]);
   const stack = useRef<HTMLDivElement>(null);
-  const [stackH, setStackH] = useState(400);
+  const [stackH, setStackH] = useState(0);
   useEffect(() => {
     const node = stack.current;
     if (!node) return;
@@ -815,7 +815,7 @@ export function Timeline({ model }: { model: AppModel }) {
         </div>
       </div>
     </section>
-    {model.graphDock && <GraphDock model={model} host={host} available={stackH} />}
+    {model.graphDock && <GraphDock model={model} host={host} available={stackH || 400} ready={stackH > 0} />}
     {popover.node}
     </div>
   );

@@ -124,7 +124,7 @@ function KeyPopover({ model, edit, onClose }: { model: AppModel; edit: KeyEdit; 
       {color ? <label><span>Цвет</span><i className="kp-in"><input type="color" aria-label="Выбрать цвет" value={hex} onChange={(e) => set(0, e.target.value.toUpperCase())} /><input ref={first} className="mono" aria-label="Цвет HEX" value={vals[0]} onChange={(e) => set(0, e.target.value)} /></i></label>
         : arr.map((_, i) => <label key={i}><span>{arr.length > 1 ? 'XYZW'[i] : 'Значение'}</span><i className="kp-in"><input ref={i ? undefined : first} className="mono" inputMode="decimal" aria-label={arr.length > 1 ? `Значение ${'XYZW'[i]}` : 'Новое значение'} value={vals[i]} onChange={(e) => set(i, e.target.value)} onKeyDown={(e) => step(e, i)} />{unit && <em>{unit}</em>}</i></label>)}
       {edit.id && <label title={bind ? 'Привязка сохранится: изменится сдвиг, а не вид времени' : undefined}><span>Время</span><i className="kp-in"><input className="mono" aria-label="Новое время" value={time} onChange={(e) => { setError(null); setTime(e.target.value); }} /></i></label>}
-      {bind && <p className="kp-note">Привязан: {bind}</p>}
+      {(bind || (edit.id && edit.origin > 0)) && <p className="kp-note">{[edit.id && edit.origin > 0 && 'Время — от начала шота', bind && `Привязан: ${bind}`].filter(Boolean).join(' · ')}</p>}
       {error && <p className="kp-error" role="alert">{error}</p>}
       <footer><span>Esc — отмена</span><button type="submit" className="primary">Применить ↵</button></footer>
     </form>

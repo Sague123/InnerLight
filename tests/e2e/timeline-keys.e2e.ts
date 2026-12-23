@@ -143,12 +143,12 @@ describe('Монтаж: иерархия и цвета', () => {
 
   it('«Ключи» — только анимированные; «Все» — отдельно, анимация в документ при этом не пишется', async () => {
     const before = await seq(), keyed = await page.locator('.names .n-param').count();
-    await page.getByRole('button', { name: 'Все', exact: true }).click();
+    await page.getByRole('button', { name: 'Строки таймлайна: все' }).click();
     const all = await page.locator('.names .n-param').count();
     expect(all).toBeGreaterThan(keyed + 5);
     expect(await row(`${L}/stack/glow/params/threshold`).count()).toBe(1);
     expect(await overflow()).toEqual([]);
-    await page.getByRole('button', { name: 'Ключи', exact: true }).click();
+    await page.getByRole('button', { name: 'Строки таймлайна: ключи' }).click();
     expect(await page.locator('.names .n-param').count()).toBe(keyed);
     expect(await seq()).toBe(before);
   });
@@ -411,6 +411,7 @@ describe('Сцена и открытый precompose', () => {
     await key.scrollIntoViewIfNeeded();
     await key.dblclick();
     expect(await pop().getByLabel('Новое время').inputValue()).toBe('00:02.00'); // в «Сцене» время — от начала шота
+    expect(await pop().innerText()).toContain('Время — от начала шота · Привязан: доля 6');
     await shot('1600-6-scene-key-edit');
     await pop().getByLabel('Новое значение').fill('1.2');
     await page.keyboard.press('Enter');
@@ -464,37 +465,48 @@ describe('Ширины 1024 и 1600: компактно, без горизонт
     expect((await box(dock())).height).toBeGreaterThanOrEqual(110);
     expect(await overflow()).toEqual([]);
     await row(GLOW).scrollIntoViewIfNeeded();
-    const before = await tops();
-    await glowKeys().nth(1).click(); // выделение, поля ключа, эффект — строки стоят на месте
+    // ключ заранее на виду (иначе Playwright перед кликом сам прокрутит к нему); щелчки — настоящей мышью, без автопрокрутки
+    await glowKeys().nth(1).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    const before = await tops(), k = await box(glowKeys().nth(1));
+    await page.mouse.click(k.x + k.width / 2, k.y + k.height / 2); // выделение, поля ключа, эффект — строки стоят на месте
+    await expect.poll(() => read('m.selectedKeys.length')).toBe(1);
+    await page.waitForTimeout(300);
     expect(await tops()).toEqual(before);
     expect(await overflow()).toEqual([]);
-    await row(`${L}/stack/glow`).getByRole('button', { name: 'Deep Glow', exact: true }).click();
-    expect(await tops()).toEqual(before);
+    const fx = row(`${L}/stack/glow`).getByRole('button', { name: 'Deep Glow', exact: true });
+    await fx.scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
+    const before2 = await tops(), f = await box(fx);
+    await page.mouse.click(f.x + f.width / 2, f.y + f.height / 2);
+    await expect.poll(() => page.locator('.fxcard.chosen').count()).toBe(1); // щелчок попал: карточка эффекта раскрыта в инспекторе
+    await page.waitForTimeout(300);
+    expect(await tops()).toEqual(before2);
     await shot(`${w}-montage-open`);
-    await glowKeys().nth(1).dblclick();
+    const k2 = await box(glowKeys().nth(1));
+    await page.mouse.dblclick(k2.x + k2.width / 2, k2.y + k2.height / 2);
+    await expect.poll(() => pop().count()).toBe(1);
+    await page.waitForTimeout(300);
     const p = await box(pop());
     expect(p.x).toBeGreaterThanOrEqual(0); expect(p.x + p.width).toBeLessThanOrEqual(w);
     expect(p.y).toBeGreaterThanOrEqual(0); expect(p.y + p.height).toBeLessThanOrEqual(h);
-    expect(await tops()).toEqual(before);
+    expect(await tops()).toEqual(before2);
     await shot(`${w}-montage-key-edit`);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(80);
     // самый низ списка: имена и ромбы не расходятся
     await page.locator('.timeline .scroller').first().evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForTimeout(80);
-    expect(await aligned(`${L}/stack/zp/params/strength`, `Ключ ${CLIP} · Zoom Punch · Сила`)).toBeLessThan(2);
+    await expect.poll(() => aligned(`${L}/stack/zp/params/strength`, `Ключ ${CLIP} · Zoom Punch · Сила`)).toBeLessThan(2);
     await mode('Сцена');
     expect(await overflow()).toEqual([]);
     // график раскрыт и в низкой панели: над ним видны хотя бы две строки ключей, при сворачивании высота панели прежняя
     await page.keyboard.press('g');
+    await page.waitForTimeout(400);
     const low = (await box(page.locator('.tl-stack'))).height;
     await page.keyboard.press('g');
-    await page.waitForTimeout(150);
-    const sc = await box(page.locator('.tl-stack .timeline .scroller').first());
-    expect(sc.height).toBeGreaterThanOrEqual(24 + 2 * 22);
+    await expect.poll(async () => (await box(page.locator('.tl-stack .timeline .scroller').first())).height).toBeGreaterThanOrEqual(24 + 2 * 22);
     await page.keyboard.press('g');
-    await page.waitForTimeout(150);
-    expect((await box(page.locator('.tl-stack'))).height).toBeCloseTo(low, 0);
+    await expect.poll(async () => Math.abs((await box(page.locator('.tl-stack'))).height - low)).toBeLessThan(1);
     await page.keyboard.press('g');
     await row(GLOW).scrollIntoViewIfNeeded();
     await shot(`${w}-scene-open`);

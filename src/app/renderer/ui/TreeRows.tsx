@@ -59,8 +59,8 @@ export function NamesResize({ model, left, width }: { model: AppModel; left: num
 export function TreeTools({ model }: { model: AppModel }) {
   return <>
     <span className="seg" role="group" aria-label="Какие параметры показывать">
-      <button aria-pressed={!model.treeAll} title="Только параметры с анимацией" onClick={() => model.setTreeAll(false)}>Ключи</button>
-      <button aria-pressed={model.treeAll} title="Все параметры, которые можно анимировать" onClick={() => model.setTreeAll(true)}>Все</button>
+      <button aria-label="Строки таймлайна: ключи" aria-pressed={!model.treeAll} title="Только параметры с анимацией" onClick={() => model.setTreeAll(false)}>Ключи</button>
+      <button aria-label="Строки таймлайна: все" aria-pressed={model.treeAll} title="Все параметры, которые можно анимировать" onClick={() => model.setTreeAll(true)}>Все</button>
     </span>
     <button className={`mini icon graph-toggle ${model.graphOpen ? 'on' : ''}`} aria-label="Graph Editor" aria-expanded={model.graphOpen} title="Graph Editor: раскрыть или свернуть · G" onClick={() => model.toggleGraph()}><Icon name="graph" /></button>
   </>;

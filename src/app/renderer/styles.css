@@ -561,7 +561,7 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 11px; padding: 1px 6p
 .insp { display: flex; flex-direction: column; }
 .crumbs { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px 0 8px; min-width: 0; }
 .crumbs ol { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; }
-.crumbs li { display: flex; align-items: center; min-width: 0; }
+.crumbs li { display: flex; align-items: center; min-width: 0; flex: 0 8 auto; }
 .crumbs li:last-child { min-width: 0; flex: 0 1 auto; }
 .crumbs li button.ghost { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .crumbs button.ghost { border: 0; padding: 2px 5px; color: var(--quiet); border-radius: 5px; }

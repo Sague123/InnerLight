@@ -54,7 +54,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   useEffect(() => { model.emitView(); }, [model, model.zoom]);
   /** Рамка выделения (в координатах контента). */
   const [box, setBox] = useState<Box | null>(null);
-  const [bodyH, setBodyH] = useState(200), [stackH, setStackH] = useState(400);
+  const [bodyH, setBodyH] = useState(200), [stackH, setStackH] = useState(0);
   const stack = useRef<HTMLDivElement>(null);
   const popover = useKeyPopover(model), namesW = useNamesWidth(model);
   const tc = timeContext(doc), comp = model.composition;
@@ -225,7 +225,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                 onClick={(e) => model.pick(layerRef(l), model.pickMode(e), layerOrder)}
                 onContextMenu={(e) => { if (shot) model.openMenu(e, 'layer', layerRef(l)); }} onDoubleClick={() => openNested(l)}
                 title={model.nestedOf(l) ? 'Двойной клик — открыть композицию; Ctrl/Shift — выделить несколько' : isParticleLayer(l.type) ? 'Двойной клик — редактор частиц' : undefined}>
-                <button className="caret" aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} слой ${l.name}`} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); model.toggleRow('expanded', l.id); }}><ControlIcon name={open ? 'down' : 'right'} size={12} /></button>{r.label}
+                <button className="caret" aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} слой ${l.name}`} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (!open && !model.isSelected(layerRef(l))) model.select(layerRef(l)); model.toggleRow('expanded', l.id); }}><ControlIcon name={open ? 'down' : 'right'} size={12} /></button>{r.label}
               </div>
             );
           })}
@@ -275,7 +275,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
         </div>
       </div>
     </section>
-    {model.graphDock && <GraphDock model={model} host={host} available={stackH} />}
+    {model.graphDock && <GraphDock model={model} host={host} available={stackH || 400} ready={stackH > 0} />}
     {popover.node}
     </div>
   );

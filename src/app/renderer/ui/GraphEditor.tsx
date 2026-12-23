@@ -368,7 +368,7 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
 }
 
 /** Место графика под строками ключей: граница, за которую тянут высоту, и сам график. available — высота всей панели. */
-export function GraphDock({ model, host, available }: { model: AppModel; host: GraphHost; available: number }) {
+export function GraphDock({ model, host, available, ready }: { model: AppModel; host: GraphHost; available: number; /** Панель уже разложена и измерена. */ ready: boolean }) {
   // над графиком всегда остаются линейка и пара строк ключей; «Фокус Velocity» — почти вся панель
   const max = Math.max(110, available - (host.montage ? 112 : 84) - (model.velocityFocus ? 0 : 2 * ROW_H));
   // в низкой панели над графиком не осталось бы ни одной строки: на время графика панель чуть выше
@@ -378,7 +378,9 @@ export function GraphDock({ model, host, available }: { model: AppModel; host: G
     if (!el || !stack || model.velocityFocus) return;
     let undo: (() => void) | undefined;
     const fit = () => { const lack = (host.montage ? 112 : 84) + 4 * ROW_H + Math.min(model.graphDockH, 170) - stack.clientHeight; if (lack > 0) undo = model.dock?.grow(stack, lack); };
-    const raf = winOf(el).requestAnimationFrame(fit); // раскладка к этому моменту уже на месте — и при смене «Монтаж» ↔ «Сцена»
+    // график раскрыли в готовой панели — она растёт в том же кадре, строки не дёргаются; панель только появилась («Монтаж» ↔ «Сцена») — ждём раскладку
+    let raf = 0;
+    if (ready) fit(); else raf = winOf(el).requestAnimationFrame(fit);
     return () => { winOf(el).cancelAnimationFrame(raf); undo?.(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const h = model.velocityFocus ? max : Math.max(110, Math.min(max, model.graphDockH));
