@@ -63,20 +63,21 @@ it('открывает реальные панели и показывает м�
     await expect.poll(() => page.locator('.timeline .clip-thumb').count(), { timeout: 30000 }).toBe(4);
     await expect.poll(() => page.evaluate("window.__innerlight.audio.has('media/sound0.wav')"), { timeout: 30000 }).toBe(true);
     await page.waitForTimeout(1500);
-    expect(await page.locator('.clip-extra-curve').count()).toBe(2);
-    expect(await page.getByRole('button', { name: /Основные/ }).last().getAttribute('aria-expanded')).toBe('true');
-    expect(await page.getByRole('button', { name: /Эффекты/ }).last().getAttribute('aria-expanded')).toBe('true');
+    const fold = (g: string) => page.locator(`.names [data-row="shots/warehouse#${g}"] .tr-fold`);
+    const lines = await page.locator('.names .n-param').count();
+    expect(lines).toBeGreaterThanOrEqual(3); // скорость и ещё анимированные параметры «Ангара»
+    for (const g of ['main', 'time', 'effects']) expect(await fold(g).getAttribute('aria-expanded')).toBe('true');
     await page.screenshot({ path: path.join(screenshotDir, 'timeline-1920.png') });
 
     await page.getByRole('button', { name: 'Фокус Velocity' }).click();
     await page.screenshot({ path: path.join(screenshotDir, 'velocity-focus-1920.png') });
-    expect(await page.locator('.clip-extra-curve').count()).toBe(0);
+    expect(await page.locator('.graph-dock [data-curve]').count()).toBe(1); // в фокусе — только скорость
     const other = page.locator('.timeline .clip', { hasText: 'Клип 1' }).first();
     await other.click({ position: { x: 80, y: 12 } });
     expect(await page.getByRole('button', { name: 'Фокус Velocity' }).getAttribute('aria-pressed')).toBe('true');
-    const otherGraph = page.locator('.inline-curve[aria-label="Клип 1 · Скорость"]');
-    expect(await otherGraph.getByRole('button', { name: 'Ключ Клип 1 · Скорость' }).count()).toBe(2);
-    const otherKeys = otherGraph.getByRole('button', { name: 'Ключ Клип 1 · Скорость' });
+    const otherGraph = page.locator('.graph-dock .scroller');
+    const otherKeys = otherGraph.getByRole('button', { name: 'Ключ на графике Клип 1 · Скорость' });
+    await expect.poll(() => otherKeys.count()).toBe(2);
     const titles = await Promise.all((await otherKeys.all()).map((key) => key.getAttribute('title')));
     expect(titles.some((title) => title?.includes('-100.000'))).toBe(true);
     expect(titles.some((title) => title?.includes('500.000'))).toBe(true);
@@ -88,15 +89,18 @@ it('открывает реальные панели и показывает м�
     }
     await page.keyboard.press('Escape');
     await page.locator('.timeline .clip', { hasText: 'Ангар' }).first().click({ position: { x: 80, y: 12 } });
-    expect(await page.locator('.clip-extra-curve').count()).toBe(2);
+    expect(await page.locator('.names .n-param').count()).toBe(lines); // раскрытие то же
+    expect(await page.locator('.graph-dock').count()).toBe(0);
     expect(await page.evaluate("window.__innerlight.doc.shots.find(s => s.id === 'shot1').params.speed.keys.map(k => k.v)")).toEqual([-100, 500]);
     await page.locator('.timeline .scroller').evaluate((el) => { el.scrollTop = 0; });
+    await expect.poll(() => page.locator('.timeline .names').evaluate((el) => el.scrollTop)).toBe(0); // имена едут вместе с ромбами
     await page.waitForTimeout(150);
     const resize = page.getByRole('button', { name: /^Высота дорожки/ }).last();
     const grip = (await resize.boundingBox())!;
     const clip = page.locator('.timeline .clip', { hasText: 'Ангар' }).first();
     const before = (await clip.boundingBox())!;
-    const graphBefore = (await page.locator('.inline-curve[aria-label="Ангар · Скорость"]').boundingBox())!;
+    const speedRow = page.locator('.names [data-row="shots/warehouse/params/speed"]');
+    const rowBefore = (await speedRow.boundingBox())!;
     await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
     await page.mouse.down();
     await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 + 25, { steps: 5 });
@@ -104,7 +108,7 @@ it('открывает реальные панели и показывает м�
     const after = (await clip.boundingBox())!;
     expect(after.height).toBe(before.height + 25);
     expect(after.width).toBe(before.width);
-    expect((await page.locator('.inline-curve[aria-label="Ангар · Скорость"]').boundingBox())!.height).toBe(graphBefore.height);
+    expect((await speedRow.boundingBox())!.height).toBe(rowBefore.height);
 
     await page.evaluate("window.__innerlight.select({ kind: 'layer', shot: 'warehouse', id: 'title' })");
     await page.locator('.dv-tab', { hasText: /^Инспектор$/ }).click();

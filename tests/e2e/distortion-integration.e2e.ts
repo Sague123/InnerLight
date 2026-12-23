@@ -170,8 +170,8 @@ it('Shockwave и Beat Distortion на метках при speed ramp / 400 % / �
     // график ключей (radius Shockwave) и редактор на кадре удара
     const rid = stackAll[0]!.id;
     await page.evaluate(`(m=>{m.setMode('scene');m.select({kind:'layer',shot:'s',id:'l'});m.openGraph('shots/s/layers/l/stack/${rid}/params/radius');m.changed()})(window.__innerlight)`);
-    await page.locator('section.graph-panel').waitFor();
-    await expect.poll(() => page.locator('section.graph-panel .gk').count(), { timeout: 15000 }).toBeGreaterThan(5);
+    await page.locator('section.graph-dock').waitFor();
+    await expect.poll(() => page.locator('section.graph-dock .gk').count(), { timeout: 15000 }).toBeGreaterThan(5);
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(out, 'dist-key-graph.png') });
     await page.keyboard.press('Escape');

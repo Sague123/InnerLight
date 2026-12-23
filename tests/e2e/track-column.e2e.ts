@@ -42,7 +42,7 @@ afterAll(async () => { await app?.close(); await rm(dir, { recursive: true, forc
 
 describe('Монтаж: левая колонка и линейка', () => {
   it('линейка в секундах, метки на самой линейке, постоянных «+ дорожка» нет', async () => {
-    expect((await names().locator('> div').first().textContent())?.trim()).toBe('Секунды');
+    expect(await names().locator('> div').first().getByRole('button', { name: 'Graph Editor', exact: true }).count()).toBe(1); // в шапке колонки — «Ключи | Все» и график
     expect(await names().getByText('Метки', { exact: true }).count()).toBe(0);
     expect(await page.getByText('+ Видеодорожка').count() + await page.getByText('+ Аудиодорожка').count()).toBe(0);
     await read('(m.seek(3), m.addMarker())');
@@ -78,28 +78,29 @@ describe('Монтаж: левая колонка и линейка', () => {
     await expect.poll(() => read<number>('m.doc.videoTracks.length')).toBe(1);
   });
 
-  it('группы только у выбранного клипа; отступы дорожка → группа → параметр; пустых групп и Time Remap без ключей нет', async () => {
+  it('группы у раскрытого клипа; отступы дорожка → группа → параметр; пустых групп и Time Remap без ключей нет; выделение раскрытие не меняет', async () => {
     await read('m.clearSelection()');
-    expect(await page.locator('.clip-row-heading').count()).toBe(0);
+    expect(await page.locator('.names .t-group').count()).toBe(0);
     await page.getByRole('button', { name: 'Развернуть кривые Скорость' }).click();
-    const group = page.locator('.clip-row-heading.lvl1', { hasText: 'Основные' });
+    const group = page.locator('.names .t-group').first();
     await group.waitFor();
     expect(await names().getByText('Эффекты').count()).toBe(0); // эффектов с ключами нет — пустой группы нет
+    expect(await names().locator('.n-param', { hasText: 'Time Remap' }).count()).toBe(0); // у ремапа нет ключей
     const pad = (sel: string) => page.evaluate(`parseFloat(getComputedStyle(document.querySelector('${sel}')).paddingLeft)`) as Promise<number>;
     const trackPad = await page.locator('.v-head .fold').first().evaluate((el) => el.getBoundingClientRect().left - el.closest('.v-head')!.getBoundingClientRect().left);
-    const g = await pad('.clip-row-heading.lvl1'), p = await pad('.clip-row-name.lvl2');
+    const g = await pad('.names .t-group'), p = await pad('.names .n-param');
     expect(trackPad).toBeLessThan(g);
     expect(g).toBeLessThan(p);
-    const opts = await page.getByLabel('Параметр клипа Скорость').locator('option').allTextContents();
-    expect(opts.join('|')).not.toContain('Time Remap'); // у ремапа нет ключей
-    // другой клип выбран — у «Скорости» группы исчезли
+    // другой клип выбран — у «Скорости» всё раскрыто как было
+    const rows = await page.locator('.names [data-row]').count();
     await page.locator('.clip', { hasText: 'Титры' }).click({ position: { x: 40, y: 10 } });
-    await expect.poll(() => page.locator('.clip-row-heading').count()).toBe(0);
+    await page.waitForTimeout(100);
+    expect(await page.locator('.names [data-row]').count()).toBe(rows);
     await page.locator('.clip', { hasText: 'Скорость' }).click({ position: { x: 40, y: 10 } });
-    await expect.poll(() => page.locator('.clip-row-heading.lvl1').count()).toBe(1);
+    expect(await page.locator('.names [data-row]').count()).toBe(rows);
   });
 
-  it('строки слева и справа совпадают по высоте — свёрнутый и развёрнутый график, обычная и узкая колонка', async () => {
+  it('строки слева и справа совпадают по высоте — свёрнутые и развёрнутые параметры, обычная и узкая колонка', async () => {
     const same = async () => {
       const left = await names().evaluate((el) => [...el.children].map((c) => Math.round(c.getBoundingClientRect().height)));
       const right = await page.locator('.timeline .scroller .vrow').evaluateAll((els) => els.map((c) => Math.round(c.getBoundingClientRect().height)));
@@ -110,7 +111,7 @@ describe('Монтаж: левая колонка и линейка', () => {
     };
     await same();
     await shot('1-wide-expanded');
-    await page.getByRole('button', { name: 'Свернуть график Скорость' }).click();
+    await page.getByRole('button', { name: 'Свернуть кривые Скорость' }).click();
     await same();
     await shot('2-wide-collapsed');
     // узкое окно и узкая колонка: имя остаётся, редкие действия — в «⋯»
@@ -132,7 +133,7 @@ describe('Монтаж: левая колонка и линейка', () => {
     expect(await page.getByRole('menuitem', { name: /Замок/ }).count()).toBe(1);
     await shot('4-narrow-more-menu');
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Развернуть график Скорость' }).click();
+    await page.getByRole('button', { name: 'Развернуть кривые Скорость' }).click();
     await same();
     await shot('5-narrow-expanded');
   });

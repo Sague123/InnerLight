@@ -23,7 +23,12 @@ export function syncPlayhead(head: HTMLDivElement | null, scroller: HTMLElement 
   badge.classList.toggle('flip', !!scroller && t * model.zoom - scroller.scrollLeft > scroller.clientWidth - 150);
 }
 
-/** Плейхед с подписью времени. */
-export function Playhead({ model, headRef }: { model: AppModel; headRef: React.RefObject<HTMLDivElement | null> }) {
-  return <div className="playhead" ref={headRef} style={{ left: model.time * model.zoom }}><span className="playhead-time" aria-label="Время плейхеда">{playheadText(model, model.time)}</span></div>;
+/** Подпись времени плейхеда на закреплённой линейке; сама линия — `Playhead bare` в содержимом под ней. */
+export function PlayheadCap({ model, capRef }: { model: AppModel; capRef: React.RefObject<HTMLDivElement | null> }) {
+  return <div className="playhead-cap" ref={capRef} style={{ left: model.time * model.zoom }}><span className="playhead-time" aria-label="Время плейхеда">{playheadText(model, model.time)}</span></div>;
+}
+
+/** Плейхед с подписью времени (bare — только линия). */
+export function Playhead({ model, headRef, bare = false }: { model: AppModel; headRef: React.RefObject<HTMLDivElement | null>; bare?: boolean }) {
+  return <div className="playhead" ref={headRef} style={{ left: model.time * model.zoom }}>{!bare && <span className="playhead-time" aria-label="Время плейхеда">{playheadText(model, model.time)}</span>}</div>;
 }

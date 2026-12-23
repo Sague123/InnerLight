@@ -1,3 +1,4 @@
+import { fxColor } from '../fx-colors.js';
 import { Icon as ControlIcon } from './Icons.js';
 import { clipSpan } from '../../../core/audio.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -453,7 +454,7 @@ export function StackItem({ model, target, item, kind, layerType, index, total, 
     : kind === 'effect' && item.type === 'blur' && layerType && item.params.byDepth?.value === true ? '«По глубине» работает в посте шота и на корректирующем слое.' : null;
   const move = (to: number | null) => { if (to !== null) model.dispatch([{ type: 'move_stack', target, item: item.id, index: to }]); };
   return (
-    <div className={`fxcard ${open ? 'open' : ''} ${item.enabled ? '' : 'off'} ${picked ? 'picked' : ''}`} data-item={item.type}>
+    <div className={`fxcard ${open ? 'open' : ''} ${item.enabled ? '' : 'off'} ${picked ? 'picked' : ''} ${kind === 'effect' && model.pickedFx?.endsWith(`/${item.id}`) && model.pickedFx.startsWith(target) ? 'chosen' : ''}`} data-item={item.type} style={kind === 'effect' ? { '--c': fxColor(item.type) } as React.CSSProperties : undefined}>
       <div className="fxhead">
         <button className="fxname" aria-expanded={open} title={open ? 'Свернуть' : 'Развернуть'} onClick={() => setOpen(!open)}>{label}</button>
         {/* переключатель включает и выключает эффект; сворачивание — отдельная кнопка и его не касается */}

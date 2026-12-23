@@ -4,7 +4,7 @@ import { createProject } from '../src/core/defaults.js';
 import { evalContext, evaluateParam } from '../src/core/evaluate.js';
 import { Store } from '../src/core/store.js';
 import { resolveTime, timeContext } from '../src/core/time.js';
-import { addKeyCommand, bezierCommands, copyKeys, dragHandleCommands, easeCommands, editKeyCommands, findKeys, handleGeoms, handleModeCommands, keySpan, keyOperationCommands, keyVisible, moveKeysCommands, pasteCommands, scaleAround, shiftBy } from '../src/app/renderer/keys-edit.js';
+import { addKeyCommand, bezierCommands, copyKeys, dragHandleCommands, easeCommands, editKeyCommands, editOneKey, findKeys, handleGeoms, handleModeCommands, keySpan, keyOperationCommands, keyVisible, moveKeysCommands, pasteCommands, scaleAround, shiftBy } from '../src/app/renderer/keys-edit.js';
 import { paramRef } from '../src/app/renderer/params.js';
 
 const OP = 'shots/a/layers/t/params/opacity', POS = 'shots/a/layers/t/params/position';
@@ -259,4 +259,42 @@ describe('границы клипа для ключей', () => {
     run(s, [{ type: 'set_shot', shot: 'a', end: { s: 6 } }]);
     expect(keyVisible(s.doc, { path: OP, t: 4.2 })).toBe(true);
   });
+});
+
+describe('правка одного ключа (окошко по двойному клику)', () => {
+  const edit = (s: Store, path: string, id: string, e: Parameters<typeof editOneKey>[2]) => editOneKey(s.doc, { path, id }, e);
+  it('значение и время — одна команда; доля остаётся долей, остальные поля ключа целы', () => {
+    const s = store(), r = edit(s, OP, 'o2', { v: 0.4, time: 1.5 });
+    expect('cmds' in r && r.cmds).toHaveLength(1);
+    run(s, (r as { cmds: unknown[] }).cmds);
+    expect(paramRef(s.doc, OP)!.param!.keys.find((k) => k.id === 'o2')).toMatchObject({ v: 0.4, time: { beat: 3 }, ease: 'linear' });
+    s.undo();
+    expect(paramRef(s.doc, OP)!.param!.keys.find((k) => k.id === 'o2')).toMatchObject({ v: 1, time: { beat: 2 } });
+  });
+  it('время не трогали — привязка не меняется ни на бит', () => {
+    const s = store(), r = edit(s, OP, 'o2', { v: 0.2 });
+    expect('cmds' in r && r.cmds[0]).toMatchObject({ key: { time: { beat: 2 }, v: 0.2 } });
+  });
+  it('ничего не изменили — команд нет', () => {
+    expect(edit(store(), OP, 'o1', { v: 0, time: 0 })).toEqual({ cmds: [] });
+  });
+  it('ошибки: за краем клипа, на чужом ключе, значение не того вида, ключа уже нет', () => {
+    const s = store();
+    expect(edit(s, OP, 'o1', { time: 9 })).toHaveProperty('error');
+    expect(edit(s, OP, 'o1', { time: 1 })).toHaveProperty('error');
+    expect(edit(s, POS, 'p1', { v: 3 })).toHaveProperty('error');
+    expect(edit(s, OP, 'нет', { v: 1 })).toHaveProperty('error');
+  });
+});
+
+it('вставка ключей: выделен клип или слой, внутри которого лежит источник, — ключи идут в тот же параметр', () => {
+  const s = store();
+  run(s, [{ type: 'add_stack', target: 'shots/a/layers/t', item: { id: 'g', type: 'deepGlow' } }, { type: 'set_key', target: 'shots/a/layers/t/stack/g/params/radius', key: { id: 'r1', time: { s: 0 }, v: 20 } }]);
+  const R = 'shots/a/layers/t/stack/g/params/radius';
+  const fromLayer = copyKeys(s.doc, [{ path: OP, id: 'o1' }])!, fromFx = copyKeys(s.doc, [{ path: R, id: 'r1' }])!;
+  expect(pasteCommands(s.doc, fromLayer, 3, ['shots/a']).map((c) => c.target)).toEqual([OP]);
+  expect(pasteCommands(s.doc, fromFx, 3, ['shots/a']).map((c) => c.target)).toEqual([R]);
+  expect(pasteCommands(s.doc, fromFx, 3, ['shots/a/layers/t']).map((c) => c.target)).toEqual([R]);
+  // другой слой по-прежнему получает одноимённый параметр
+  expect(pasteCommands(s.doc, fromLayer, 3, ['shots/a/layers/u']).map((c) => c.target)).toEqual(['shots/a/layers/u/params/opacity']);
 });

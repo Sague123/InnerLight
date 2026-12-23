@@ -69,7 +69,11 @@ describe('панели и рабочие пространства', () => {
 
   it('Graph editor — своя панель: вкладкой в инспектор, раскладка переживает перезапуск, сбрасывается', async () => {
     const param = 'shots/s1/layers/tx/params/scale';
+    // сам по себе график раскрывается внутри таймлайна; отдельная панель — своя
     await withModel(`m.openGraph('${param}');`);
+    await until(`m.graphDock && !m.dock.has('graph')`);
+    expect(await page.locator('.graph-dock .gk').count()).toBe(2);
+    await withModel(`m.closeGraphDock(); m.openPanel('graph');`);
     await until(`m.dock.has('graph')`);
     // сначала он рядом с таймлайном слоёв
     expect(await groupOf('Graph editor')).toEqual(['Ключи сцены', 'Graph editor']);

@@ -32,6 +32,8 @@ it('открывает 3D-сцену, локальные ключи и возв�
   expect(await page.locator('.timeline.scene').getByText('Локальный титр').count()).toBe(1);
   expect(await page.locator('.timeline.scene').getByText('Родительский клип').count()).toBe(0);
   await page.locator('.timeline.scene .n-layer',{hasText:'Локальный титр'}).click();
+  expect(await page.locator('.timeline.scene .n-param').count()).toBe(0); // щелчок только выделяет, раскрывает стрелка
+  await page.getByRole('button',{name:'Развернуть слой Локальный титр'}).click();
   expect(await page.locator('.timeline.scene .n-param').count()).toBeGreaterThan(0);
   expect(await page.locator('.timeline.scene .kf').count()).toBeGreaterThan(0);
   const key = (await page.locator('.timeline.scene .kf').first().boundingBox())!;

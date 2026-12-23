@@ -60,7 +60,7 @@ describe('сцена', () => {
 
   it('ключ камеры перетаскивается по таймлайну слоёв и остаётся на долях', async () => {
     const cam = await M<string>(`return m.doc.shots[0].layers.find((l) => l.type === 'camera').id;`);
-    await page.locator('.timeline.scene .n-layer', { hasText: 'Камера' }).click();
+    await page.getByRole('button', { name: 'Развернуть слой Камера' }).click();
     const key = page.getByRole('button', { name: 'Ключ Позиция' }).nth(1);
     const box = (await key.boundingBox())!;
     const zoom = await M<number>(`return m.zoom;`);
@@ -74,7 +74,8 @@ describe('сцена', () => {
 
   it('graph editor: двойной клик по параметру, перетаскивание ключа по значению', async () => {
     await page.locator('.timeline.scene .n-param', { hasText: 'Позиция' }).dblclick();
-    expect(await M<boolean>(`return m.graphOpen;`)).toBe(true); // Graph editor — отдельная панель
+    expect(await M<boolean>(`return m.graphOpen;`)).toBe(true); // график раскрылся под строками ключей
+    expect(await page.locator('.graph-dock').count()).toBe(1);
     const handles = page.locator('.gk');
     expect(await handles.count()).toBe(6); // 2 ключа × XYZ
     const z = handles.nth(5); // Z второго ключа

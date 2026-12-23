@@ -148,6 +148,26 @@ export function keyVisible(doc: ProjectDoc, f: Pick<FoundKey, 'path' | 't'>): bo
   return !span || (f.t >= span[0] - 1e-6 && f.t <= span[1] + 1e-6);
 }
 
+/**
+ * Точная правка одного ключа из всплывающего редактора: значение целиком (число, вектор, цвет) и время — одной командой,
+ * то есть одним Undo. Привязка времени (доля, метка) сохраняется; ручки и режим ключа не трогаются.
+ */
+export function editOneKey(doc: ProjectDoc, ref: KeyRef, edit: { v?: ValueT; time?: number }): { cmds: Cmd[] } | { error: string } {
+  const f = findKeys(doc, [ref])[0], spec = paramRef(doc, ref.path)?.spec;
+  if (!f || !spec) return { error: 'Ключа больше нет' };
+  const v = edit.v ?? f.key.v;
+  const bad = checkValue(spec, v);
+  if (bad) return { error: bad };
+  const t = edit.time ?? f.t, moved = Math.abs(t - f.t) > 1e-6;
+  if (moved) {
+    const span = keySpan(doc, ref.path);
+    if (t < 0 || (span && !(t >= span[0] - 1e-6 && t <= span[1] + 1e-6))) return { error: 'Время за краем клипа' };
+    if (f.sorted.some((k) => k.key.id !== ref.id && Math.abs(k.t - t) < 0.00005)) return { error: 'В этот момент уже есть ключ' };
+  }
+  if (!moved && JSON.stringify(v) === JSON.stringify(f.key.v)) return { cmds: [] };
+  return { cmds: [{ type: 'set_key', target: ref.path, key: { id: ref.id, time: moved ? retime(doc, f.key.time, t) : f.key.time, v } }] };
+}
+
 export function deleteKeysCommands(doc: ProjectDoc, refs: KeyRef[]): Cmd[] {
   return findKeys(doc, refs).map((f) => ({ type: 'delete_key', target: f.path, key: f.key.id }));
 }
@@ -177,7 +197,8 @@ export function pasteCommands(doc: ProjectDoc, clip: KeyClip, at: number, target
   const tc = timeContext(doc);
   return clip.items.flatMap((item) => {
     const paths = explicitPath ? [explicitPath] : owners.length && sources.size === 1
-      ? owners.map((target) => `${target}/params/${item.path.split('/').at(-1)}`) : [item.path];
+      // выделен тот же объект или тот, внутри которого лежит источник (клип со слоем, слой с эффектом), — ключи идут туда, откуда взяты
+      ? [...new Set(owners.map((target) => (sourceOwner(item.path) === target || item.path.startsWith(`${target}/`) ? item.path : `${target}/params/${item.path.split('/').at(-1)}`)))] : [item.path];
     return paths.flatMap((path) => {
       const dest = paramRef(doc, path);
       if (dest?.spec?.type !== item.type || !isAnimatable(dest.spec) || checkValue(dest.spec, item.key.v)) return [];

@@ -39,6 +39,7 @@ import { DEFAULT_SNAP, snapTo, type SnapConfig, type SnapExclude, type SnapTarge
 import type { MenuTarget } from './actions.js';
 import type { ObjectRef, PickMode, Ref, SelectionSet } from './selection.js';
 import { copyKeys, deleteKeysCommands, KEY_OPERATIONS, keyOperationCommands, type KeyOperation, moveKeysCommands, pasteCommands, shiftBy, type KeyClip, type KeyRef } from './keys-edit.js';
+import { clipParams, layerParams } from './key-tree.js';
 import { frameBase64 } from './claude/snapshot.js';
 import { PARTICLES_WS } from './particles/workspace.js';
 import { activeWorkspace, addWorkspace, checkName, normalizeWorkspaces, removeWorkspace, resetActive, withLayout, workspaceForMode, type PanelKind, type WorkMode, type WorkspaceState } from './panels.js';
@@ -70,6 +71,10 @@ export interface DockHandle {
   load(): void;
   /** another — открыть ещё одну такую же (если вид это допускает), а не показать уже открытую. */
   open(kind: PanelKind, another?: boolean): string;
+  /** Открыть вид отдельной группой (не вкладкой к соседям); уже открыт — показать. */
+  openApart(kind: PanelKind): string;
+  /** Добавить высоты панели, в которой лежит node (не больше 60 % окна). Возвращает «вернуть как было»: сработает, только если человек сам её с тех пор не менял. */
+  grow(node: HTMLElement, by: number): () => void;
   close(id: string): void;
   /** Закрыть, если открыта хоть одна панель вида kind; иначе открыть. */
   toggle(kind: PanelKind): void;
@@ -107,7 +112,7 @@ export class AppModel {
   get mode(): WorkMode { return this.activeComposition ? (this.doc?.compositions.find((c) => c.id === this.activeComposition)?.kind === '3d' ? 'scene' : 'montage') : activeWorkspace(this.workspaces).mode; }
   activeComposition: string | null = null;
   openCompositions: string[] = [];
-  private compositionViews = new Map<string, { time: number; zoom: number }>();
+  private compositionViews = new Map<string, { time: number; zoom: number; graph: { path: string | null; paths: string[]; pinned: string[] } }>();
   private compositionSolo = new Map<string, Set<string>>();
   timelineScroll = new Map<string, { left: number; top: number }>();
   /** Открытая композиция (вкладка) или null — главная. */
@@ -133,7 +138,7 @@ export class AppModel {
     const doc = this.doc;
     if (!doc || id === this.activeComposition || (id && !doc.compositions.some((c) => c.id === id))) return;
     this.pause();
-    this.compositionViews.set(this.compositionViewKey, { time: this.#time, zoom: this.zoom });
+    this.compositionViews.set(this.compositionViewKey, { time: this.#time, zoom: this.zoom, graph: { path: this.graphPath, paths: [...this.graphPaths], pinned: [...this.graphPinned] } });
     this.compositionSolo.set(this.compositionViewKey, new Set(this.solo));
     this.activeComposition = id;
     if (id && !this.openCompositions.includes(id)) this.openCompositions = [...this.openCompositions, id];
@@ -142,7 +147,9 @@ export class AppModel {
     this.solo = new Set(this.compositionSolo.get(this.compositionViewKey) ?? []);
     const instance = id ? doc.shots.find((s) => s.comp === id) : undefined;
     this.sel = sx.selectOne(sx.EMPTY, instance ? { kind: 'shot', id: instance.id } : null);
-    this.selectedKeys = []; this.graphPath = null; this.graphPaths.clear();
+    this.selectedKeys = [];
+    // у каждой вкладки свои кривые: вернулся — график тот же
+    this.#setCurves(saved?.graph);
     this.tick(this.#time); this.changed(); this.renderNow();
   }
   /** Выделение: множество (слои, клипы, метки, дорожки, ключи вместе) с активным объектом. */
@@ -231,7 +238,7 @@ export class AppModel {
   /** Выделенный ключ (путь параметра + id) — для таймлайна слоёв и graph editor. */
   /** Выделенные ключи (в «Сцене»). Последний — основной: его кривая в списке, к нему «К ключу». */
   get selectedKeys(): KeyRef[] { return sx.keysOf(this.sel); }
-  set selectedKeys(keys: KeyRef[]) { this.#setSel(sx.setKeys(this.sel, keys)); }
+  set selectedKeys(keys: KeyRef[]) { this.#followKeys(keys); this.#setSel(sx.setKeys(this.sel, keys)); }
   get selectedKey(): KeyRef | null { return this.selectedKeys.at(-1) ?? null; }
   set selectedKey(k: KeyRef | null) { this.selectedKeys = k ? [k] : []; }
   /** Скопированные ключи (Mod+C) — живут, пока открыто окно. */
@@ -240,13 +247,64 @@ export class AppModel {
   /** Параметр, открытый в graph editor. */
   graphPath: string | null = null;
   graphPaths = new Set<string>();
+  /** Кривые, добавленные руками («Добавить кривую», Ctrl/Shift+клик по строке): остаются на графике при смене выделения. */
+  readonly graphPinned = new Set<string>();
+  /** Масштаб значений графика для набора кривых (нет записи — автомасштаб). Живёт, пока открыт проект: график свернули и открыли — вид тот же. */
+  readonly graphFit = new Map<string, [number, number]>();
+  /** График раскрыт внутри нижней панели (под строками ключей). Отдельная панель — своя: `dock.has('graph')`. */
+  graphDock = loadPref<boolean>('graphDock', false);
+  graphDockH = loadPref<number>('graphDockH', 190);
+  setGraphDock(on: boolean) { if (this.graphDock !== on) { this.graphDock = on; savePref('graphDock', on); } this.changed(); }
+  setGraphDockH(h: number, save = true) { this.graphDockH = Math.round(Math.min(900, Math.max(120, h))); if (save) savePref('graphDockH', this.graphDockH); this.changed(); }
+  /** «Фокус Velocity»: график занимает почти всю панель и показывает время выбранного клипа; был ли он открыт до этого. */
+  velocityFocus: { wasOpen: boolean; path: string | null; paths: string[]; pinned: string[] } | null = null;
+  setVelocityFocus(on: boolean) {
+    const was = this.velocityFocus;
+    if (on === !!was) return;
+    if (on) { this.velocityFocus = { wasOpen: this.graphDock, path: this.graphPath, paths: [...this.graphPaths], pinned: [...this.graphPinned] }; this.graphPinned.clear(); this.graphDock = true; }
+    else { this.graphDock = was!.wasOpen; this.velocityFocus = null; this.#setCurves(was!); }
+    this.changed();
+  }
+  closeGraphDock() { if (this.velocityFocus) this.setVelocityFocus(false); this.setGraphDock(false); }
+  #setCurves(g: { path: string | null; paths: string[]; pinned: string[] } | undefined) {
+    this.graphPath = g?.path ?? null; this.graphPaths.clear(); this.graphPinned.clear();
+    for (const p of g?.paths ?? []) this.graphPaths.add(p);
+    for (const p of g?.pinned ?? []) this.graphPinned.add(p);
+  }
+  /** График показывает path; закреплённые руками кривые остаются рядом. */
+  showCurve(path: string) {
+    this.graphPaths.clear();
+    for (const p of this.graphPinned) this.graphPaths.add(p);
+    this.graphPaths.add(path);
+    this.graphPath = path;
+  }
+  /** Кривая from сменилась на to (переключили «Скорость» ↔ Time Remap): график показывает новую на том же месте. */
+  swapCurve(from: string, to: string) {
+    for (const set of [this.graphPaths, this.graphPinned]) if (set.delete(from)) set.add(to);
+    if (this.graphPath === from) this.graphPath = to;
+    this.changed();
+  }
+  /** Кривые идут за выделенными ключами: их параметры видны на графике. Уже показанные кривые не трогаются. */
+  #followKeys(keys: KeyRef[]) {
+    if (!keys.length) return;
+    const paths = [...new Set(keys.map((k) => k.path))], last = paths.at(-1)!;
+    if (paths.some((p) => !this.graphPaths.has(p))) {
+      this.graphPaths.clear();
+      for (const p of [...this.graphPinned, ...paths]) this.graphPaths.add(p);
+    }
+    if (!paths.includes(this.graphPath ?? '')) this.graphPath = last;
+  }
   keyOperation: KeyOperation | null = null;
 
   toggleGraphPath(path: string) {
     if (this.graphPaths.has(path)) {
       this.graphPaths.delete(path);
+      this.graphPinned.delete(path);
       if (this.graphPath === path) this.graphPath = [...this.graphPaths].at(-1) ?? null;
+      if (this.graphPaths.size < 2) this.graphPinned.clear(); // осталась одна кривая — дальше график снова идёт за выбранной строкой
     } else {
+      if (this.graphPath) this.graphPinned.add(this.graphPath);
+      this.graphPinned.add(path);
       this.graphPaths.add(path);
       this.graphPath = path;
     }
@@ -254,7 +312,26 @@ export class AppModel {
   }
   /** Развёрнутые слои на таймлайне сцены. */
   expanded = new Set<string>();
-  /** Graph editor вместо строк ключей. */
+  /** Развёрнутые клипы «Монтажа». Меняет только человек стрелкой: смена выделения раскрытие не трогает. */
+  readonly openClips = new Set<string>();
+  /** Свёрнутые группы, эффекты и слои в строках ключей (id строки из key-tree); остальное раскрыто. */
+  readonly treeClosed = new Set<string>();
+  toggleRow(set: 'expanded' | 'openClips' | 'treeClosed', id: string) { const s = this[set]; if (s.has(id)) s.delete(id); else s.add(id); this.changed(); }
+  /** Строки параметров: только анимированные («Ключи») или все. */
+  treeAll = loadPref<boolean>('treeAll', false);
+  setTreeAll(all: boolean) { this.treeAll = all; savePref('treeAll', all); this.changed(); }
+  /** Эффект, выбранный на таймлайне (путь элемента стека). */
+  pickedFx: string | null = null;
+  /** Выбрать эффект: его карточка в инспекторе раскрыта и отмечена. */
+  pickFx(path: string) {
+    this.pickedFx = path;
+    const m = /^(.*)\/(?:stack|post)\/([^/]+)$/.exec(path);
+    if (m) this.fxOpen.set(`${m[1]}/${m[2]}`, true);
+    this.changed();
+  }
+  /** Ширина колонки имён таймлайна; null — по ширине окна. */
+  namesW = loadPref<number | null>('namesW', null);
+  setNamesW(w: number, save = true) { this.namesW = w; if (save) savePref('namesW', w); this.changed(); }
   /** Палитра Mod+K. */
   paletteOpen = false;
   /** Окно экспорта. */
@@ -475,8 +552,42 @@ export class AppModel {
   }
   /** Открыть панель (или показать, если уже открыта); новую — рядом с подходящей. */
   openPanel(kind: PanelKind, another = false) { this.dock?.open(kind, another); }
-  /** Graph editor открывается своей панелью — для этого параметра (если дан). */
-  openGraph(path?: string) { if (path) { this.graphPath = path; this.graphPaths.add(path); } this.dock?.open('graph'); this.changed(); }
+  /**
+   * Открыть график для параметра (если дан): в отдельной панели, если она уже есть, иначе — внутри нижней панели таймлайна.
+   * Таймлайна в этом пространстве нет — остаётся отдельная панель.
+   */
+  openGraph(path?: string) {
+    if (path) this.showCurve(path);
+    const host = (activeWorkspace(this.workspaces).mode === 'scene' ? ['sceneTimeline', 'timeline'] as const : ['timeline', 'sceneTimeline'] as const).find((k) => this.dock?.has(k));
+    if (this.dock?.has('graph') || !host) { this.dock?.open('graph'); this.changed(); return; }
+    this.dock?.open(host); // вкладка таймлайна могла быть не на виду
+    this.setGraphDock(true);
+  }
+  /** G и кнопка: раскрыть или свернуть график. Открыта отдельная панель — закрыть её. Кривая, масштаб и выделение остаются. */
+  toggleGraph() {
+    if (this.dock?.has('graph')) { this.dock.toggle('graph'); return; }
+    if (this.velocityFocus) return this.setVelocityFocus(false);
+    if (this.graphDock) return this.setGraphDock(false);
+    this.openGraph(this.graphPath ?? this.selectedKey?.path ?? this.#firstCurve() ?? undefined);
+  }
+  /** Вынести график из таймлайна: своей панелью, а если окна панелей доступны — сразу отдельным окном (на другой монитор). */
+  async detachGraph() {
+    if (!this.dock) return;
+    this.closeGraphDock();
+    const id = this.dock.openApart('graph');
+    this.changed();
+    await this.dock.popout(id);
+  }
+  /** Что показать, если кривую ещё не выбирали: первый анимированный параметр выделенного слоя или клипа. */
+  #firstCurve(): string | null {
+    const s = this.selection, doc = this.doc;
+    if (!doc) return null;
+    const layer = s?.kind === 'layer' ? this.layerOf(s) : undefined;
+    if (layer && s?.kind === 'layer') return layerParams(this.layerPath(s.shot, s.id), layer).find((p) => p.keyed)?.path ?? null;
+    if (this.activeComposition) return this.composition?.layers.flatMap((l) => layerParams(this.layerPath('', l.id), l)).find((p) => p.keyed)?.path ?? null;
+    const shot = (s?.kind === 'shot' ? doc.shots.find((x) => x.id === s.id) : undefined) ?? this.shotHere()?.shot;
+    return shot ? clipParams(shot).find((p) => p.keyed)?.path ?? null : null;
+  }
   #focusSaved: unknown | null = null;
   /** «Только вьюпорт»: спрятать все остальные панели; ещё раз — вернуть как было. */
   toggleFocusLayout() {
@@ -486,7 +597,7 @@ export class AppModel {
     this.#focusSaved = d.snapshot();
     for (const id of d.ids()) if (!id.startsWith('viewport')) d.close(id);
   }
-  get graphOpen() { return !!this.dock?.has('graph'); }
+  get graphOpen() { return this.graphDock || !!this.dock?.has('graph'); }
 
   setPreviewQuality(q: PreviewQuality) { this.previewQuality = q; savePref('previewQuality', q); this.changed(); }
   /** Пререндер выделенного шота (или всего клипа) в память — потом играет без рывков. */
@@ -562,7 +673,8 @@ export class AppModel {
     textFonts.onReady = () => { this.cache.clear(); this.renderNow(); this.changed(); };
     this.sel = sx.EMPTY;
     this.graphPath = null;
-    this.graphPaths.clear();
+    this.graphPaths.clear(); this.graphPinned.clear(); this.graphFit.clear();
+    this.expanded.clear(); this.openClips.clear(); this.treeClosed.clear(); this.pickedFx = null; this.velocityFocus = null;
     this.keyOperation = null;
     this.analysis = {};
     this.#time = 0;
@@ -1104,6 +1216,9 @@ export class AppModel {
   #setSel(next: SelectionSet) {
     if (next === this.sel) return;
     this.sel = next;
+    // выбранный эффект остаётся выбранным, пока выделен его слой или клип
+    const fx = this.pickedFx;
+    if (fx && !this.selectedObjects.some((o) => (o.kind === 'shot' ? fx.startsWith(`shots/${o.id}/`) : o.kind === 'layer' && fx.includes(`/layers/${o.id}/`)))) this.pickedFx = null;
     // пока человек держит слои выделенными, Claude их не трогает; выделенный шот (например, чтобы пометить) не блокируется
     this.store?.setEditing(this.selectedLayers.map((l) => l.id));
     this.changed();
@@ -1204,6 +1319,11 @@ export class AppModel {
     this.dragDoc = previewDoc(doc, path, value);
     this.renderNow();
   }
+  /** Команды перетаскивания ключей или ручек, ещё не отправленные: строки таймлайна, график и линия дорожки рисуют их одинаково на ходу. */
+  keyPending: Record<string, unknown>[] | null = null;
+  readonly #keyPendingFns = new Set<() => void>();
+  readonly onKeyPending = (fn: () => void) => { this.#keyPendingFns.add(fn); return () => { this.#keyPendingFns.delete(fn); }; };
+  setKeyPending(cmds: Record<string, unknown>[] | null) { this.keyPending = cmds; for (const fn of this.#keyPendingFns) fn(); }
   endPreview() { if (this.dragDoc) { this.dragDoc = null; this.renderNow(); } }
 
   setView(v: ViewKind) { this.view = v; savePref('panes', this.panes); this.changed(); }

@@ -30,7 +30,7 @@ it('два локальных блока двигаются с Undo и сохр�
   const before=await page.evaluate('window.__frame(2.5,160)');
   await page.getByRole('button',{name:'Открыть композицию 2D сцена'}).click();
   expect(await page.locator('.local-layer-block').count()).toBe(2);
-  await page.locator('.timeline.scene .n-layer',{hasText:'blue'}).click();
+  await page.getByRole('button',{name:/^Развернуть слой .*blue/}).click();
   const diamond = (await page.locator('.timeline.scene .kf').first().boundingBox())!;
   await page.mouse.move(diamond.x+diamond.width/2,diamond.y+diamond.height/2); await page.mouse.down(); await page.mouse.move(diamond.x+diamond.width/2+45,diamond.y+diamond.height/2,{steps:5}); await page.mouse.up();
   expect(await page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.id==='bluelayer').params.opacity.keys[0].time.s")).toBeGreaterThan(0.5);

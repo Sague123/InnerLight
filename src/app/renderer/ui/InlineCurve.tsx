@@ -7,6 +7,9 @@ import { paramRef } from '../params.js';
 import { valueRange } from '../timeline-math.js';
 import { dragTarget, GRAB_RADIUS, niceTicks, pickPoint, tickLabel } from '../graph-math.js';
 import { applyPending } from '../curve-preview.js';
+import { axisStyle, pathColor } from '../fx-colors.js';
+import { useKeyPending } from './key-gestures.js';
+import { useKeyPopover } from './KeyPopover.js';
 
 /** Graph in a shot segment. The timeline owns the time scale and row layout. */
 export function InlineCurve({ model, path, label, start, end, height, locked = false, compact = false }: {
@@ -16,7 +19,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
   const ref = paramRef(doc, path);
   const canvas = useRef<HTMLCanvasElement>(null);
   const plot = useRef<HTMLDivElement>(null);
-  const [pending, setPending] = useState<Record<string, unknown>[] | null>(null);
+  const pending = useKeyPending(model), popover = useKeyPopover(model);
   const [dragRange, setDragRange] = useState<[number, number] | null>(null);
   const param = ref?.param ?? { value: ref?.spec?.default ?? 0, keys: [], behaviors: [], expr: null };
   const preview = applyPending(param, path, pending);
@@ -40,7 +43,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
   const unit = path.endsWith('/params/remap') ? ' с' : path.endsWith('/params/speed') ? '%' : '';
   const ticks = compact ? [] : niceTicks(lo, hi, Math.max(3, Math.floor((height - 16) / 22)));
   const tickStep = ticks.length > 1 ? ticks[1]! - ticks[0]! : undefined;
-  const colors = path.endsWith('/params/speed') ? ['#c36df0', '#FF9F67', '#7BDA9F'] : ['#67A9FF', '#FF9F67', '#7BDA9F'];
+  const base = pathColor(doc, path), colors = comps(param.value).map((_, ci) => axisStyle(base, ci).color);
   useEffect(() => {
     const c = canvas.current;
     if (!c || compact) return;
@@ -86,7 +89,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
     const onMove = (ev: globalThis.PointerEvent) => {
       if (Math.abs(ev.clientX - left) < 2 && Math.abs(ev.clientY - top) < 2 && !last.length) return;
       last = move(ev);
-      setPending(last);
+      model.setKeyPending(last);
       // кривая (pending) и превью во вьюпорте обновляются на ходу, в историю ничего не пишется
       if (last.length) model.previewCommands(last); else model.endPreview();
     };
@@ -94,7 +97,7 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
       node.removeEventListener('pointermove', onMove);
       node.removeEventListener('pointerup', finish);
       node.removeEventListener('lostpointercapture', finish);
-      setPending(null);
+      model.setKeyPending(null);
       setDragRange(null);
       model.endSnap();
       if (event.type === 'pointerup' && last.length) { model.dragDoc = null; model.dispatch(last, reason); } else model.endPreview();
@@ -180,12 +183,13 @@ export function InlineCurve({ model, path, label, start, end, height, locked = f
           if (!isSelected(key.id)) select([{ path, id: key.id }]);
           model.openMenu(e, 'key');
         }}
-        onDoubleClick={(e) => { e.stopPropagation(); model.seek(t); }} />
+        onDoubleClick={(e) => { e.stopPropagation(); model.seek(t); popover.open({ path, id: key.id, anchor: e.currentTarget.getBoundingClientRect(), origin: 0 }); }} />
     )))}
     {!locked && !compact && geoms.map(({ g, ci }) => (
       <span key={`${g.key.key.id}:${g.kind}:${ci}`} className="gh" role="button" aria-label={`Ручка ${g.kind === 'in' ? 'входа' : 'выхода'}`}
         style={{ left: `${x(g.t)}%`, top: y(g.v), borderColor: colors[ci] }}
         onPointerDown={(e) => beginHandle(e, g, ci)} />
     ))}
+    {popover.node}
   </div>;
 }

@@ -19,12 +19,14 @@ const AXES = ['X', 'Y', 'Z', 'W'];
  * Компактная строка над графиком: тип ключа, время, значение, режим ручек. Есть только когда что-то выделено.
  * Тип — кнопка с маленьким меню рядом; клик мимо меню закрывает его и не трогает выделение.
  */
-export function KeyStrip({ model, found, refs, origin = 0, originHint, compact = false }: {
+export function KeyStrip({ model, found, refs, origin = 0, originHint, compact = false, stacked = false }: {
   model: AppModel; found: FoundKey[]; refs: KeyRef[];
   /** Нуль времени в строке: в «Сцене» — начало шота (время локальное), в «Монтаже» — начало монтажной шкалы. */
   origin?: number; originHint?: string;
   /** Тесная панель («Монтаж»): без «К ключу» и «Удалить», короче подписи. */
   compact?: boolean;
+  /** Столбиком с подписями — слева от графика внутри таймлайна. */
+  stacked?: boolean;
 }) {
   const hostDoc = useHostDocument(); // панель может быть в окне на другом мониторе — всплывающее там же
   const doc = model.doc!;
@@ -98,8 +100,10 @@ export function KeyStrip({ model, found, refs, origin = 0, originHint, compact =
     else if (e.key === 'Escape') { setDraft(null); e.currentTarget.blur(); }
   };
 
+  const name = (text: string) => stacked && <span className="ks-l">{text}</span>;
   return (
-    <div className={`key-strip ${compact ? 'compact' : ''}`} role="toolbar" aria-label="Быстрые настройки ключа">
+    <div className={`key-strip ${compact ? 'compact' : ''} ${stacked ? 'stacked' : ''}`} role="toolbar" aria-label="Быстрые настройки ключа">
+      {name('Тип кривой')}
       <span className="type-wrap">
         <button ref={btn} className={`type-btn ${open ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={open} title="Тип ключа — кривая до следующего ключа"
           onClick={toggle}>
@@ -120,10 +124,12 @@ export function KeyStrip({ model, found, refs, origin = 0, originHint, compact =
             ))}
           </div>, hostDoc.body)}
       </span>
+      {name('Время')}
       <input className="strip-field mono" aria-label="Время ключа" title={`${found.length > 1 ? 'Время основного ключа; правка сдвигает всю группу' : 'Время ключа'}: мм:сс.хх${originHint ? ` · ${originHint}` : ''}`}
         value={draft?.field === 'time' ? draft.text : formatTime(primary.t - origin)}
         onFocus={(e) => { setDraft({ field: 'time', text: formatTime(primary.t - origin) }); e.currentTarget.select(); }}
         onChange={(e) => setDraft({ field: 'time', text: e.target.value })} onBlur={commit} onKeyDown={fieldKey} />
+      {n === 1 && name('Значение')}
       {n > 1 && (
         <select className="strip-comp" aria-label="Компонента значения" value={c} onChange={(e) => setCi(Number(e.target.value))}>
           {Array.from({ length: n }, (_, i) => <option key={i} value={i}>{axis(i)}</option>)}
@@ -133,14 +139,15 @@ export function KeyStrip({ model, found, refs, origin = 0, originHint, compact =
         value={draft?.field === 'value' ? draft.text : String(Math.round(val * 10000) / 10000)}
         onFocus={(e) => { setDraft({ field: 'value', text: String(Math.round(val * 10000) / 10000) }); e.currentTarget.select(); }}
         onChange={(e) => setDraft({ field: 'value', text: e.target.value })} onBlur={commit} onKeyDown={fieldKey} />
-      {unit && <span className="quiet small">{unit}</span>}
+      {unit && !stacked && <span className="quiet small">{unit}</span>}
+      {name('Ручки')}
       <select className={`strip-handles ${compact ? 'compact' : ''}`} aria-label="Режим ручек" value={mode} title="Связанные ручки держат кривую гладкой через ключ; независимые двигаются каждая сама по себе (Alt при перетаскивании — разорвать на лету)"
         onChange={(e) => model.dispatch(handleModeCommands(doc, refs, e.target.value === 'independent'), e.target.value === 'independent' ? 'ручки независимы' : 'ручки связаны')}>
         {mode === 'mixed' && <option value="mixed" disabled>Ручки: разные</option>}
         <option value="linked">{compact ? 'Связаны' : 'Ручки: связаны'}</option>
         <option value="independent">{compact ? 'Независимы' : 'Ручки: независимые'}</option>
       </select>
-      <div className="grow" />
+      {!stacked && <div className="grow" />}
       <span className="strip-count" aria-label="Выбрано ключей">Выбрано: {found.length}</span>
       {!compact && <>
         <button className="ghost" onClick={() => model.seek(primary.t)}>К ключу</button>
