@@ -111,14 +111,23 @@ export function removeFont(m: AppModel, font: string, replace?: string): boolean
 }
 
 export interface FontIssue { id: string; family: string; state: Exclude<FontState, 'ok' | 'loading'>; uses: number }
+/** Использованные шрифты с числом текстов: пересчёт только после правки документа (окно перерисовывается намного чаще). */
+let used: { store: unknown; seq: number; list: { id: string; uses: number }[] } | null = null;
+function usage(m: AppModel): { id: string; uses: number }[] {
+  if (used?.store !== m.store || used?.seq !== m.store!.seq) {
+    const doc = m.doc!;
+    used = { store: m.store, seq: m.store!.seq, list: [...usedFonts(doc)].map((id) => ({ id, uses: new Set(fontUses(doc, id).map((u) => `${u.owner}/${u.layer}`)).size })) };
+  }
+  return used.list;
+}
 /** Шрифты, которыми набраны тексты, но показать их нечем (или на машине другая версия). */
 export function fontIssues(m: AppModel): FontIssue[] {
   const doc = m.doc;
   if (!doc) return [];
   textFonts.sync(doc);
-  return [...usedFonts(doc)].flatMap((id) => {
+  return usage(m).flatMap(({ id, uses }) => {
     const state = textFonts.state(doc, id);
-    return state === 'ok' || state === 'loading' ? [] : [{ id, family: fontName(doc, id), state, uses: new Set(fontUses(doc, id).map((u) => `${u.owner}/${u.layer}`)).size }];
+    return state === 'ok' || state === 'loading' ? [] : [{ id, family: fontName(doc, id), state, uses }];
   });
 }
 /** Использованные шрифты, которых нет в папке проекта: вместе с ней они не переедут. */

@@ -128,7 +128,9 @@ export function Library({ model }: { model: AppModel }) {
   const [q, setQ] = useState('');
   const [cat, setCat] = useState<Cat | null>(loadPref<Cat | null>('libraryCat', null));
   const pick = (c: Cat | null) => { setCat(c); savePref('libraryCat', c); };
-  const shown = TILES.filter((t) => (q ? tileMatches(t, q) : !cat || t.cat === cat));
+  const shown = TILES.filter((t) => (q ? tileMatches(t, q) : !cat || t.cat === cat))
+    // пресеты текста — после обычных плиток: Enter в поиске запускает то же, что и раньше
+    .sort((a, b) => Number(!!a.preset) - Number(!!b.preset));
   return (
     <div>
       <h3>Библиотека</h3>

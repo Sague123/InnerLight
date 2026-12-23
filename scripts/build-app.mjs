@@ -1,6 +1,6 @@
 // Сборка приложения: основной процесс и preload — esbuild (CJS для Electron), окно — Vite.
 import { build } from 'esbuild';
-import { rm } from 'node:fs/promises';
+import { cp, mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { build as vite } from 'vite';
 
@@ -14,4 +14,8 @@ await build({ ...common, entryPoints: [path.join(root, 'src/app/main/main.ts')],
 await build({ ...common, entryPoints: [path.join(root, 'src/app/preload/preload.ts')], outfile: path.join(out, 'preload.cjs') });
 await build({ ...common, entryPoints: [path.join(root, 'src/app/preload/popout-preload.ts')], outfile: path.join(out, 'popout-preload.cjs') });
 await vite({ configFile: path.join(root, 'vite.config.ts'), logLevel: 'warn', build: { sourcemap: dev } });
+// встроенные шрифты распространяются вместе с текстом своей лицензии (OFL)
+const fonts = path.join(root, 'src/app/renderer/font-files'), licenses = path.join(out, 'licenses');
+await mkdir(licenses, { recursive: true });
+for (const f of (await readdir(fonts)).filter((x) => x.startsWith('OFL-'))) await cp(path.join(fonts, f), path.join(licenses, f));
 console.log('собрано → dist/app');

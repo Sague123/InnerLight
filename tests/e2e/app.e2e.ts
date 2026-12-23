@@ -194,7 +194,7 @@ describe('приложение', () => {
     await page.getByRole('button', { name: 'Переходы', exact: true }).click();
     expect((await names()).every((n) => n.startsWith('Переход'))).toBe(true);
     await page.getByRole('searchbox', { name: 'Поиск в библиотеке' }).fill('бочк');
-    expect(await names()).toEqual(['Реакция на бочку', 'Искры на бочку']);
+    expect(await names()).toEqual(['Реакция на бочку', 'Искры на бочку', 'Волна от бочки']);
     await page.getByRole('searchbox', { name: 'Поиск в библиотеке' }).fill('kick');
     expect(await names()).toContain('Реакция на бочку');
     await page.getByRole('button', { name: 'Все', exact: true }).click();
