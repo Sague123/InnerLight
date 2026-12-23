@@ -32,7 +32,14 @@ export interface ExportSpec {
   audio: AudioInput[];
   /** Качество H.264 (меньше — лучше), по умолчанию 16. */
   crf?: number;
+  /**
+   * Потоки кодировщика H.264: по умолчанию X264_THREADS; 1 — эталон (для сверок). Число задано явно, а не по ядрам:
+   * при одном и том же числе x264 даёт один и тот же файл на любой машине с любым числом ядер.
+   */
+  x264Threads?: number;
 }
+
+export const X264_THREADS = 4;
 
 /**
  * Клипы для сведения: с файлом и слышимые (клип и его дорожка не заглушены); пути — внутри папки проекта.
@@ -91,7 +98,7 @@ export function ffmpegArgs(s: ExportSpec): string[] {
     a.push('-map', '[vout]');
     if (hasAudio) a.push('-map', '[aout]');
     a.push('-c:v', 'libx264', '-preset', 'medium', '-crf', String(s.crf ?? 16), '-pix_fmt', 'yuv420p',
-      '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-x264-params', 'threads=1');
+      '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-x264-params', `threads=${s.x264Threads ?? X264_THREADS}`);
     if (hasAudio) a.push('-c:a', 'aac', '-b:a', '320k');
     a.push('-t', dur.toFixed(6), '-movflags', '+faststart', ...exact, s.out);
   } else if (s.format === 'prores') {
