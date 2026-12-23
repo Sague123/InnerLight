@@ -1,0 +1,190 @@
+{
+  "format": 1,
+  "label": "before-gpuloss",
+  "profile": "smoke",
+  "settings": {
+    "w": 640,
+    "h": 360,
+    "fps": 60,
+    "takeFps": 120,
+    "takeDistinct": 4,
+    "particleRate": 1000,
+    "segment": 1,
+    "seeks": 3,
+    "steps": 4,
+    "soakMin": 0.4,
+    "reopen": 1,
+    "cycles": 2,
+    "exportSeconds": 0.25
+  },
+  "phases": [
+    "gpuloss"
+  ],
+  "gl": "swiftshader",
+  "window": "1920x1200",
+  "mb": 1,
+  "scenario": {
+    "version": 3,
+    "fingerprint": "ba2b52c622ae3cb1",
+    "duration": 7,
+    "segments": [
+      {
+        "id": "video",
+        "title": "Видео со звуком",
+        "a": 0,
+        "b": 1
+      },
+      {
+        "id": "timewarp",
+        "title": "Ramp / реверс / стоп-кадр",
+        "a": 1,
+        "b": 2
+      },
+      {
+        "id": "nested",
+        "title": "Вложенные композиции, 6 копий видео",
+        "a": 2,
+        "b": 3
+      },
+      {
+        "id": "fx",
+        "title": "Эффекты, кеинг, эхо, 3D-текст",
+        "a": 3,
+        "b": 4
+      },
+      {
+        "id": "particles",
+        "title": "Частицы",
+        "a": 4,
+        "b": 5
+      },
+      {
+        "id": "hlae",
+        "title": "HLAE-запись: 3 прохода TGA + глубина EXR",
+        "a": 5,
+        "b": 6
+      },
+      {
+        "id": "combined",
+        "title": "Всё сразу на трёх дорожках",
+        "a": 6,
+        "b": 7
+      }
+    ],
+    "generateMs": 13
+  },
+  "harness": {
+    "commit": "d80ff9f",
+    "node": "v22.24.0"
+  },
+  "target": {
+    "exe": null,
+    "root": "/tmp/claude-0/s/172436811783/scratchpad/before",
+    "commit": "0820790",
+    "dirty": false,
+    "asar": null
+  },
+  "startedAt": "2026-12-23T13:42:53.597Z",
+  "failures": [
+    "холодное открытие (без cache/: прокси видео и звук строятся заново): page.waitForFunction: Target page, context or browser has been closed"
+  ],
+  "errors": [
+    "console: Loading the font 'data:…' violates the following Content Security Policy directive: \"default-src 'self'\". Note that 'font-src' was not explicitly set, so 'default-src' is used as a fallback. The action has been blocked."
+  ],
+  "segments": {
+    "video": {},
+    "timewarp": {},
+    "nested": {},
+    "fx": {},
+    "particles": {},
+    "hlae": {},
+    "combined": {}
+  },
+  "canvas": {
+    "w": 640,
+    "h": 360
+  },
+  "machine": {
+    "platform": "linux",
+    "arch": "x64",
+    "osRelease": "Linux 6.18.44-fc-v5705",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cores": 4,
+    "ramGB": 16,
+    "gpu": "0:0",
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "features": {
+      "2d_canvas": "enabled",
+      "direct_rendering_display_compositor": "disabled_off_ok",
+      "gpu_compositing": "enabled",
+      "multiple_raster_threads": "enabled_on",
+      "opengl": "enabled_on",
+      "rasterization": "enabled",
+      "raw_draw": "disabled_off_ok",
+      "skia_graphite": "disabled_off",
+      "trees_in_viz": "disabled_off",
+      "video_decode": "enabled",
+      "video_encode": "disabled_software",
+      "vulkan": "disabled_off",
+      "webgl": "enabled",
+      "webgpu": "unavailable_software",
+      "webgpu_on_vk_via_gl_interop": "disabled_off",
+      "webnn": "disabled_off"
+    },
+    "software": true,
+    "electron": "45.7.0",
+    "chrome": "156.0.8078.129",
+    "appVersion": "0.7.1",
+    "displayHz": null,
+    "onBattery": null,
+    "translated": false
+  },
+  "open": {
+    "warm": {
+      "launchMs": 9138,
+      "mediaMs": 2,
+      "frameMs": 11,
+      "errors": []
+    }
+  },
+  "memoryIdle": {
+    "treeMB": 1020,
+    "rendererMB": 300,
+    "gpuMB": 255,
+    "mainMB": 211,
+    "ffmpegMB": 0,
+    "processes": 7,
+    "jsHeapMB": 49,
+    "textureMB": 0,
+    "texturePeakMB": 0,
+    "textureCount": 0,
+    "renderbufferMB": 0,
+    "renderbufferPeakMB": 0,
+    "prerenderMB": 0,
+    "videoCacheMB": 2,
+    "seqCacheMB": 0,
+    "decoders": 1,
+    "contextLost": 0,
+    "lostLog": []
+  },
+  "contextLoss": {
+    "prerender": {
+      "wanted": 60,
+      "cached": 60,
+      "black": 60,
+      "before": 126,
+      "afterClearingCache": 126,
+      "messages": []
+    },
+    "export": {
+      "contextFound": true,
+      "lostAtFrame": 16,
+      "total": 60,
+      "reportedOk": true,
+      "error": null,
+      "frames": 60,
+      "frozen": 44
+    }
+  },
+  "finishedAt": "2026-12-23T13:43:26.509Z"
+}
