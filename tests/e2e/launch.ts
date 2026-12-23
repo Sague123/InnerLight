@@ -21,10 +21,23 @@ export async function launch(projectDir: string, userDataOrArgs?: string | strin
     // чистые настройки окна на каждый запуск: раскладка и окна, сохранённые прошлым прогоном, не мешают
     env: { ...process.env, INNERLIGHT_OPEN: projectDir, INNERLIGHT_USER_DATA: userData ?? mkdtempSync(path.join(os.tmpdir(), 'innerlight-ud-')) },
   });
-  const page = await app.firstWindow();
+  // главное окно — app://innerlight/index.html (при первом запуске после обновления бывает короткое скрытое окно переноса настроек)
+  const page = await mainWindow(app);
   page.on('pageerror', (e) => console.error('[окно]', e.message));
   await page.waitForSelector('.app', { timeout: 30000 });
   return { app, page };
+}
+
+/** Главное окно приложения: не окно панели и не служебное. */
+export async function mainWindow(app: ElectronApplication, ms = 30000): Promise<Page> {
+  const isMain = (p: Page) => /\/index\.html$/.test(p.url());
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const found = app.windows().find((p) => !p.isClosed() && isMain(p));
+    if (found) return found;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('главное окно не открылось');
 }
 
 /** Есть ли WebGL в окне (на виртуальных машинах CI его может не быть). */

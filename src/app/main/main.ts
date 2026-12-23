@@ -9,13 +9,18 @@ import { PrefsStore } from '../../node/prefs.js';
 import { appendJournal, openProject, PROJECT_FILE, saveProject } from '../../node/project-file.js';
 import { registerClaudeIpc } from './claude.js';
 import { cancelExport, parseExportArgs, registerExportIpc, runExport, type ExportRequest } from './export.js';
-import { allowDoc, readable, registerMediaIpc, registerMediaScheme } from './media.js';
+import { allowDoc, readable, registerMediaIpc } from './media.js';
 import { registerHlaeIpc } from './hlae.js';
+import { appUrl, guardWindows, handleAppScheme, registerSchemes, SECURE_PREFS } from './app-scheme.js';
+import { migrateLocalStorage } from './storage-migrate.js';
 
-registerMediaScheme();
+// app:// (окно) и ilmedia:// (видео) — одним вызовом, до готовности приложения
+registerSchemes();
 
 const PRELOAD = () => path.join(__dirname, 'preload.cjs');
-const EXPORT_PAGE = () => path.join(__dirname, 'renderer', 'export.html');
+const RENDERER = () => path.join(__dirname, 'renderer');
+const EXPORT_PAGE = () => appUrl('export.html');
+const BG = '#16171A';
 
 /**
  * Основной процесс: окно, диалоги, файлы проекта. Документ живёт в окне (renderer),
@@ -24,6 +29,8 @@ const EXPORT_PAGE = () => path.join(__dirname, 'renderer', 'export.html');
 
 const isMac = process.platform === 'darwin';
 let win: BrowserWindow | null = null;
+/** Окна панелей, вынесенных из дока главного окна. */
+let windows: ReturnType<typeof guardWindows> | null = null;
 // своя папка настроек (раскладка, недавние проекты) — для тестов, чтобы прогоны не зависели друг от друга
 if (process.env.INNERLIGHT_USER_DATA) app.setPath('userData', process.env.INNERLIGHT_USER_DATA);
 
@@ -54,7 +61,17 @@ function registerIpc() {
   ipcMain.on('prefs:read', (e) => { e.returnValue = userPrefs().all; });
   ipcMain.handle('prefs:set', (_e, key: string, value: unknown) => userPrefs().set(String(key), value));
   ipcMain.on('edit:native', (e, cmd: string) => {
-    if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') e.sender[cmd]();
+    // правка текста — в том окне, где фокус: главное или окно панели (оба — наши, других окон с этой страницей нет)
+    const focused = BrowserWindow.getFocusedWindow();
+    const target = focused && windows?.children().includes(focused) ? focused.webContents : e.sender;
+    if (cmd === 'cut' || cmd === 'copy' || cmd === 'paste' || cmd === 'selectAll') target[cmd]();
+  });
+  // диалог открыт из окна панели: поднять главное окно (диалоги живут в нём). Только по просьбе самого главного окна.
+  ipcMain.on('window:focusMain', (e) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents) return;
+    if (win.isMinimized()) win.restore();
+    if (!win.isVisible()) win.show();
+    win.focus();
   });
   // настройки выбраны в окне «Новый проект»; dir — только для автотестов (без диалога сохранения)
   ipcMain.handle('project:new', async (_e, setup?: Partial<ProjectSetup>, given?: string) => {
@@ -142,21 +159,15 @@ function createWindow() {
     height: 900,
     minWidth: 1024,
     minHeight: 640,
-    backgroundColor: '#16171A',
+    backgroundColor: BG,
     title: 'InnerLight',
     show: false,
-    webPreferences: {
-      preload: PRELOAD(),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
+    webPreferences: { preload: PRELOAD(), ...SECURE_PREFS },
   });
   win.once('ready-to-show', () => win?.show());
-  // внешние ссылки — в браузере, не в окне приложения
-  win.webContents.setWindowOpenHandler(({ url }) => { void shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
-  void win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // внешние ссылки — в браузере; отдельным окном ОС открывается только панель dockview нашего origin
+  windows = guardWindows(win, { backgroundColor: BG, popoutPreload: path.join(__dirname, 'popout-preload.cjs') });
+  void win.loadURL(appUrl('index.html'));
   win.on('closed', () => { win = null; });
 }
 
@@ -197,8 +208,10 @@ function buildMenu() {
 }
 
 const headless = parseExportArgs(process.argv);
+let starting = false;
 
 void app.whenReady().then(async () => {
+  handleAppScheme(RENDERER());
   registerIpc();
   if (headless) {
     // экспорт без окна: прогресс — в stdout, код выхода — результат
@@ -217,8 +230,13 @@ void app.whenReady().then(async () => {
     return;
   }
   buildMenu();
+  // настройки окна из localStorage жили у origin file:// — один раз переносим их в app://innerlight
+  // (скрытое окно переноса закрывается раньше, чем открыто главное, — это не «все окна закрыты»)
+  starting = true;
+  await migrateLocalStorage(userPrefs(), RENDERER()).catch(() => undefined);
   createWindow();
+  starting = false;
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 
-app.on('window-all-closed', () => { if (!isMac && !headless) app.quit(); });
+app.on('window-all-closed', () => { if (!isMac && !headless && !starting) app.quit(); });

@@ -4,6 +4,7 @@ import { ClaudeSession } from './claude/session.js';
 import { frameBase64 } from './claude/snapshot.js';
 import { AppModel } from './model.js';
 import { App } from './ui/App.js';
+import { openWindows } from './host-windows.js';
 
 const model = new AppModel(window.innerlight);
 model.claude = new ClaudeSession(model);
@@ -11,5 +12,7 @@ model.claude = new ClaudeSession(model);
 (window as unknown as { __innerlight: AppModel }).__innerlight = model;
 // кадр как в экспорте (все видимые дорожки сведены) — PNG base64; для кадровых автотестов
 (window as unknown as { __frame: (t: number, w?: number) => Promise<string> }).__frame = (t, w) => frameBase64(model.doc!, model.project?.dir ?? null, t, w);
+// окна панелей, вынесенных из дока (для автотестов)
+(window as unknown as { __innerlightWindows: () => Window[] }).__innerlightWindows = openWindows;
 window.addEventListener('beforeunload', () => { void model.flush(); });
 void fontsReady().then(() => createRoot(document.getElementById('root')!).render(<App model={model} />));

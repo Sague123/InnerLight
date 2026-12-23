@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useHostDocument } from './DockWindows.js';
 import { listSpecs, type NodeKind } from '../../../core/registry.js';
 import { tileMatches } from './Library.js';
+import { allWindows, winOf } from '../host-windows.js';
 
 export interface PickItem { value: string; label: string; group: string; note?: string; words?: string }
 
@@ -44,6 +46,7 @@ export function Picker({ label, text, items, onPick, className, align, footer }:
   /** Строка внизу панели (например, «Превью и пресеты…»); получает функцию закрытия. */
   footer?: (close: () => void) => React.ReactNode;
 }) {
+  const hostDoc = useHostDocument(); // панель может быть в окне на другом мониторе — всплывающее там же
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [hi, setHi] = useState(0);
@@ -52,6 +55,7 @@ export function Picker({ label, text, items, onPick, className, align, footer }:
   /** Список — поверх всего окна (панели с прокруткой его бы обрезали): под кнопкой, а если внизу тесно — над ней. */
   const toggle = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const { innerWidth, innerHeight } = winOf(e.currentTarget as HTMLElement); // окно, где кнопка (может быть окном панели)
     const left = Math.max(8, Math.min(align === 'right' ? r.right - 250 : r.left, innerWidth - 258));
     setPos(innerHeight - r.bottom > 300 ? { left, top: r.bottom + 4 } : { left, bottom: innerHeight - r.top + 4 });
     setOpen(!open); setHi(0);
@@ -59,8 +63,8 @@ export function Picker({ label, text, items, onPick, className, align, footer }:
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => { const t = e.target as Node; if (!box.current?.contains(t) && !pop.current?.contains(t)) setOpen(false); };
-    window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
+    allWindows.addEventListener('mousedown', close);
+    return () => allWindows.removeEventListener('mousedown', close);
   }, [open]);
   const shown = items.filter((i) => !q || tileMatches({ name: i.label, mark: i.value, words: i.words ?? '' }, q));
   const groups = [...new Set(shown.map((i) => i.group))];
@@ -97,7 +101,7 @@ export function Picker({ label, text, items, onPick, className, align, footer }:
           </div>
           {footer && <div className="picker-foot">{footer(() => setOpen(false))}</div>}
         </div>,
-        document.body,
+        hostDoc.body,
       )}
     </div>
   );

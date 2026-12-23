@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useHostDocument } from './DockWindows.js';
 import { Icon } from './Icons.js';
 import { clipSpan } from '../../../core/audio.js';
 import type { AudioClipT, AudioTrackT, ProjectDoc, ShotT, VideoTrackT } from '../../../core/schema.js';
@@ -22,6 +23,7 @@ import { SnapGuide } from './SnapGuide.js';
 import { Playhead, syncPlayhead } from './PlayheadTime.js';
 import { HeadTools } from './TimelineHead.js';
 import { useWheelZoom, ZoomMenu } from './Zoom.js';
+import { allWindows, winOf } from '../host-windows.js';
 
 type Band = 'kick' | 'bass' | 'snare' | 'hat';
 interface Row { id: string; name: string; h: number; atrack?: AudioTrackT; band?: Band; vtrack?: VideoTrackT }
@@ -93,6 +95,7 @@ function clipCurves(shot: ShotT) {
 }
 
 export function Timeline({ model }: { model: AppModel }) {
+  const hostDoc = useHostDocument(); // панель может быть в окне на другом мониторе — всплывающее там же
   useModel(model);
   const doc = model.doc!;
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
@@ -125,7 +128,7 @@ export function Timeline({ model }: { model: AppModel }) {
     if (!sc || !focusClip) return;
     const f = fitSpan([focusClip.start, focusClip.end], sc.clientWidth);
     model.zoom = f.zoom; model.changed();
-    requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; model.emitView(); });
+    winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; model.emitView(); });
   };
   fitClipRef.current = fitClip;
   // шапка показывает и меняет видимую область этого таймлайна; сам документ она не трогает
@@ -134,10 +137,10 @@ export function Timeline({ model }: { model: AppModel }) {
     const get = (): [number, number] => [sc.scrollLeft / model.zoom, (sc.scrollLeft + sc.clientWidth) / model.zoom];
     model.views.montage = {
       get,
-      set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); },
+      set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); },
       fitClip: () => fitClipRef.current(),
       canFitClip: () => !!focusClipRef.current,
-      fitAll: () => { model.zoom = clampZoom((sc.clientWidth - 20) / model.doc!.comp.duration); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = 0; model.emitView(); }); },
+      fitAll: () => { model.zoom = clampZoom((sc.clientWidth - 20) / model.doc!.comp.duration); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = 0; model.emitView(); }); },
     };
     const emit = () => model.emitView();
     sc.addEventListener('scroll', emit);
@@ -168,8 +171,8 @@ export function Timeline({ model }: { model: AppModel }) {
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.stopImmediatePropagation(); setFocused(false); }
     };
-    window.addEventListener('keydown', escape, true);
-    return () => window.removeEventListener('keydown', escape, true);
+    allWindows.addEventListener('keydown', escape, true);
+    return () => allWindows.removeEventListener('keydown', escape, true);
   }, [focused]);
   const [foldedCurves, setFoldedCurves] = useState<ReadonlySet<string>>(new Set());
   const [groups, setGroups] = useState({ main: true, effects: true });
@@ -189,8 +192,8 @@ export function Timeline({ model }: { model: AppModel }) {
     if (!more) return;
     const close = (e: Event) => { if (!(e.target as Element | null)?.closest?.('.track-more')) setMore(null); };
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); setMore(null); } };
-    window.addEventListener('mousedown', close, true); window.addEventListener('keydown', esc, true);
-    return () => { window.removeEventListener('mousedown', close, true); window.removeEventListener('keydown', esc, true); };
+    allWindows.addEventListener('mousedown', close, true); allWindows.addEventListener('keydown', esc, true);
+    return () => { allWindows.removeEventListener('mousedown', close, true); allWindows.removeEventListener('keydown', esc, true); };
   }, [more]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   /** Группы и графики — только у выбранного клипа. */
@@ -432,9 +435,9 @@ export function Timeline({ model }: { model: AppModel }) {
   const scrub = (e: React.MouseEvent) => {
     seekAt(e);
     const move = (ev: MouseEvent) => seekAt(ev as unknown as React.MouseEvent);
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    const up = () => { allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up); };
+    allWindows.addEventListener('mousemove', move);
+    allWindows.addEventListener('mouseup', up);
   };
 
   const tc = timeContext(doc);
@@ -458,9 +461,9 @@ export function Timeline({ model }: { model: AppModel }) {
       cur = Math.max(0, model.snapAt(raw, { free: ev.shiftKey, division, ...(exclude ? { exclude } : {}) }));
       setDrag({ t: cur });
     };
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setDrag(null); model.endSnap(); if (Math.abs(cur - from) > 1e-6) onDone(cur); };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    const up = () => { allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up); setDrag(null); model.endSnap(); if (Math.abs(cur - from) > 1e-6) onDone(cur); };
+    allWindows.addEventListener('mousemove', move);
+    allWindows.addEventListener('mouseup', up);
   };
   /** Дорожка ударов: клик — добавить, тянуть — сдвинуть, Alt+клик / правый клик — удалить. */
   const editOnsets = (e: React.MouseEvent, at: AudioTrackT, band: Band) => {
@@ -491,13 +494,13 @@ export function Timeline({ model }: { model: AppModel }) {
       setOnsetEdit({ clip: tr.id, band, index: near, t: cur });
     };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up);
       setOnsetEdit(null);
       if (moved) save(on.map((o, i) => (i === near ? cur : o)), `сдвиг удара (${BAND[band][0].toLowerCase()})`);
       else model.seek(on[near]! + tr.offset);
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    allWindows.addEventListener('mousemove', move);
+    allWindows.addEventListener('mouseup', up);
   };
   /** Шот целиком: тянуть за середину. Снап к восьмым (Shift — без), соседи меняются местами; Alt — ключи остаются на месте. */
   const moveShot = (e: React.MouseEvent, id: string, start: number) => {
@@ -532,7 +535,7 @@ export function Timeline({ model }: { model: AppModel }) {
       setShotTrack(track !== own.track ? { id, track } : null);
     };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up);
       model.endSnap();
       setArrange(null);
       setShotTrack(null);
@@ -546,8 +549,8 @@ export function Timeline({ model }: { model: AppModel }) {
       });
       model.dispatch(cmds, moved ? 'шот на другую дорожку' : res.length > 1 ? 'перестановка шотов' : 'сдвиг шота');
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    allWindows.addEventListener('mousemove', move);
+    allWindows.addEventListener('mouseup', up);
   };
   /** Видеодорожка под курсором (по высоте) — куда перенести шот. */
   const vtrackAtY = (clientY: number): string | null => {
@@ -573,9 +576,9 @@ export function Timeline({ model }: { model: AppModel }) {
       moved = true;
       move(ev.clientX - x0, ev);
     };
-    const u = () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', u); setClipPrev(null); model.endSnap(); up(moved); };
-    window.addEventListener('mousemove', mv);
-    window.addEventListener('mouseup', u);
+    const u = () => { allWindows.removeEventListener('mousemove', mv); allWindows.removeEventListener('mouseup', u); setClipPrev(null); model.endSnap(); up(moved); };
+    allWindows.addEventListener('mousemove', mv);
+    allWindows.addEventListener('mouseup', u);
   };
   const base = (c: AudioClipT): ClipPreview => ({ id: c.id, track: c.track, offset: c.offset, in: c.in, dur: c.dur, fadeIn: c.fadeIn, fadeOut: c.fadeOut });
   /** Аудиоклип целиком: по времени (снап к ½ доли, Shift — без) и между дорожками; клик — выделить и встать плейхедом. */
@@ -661,7 +664,7 @@ export function Timeline({ model }: { model: AppModel }) {
             <option value="">Линия параметра: нет</option>
             {[...opts].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>}
-        </div>, document.body);
+        </div>, hostDoc.body);
       })()}
       <div className="body" style={{ gridTemplateColumns: `${TOOLS_W}px ${namesW}px minmax(0, 1fr)` }}>
         <ToolStrip model={model} />

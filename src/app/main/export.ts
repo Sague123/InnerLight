@@ -11,6 +11,7 @@ import { exportExt, FrameSink, resolveFfmpeg, type ExportFormat } from '../../no
 import { exportAudio } from '../../node/media.js';
 import { loadProject } from '../../node/project-file.js';
 import { allowDoc, closeFrameReaders } from './media.js';
+import { SECURE_PREFS } from './app-scheme.js';
 
 export interface ExportRequest {
   dir: string;
@@ -81,12 +82,14 @@ export async function runExport(req: ExportRequest, preload: string, page: strin
   const sink = await FrameSink.open({ format: req.format, out: path.resolve(req.out), width: job.w, height: job.h, fps: job.fps, frames: job.frames, audio }, resolveFfmpeg());
   const win = new BrowserWindow({
     show: false, width: 400, height: 300, paintWhenInitiallyHidden: true,
-    webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+    webPreferences: { preload, ...SECURE_PREFS, backgroundThrottling: false },
   });
   return new Promise<void>((resolve, reject) => {
     current = { job, sink, win, onProgress, resolve, reject, cancelled: false };
     win.webContents.on('render-process-gone', (_e, d) => { if (current?.win === win) { current = null; void sink.abort(); reject(new Error(`окно экспорта упало: ${d.reason}`)); } });
-    void win.loadFile(page);
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', (e) => e.preventDefault());
+    void win.loadURL(page);
   });
 }
 

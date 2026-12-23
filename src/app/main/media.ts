@@ -44,10 +44,11 @@ async function take(dir: string, src: string, mode: FileMode): Promise<string> {
 }
 
 const SCHEME = 'ilmedia';
-/** До готовности приложения: своя схема для потокового видео (прокси) с перемоткой. */
-export function registerMediaScheme() {
-  protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
-}
+/**
+ * Своя схема для потокового видео (прокси) с перемоткой. Регистрируется вместе со схемой окна app://
+ * одним вызовом registerSchemesAsPrivileged (см. app-scheme.ts): второй вызов затёр бы первый.
+ */
+export const MEDIA_SCHEME_PRIVILEGES: Electron.CustomScheme = { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } };
 const urlOf = (abs: string) => `${SCHEME}://f/${Buffer.from(abs, 'utf8').toString('base64url')}`;
 
 const readers = new FrameReaderPool();

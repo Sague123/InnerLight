@@ -21,6 +21,7 @@ import { Playhead, syncPlayhead } from './PlayheadTime.js';
 import { HeadTools } from './TimelineHead.js';
 import { useWheelZoom, ZoomMenu } from './Zoom.js';
 import { KeyStrip } from './KeyStrip.js';
+import { allWindows, winOf } from '../host-windows.js';
 
 interface Row { id: string; kind: 'ruler' | 'layer' | 'param' | 'hint' | 'sound'; sound?: LocalAudioT; h: number; label: string; layer?: LayerT; path?: string; param?: ParamT; spec?: ParamSpec }
 
@@ -70,7 +71,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   useEffect(() => {
     const sc = scroller.current; if (!sc || graph) return;
     const get = (): [number, number] => [sc.scrollLeft / model.zoom, (sc.scrollLeft + sc.clientWidth) / model.zoom];
-    model.views.scene = { get, set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); } };
+    model.views.scene = { get, set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); } };
     const emit = () => model.emitView();
     sc.addEventListener('scroll', emit);
     const ro = new ResizeObserver(emit); ro.observe(sc);
@@ -126,11 +127,11 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
       setLayerPreview({ id: layer.id, ...next });
     };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setLayerPreview(null);
+      allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up); setLayerPreview(null);
       const start = Math.round(next.start * 10000) / 10000, end = Math.round(next.end * 10000) / 10000;
       if (Math.abs(start - original.start) > 0.0001 || Math.abs(end - original.end) > 0.0001) model.dispatch([edge === 'move' ? { type: 'move_local_layer', comp: comp.id, layer: layer.id, delta: Math.round((start - original.start) * 10000) / 10000 } : { type: 'set_local_layer_range', comp: comp.id, layer: layer.id, start, end }], edge === 'move' ? 'переместить слой' : 'подрезать слой');
     };
-    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    allWindows.addEventListener('mousemove', move); allWindows.addEventListener('mouseup', up);
   };
   /** Звук композиции двигают за полоску; связанный с видео едет вместе с его слоем. */
   const dragSound = (e: React.MouseEvent, a: LocalAudioT) => {
@@ -140,11 +141,11 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     const from = e.clientX, at = (ev: MouseEvent) => Math.max(-a.in, Math.min(comp.duration - a.in - 1 / comp.fps, a.offset + (ev.clientX - from) / model.zoom));
     const move = (ev: MouseEvent) => setSoundPreview({ id: a.id, offset: at(ev) });
     const up = (ev: MouseEvent) => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); setSoundPreview(null);
+      allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up); setSoundPreview(null);
       const offset = Math.round(at(ev) * 10000) / 10000;
       if (Math.abs(offset - a.offset) > 0.0001) model.dispatch([{ type: 'set_local_audio', comp: comp.id, clip: a.id, offset }], 'сдвиг звука композиции');
     };
-    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+    allWindows.addEventListener('mousemove', move); allWindows.addEventListener('mouseup', up);
   };
   const span = shot ? [resolveTime(tc, shot.start), resolveTime(tc, shot.end)] as const : null;
   const selected = new Set(model.selectedKeys.map((k) => kid(k.path, k.id)));
@@ -323,9 +324,9 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
   const scrub = (e: React.MouseEvent) => {
     model.seek(timeAt(e.clientX));
     const move = (ev: MouseEvent) => model.seek(timeAt(ev.clientX));
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    const up = () => { allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up); };
+    allWindows.addEventListener('mousemove', move);
+    allWindows.addEventListener('mouseup', up);
   };
   /** Куда прилипнет время: метки, края шотов и клипов, другие ключи шота, плейхед, отрезок — иначе шестнадцатые доли. */
   const snap = (t: number, free: boolean, o: { offsets?: number[]; exclude?: SnapExclude } = {}) => model.snapAt(t, { free, division: 4, keys: shot?.id ?? null, ...o });
@@ -337,14 +338,14 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     // пока тянут: кривая (pending) и превью во вьюпорте без записи в историю
     const move = (ev: MouseEvent) => { last = onMove(ev); setPending(last); if (last?.length) model.previewCommands(last); else model.endPreview(); };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up);
       model.endSnap();
       setPending(null);
       setDragRange(null);
       if (last?.length) { model.dragDoc = null; model.dispatch(last, label); } else model.endPreview();
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    allWindows.addEventListener('mousemove', move);
+    allWindows.addEventListener('mouseup', up);
   };
 
   /**
@@ -405,7 +406,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     let b = { x0: p0.px, y0: p0.py, x1: p0.px, y1: p0.py };
     const move = (ev: MouseEvent) => { const p = at(ev); b = { ...b, x1: p.px, y1: p.py }; setBox(b); };
     const up = () => {
-      window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
+      allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up);
       setBox(null);
       const [xa, xb] = [Math.min(b.x0, b.x1), Math.max(b.x0, b.x1)], [ya, yb] = [Math.min(b.y0, b.y1), Math.max(b.y0, b.y1)];
       if (xb - xa < 3 && yb - ya < 3) { if (!add && model.selectedKeys.length) setSel([]); return; }
@@ -423,8 +424,8 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
       const cur = add ? model.selectedKeys : [];
       setSel([...cur, ...inside.filter((r) => !cur.some((c) => c.path === r.path && c.id === r.id))]);
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    allWindows.addEventListener('mousemove', move);
+    allWindows.addEventListener('mouseup', up);
   };
 
   /** Двойной клик по пустому месту: ключ на этой строке параметра (или на кривой graph editor) в этот момент. */
@@ -464,7 +465,7 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
     setFit(valueRange(selFound.flatMap((f) => [...comps(f.key.v), ...comps(f.key.v).flatMap((_, ci) => handleGeoms(f, ci).map((h) => h.v))])));
     model.zoom = clampZoom((sc.clientWidth - 60) / Math.max(right - left, 1 / doc.comp.fps));
     model.changed();
-    requestAnimationFrame(() => { sc.scrollLeft = left * model.zoom - 30; });
+    winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = left * model.zoom - 30; });
   };
   const choices = graph ? (model.activeComposition && shot ? [shot] : doc.shots).flatMap((sh) => [
     ...sh.layers.flatMap((l) => paramRows(sh, l, model.graphPath, model.activeComposition).map((r) => ({ path: r.path!, label: `${l.name} · ${r.label}` }))),
@@ -485,12 +486,12 @@ export function SceneTimeline({ model, graph = false }: { model: AppModel; graph
         <button className={model.snap ? 'on' : ''} title="Shift при перетаскивании — без снапа" onClick={() => { model.snap = !model.snap; model.changed(); }}>Снап ¼ доли</button>
         {selFound.length === 0 && <div className="grow" />}
         {(bounds ?? (span && { start: span[0], end: span[1] })) && <button className="ghost" title="Весь клип (шот) в кадре: масштаб по времени и по значению. Ключи и кривые не меняются"
-          onClick={() => { const sc = scroller.current!, b = bounds ?? { start: span![0], end: span![1] }, f = fitSpan([b.start, b.end], sc.clientWidth); setFit(null); model.zoom = f.zoom; model.changed(); requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; sc.scrollTop = 0; }); }}>Показать весь клип</button>}
+          onClick={() => { const sc = scroller.current!, b = bounds ?? { start: span![0], end: span![1] }, f = fitSpan([b.start, b.end], sc.clientWidth); setFit(null); model.zoom = f.zoom; model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; sc.scrollTop = 0; }); }}>Показать весь клип</button>}
         {graph && selFound.length > 0 && <button onClick={fitSelection}>К выделению</button>}
         {graph && fit && <button onClick={() => setFit(null)}>Автомасштаб значений</button>}
         <HeadTools>
           <ZoomMenu model={model} />
-          {span && <button className="ghost small" title="Весь шот по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 60) / (span[1] - span[0])); model.changed(); requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
+          {span && <button className="ghost small" title="Весь шот по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 60) / (span[1] - span[0])); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
         </HeadTools>
       </div>
       <div className="body">

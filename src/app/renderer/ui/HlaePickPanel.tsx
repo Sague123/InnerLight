@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { isProvisional } from '../../../core/hlae/pick.js';
+import { allWindows } from '../host-windows.js';
 import type { AppModel } from '../model.js';
 
 const LABEL = { high: 'высокая', medium: 'средняя', low: 'низкая', rejected: 'отказ' } as const;
@@ -11,10 +12,11 @@ const LABEL = { high: 'высокая', medium: 'средняя', low: 'низк
 export function HlaePickPanel({ model }: { model: AppModel }) {
   const p = model.hlaePick!;
   const r = p.result;
+  // Esc и из окна вынесенного вьюпорта: щёлкают там
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') model.cancelHlaePick(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    allWindows.addEventListener('keydown', onKey);
+    return () => allWindows.removeEventListener('keydown', onKey);
   }, [model]);
   const provisional = r && r.label !== 'rejected' && isProvisional(r);
   const unconfirmedDepth = r?.method === 'depth-pick' && r.encodingCheck?.status === 'unconfirmed';

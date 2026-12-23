@@ -7,6 +7,7 @@ import type { ProjectDoc } from '../../../core/schema.js';
 import type { AppModel } from '../model.js';
 import { useModel } from '../ui/App.js';
 import { FrameRenderer } from '../render/frame-renderer.js';
+import { winOf } from '../host-windows.js';
 import { sessionOf, type ViewMode } from './session.js';
 
 /** Что превью отдаёт наружу (кадровые тесты и отчёт): время, счётчики, fps, снимок заданного размера. */
@@ -43,6 +44,8 @@ export function ParticlePreview({ model, view }: { model: AppModel; view: System
     try { renderer = new FrameRenderer(canvas.current!); } catch (e) { setFailed(e instanceof Error ? e.message : String(e)); return; }
     renderer.assets.read = (rel) => window.innerlight.readMedia(model.project!.dir, rel);
     const el = canvas.current!;
+    // кадры — от окна, где сейчас панель (может быть вынесена в отдельное окно ОС)
+    const hw = winOf(el);
     const cam = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 2000);
     const orbit = new OrbitControls(cam, el);
     orbit.enableDamping = false;
@@ -109,7 +112,7 @@ export function ParticlePreview({ model, view }: { model: AppModel; view: System
     };
 
     const loop = () => {
-      raf = requestAnimationFrame(loop);
+      raf = hw.requestAnimationFrame(loop);
       const now = performance.now();
       if (now - second >= 1000) {
         s.fps = Math.round((inSecond * 1000) / (now - second));
@@ -132,7 +135,7 @@ export function ParticlePreview({ model, view }: { model: AppModel; view: System
     const hook = () => { lastKey = ''; };
     model.renderHooks.add(hook);
     fit();
-    raf = requestAnimationFrame(loop);
+    raf = hw.requestAnimationFrame(loop);
     el.addEventListener('dblclick', reset);
 
     const api: ParticlePreviewApi = {
@@ -156,7 +159,7 @@ export function ParticlePreview({ model, view }: { model: AppModel; view: System
     };
     window.__innerlightParticles = api;
     return () => {
-      cancelAnimationFrame(raf);
+      hw.cancelAnimationFrame(raf);
       ro.disconnect(); unsub(); model.renderHooks.delete(hook);
       el.removeEventListener('dblclick', reset);
       orbit.dispose();

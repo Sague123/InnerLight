@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { keyLabel, menuEntries, type MenuTarget } from '../actions.js';
 import type { AppModel } from '../model.js';
+import { allWindows, winOf } from '../host-windows.js';
 
 /** Контекстное меню: пункты места собираются из действий (те же, что в палитре и на клавишах). */
 export function ContextMenu({ model, x, y, target }: { model: AppModel; x: number; y: number; target: MenuTarget }) {
@@ -11,9 +12,9 @@ export function ContextMenu({ model, x, y, target }: { model: AppModel; x: numbe
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    el.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`;
-    el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`;
+    const r = el.getBoundingClientRect(), w = winOf(el);
+    el.style.left = `${Math.max(4, Math.min(x, w.innerWidth - r.width - 4))}px`;
+    el.style.top = `${Math.max(4, Math.min(y, w.innerHeight - r.height - 4))}px`;
     el.querySelector<HTMLElement>('[role=menuitem]')?.focus();
   }, [x, y, items.length]);
   useEffect(() => {
@@ -21,13 +22,13 @@ export function ContextMenu({ model, x, y, target }: { model: AppModel; x: numbe
       const el = ref.current;
       if (!el) return;
       const btns = [...el.querySelectorAll<HTMLElement>('[role=menuitem]')];
-      const i = btns.indexOf(document.activeElement as HTMLElement);
+      const i = btns.indexOf(el.ownerDocument.activeElement as HTMLElement);
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); model.closeMenu(); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); btns[(i + 1) % btns.length]?.focus(); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); btns[(i - 1 + btns.length) % btns.length]?.focus(); }
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    allWindows.addEventListener('keydown', onKey, true);
+    return () => allWindows.removeEventListener('keydown', onKey, true);
   }, [model]);
   if (!items.length) return null;
   return (
