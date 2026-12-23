@@ -72,7 +72,7 @@ describe('Distortion FX 25D в общем FX-реестре', () => {
     expect(mine.map((p) => p.name).sort()).toEqual(['Beat Distortion', 'Heat Haze', 'Lens Warp', 'Liquid Warp', 'Shockwave']);
     expect(new Set(all.map((p) => p.id)).size).toBe(all.length);
     expect(all.find((p) => p.id === 'disp-heat')).toBeDefined();
-    expect(mine.every((p) => p.version === 1)).toBe(true);
+    expect(mine.every((p) => p.version === 2 && p.keyColorEncoding === 'screen')).toBe(true);
     for (const id of IDS) expect(distortionPresetShortId(id)).toBe(id.replace('distortion-', ''));
     expect(distortionPresetShortId('motion-bass-impact')).toBeNull();
     expect(PRESET_IDS).toHaveLength(5);

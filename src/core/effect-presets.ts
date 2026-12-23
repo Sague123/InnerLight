@@ -1,4 +1,5 @@
 import { toFxPresets } from './glow/params.js';
+import { KEY_COLOR_EFFECTS, legacyKeyColorToScreen } from './keying/color.js';
 import { KEYING_PRESETS } from './keying/params.js';
 import { toFxPresets as toMotionPresets } from './motion/presets.js';
 import { isLaunchDistortionPreset } from './distortion/launch.js';
@@ -10,12 +11,20 @@ import { toFxPresets as toDistortionPresets } from './distortion/presets.js';
 
 export interface FxPresetItem { type: string; params: Record<string, unknown> }
 export interface FxPreset {
-  id: string; name: string; items: FxPresetItem[]; version?: 1;
+  id: string; name: string; items: FxPresetItem[];
+  /** Форма пресета: 1 — до пометки кодировки цвета, 2 — с явным `keyColorEncoding`. */
+  version?: 1 | 2;
+  /**
+   * Кодировка `keyColor` у Chroma Key / Color Key / Despill внутри пресета: `legacy` — значение в цепочке эффектов (до формата проекта v5),
+   * `screen` — цвет как на экране (его даёт пипетка). Нет поля — это пресет версии 1, то есть `legacy`. Импорт переводит legacy → screen ОДИН раз.
+   */
+  keyColorEncoding?: KeyColorEncoding;
   /** Пресет Motion FX или ударный пресет Distortion FX: сам по себе «спокоен» (возраст удара −1) и оживает запуском на ударах — `launchMotionPreset`, одна запись Undo. */
   launch?: true;
 }
 /** Существующие встроенные ID сохраняются; версия 1 относится к форме пресета, не проекта. */
-export const FX_PRESET_VERSION = 1 as const;
+export const FX_PRESET_VERSION = 2 as const;
+export type KeyColorEncoding = 'legacy' | 'screen';
 
 const one = (id: string, name: string, type: string, params: Record<string, unknown>): FxPreset => ({ id, name, items: [{ type, params }] });
 
@@ -106,9 +115,64 @@ for (const [type, presets] of Object.entries(toDistortionPresets())) (BASE_FX_PR
 
 /** Один источник для UI и агента; операции выполняются одним Store.dispatch. */
 export function listBuiltInFxPresets(): FxPreset[] {
-  return Object.values(BASE_FX_PRESETS).flat().map((p) => ({ ...p, version: FX_PRESET_VERSION }));
+  return Object.values(BASE_FX_PRESETS).flat().map((p) => ({ ...p, version: FX_PRESET_VERSION, keyColorEncoding: 'screen' as const }));
 }
 export function fxPresetCommands(id: string, target: string): { type: 'add_stack'; target: string; item: FxPresetItem }[] | null {
   const preset = listBuiltInFxPresets().find((p) => p.id === id);
   return preset ? preset.items.map((item) => ({ type: 'add_stack' as const, target, item: structuredClone(item) })) : null;
+}
+
+/* ─── пользовательские пресеты: версионированный JSON с явной кодировкой цвета ключа ─── */
+
+const isRecord = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+
+/**
+ * Привести пользовательский пресет любой версии к текущей. `legacy` (или поля нет — версия 1) → keyColor пересчитывается в «как на экране»
+ * один раз, и пресет получает `keyColorEncoding: 'screen'`; `screen` не трогается — повторной конвертации нет. Входной объект не меняется.
+ * null — это не пресет (нет id, имени или эффектов) или кодировка неизвестна.
+ */
+export function normalizeUserFxPreset(raw: unknown): FxPreset | null {
+  if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.name !== 'string' || !Array.isArray(raw.items)) return null;
+  const enc = raw.keyColorEncoding ?? 'legacy';
+  if (enc !== 'legacy' && enc !== 'screen') return null;
+  if (raw.version !== undefined && raw.version !== 1 && raw.version !== 2) return null;
+  const items: FxPresetItem[] = [];
+  for (const it of raw.items) {
+    if (!isRecord(it) || typeof it.type !== 'string' || !isRecord(it.params)) return null;
+    const params = structuredClone(it.params);
+    if (enc === 'legacy' && KEY_COLOR_EFFECTS.has(it.type) && typeof params.keyColor === 'string') params.keyColor = legacyKeyColorToScreen(params.keyColor);
+    items.push({ type: it.type, params });
+  }
+  const { version: _v, keyColorEncoding: _e, items: _i, ...rest } = raw;
+  return { ...(rest as { id: string; name: string; launch?: true }), items, version: FX_PRESET_VERSION, keyColorEncoding: 'screen' };
+}
+
+/** Список пользовательских пресетов из настроек/файла: негодные записи пропускаются, `changed` — что-то было переведено или отброшено (стоит пересохранить). */
+export function normalizeUserFxPresets(raw: unknown): { presets: FxPreset[]; changed: boolean } {
+  if (!Array.isArray(raw)) return { presets: [], changed: raw !== undefined && raw !== null };
+  const presets: FxPreset[] = [];
+  let changed = false;
+  for (const r of raw) {
+    const p = normalizeUserFxPreset(r);
+    if (!p) { changed = true; continue; }
+    if (!isRecord(r) || r.version !== FX_PRESET_VERSION || r.keyColorEncoding !== 'screen') changed = true;
+    presets.push(p);
+  }
+  return { presets, changed };
+}
+
+/** Новый пресет пользователя (кодировка `screen`: значения взяты из стека как есть, это цвета на экране). */
+export function makeUserFxPreset(id: string, name: string, items: FxPresetItem[]): FxPreset {
+  return { id, name, items: structuredClone(items), version: FX_PRESET_VERSION, keyColorEncoding: 'screen' };
+}
+
+/** Файл пресета: JSON с версией и кодировкой. */
+export const exportFxPresetJson = (p: FxPreset): string => JSON.stringify({ ...p, version: FX_PRESET_VERSION, keyColorEncoding: p.keyColorEncoding ?? 'screen' }, null, 2);
+/** Импорт файла (один пресет или массив); null — не разобрался. */
+export function importFxPresetJson(text: string): FxPreset[] | null {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return null; }
+  const list = Array.isArray(raw) ? raw : [raw];
+  const out = normalizeUserFxPresets(list);
+  return out.presets.length === list.length ? out.presets : null;
 }

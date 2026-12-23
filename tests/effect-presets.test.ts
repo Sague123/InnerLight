@@ -58,7 +58,7 @@ describe('контракт FX 25A', () => {
       else if (spec.fx?.pipeline === 'distortion-multipass') expect(spec.fx).toMatchObject({ targets: ['layer', 'shot-post'], alpha: 'premultiplied' });
       else expect(spec.fx).toMatchObject({ targets: ['layer', 'shot-post'], alpha: 'legacy-per-effect' });
     }
-    expect(listBuiltInFxPresets().every((p) => p.version === 1)).toBe(true);
+    expect(listBuiltInFxPresets().every((p) => p.version === 2 && p.keyColorEncoding === 'screen')).toBe(true);   // форма пресета v2: явная кодировка keyColor
     expect(fxPresetCommands('missing', 'shots/a')).toBeNull();
     expect(listBuiltInFxPresets().filter((p) => p.id.startsWith('keying-')).map((p) => p.id).sort()).toEqual(['keying-blue-screen','keying-clean-edges','keying-green-screen','keying-hair-detail','keying-remove-black','keying-remove-white']);
     expect(listBuiltInFxPresets().filter((p) => ['deepGlow', 'lightStreaks', 'lightSweep', 'flashPro'].includes(p.items[0]!.type))).toHaveLength(11);

@@ -13,6 +13,7 @@ import type { ProjectDoc } from '../core/schema.js';
 import { playClips, renderVarispeed, type ClipWarp, type PlayClip } from '../core/varispeed.js';
 import { resolveFfmpeg, type AudioInput } from './export.js';
 import { resolveFile as resolveDocFile } from './paths.js';
+import { parseVideoColor, PROXY_COLOR_TAGS, scaleInputOptions, scaleProxyOptions, type VideoColor } from './video-color.js';
 
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'heic', 'heif', 'avif', 'bmp'];
 export const GIF_EXT = ['gif'];
@@ -111,9 +112,9 @@ export async function probeMedia(file: string, ffmpeg = resolveFfmpeg()): Promis
 }
 
 /** Имя в cache/: зависит от пути, размера и времени изменения файла — изменился файл, пересоберётся. */
-export async function cacheName(src: string, suffix: string): Promise<string> {
+export async function cacheName(src: string, suffix: string, salt = ''): Promise<string> {
   const st = await fs.stat(src);
-  const h = createHash('sha1').update(`${path.resolve(src)}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 16);
+  const h = createHash('sha1').update(`${path.resolve(src)}|${st.size}|${st.mtimeMs}${salt}`).digest('hex').slice(0, 16);
   return `${path.basename(src, path.extname(src)).slice(0, 40)}-${h}${suffix}`;
 }
 
@@ -150,17 +151,39 @@ export async function heicToPng(src: string, cacheDir: string, ffmpeg = resolveF
  * С альфой — VP9 в WebM (Chromium его показывает с прозрачностью), иначе H.264.
  */
 export async function makeProxy(src: string, cacheDir: string, info: Pick<MediaInfo, 'alpha'>, ffmpeg = resolveFfmpeg()): Promise<string> {
-  const out = path.join(cacheDir, await cacheName(src, info.alpha ? '.webm' : '.mp4'));
+  // PROXY_REV в имени: прокси прежних версий (без явного цвета) не переиспользуются — пересоберутся при первом показе
+  const out = path.join(cacheDir, await cacheName(src, info.alpha ? '.webm' : '.mp4', PROXY_REV));
   if (await exists(out)) return out;
   await atomic(out, async (tmp) => {
-    const scale = "scale='min(1920,iw)':-2";
+    const color = await probeVideoColor(src, ffmpeg);
+    const scale = `scale='min(1920,iw)':-2:flags=${SWS_FLAGS}${scaleProxyOptions(color)}`;
+    const tags = color?.hdr ? [] : PROXY_COLOR_TAGS;
     const args = info.alpha
-      ? ['-v', 'error', '-y', '-i', src, '-an', '-vf', scale, '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '32', '-deadline', 'realtime', '-cpu-used', '8', '-g', '6', '-f', 'webm', tmp]
-      : ['-v', 'error', '-y', '-i', src, '-an', '-vf', `${scale},format=yuv420p`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-g', '6', '-movflags', '+faststart', '-f', 'mp4', tmp];
+      ? ['-v', 'error', '-y', '-i', src, '-an', '-vf', `${scale},format=yuva420p`, '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '32', '-deadline', 'realtime', '-cpu-used', '8', '-g', '6', ...tags, '-f', 'webm', tmp]
+      : ['-v', 'error', '-y', '-i', src, '-an', '-vf', `${scale},format=yuv420p`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-g', '6', ...tags, '-movflags', '+faststart', '-f', 'mp4', tmp];
     const r = await run(ffmpeg, args);
     if (r.code !== 0) throw new Error(`прокси не собрался: ${r.stderr.trim()}`);
   });
   return out;
+}
+
+/**
+ * Флаги swscale для YUV→RGB и перевода матриц: без `full_chroma_int` FFmpeg занижает цвет на 1–3 единицы (зелёный экран #00B140 → 0,175,63
+ * вместо 1,177,64, как у Chromium и в исходнике), а для узкого хромакея это разница между «вырезано» и «осталось».
+ */
+export const SWS_FLAGS = 'bicubic+accurate_rnd+full_chroma_int';
+
+/** Версия правил сборки прокси: меняется — старые файлы в cache/ игнорируются. rev2 — явный цвет BT.709 limited с полными тегами. */
+export const PROXY_REV = '|proxy-rev2-color';
+
+const colorCache = new Map<string, Promise<VideoColor | null>>();
+/** Цвет видеопотока файла (матрица, диапазон, HDR) по выводу `ffmpeg -i`; результат запоминается на файл+размер+время. */
+export async function probeVideoColor(file: string, ffmpeg = resolveFfmpeg()): Promise<VideoColor | null> {
+  const st = await fs.stat(file).catch(() => null);
+  const key = `${path.resolve(file)}|${st?.size}|${st?.mtimeMs}`;
+  let p = colorCache.get(key);
+  if (!p) { p = run(ffmpeg, ['-hide_banner', '-i', file]).then((r) => parseVideoColor(r.stderr)).catch(() => null); colorCache.set(key, p); }
+  return p;
 }
 
 /**
@@ -182,10 +205,10 @@ export class VideoFrameReader {
   }
 
   #start(index: number) {
-    this.close();
+    this.#stop();
     const ss = index / this.fps;
     const args = ['-v', 'error', ...(index > 0 ? ['-ss', ss.toFixed(6)] : []), '-i', this.file, '-an',
-      '-vf', `fps=${this.fps},scale=${this.w}:${this.h}:flags=bicubic,format=rgba`, '-f', 'rawvideo', 'pipe:1'];
+      '-vf', `fps=${this.fps},scale=${this.w}:${this.h}:flags=${SWS_FLAGS}${scaleInputOptions(this.#color)},format=rgba`, '-f', 'rawvideo', 'pipe:1'];
     const p = spawn(this.ffmpeg, args, { windowsHide: true });
     this.#proc = p;
     this.#next = index;
@@ -218,7 +241,8 @@ export class VideoFrameReader {
   frame(index: number): Promise<Buffer> {
     this.backwards = this.#asked < 0 || index < this.#asked;
     this.#asked = index;
-    const r = this.#queue.then(() => this.#frame(index));
+    const epoch = this.#epoch;
+    const r = this.#queue.then(() => this.#frame(index, epoch));
     this.#queue = r.catch(() => {});
     return r;
   }
@@ -227,7 +251,14 @@ export class VideoFrameReader {
   async idle(): Promise<void> { await this.#queue; }
   #lastIndex = -1;
 
-  async #frame(index: number): Promise<Buffer> {
+  /** Цвет файла (матрица и диапазон явно, как у прокси): узнаётся один раз перед первым запуском FFmpeg. */
+  #color: VideoColor | null = null;
+  #colorKnown = false;
+
+  async #frame(index: number, epoch: number): Promise<Buffer> {
+    if (!this.#colorKnown) { this.#color = await probeVideoColor(this.file, this.ffmpeg); this.#colorKnown = true; }
+    // закрыли, пока узнавали цвет или пока запрос ждал очереди: новый FFmpeg остановить было бы некому
+    if (epoch !== this.#epoch) throw new Error('чтение кадров остановлено');
     // тот же кадр ещё раз (60 fps из 30, подкадры motion blur) — без перезапуска
     if (index === this.#lastIndex && this.#last) return this.#last;
     if (!this.#proc || index < this.#next || index > this.#next + 90) this.#start(index);
@@ -254,7 +285,10 @@ export class VideoFrameReader {
   /** Последний запрос шёл назад (или он пока один): такого читателя можно вести дальше назад, не отнимая у того, кто идёт вперёд. */
   backwards = true;
 
-  close() {
+  /** Закрыть: процесс остановлен, запросы, которые его ещё не начали, отменены. */
+  close() { this.#epoch++; this.#stop(); }
+  #epoch = 0;
+  #stop() {
     if (this.#proc) { const p = this.#proc; this.#proc = null; p.stdout.destroy(); p.kill('SIGKILL'); }
   }
 }

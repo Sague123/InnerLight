@@ -1,4 +1,4 @@
-import { fxPresetCommands } from '../../core/effect-presets.js';
+import { fxPresetCommands, makeUserFxPreset, normalizeUserFxPresets } from '../../core/effect-presets.js';
 import { launchFxPreset, type LaunchOptions } from '../../core/fx-launch.js';
 import { copyParameters, pasteParameters, pasteStack, type AnimationClipboard } from './animation-clipboard.js';
 import { defaultParams } from '../../core/defaults.js';
@@ -261,10 +261,15 @@ export class AppModel {
   /** Окно выбора эффекта: куда кладём (стек слоя или пост шота). */
   fxBrowser: { target: string; title: string } | null = null;
   /** Пресеты эффектов пользователя (общие для всех проектов). */
-  fxPresets: import('../../core/effect-presets.js').FxPreset[] = loadPref('fxPresets', []);
+  /** Из настроек: пресеты прежних версий переводятся в текущую кодировку цвета ключа один раз и сразу пересохраняются. */
+  fxPresets: import('../../core/effect-presets.js').FxPreset[] = (() => {
+    const { presets, changed } = normalizeUserFxPresets(loadPref<unknown>('fxPresets', []));
+    if (changed) savePref('fxPresets', presets);
+    return presets;
+  })();
   saveFxPreset(name: string, items: import('../../core/effect-presets.js').FxPresetItem[]) {
     const id = `my-${Date.now().toString(36)}`;
-    this.fxPresets = [...this.fxPresets, { id, name: name.trim() || 'Мой пресет', items }];
+    this.fxPresets = [...this.fxPresets, makeUserFxPreset(id, name.trim() || 'Мой пресет', items)];
     savePref('fxPresets', this.fxPresets);
     this.toast(`Пресет «${name.trim() || 'Мой пресет'}» сохранён — он в «Мои»`);
     this.changed();
