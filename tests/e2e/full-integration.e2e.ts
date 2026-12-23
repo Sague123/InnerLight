@@ -167,3 +167,41 @@ it('вынесенный вьюпорт: щелчок точки привязк�
     main.forEach((v, i) => expect(Math.abs(popped[i]! - v)).toBeLessThan(0.05)); // метры: пиксель щелчка округляется к размеру окна
   } finally { await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 }, 180000);
+
+it('плашка, фигура, композиция и маска записи как матте вырезают одинаково; владельцем может быть плашка, фигура и композиция', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'innerlight матте '));
+  run('-f', 'lavfi', '-i', `color=c=black:s=${W}x${H}:d=1`, '-vf', 'drawbox=x=100:y=60:w=120:h=60:color=white:t=fill', '-frames:v', '1', path.join(dir, 'mask.png'));
+  const s = new Store(createProject({ duration: 2, fps: 20, w: W, h: H, bpm: 120 }));
+  const user = (...commands: unknown[]) => { const r = s.dispatch({ author: 'user', commands: commands as never }); if (!r.ok) throw new Error(r.error.message); };
+  // одна и та же белая плашка 120×60 в центре — четырьмя способами
+  const rect = { size: [120, 60], position: [0, 0, 0] };
+  user({ type: 'add_media', media: { id: 'mask', name: 'mask', file: 'mask.png', kind: 'image', w: W, h: H, dur: 5, fps: 1, alpha: false, audio: false } },
+    { type: 'add_composition', id: 'cm', name: 'Матте', kind: '2d', duration: 2, w: W, h: H }, { type: 'add_local_layer', comp: 'cm', layer: { id: 'r', type: 'shape', name: 'r', params: { space: 'frame', kind: 'rect', fillColor: '#FFFFFF', ...rect } } },
+    { type: 'add_composition', id: 'co', name: 'Владелец', kind: '2d', duration: 2, w: W, h: H }, { type: 'add_local_layer', comp: 'co', layer: { id: 'o', type: 'solid', name: 'o', params: { space: 'frame', color: '#C04020' } } },
+    { type: 'add_shot', id: 's', name: 's', start: { s: 0 }, end: { s: 2 }, camera: false },
+    ...[{ id: 'shape', type: 'shape', params: { kind: 'rect', fillColor: '#FFFFFF', ...rect } }, { id: 'solid', type: 'solid', params: { color: '#FFFFFF', ...rect } }, { id: 'comp', type: 'comp', source: 'comp:cm', params: {} }, { id: 'pass', type: 'media', source: 'media:mask', params: { fit: 'fill', role: 'matte' } }]
+      .map((l) => ({ type: 'add_layer', shot: 's', layer: { name: l.id, ...l, params: { space: 'frame', ...l.params, ...(l.id === 'pass' ? {} : { guide: true }) } } })),
+    ...[{ id: 'own-solid', type: 'solid', params: { color: '#C04020' } }, { id: 'own-shape', type: 'shape', params: { kind: 'rect', size: [W + 40, H + 40], fillColor: '#C04020' } }, { id: 'own-comp', type: 'comp', source: 'comp:co', params: {} }]
+      .flatMap((l) => [{ type: 'add_layer', shot: 's', layer: { name: l.id, ...l, params: { space: 'frame', ...l.params } } }, { type: 'set_layer', shot: 's', layer: l.id, enabled: false }, { type: 'add_stack', target: `shots/s/layers/${l.id}`, item: { id: `tm-${l.id}`, type: 'trackMatte', params: {} } }]));
+  await saveProject(dir, s.doc, s.seq);
+  const { app, page } = await launch(dir), x = tools(page);
+  await fs.mkdir(path.join(out, 'full-integration'), { recursive: true });
+  try {
+    if (!(await webglOk(page))) return;
+    const none = await x.frame(1); // пустой кадр: сами матте в него не попали
+    expect(none.every((v, i) => i % 4 === 3 || v < 8)).toBe(true);
+    for (const own of ['own-solid', 'own-shape', 'own-comp']) {
+      await x.dispatch({ type: 'set_layer', shot: 's', layer: own, enabled: true });
+      let first: Uint8Array | null = null;
+      for (const ref of ['shape', 'solid', 'comp', 'pass']) {
+        await x.dispatch({ type: 'set_param', target: `shots/s/layers/${own}/stack/tm-${own}/params/reference`, value: ref }, { type: 'set_param', target: `shots/s/layers/${own}/stack/tm-${own}/params/mode`, value: ref === 'pass' ? 'luma' : 'alpha' });
+        const f = await x.frame(1, `matte-${own}-${ref}`), at = (px: number, py: number) => f[(py * W + px) * 4]!;
+        expect(at(160, 90), `${own} ← ${ref}: внутри`).toBeGreaterThan(120);
+        expect([[90, 90], [230, 90], [160, 50], [160, 130]].map(([px, py]) => dist(f, none, py! * W + px!)), `${own} ← ${ref}: снаружи`).toEqual([0, 0, 0, 0]);
+        if (first) expect(compare(f, first, 8).far, `${own} ← ${ref}`).toBeLessThan(0.007); // край — не больше полосы в пиксель
+        first ??= f;
+      }
+      await x.dispatch({ type: 'set_layer', shot: 's', layer: own, enabled: false });
+    }
+  } finally { await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
+}, 180000);
