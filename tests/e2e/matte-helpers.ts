@@ -55,6 +55,11 @@ export const edges = (cov: number[]): { x: number; rising: boolean }[] => {
   });
   return pts;
 };
+/** Медианный фильтр профиля покрытия: тонкие (1–2 px) полоски шума двух независимо зашумлённых дублей не считаются границей объекта. */
+export const despeckle = (cov: number[], width = 7): number[] => cov.map((_, i) => {
+  const w = cov.slice(Math.max(0, i - (width >> 1)), i + (width >> 1) + 1).filter(Number.isFinite).sort((a, b) => a - b);
+  return w.length ? w[w.length >> 1]! : NaN;
+});
 export const mean = (a: number[], from: number, to: number) => { const s = a.slice(from, to).filter(Number.isFinite); return s.reduce((x, y) => x + y, 0) / Math.max(s.length, 1); };
 
 /** Цвет пикселя PNG (x, y в долях кадра), 0…255. */

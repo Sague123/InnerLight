@@ -13,7 +13,7 @@ import { createProject } from '../../src/core/defaults.js';
 import { encodedToOklab, oklabDistance } from '../../src/core/keying/color.js';
 import { Store } from '../../src/core/store.js';
 import { saveProject } from '../../src/node/project-file.js';
-import { coverage, diffOf, edges, ENC, mean, pixelAt, run } from './matte-helpers.js';
+import { coverage, despeckle, diffOf, edges, ENC, mean, pixelAt, run } from './matte-helpers.js';
 import { launch, out } from './launch.js';
 
 const SIZE = 1280;
@@ -80,7 +80,7 @@ it('Difference Matte: эталон-слой, границы объекта, до
       const f = await frameAt(t);
       await writeFile(path.join(out, `matte-diff-after-${t}.png`), Buffer.from(f, 'base64'));
       const x0 = (40 + 200 * t) * 2, cx = (x0 + 160) / SIZE;
-      const ex = edges(await coverage(page, f, base[t]!, bg, 'x', [0.4, 0.6])), ey = edges(await coverage(page, f, base[t]!, bg, 'y', [cx - 0.02, cx + 0.02]));
+      const ex = edges(despeckle(await coverage(page, f, base[t]!, bg, 'x', [0.4, 0.6]))), ey = edges(despeckle(await coverage(page, f, base[t]!, bg, 'y', [cx - 0.02, cx + 0.02])));
       rows[`t=${t}`] = { x: ex.map((e) => +e.x.toFixed(1)), y: ey.map((e) => +e.x.toFixed(1)), expectedX: [x0, x0 + 320], expectedY: [240, 480] };
       expect(ex.map((e) => e.rising), `t=${t} x`).toEqual([true, false]); expect(ey.map((e) => e.rising), `t=${t} y`).toEqual([true, false]);
       expect(Math.abs(ex[0]!.x - x0), `t=${t} левый край`).toBeLessThanOrEqual(3); expect(Math.abs(ex[1]!.x - (x0 + 320)), `t=${t} правый край`).toBeLessThanOrEqual(3);
@@ -170,7 +170,7 @@ it('Difference Matte: эталон-слой, границы объекта, до
     const mp4: Record<string, unknown> = {};
     for (const n of [10, 20, 30]) {
       const [b, f, g] = [await shot(vBase, n), await shot(vDm, n), await shot(vBg, n)];
-      const x0 = (40 + 200 * (n / 20)), e = edges(await coverage(page, f, b, g, 'x', [0.4, 0.6]));
+      const x0 = (40 + 200 * (n / 20)), e = edges(despeckle(await coverage(page, f, b, g, 'x', [0.4, 0.6])));
       mp4[`n=${n}`] = { edges: e.map((x) => +x.x.toFixed(1)), expected: [x0, x0 + 160] };
       expect(e.map((x) => x.rising), `mp4 n=${n}`).toEqual([true, false]);
       expect(Math.abs(e[0]!.x - x0), `mp4 n=${n}`).toBeLessThanOrEqual(2); expect(Math.abs(e[1]!.x - (x0 + 160)), `mp4 n=${n}`).toBeLessThanOrEqual(2);
