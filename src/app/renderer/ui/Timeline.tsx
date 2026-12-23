@@ -10,7 +10,7 @@ import type { AppModel } from '../model.js';
 import type { ObjectRef } from '../selection.js';
 import type { SnapExclude } from '../snap.js';
 import { arrangeShot, clampZoom, gridTicks, isAudioPath, minDuration, rangeEdge, retime, rulerMarks, shotSpans, snapTime, speedLabel, type SpanPos } from '../timeline-math.js';
-import { BLEND_LABELS, getSpec, isAnimatable, type BlendMode, type NodeKind } from '../../../core/registry.js';
+import { BLEND_LABELS, getSpec, isAnimatable, stackKind, type BlendMode, type NodeKind } from '../../../core/registry.js';
 import { ClipThumbnail } from './ClipThumbnail.js';
 import { InlineCurve } from './InlineCurve.js';
 import { KeyOperations } from './KeyOperations.js';
@@ -81,11 +81,10 @@ function clipCurves(shot: ShotT) {
     ...ownerCurves(base, 'shot', 'shot', shot.params),
     ...shot.layers.flatMap((layer) => {
       const owner = `${base}/layers/${layer.id}`;
-      const kinds = getSpec('layer', layer.type)?.stack ?? [];
       return [
         ...ownerCurves(owner, 'layer', layer.type, layer.params, layer.name),
         ...layer.stack.flatMap((item) => {
-          const kind = kinds.find((k) => getSpec(k, item.type));
+          const kind = stackKind(layer.type, item.type);
           return kind ? ownerCurves(`${owner}/stack/${item.id}`, kind, item.type, item.params, `${layer.name} · ${getSpec(kind, item.type)?.label}`) : [];
         }),
       ];

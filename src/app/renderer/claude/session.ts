@@ -4,7 +4,7 @@ import { isLaunchPreset, launchFxPreset } from '../../../core/fx-launch.js';
  * Claude в редакторе: пометки, переписка, задача в Store, запросы доступа и выполнение инструментов MCP.
  * Claude меняет проект только через Store.dispatch с author: 'claude' — права проверяет ядро.
  */
-import { getSpec, isAnimatable, listSpecs, type NodeKind } from '../../../core/registry.js';
+import { getSpec, isAnimatable, listSpecs, stackKind, type NodeKind } from '../../../core/registry.js';
 import type { LayerT } from '../../../core/schema.js';
 import type { AccessRequest } from '../../../core/store.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
@@ -12,11 +12,15 @@ import type { ClaudeEvent } from '../../../node/claude-cli.js';
 import type { ToolContent, ToolResult } from '../../../node/mcp-http.js';
 import type { AppModel } from '../model.js';
 import { isLinkedFile } from '../../../core/media.js';
+import { listTextPresets, textPresetCommands } from '../../../core/text/presets.js';
+import { fontList, fontUses } from '../../../core/text/fonts.js';
+import { textFonts } from '../render/text-fonts.js';
 import { frameBase64, measureLayer, stripBase64 } from './snapshot.js';
 
 export interface ChatMsg { id: number; role: 'user' | 'claude' | 'tool' | 'system'; text: string; error?: boolean }
 
 const TOOL_LABEL: Record<string, string> = {
+  list_text_presets: 'смотрит пресеты текста', apply_text_preset: 'применяет пресет текста', list_fonts: 'смотрит шрифты',
   list_fx_presets: 'смотрит пресеты эффектов', apply_fx_preset: 'применяет пресет эффекта', get_project: 'смотрит проект', get_layer: 'читает слой', list_types: 'смотрит справочник', apply: 'правит', request_access: 'просит доступ',
   render_frame: 'смотрит кадр', render_strip: 'смотрит раскадровку', measure: 'замеряет', analyze_audio: 'анализирует трек', finish_task: 'заканчивает',
 };
@@ -226,13 +230,13 @@ export class ClaudeSession {
         return json({
           path: `${a.comp ? 'compositions' : 'shots'}/${scene!.id}/layers/${layer.id}`, ...layer,
           spec: spec?.params,
-          stackSpecs: Object.fromEntries(layer.stack.map((i) => [i.id, getSpec(kinds.find((k) => getSpec(k, i.type)) ?? 'effect', i.type)?.params])),
-          canAddToStack: kinds.map((k) => ({ kind: k, types: listSpecs(k).map((x) => x.type) })),
+          stackSpecs: Object.fromEntries(layer.stack.map((i) => [i.id, getSpec(stackKind(layer.type, i.type) ?? 'effect', i.type)?.params])),
+          canAddToStack: kinds.map((k) => ({ kind: k, types: listSpecs(k).filter((x) => stackKind(layer.type, x.type) === k).map((x) => x.type) })),
         });
       }
       case 'list_types': {
         const kinds: NodeKind[] = a.kind ? [a.kind as NodeKind] : ['layer', 'effect', 'module', 'animator', 'behavior', 'transition'];
-        return json(Object.fromEntries(kinds.map((k) => [k, listSpecs(k).map((s) => ({ type: s.type, label: s.label, ...(s.fx ? { fx: s.fx } : {}), ...(s.stack ? { stack: s.stack } : {}), params: Object.fromEntries(Object.entries(s.params).map(([n, p]) => [n, { type: p.type, label: p.label, default: p.default, ...(p.min !== undefined ? { min: p.min } : {}), ...(p.max !== undefined ? { max: p.max } : {}), ...(p.options ? { options: p.options } : {}), ...(p.unit ? { unit: p.unit } : {}), animatable: isAnimatable(p), tier: p.tier ?? 'all' }])) }))])));
+        return json(Object.fromEntries(kinds.map((k) => [k, listSpecs(k).map((s) => ({ type: s.type, label: s.label, ...(s.fx ? { fx: s.fx } : {}), ...(s.stack ? { stack: s.stack } : {}), ...(s.layers ? { layers: s.layers } : {}), params: Object.fromEntries(Object.entries(s.params).map(([n, p]) => [n, { type: p.type, label: p.label, default: p.default, ...(p.min !== undefined ? { min: p.min } : {}), ...(p.max !== undefined ? { max: p.max } : {}), ...(p.options ? { options: p.options } : {}), ...(p.unit ? { unit: p.unit } : {}), animatable: isAnimatable(p), tier: p.tier ?? 'all' }])) }))])));
       }
       case 'list_fx_presets': return json(listBuiltInFxPresets());
       case 'apply_fx_preset': {
@@ -249,6 +253,29 @@ export class ClaudeSession {
         }
         const r = store.dispatch({ author: 'claude', reason: `пресет ${id}`, commands });
         return r.ok ? json({ ok: true, txId: r.txId }) : text(`Не применено (${r.error.code}): ${r.error.message}`, true);
+      }
+      case 'list_text_presets': return json(listTextPresets());
+      case 'apply_text_preset': {
+        const id = String(a.id ?? ''), scene = String(a.scene ?? ''), markers = Array.isArray(a.markers) ? a.markers.map(String) : [];
+        const lost = markers.filter((m) => !doc.markers.some((x) => x.id === m));
+        if (lost.length) return text(`Нет меток: ${lost.join(', ')}`, true);
+        const p = textPresetCommands(store.doc, id, {
+          scene, markers, exit: a.exit === true, restyle: a.restyle === true,
+          ...(typeof a.layer === 'string' && a.layer ? { layer: a.layer } : {}), ...(typeof a.at === 'number' && Number.isFinite(a.at) ? { at: { s: Math.max(0, a.at) } } : {}),
+        });
+        if (!p) return text('Пресет, сцена или слой text2d не найдены: id — из list_text_presets, scene — shots/<id> или compositions/<id>', true);
+        if (!p.commands.length) return json({ ok: true, layer: p.layer, note: 'пресет уже стоит в точности так, менять нечего' });
+        // ключи человека внутри прежнего пресета Claude сам не выбрасывает
+        if (p.lost) return text(`Не применено: внутри прежнего пресета есть правки человека (${p.lost}). Спроси его или правь аниматоры командами.`, true);
+        const r = store.dispatch({ author: 'claude', reason: `пресет текста ${id}`, commands: p.commands });
+        return r.ok ? json({ ok: true, txId: r.txId, layer: p.layer }) : text(`Не применено (${r.error.code}): ${r.error.message}${r.error.code === 'not_granted' ? '. Это место не помечено: попроси доступ через request_access.' : ''}`, true);
+      }
+      case 'list_fonts': {
+        await textFonts.prepare(doc);
+        return json(fontList(doc).map((f) => ({
+          id: f.id, family: f.family, source: f.source, state: textFonts.state(doc, f.id), faces: textFonts.book.entries.find((e) => e.id === f.id)?.faces.map((x) => ({ style: x.info.style, weight: x.info.wght ? [x.info.wght.min, x.info.wght.max] : x.info.weight, italic: x.info.italic, cyrillic: x.info.cyrillic })) ?? [],
+          usedBy: fontUses(doc, f.id).map((u) => `${u.root}/${u.owner}/layers/${u.layer}`),
+        })));
       }
       case 'apply': {
         const commands = Array.isArray(a.commands) ? a.commands : [];

@@ -34,7 +34,7 @@ export function iconTexture(name: string, color: string): THREE.Texture {
 
 /** Где у слоя значок (null — у слоя нет места в пространстве). */
 export function iconPosition(l: LayerFrame): [number, number, number] | null {
-  if (l.type === 'light' || l.type === 'emitter' || l.type === 'text3d' || l.type === 'model') return v3(l.params.position, l.type === 'light' ? [2, 3, 4] : [0, 0, 0]);
+  if (l.type === 'light' || l.type === 'emitter' || l.type === 'text3d' || (l.type === 'text2d' && l.params.space === 'scene') || l.type === 'model') return v3(l.params.position, l.type === 'light' ? [2, 3, 4] : [0, 0, 0]);
   return null;
 }
 
@@ -43,7 +43,7 @@ export function iconSprite(l: LayerFrame, selected: boolean, pos: [number, numbe
   const color = selected ? SELECT_COLOR : l.type === 'light' ? '#FFD166' : (TYPE_COLOR[l.type] ?? '#8A8F98');
   const mat = new THREE.SpriteMaterial({ map: iconTexture(iconKey(l.type, l.params.kind), color), depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true });
   const s = new THREE.Sprite(mat);
-  const k = l.type === 'text3d' || l.type === 'model' ? 0.028 : 0.042;
+  const k = l.type === 'text3d' || l.type === 'text2d' || l.type === 'model' ? 0.028 : 0.042;
   s.scale.set(k, k, 1);
   s.position.set(...pos);
   s.renderOrder = 10;

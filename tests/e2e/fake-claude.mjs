@@ -42,7 +42,16 @@ await rpc('notifications/initialized', undefined, true);
 const { tools } = await rpc('tools/list');
 out({ type: 'system', subtype: 'init', session_id: session, model: 'fake', tools: tools.map((t) => `mcp__innerlight__${t.name}`), mcp_servers: [{ name: 'innerlight', status: 'connected' }] });
 
-if (resume) {
+if (prompt.includes('ТИПОГРАФИКА')) {
+  // пресеты текста и шрифты: права те же, что у apply
+  const p = parse(await tool('get_project', {})), mine = p.task.grants.find((g) => /^shots\/[^/]+$/.test(g)), other = p.shots.find((s) => `shots/${s.id}` !== mine);
+  const presets = parse(await tool('list_text_presets', {})), fonts = parse(await tool('list_fonts', {}));
+  const a = parse(await tool('apply_text_preset', { id: presets[0].id, scene: mine }));
+  const font = await tool('apply', { commands: [{ type: 'set_param', target: `${mine}/layers/${a.layer}/params/font`, value: fonts[2].id }] });
+  const no = await tool('apply_text_preset', { id: presets[0].id, scene: `shots/${other.id}` });
+  const bad = await tool('apply', { commands: [{ type: 'remove_font', font: 'font_x' }] });
+  await tool('finish_task', { summary: JSON.stringify({ presets: presets.length, fonts: fonts.length, states: fonts.map((f) => f.state), layer: a.layer, font: !font.isError, denied: !!no.isError, noRemove: !!bad.isError }) });
+} else if (resume) {
   say(`Продолжаю разговор (resume=${resume}). Получил: ${prompt.split('\n')[0]}`);
   const p = parse(await tool('get_project', {}));
   await tool('finish_task', { summary: `Посмотрел: шотов ${p.shots.length}.` });

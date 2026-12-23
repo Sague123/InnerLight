@@ -20,6 +20,9 @@ import { clipSpan } from '../../core/audio.js';
 import { loopTarget, playStart, rangeOf } from '../../core/range.js';
 import { PreviewCache, type PreviewQuality } from './render/preview-cache.js';
 import { decodeGif, loadImage, MediaTextures } from './render/media.js';
+import { importFonts, localFonts, type TextPresetOpts } from './text-actions.js';
+import { isFontPath } from './timeline-math.js';
+import { textFonts } from './render/text-fonts.js';
 import { Command, compile } from '../../core/commands.js';
 import { takeImportCommands } from '../../core/hlae/import.js';
 import { evaluate, frameShot } from '../../core/evaluate.js';
@@ -256,6 +259,10 @@ export class AppModel {
   paletteOpen = false;
   /** Окно экспорта. */
   exportOpen = false;
+  /** Как применять пресеты текста из библиотеки (вид, не документ). */
+  textPreset: TextPresetOpts = { start: null, exit: false, restyle: false };
+  /** Шрифты, предупреждение о которых человек скрыл. */
+  fontsHidden = new Set<string>();
   /** Окно настроек проекта: перед созданием нового или у открытого. */
   projectSetup: 'new' | 'edit' | null = null;
   /** Окно выбора эффекта: куда кладём (стек слоя или пост шота). */
@@ -546,6 +553,8 @@ export class AppModel {
     await this.close();
     this.store = new Store(p.doc, { seq: p.seq });
     this.project = { dir: p.dir, name: p.name, warnings: p.warnings };
+    textFonts.open((family, file) => this.api.readFont(p.dir, family, file));
+    textFonts.onReady = () => { this.cache.clear(); this.renderNow(); this.changed(); };
     this.sel = sx.EMPTY;
     this.graphPath = null;
     this.graphPaths.clear();
@@ -613,6 +622,8 @@ export class AppModel {
   async collectFiles() {
     const doc = this.doc, dir = this.project?.dir;
     if (!doc || !dir) return;
+    const here = localFonts(this);
+    if (here.length) this.toast(`Нельзя скопировать шрифты: ${here.join(', ')} — они работают только на этом компьютере. Перед переносом замените их в списке шрифтов.`, 'error');
     const external = this.#files(doc).filter((f) => isLinkedFile(f) && !this.missing.includes(f));
     if (!external.length) return this.toast(this.missing.length ? 'Внешних файлов нет; не найденные файлы сначала найди' : 'Все файлы уже в папке проекта');
     let map: Record<string, string>;
@@ -1500,6 +1511,8 @@ export class AppModel {
   async importMedia(paths?: string[], at?: { t: number; track?: string }, into: 'scene' | 'frame' | null = null, libraryOnly = false) {
     const dir = this.project?.dir, doc0 = this.doc;
     if (!dir || !doc0) return;
+    // перетащили файл шрифта — он уходит в шрифты проекта
+    if (paths?.some(isFontPath)) { await importFonts(this, paths.filter(isFontPath)); paths = paths.filter((p) => !isFontPath(p)); if (!paths.length) return; }
     const got = await this.api.importMedia(dir, doc0.settings.media, paths);
     for (const g of got) if ('error' in g) this.toast(`«${g.name}»: ${g.error}`, 'error');
     const files = got.filter((g): g is Extract<typeof g, { info: unknown }> => 'info' in g);

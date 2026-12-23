@@ -42,6 +42,25 @@ export const TOOLS: ToolDef[] = [
     }, ['id', 'target']),
   },
   {
+    name: 'list_text_presets',
+    description: 'Пресеты кинетической типографики для слоя text2d: устойчивый id, версия, что делает, для чего (клип, cs2), чему следует движение (timing: start — от начала, markers — метки или доли, audio — удары трека).',
+    inputSchema: obj({}),
+  },
+  {
+    name: 'apply_text_preset',
+    description: 'Применить пресет текста одной записью Undo через те же команды и права, что apply. scene — shots/<id> или compositions/<id>. С layer — к готовому слою text2d: слова, вид, ручные аниматоры, ключи и эффекты человека остаются, меняются только элементы самого пресета (вид — только с restyle: true). Без layer — новый слой с заглушкой. markers — id меток, на которые ложатся слова (в композиции — те же метки таймлайна); без них — доли сетки.',
+    inputSchema: obj({
+      id: str('id пресета из list_text_presets'), scene: str('shots/<id> или compositions/<id>'), layer: str('id готового слоя text2d'),
+      markers: { type: 'array', items: { type: 'string' }, maxItems: 300, description: 'id меток по порядку слов' },
+      at: num('начало движения, секунды (в композиции — её время); по умолчанию начало слоя'), exit: { type: 'boolean', description: 'добавить уход к концу слоя' }, restyle: { type: 'boolean', description: 'готовому слою взять и вид пресета' },
+    }, ['id', 'scene']),
+  },
+  {
+    name: 'list_fonts',
+    description: 'Шрифты для параметра font слоя text2d: id, гарнитура, источник (bundled — встроенный, project — в папке проекта, local — только на этом компьютере), начертания, есть ли кириллица, состояние (ok, missing, changed, broken) и где используется. Новые шрифты добавляет только человек.',
+    inputSchema: obj({}),
+  },
+  {
     name: 'apply',
     description: 'Применить команды одной записью истории (сразу видно в редакторе, человек может откатить по слою). Команды — как в справке из инструкции. Ошибка not_granted — места нет в пометках: попроси доступ через request_access.',
     inputSchema: obj({ commands: { type: 'array', items: { type: 'object' }, minItems: 1, maxItems: 200 }, reason: str('коротко, что и зачем (видно в истории)') }, ['commands']),
@@ -92,7 +111,7 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
 - В конце — finish_task с кратким итогом. Отвечай по-русски, коротко.
 
 ДОКУМЕНТ
-- Клип: шоты на видеодорожках V1, V2… (videoTracks, снизу вверх); в шоте — слои (camera, text3d, light, environment, emitter, adjustment, media, solid, shape). Порядок слоёв = порядок в списке.
+- Клип: шоты на видеодорожках V1, V2… (videoTracks, снизу вверх); в шоте — слои (camera, text2d, text3d, light, environment, emitter, adjustment, media, solid, shape). Порядок слоёв = порядок в списке.
 - Путь параметра: shots/<шот>/layers/<слой>/params/<имя>; у элемента стека: shots/<шот>/layers/<слой>/stack/<id>/params/<имя>; пост шота: shots/<шот>/post/<id>/params/<имя>; сведение шота: shots/<шот>/params/opacity (0…1) и shots/<шот>/params/blend (normal|add|screen|multiply|overlay) — анимируются как любые параметры.
 - Дорожки: шоты одной дорожки не пересекаются, на разных — могут. Верхняя дорожка ложится поверх нижних с прозрачным фоном (где в шоте пусто — видно нижнее); нижняя — на чёрном. Скрытая дорожка (hidden) не рисуется и в экспорте. Замкнутая (locked) — её шоты менять нельзя никому; не пытайся, попроси человека снять замок.
 - Время (TimeRef): {"s": секунды} | {"beat": доля от первой доли, 0 = первая} | {"marker": id, "offset": с}. Под музыку предпочитай доли.
@@ -120,6 +139,7 @@ export const INSTRUCTIONS = `Ты работаешь внутри InnerLight —
   {"type":"add_audio","clip":{"track"?,"name","file","role":"music|sfx|voice","offset"?,"in"?,"dur"?,"gain"?}} — файлы импортирует человек, ты берёшь file у существующих клипов; без track — новая дорожка
   set_audio {clip, track?, offset?, in?, dur?, gain?, muted?, fadeIn?, fadeOut?, role?, name?}; split_audio {clip, at: с}; remove_audio {clip}
 - Медиа (фото, GIF, видео; doc.media в get_project): файлы добавляет только человек — ты не можешь добавить файл или сменить путь. Слой: add_layer {"type":"media","source":"media:<id>","params"?} или set_layer {shot, layer, source} — сменить файл слоя. Параметры слоя media: space frame|scene (на весь кадр в пикселях кадра от центра / плоскость 1 м в 3D), fit none|fit|fill|stretch (none — исходный размер в пикселях), position, rotation, scale, opacity, cropLeft/Right/Top/Bottom (0…1), start (с файла), timeMode/speed/remap (см. «Время»), frameBlend, end hold|loop|stop (после конца файла: стоп-кадр / по кругу / исчезнуть), lit (свет сцены, только scene). Слой media на весь кадр, стоящий в списке раньше 3D-слоёв, — фон за ними, иначе поверх. set_media {media, name} — переименовать; remove_media {media, withLayers?}. Связанный звук видео — аудиоклип с link: <шот>.
+- 2D-текст: add_layer {"type":"text2d","name","params":{"text","font","weight","size","tracking","leading","align","wrap","boxWidth","fill","fillColor","accentColor","stroke",…}} — кегль и позиция в пикселях композиции (центр кадра = 0,0), *слово* — акцент, \\n — новая строка; font — id из list_fonts (не имя!). space: scene ставит его в 3D (100 px = 1 м). Движение — аниматоры стека textStagger, textRange, textPulse, textWiggle, textStep (по буквам, словам, строкам; параметры — list_types kind animator, поле layers — для какого слоя) или готовый apply_text_preset. clock: track — ключи и старт аниматора по времени таймлайна (музыка), scene — по времени сцены. Слова песни: source "lyric:line", "lyric:build". {"type":"replace_font","from","to"} — заменить шрифт в доступных тебе текстах. text3d — прежний объёмный текст, «reveal» — только для него.
 - Плашка и фигура: add_layer {"type":"solid","name","params":{"color","size":[ш,в]}} — сплошной цвет; add_layer {"type":"shape","name","params":{"kind":"rect|roundRect|ellipse|polygon|star|line",…}} — контур с заливкой (fill, fillColor, fillOpacity) и обводкой (stroke, strokeColor, strokeWidth, strokeAlign center|inside|outside, strokeJoin, strokeCap). size, radius, strokeWidth — пиксели клипа; sides и inner — многоугольник и звезда; у line длина — size[0], толщина — strokeWidth. position, rotation, scale, opacity и space frame|scene — как у media (в сцене 100 px = 1 м). Всё, кроме kind, space и переключателей, анимируется; эффекты — add_stack. Слой раньше 3D-объектов в списке — фон за ними, позже — поверх.
 - Композиции (compositions в get_project) — вложенные сцены: свои слои, пост, звук и время с нуля. Экземпляр — шот с comp или слой {"type":"comp","source":"comp:<id>"}; у одной композиции может быть много экземпляров, правка внутри видна во всех. Время экземпляра (speed, remap, timeOffset, минус — назад, 0 — стоп-кадр) меняет время всего, что внутри, вместе со звуком. Слой comp: mix scene|track (смешивать как слой сцены или как видеодорожку), space frame|scene, end run|hold|loop|stop, start — с какого момента. Слой null — невидимая опора: слои с parent = её id едут вместе с ней.
   {"type":"precompose","shot":id | "comp":id,"layers":[id…],"name"?} — собрать слои одной сцены в композицию; {"type":"precompose","shots":[id…],"audio"?:[id…],"name"?} — собрать клипы монтажа. Если картинка или звук изменились бы, команда отказывает с причинами и ничего не меняет — сними причину или выдели недостающее. Нужен доступ к выделенному и пометка compositions.

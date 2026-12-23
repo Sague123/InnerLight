@@ -4,17 +4,18 @@ import { Icon as AppIcon } from './Icons.js';
  * Пути — в квадрате 24×24, линиями (stroke), чтобы читались и мелко, и на тёмном фоне сцены.
  */
 export const TYPE_COLOR: Record<string, string> = {
-  camera: '#E6E7EA', light: '#FFD166', text3d: '#4C8DFF', emitter: '#FF9F43', particleSystem: '#FF9F43', environment: '#3DDC84',
+  camera: '#E6E7EA', light: '#FFD166', text3d: '#4C8DFF', text2d: '#7DD3FC', emitter: '#FF9F43', particleSystem: '#FF9F43', environment: '#3DDC84',
   model: '#B388FF', adjustment: '#FF6B9A', code: '#8A8F98', media: '#4FD1C5', solid: '#9FB3C8', shape: '#F472B6', comp: '#C4A7FF', null: '#A3A9B3',
 };
 export const TYPE_NAME: Record<string, string> = {
-  camera: 'Камера', light: 'Свет', text3d: 'Текст', emitter: 'Частицы', particleSystem: 'Система частиц', environment: 'Фон', model: 'Модель', adjustment: 'Корректирующий', code: 'Код', media: 'Медиа', solid: 'Плашка', shape: 'Фигура', comp: 'Композиция', null: 'Опора',
+  camera: 'Камера', light: 'Свет', text3d: '3D-текст', text2d: '2D-текст', emitter: 'Частицы', particleSystem: 'Система частиц', environment: 'Фон', model: 'Модель', adjustment: 'Корректирующий', code: 'Код', media: 'Медиа', solid: 'Плашка', shape: 'Фигура', comp: 'Композиция', null: 'Опора',
 };
 
 /** Линии значков (d атрибута path); для света — по типу источника. */
 export const ICON_PATHS: Record<string, string> = {
   camera: 'M3 7h11v10H3z M14 10l6-3v10l-6-3',
   text3d: 'M5 6h14 M12 6v13 M9 19h6',
+  text2d: 'M4 4h16v16H4z M8 9h8 M12 9v7',
   emitter: 'M6 7a1 1 0 1 0 .01 0 M12 4a1 1 0 1 0 .01 0 M17 9a1 1 0 1 0 .01 0 M8 14a1 1 0 1 0 .01 0 M15 15a1 1 0 1 0 .01 0 M11 19a1 1 0 1 0 .01 0 M19 18a1 1 0 1 0 .01 0',
   particleSystem: 'M4 4h16v16H4z M8 9a1 1 0 1 0 .01 0 M12 7a1 1 0 1 0 .01 0 M16 10a1 1 0 1 0 .01 0 M9 15a1 1 0 1 0 .01 0 M15 16a1 1 0 1 0 .01 0',
   environment: 'M3 15h18 M7 15a5 5 0 0 1 10 0 M12 5v2 M5.5 8.5l1.4 1.4 M18.5 8.5l-1.4 1.4 M4 19h16',
@@ -48,7 +49,7 @@ export function iconKey(type: string, lightKind?: unknown): string {
 }
 
 export function Icon({ name, color = 'currentColor', size = 16, title }: { name: string; color?: string; size?: number; title?: string }) {
-  const aliases: Record<string, string> = { text3d: 'text', model: 'object3d', media: 'image', eyeOff: 'eyeoff', point: 'light', spot: 'light', directional: 'light', area: 'light', ambient: 'light', environment: 'image', emitter: 'effects' };
+  const aliases: Record<string, string> = { text3d: 'text', text2d: 'text2d', model: 'object3d', media: 'image', eyeOff: 'eyeoff', point: 'light', spot: 'light', directional: 'light', area: 'light', ambient: 'light', environment: 'image', emitter: 'effects' };
   return <AppIcon name={aliases[name] ?? name} color={color} size={size} title={title} />;
 }
 

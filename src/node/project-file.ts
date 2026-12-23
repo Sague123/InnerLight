@@ -23,7 +23,7 @@ interface SavedProject {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Атомарная запись: временный файл + rename. На Windows rename может упасть, если файл держит антивирус — повторяем. */
-export async function writeAtomic(file: string, data: string): Promise<void> {
+export async function writeAtomic(file: string, data: string | Uint8Array): Promise<void> {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   await fs.writeFile(tmp, data, 'utf8');
   for (let attempt = 0; ; attempt++) {

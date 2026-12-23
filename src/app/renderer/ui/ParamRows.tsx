@@ -1,3 +1,4 @@
+import { FontPick } from './FontPicker.js';
 import { Icon as ControlIcon } from './Icons.js';
 import { IMAGE_LAYER_TYPES, SECOND_INPUT_STATUS_TEXT, parseEffectPath, scopeDocLayers, secondInputNotesAt, secondInputStatusAt } from '../../../core/second-input.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -107,6 +108,15 @@ export function Text({ value, onCommit, label }: { value: string; onCommit: (v: 
   return <input type="text" aria-label={label} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />;
 }
 
+/** Текст в несколько строк: перенос — Enter, записать — уйти из поля или Ctrl/Cmd+Enter. */
+export function TextArea({ value, onCommit, label, onPreview }: { value: string; onCommit: (v: string) => void; label: string; onPreview?: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => { if (draft !== null && draft !== value) onCommit(draft); setDraft(null); };
+  const shown = draft ?? value;
+  return <textarea aria-label={label} rows={Math.min(8, Math.max(2, shown.split('\n').length))} value={shown} onChange={(e) => { setDraft(e.target.value); onPreview?.(e.target.value); }} onBlur={commit}
+    onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.blur(); }} />;
+}
+
 const Chain = ({ on }: { on: boolean }) => <ControlIcon name={on ? 'link' : 'unlink'} />;
 
 export interface LinkState { on: boolean; toggle: () => void }
@@ -150,7 +160,7 @@ export function ValueEditor({ spec, value, onCommit, onPreview, onEnd, label, li
     case 'color': return <input type="color" aria-label={label} defaultValue={String(value)} key={String(value)} onBlur={(e) => e.target.value.toUpperCase() !== String(value).toUpperCase() && onCommit(e.target.value.toUpperCase())} />;
     case 'bool': return <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onCommit(e.target.checked)} />;
     case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{spec.optionLabels?.[o] ?? OPTION_LABEL[o] ?? o}</option>)}</select>;
-    case 'text': return <Text label={label} value={String(value)} onCommit={onCommit} />;
+    case 'text': return spec.multiline ? <TextArea label={label} value={String(value)} onCommit={onCommit} {...(onPreview ? { onPreview } : {})} /> : <Text label={label} value={String(value)} onCommit={onCommit} />;
     default: return <span className="mono small quiet">{Array.isArray(value) ? value.join(', ') || '—' : String(value)}</span>;
   }
 }
@@ -226,7 +236,7 @@ function LayerPick({ model, path, spec, value }: { model: AppModel; path: string
   );
 }
 
-export function ParamRow({ model, path, spec, param }: { model: AppModel; path: string; name: string; spec: ParamSpec; param: ParamT | undefined }) {
+export function ParamRow({ model, path, name, spec, param }: { model: AppModel; path: string; name: string; spec: ParamSpec; param: ParamT | undefined }) {
   const [menu, setMenu] = useState<Anchor | null>(null);
   const [exprOpen, setExprOpen] = useState(false);
   const doc = model.doc!;
@@ -263,9 +273,12 @@ export function ParamRow({ model, path, spec, param }: { model: AppModel; path: 
           {spec.pick === 'viewport' && <Eyedropper model={model} path={path} label={spec.label} />}
           {spec.ref === 'layer'
             ? <LayerPick model={model} path={path} spec={spec} value={String(shown)} />
+            : spec.ref === 'font' ? <FontPick model={model} value={String(shown)} label={spec.label} onPick={(id) => model.commitParam(path, id, spec.label)} />
             : <ValueEditor spec={spec} value={shown} label={spec.label} xyOnly={path.endsWith('/position') && path.startsWith('compositions/') && model.doc!.compositions.some(c => c.id === model.activeComposition && c.kind === '2d')} {...(link ? { link } : {})}
             onCommit={(v) => model.commitParam(path, v, spec.label)}
-            {...(spec.type === 'number' || spec.type === 'vec2' || spec.type === 'vec3' ? { onPreview: (v: ValueT) => model.previewParam(path, v), onEnd: () => model.endPreview() } : {})} />}
+            {...(spec.type === 'number' || spec.type === 'vec2' || spec.type === 'vec3' || spec.multiline ? { onPreview: (v: ValueT) => model.previewParam(path, v), onEnd: () => model.endPreview() } : {})} />}
+          {name === 'markers' && spec.type === 'text' && <button className="ghost small" aria-label={`Взять выбранные метки: ${spec.label}`} disabled={!model.selectedMarkerIds.length}
+            title="Вписать id меток, выделенных на таймлайне" onClick={() => model.commitParam(path, model.selectedMarkerIds.join(','), spec.label)}>выбранные ({model.selectedMarkerIds.length})</button>}
         </div>
         {anim ? <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => (menu ? setMenu(null) : openAt(e, 'button'))}><ControlIcon name="more" /></button> : <span />}
         {anim

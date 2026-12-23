@@ -16,6 +16,7 @@
  */
 import { eventTimes, evalContext, evaluateParam, sceneRef, strHash, type EvalContext, type SceneRef } from './evaluate.js';
 import { getSpec } from './registry.js';
+import { SHAPE_PX_PER_M } from './shape.js';
 import type { InstanceT, LayerT, ParamT, ProjectDoc, ValueT } from './schema.js';
 
 export const DT = 1 / 60;
@@ -189,7 +190,7 @@ export class ParticleSim {
     const shape = layer.stack.find((i) => i.enabled && i.type === 'shape');
     const name = shape?.params.source?.value;
     if (shape?.params.kind?.value !== 'text' || typeof name !== 'string') return undefined;
-    return layers.find((l) => l.id === name) ?? layers.find((l) => l.name === name) ?? layers.find((l) => l.type === 'text3d' && !name);
+    return layers.find((l) => l.id === name) ?? layers.find((l) => l.name === name) ?? (name ? undefined : layers.find((l) => l.type === 'text3d') ?? layers.find((l) => l.type === 'text2d'));
   }
 
   #initial(doc: ProjectDoc, layer: LayerT, maxN: number): ParticleState {
@@ -256,6 +257,8 @@ export class ParticleSim {
         const sb = `${base.split('/layers/')[0]}/layers/${src.id}`;
         const q = paramsAt(ctx, 'layer', src.type, src.params, za, sb, ta);
         srcPos = vec(q.position, [0, 0, 0]); srcRot = vec(q.rotation, [0, 0, 0]); srcScale = num(q.scale, 1);
+        // 2D-текст «в кадре» стоит в пикселях композиции: частицы — в метрах той же меркой, что у слоя «в 3D-сцене»
+        if (src.type === 'text2d' && q.space !== 'scene') { srcPos = [srcPos[0] / SHAPE_PX_PER_M, srcPos[1] / SHAPE_PX_PER_M, 0]; srcRot = [0, 0, srcRot[2]]; }
       }
       // направление: базис вокруг dir для конуса
       const dl = Math.hypot(...dir0);

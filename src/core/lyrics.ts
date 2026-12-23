@@ -64,15 +64,22 @@ export function lyricText(doc: Pick<ProjectDoc, 'words'>, tc: TimeContext, sourc
   if (!source?.startsWith('lyric:')) return null;
   const what = source.slice(6);
   if (what !== 'line' && what !== 'build') return plain(doc.words.find((w) => w.id === what)?.text ?? '');
+  return currentLine(doc, tc, t).filter((x) => what === 'line' || x.s <= t + 1e-6).map((x) => plain(x.w.text)).join(' ');
+}
+
+/** Слова текущей строки с моментами (пусто — первое слово ещё впереди). */
+function currentLine(doc: Pick<ProjectDoc, 'words'>, tc: TimeContext, t: number): { w: WordT; s: number }[] {
   const timed = doc.words.map((w) => ({ w, s: resolveTime(tc, w.t) })).sort((a, b) => a.s - b.s);
   let cur = -1;
   for (let i = 0; i < timed.length; i++) if (timed[i]!.s <= t + 1e-6) cur = i;
-  if (cur < 0) return '';
+  if (cur < 0) return [];
   const lineOf = (x: { w: WordT }, i: number) => x.w.line ?? lineByGap(timed, i);
   const line = lineOf(timed[cur]!, cur);
-  const words = timed.filter((x, i) => lineOf(x, i) === line && (what === 'line' || x.s <= t + 1e-6));
-  return words.map((x) => plain(x.w.text)).join(' ');
+  return timed.filter((x, i) => lineOf(x, i) === line);
 }
+
+/** Моменты слов текущей строки. */
+export const lineTimes = (doc: Pick<ProjectDoc, 'words'>, tc: TimeContext, t: number): number[] => currentLine(doc, tc, t).map((x) => x.s);
 
 /** Для слов без номера строки (старые проекты): новая строка после паузы больше секунды. */
 function lineByGap(timed: { w: WordT; s: number }[], i: number): number {

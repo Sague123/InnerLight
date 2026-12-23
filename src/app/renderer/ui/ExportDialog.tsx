@@ -1,3 +1,5 @@
+import { fontIssues } from '../text-actions.js';
+import { FONT_STATE } from './FontPicker.js';
 import { useEffect, useRef, useState } from 'react';
 import { clipFrames, exportFrames, rangeOf } from '../../../core/range.js';
 import { resolveShutter, type ShutterRule } from '../../../core/motion/shutter-rule.js';
@@ -86,6 +88,7 @@ export function ExportDialog({ model, onClose }: { model: AppModel; onClose: () 
           </fieldset>
         )}
         <p className="quiet small">{w}×{h}, {doc.comp.fps} к/с, {frames} кадров ({(frames / doc.comp.fps).toFixed(1)} с{span.first ? `, с ${formatTime(span.first / doc.comp.fps)}` : ''}){o.mb > 1 ? ` · рендер ×${o.mb}` : ''}. Звук сводится из дорожек проекта с их сдвигом и громкостью.</p>
+        {fontIssues(model).map((x) => <p key={x.id} className="small warn" role="status">⚠ Шрифт «{x.family}»: {FONT_STATE[x.state]}. Так же будет и в видео (текстов: {x.uses}).</p>)}
         {run && (
           <div className="progress" aria-label="Прогресс экспорта">
             <div className="bar"><div style={{ width: `${(run.frame / run.frames) * 100}%` }} /></div>

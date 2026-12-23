@@ -1,3 +1,4 @@
+import { FontBanner } from './TextPresets.js';
 import { Icon } from './Icons.js';
 import { KeyOperationDialog } from './KeyOperations.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -70,6 +71,7 @@ export function App({ model }: { model: AppModel }) {
           <button className="ghost small" onClick={() => { model.missingHidden = true; model.changed(); }}>Скрыть</button>
         </div>
       )}
+      {model.project && <FontBanner model={model} />}
       <div className="toasts" role="status">{model.toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`}>{t.text}
         {t.action && <button className="small" style={{ marginLeft: 10 }} onClick={() => { t.action!.run(); model.dismissToast(t.id); }}>{t.action.label}</button>}</div>)}</div>
     </>

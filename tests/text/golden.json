@@ -1,0 +1,98 @@
+{
+ "text-mask-rise-v1": [
+  "326e6f0701d9da2d",
+  "ee12804664388ab2",
+  "fd497612fc153ce2",
+  "a1868b06788fef9c",
+  "a1868b06788fef9c",
+  "0d2bc9c811bd046a"
+ ],
+ "text-word-slam-v1": [
+  "31f030fb5bfb721f",
+  "31f030fb5bfb721f",
+  "5aac1b0dc1266251",
+  "c19780e17ab0c42d",
+  "d14fcc16375147d8",
+  "653871a628c6f7b4"
+ ],
+ "text-word-flash-v1": [
+  "32fd9661bd895e87",
+  "32fd9661bd895e87",
+  "6df1708ee4a60f4a",
+  "d17144ff6cbe8c17",
+  "b381859baa5b433b",
+  "5839e3922e761b82"
+ ],
+ "text-kick-wave-v1": [
+  "d18f353fb01124b7",
+  "fed43d4631c8c050",
+  "69c2743fdaa9b1a9",
+  "69c2743fdaa9b1a9",
+  "69c2743fdaa9b1a9",
+  "031fc954a9d2953c"
+ ],
+ "text-hud-decode-v1": [
+  "ee5fa68ddb7b214b",
+  "eba5450a9ec4ec04",
+  "11a647f45436b21c",
+  "ea14c052bbce9974",
+  "ea14c052bbce9974",
+  "1739295a323040cc"
+ ],
+ "text-glitch-jolt-v1": [
+  "a18d933bd9804383",
+  "a18d933bd9804383",
+  "9fab9df09d7d30ce",
+  "e7fe89cc5221eb28",
+  "b3d9245af606b0b2",
+  "c1df7a54da4f2c62"
+ ],
+ "text-elastic-pop-v1": [
+  "2b1e7c8e3760ca52",
+  "cf53152c5d458fa4",
+  "b42ec61dfacdf0e9",
+  "7c4bd9390d2bb5f3",
+  "7c4bd9390d2bb5f3",
+  "5902ea6f12c2a5bd"
+ ],
+ "text-outline-sweep-v1": [
+  "0b6e04226f7773d4",
+  "0b6e04226f7773d4",
+  "0b6e04226f7773d4",
+  "3f4f1b26c81c0594",
+  "3f4f1b26c81c0594",
+  "557bc6d3218efd35"
+ ],
+ "text-cinema-tracking-v1": [
+  "b155496748a2eeaf",
+  "52c448fb8981bdbb",
+  "e44dee7bb32f2e33",
+  "6218f79d863896b9",
+  "4321673900daecf5",
+  "71cec36619dec53c"
+ ],
+ "text-karaoke-marks-v1": [
+  "571d8194b55cb872",
+  "571d8194b55cb872",
+  "859cc2bfd274898f",
+  "5d632650b0050af8",
+  "027758ee62aa8810",
+  "d84019a67d8e40f6"
+ ],
+ "text-flip-cascade-v1": [
+  "31f030fb5bfb721f",
+  "31f030fb5bfb721f",
+  "ead867016ea47fd1",
+  "94c2d3e52b625ef5",
+  "993c82f04ed66c8a",
+  "97354be787df4b7d"
+ ],
+ "text-scatter-assemble-v1": [
+  "31f030fb5bfb721f",
+  "8169fb958e75e991",
+  "36fa48669b79de2c",
+  "ac6ce1b90891750d",
+  "31e393c011356e36",
+  "bd6975f03b2f2058"
+ ]
+}

@@ -90,4 +90,15 @@ describe('Claude в приложении', () => {
     await page.getByRole('textbox', { name: 'Задача для Claude' }).press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
     await until(`!m.claude.running && m.claude.messages.some((x) => x.text.includes('resume=fake-session-1'))`);
   });
+
+  it('пресет 2D-текста и шрифт — через MCP, в пределах пометок; одна запись истории', async () => {
+    await M(`m.claude.marks.splice(0, m.claude.marks.length, 'shots/a'); m.changed();`);
+    await page.getByRole('textbox', { name: 'Задача для Claude' }).fill('ТИПОГРАФИКА');
+    await page.getByRole('button', { name: 'Отправить' }).click();
+    await until(`!m.claude.running && m.claude.messages.some((x) => x.text.includes('"presets"'))`);
+    const r = JSON.parse((await M<string>(`return m.claude.messages.find((x) => x.text.includes('"presets"')).text;`))) as Record<string, unknown>;
+    expect(r).toMatchObject({ presets: 12, fonts: 5, states: ['ok', 'ok', 'ok', 'ok', 'ok'], font: true, denied: true, noRemove: true });
+    const l = await M<{ type: string; font: string; stack: number; mine: boolean }>(`const l = m.doc.shots.find((s) => s.id === 'a').layers.find((x) => x.id === '${String(r.layer)}'); return { type: l.type, font: l.params.font.value, stack: l.stack.length, mine: m.store.touchedBy('claude').has('shots/a/layers/' + l.id) };`);
+    expect(l).toMatchObject({ type: 'text2d', font: 'bundled:russo-one', mine: true }); expect(l.stack).toBeGreaterThan(0);
+  });
 });

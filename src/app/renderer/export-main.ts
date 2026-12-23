@@ -6,6 +6,7 @@ import { evaluate, type Frame } from '../../core/evaluate.js';
 import { fontsReady } from './fonts.js';
 import { FrameRenderer, prepareSamples } from './render/frame-renderer.js';
 import { MediaTextures } from './render/media.js';
+import { textFonts } from './render/text-fonts.js';
 
 async function main() {
   const api = window.innerlight;
@@ -17,6 +18,7 @@ async function main() {
     const r = new FrameRenderer(canvas);
     r.setSize(job.w, job.h, 1);
     r.assets.read = (rel) => api.readMedia(job.dir, rel);
+    textFonts.open((family, file) => api.readFont(job.dir, family, file));
     await r.prepare(job.doc);
     // видео — точными кадрами оригинала (FFmpeg), а не прокси превью
     const media = new MediaTextures(api, job.dir, true);
