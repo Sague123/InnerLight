@@ -399,7 +399,8 @@ export async function contextLoss(s: Session, seg: Segment, fps: number, out: st
     // тот же контекст, что у приложения: getContext на холсте с контекстом отдаёт его же
     const ext = view.getContext('webgl2')?.getExtension('WEBGL_lose_context');
     if (!ext) throw new Error('не нашёл WebGL-контекст вьюпорта');
-    const toastsBefore = m.toasts.length;
+    // по самим записям, а не по номеру в списке: старые сообщения за это время успевают исчезнуть
+    const toastsBefore = new Set(m.toasts);
     ext.loseContext();
     await sleep(300);
     m.startPrerender();
@@ -415,7 +416,7 @@ export async function contextLoss(s: Session, seg: Segment, fps: number, out: st
       cached++;
       if (mean(bmp) < 2) black++;
     }
-    const messages = m.toasts.slice(toastsBefore).map((x: any) => String(x.text));
+    const messages = m.toasts.filter((x: any) => !toastsBefore.has(x)).map((x: any) => String(x.text));
     m.cache.clear();
     return { wanted: to - from, cached, black, before, afterClearingCache: await show(), messages };
   }, { from: Math.round(range.a * fps), to: Math.round(range.b * fps) });
