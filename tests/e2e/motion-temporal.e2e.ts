@@ -219,7 +219,8 @@ it('временной Motion Blur: скорость, реверс, стоп-к�
     expect(exVsFrame.mean).toBeLessThan(0.05);
     // живое превью (приблизительное): перемотка сбрасывает точный кадр, бейдж снова «≈ превью»; видео — один кадр, шлейфа от файла нет
     await page.evaluate(`window.__innerlight.setPreviewQuality('half'); window.__innerlight.seek(1.0); window.__innerlight.renderNow()`);
-    await page.evaluate(`window.__innerlight.exactFrame = null; window.__innerlight.renderNow()`);
+    // точный кадр убран в обход модели, поэтому интерфейс перерисовываем сами: кадры видео уже готовы, и по их загрузке он не обновится
+    await page.evaluate(`window.__innerlight.exactFrame = null; window.__innerlight.renderNow(); window.__innerlight.changed()`);
     await expect.poll(async () => (await badge.textContent()) ?? '', { timeout: 15000 }).toMatch(/≈ превью \(\d+ из \d+ выборок\)/);
     const approxText = (await badge.textContent())!;
     const live = await page.locator('[data-testid=viewport]').evaluate((c: HTMLCanvasElement) => c.toDataURL('image/png'));
