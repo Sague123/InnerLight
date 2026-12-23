@@ -23,7 +23,7 @@ const ffmpeg = () => {
 };
 const frameDiffs = (a: string, b: string): number[] => {
   const log = execFileSync(ffmpeg(), ['-loglevel', 'error', '-i', a, '-i', b, '-lavfi', '[0:v][1:v]blend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-', '-f', 'null', '-'], { encoding: 'utf8', maxBuffer: 1 << 26 });
-  return [...log.matchAll(/lavfi\.signalstats\.YAVG=([\d.]+)/g)].map((m) => Number(m[1]));
+  return [...log.matchAll(/lavfi\.signalstats\.YAVG=([\d.]+(?:e[-+]?\d+)?)/g)].map((m) => Number(m[1]));
 };
 
 /** Лучший горизонтальный сдвиг (px): displaced(x) ≈ base(x − s) в области region = [x0, x1, y0, y1] (доли кадра). */

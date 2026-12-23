@@ -23,7 +23,7 @@ const ffmpeg = () => {
 /** Средняя яркость |A − B| по кадрам двух роликов (YAVG signalstats), индекс = номер кадра. */
 const frameDiffs = (a: string, b: string): number[] => {
   const log = execFileSync(ffmpeg(), ['-loglevel', 'error', '-i', a, '-i', b, '-lavfi', '[0:v][1:v]blend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-', '-f', 'null', '-'], { encoding: 'utf8', maxBuffer: 1 << 26 });
-  return [...log.matchAll(/lavfi\.signalstats\.YAVG=([\d.]+)/g)].map((m) => Number(m[1]));
+  return [...log.matchAll(/lavfi\.signalstats\.YAVG=([\d.]+(?:e[-+]?\d+)?)/g)].map((m) => Number(m[1]));
 };
 const FPS = 20, HITS = { k1: 0.8, k2: 2.0, k3: 3.3 } as const;
 

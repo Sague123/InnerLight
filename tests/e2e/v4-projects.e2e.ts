@@ -19,6 +19,20 @@ function compare(a: Uint8Array, b: Uint8Array) {
   for (let i = 0; i < a.length; i += 4) { let m = 0; for (let k = 0; k < 3; k++) { const d = Math.abs(a[i + k]! - b[i + k]!); sum += d; m = Math.max(m, d); } max = Math.max(max, m); if (m > 8) far++; }
   return { mean: sum / (a.length * 0.75), max, far: far / (a.length / 4) };
 }
+/** Наибольшее отличие вдали от границ цвета (в эталоне b вокруг пикселя 9×9 всё одного цвета) и доля таких пикселей. */
+function flat(a: Uint8Array, b: Uint8Array, r = 4) {
+  const h = b.length / 4 / W; let max = 0, n = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4; let same = true;
+    for (let dy = -r; dy <= r && same; dy++) for (let dx = -r; dx <= r && same; dx++) {
+      const j = (Math.min(h - 1, Math.max(0, y + dy)) * W + Math.min(W - 1, Math.max(0, x + dx))) * 4;
+      for (let k = 0; k < 3; k++) if (Math.abs(b[i + k]! - b[j + k]!) > 2) same = false;
+    }
+    if (!same) continue;
+    n++; for (let k = 0; k < 3; k++) max = Math.max(max, Math.abs(a[i + k]! - b[i + k]!));
+  }
+  return { max, share: n / (W * h) };
+}
 const model = <T>(page: Page, js: string) => page.evaluate(`(() => { const m = window.__innerlight; ${js} })()`) as Promise<T>;
 
 for (const name of ['hlae', 'keyed'] as const) it(`«${name}»: кадры как в прежней версии; второе открытие — те же; правка и Undo`, async () => {
@@ -38,10 +52,17 @@ for (const name of ['hlae', 'keyed'] as const) it(`«${name}»: кадры ка�
         now.push(png);
         if (pass === 1) {
           await fs.writeFile(path.join(dest, `${name}-${f}`), png);
-          const c = compare(rgba(png), rgba(await fs.readFile(path.join(fixtures, name, f))));
+          const ref = rgba(await fs.readFile(path.join(fixtures, name, f)));
+          const c = { ...compare(rgba(png), ref), flat: flat(rgba(png), ref) };
           report[f] = c;
           expect(c.mean, `${f}: ${JSON.stringify(c)}`).toBeLessThan(1);
-          expect(c.far, `${f}: ${JSON.stringify(c)}`).toBeLessThan(0.005);
+          if (name === 'keyed') {
+            // Видео 4:2:0: с цветовой приёмкой (a4ac11c) точный кадр сглаживает цветность на границах, как Chromium, — прежний код брал
+            // её блоками 2×2. Поэтому края (до 4 px) отличаются от эталона намеренно, а вырезанный фон и сами цвета обязаны совпасть.
+            expect(c.flat.share, f).toBeGreaterThan(0.7);
+            expect(c.flat.max, `${f}: ${JSON.stringify(c)}`).toBeLessThanOrEqual(3);
+            expect(c.far, `${f}: ${JSON.stringify(c)}`).toBeLessThan(0.05);
+          } else expect(c.far, `${f}: ${JSON.stringify(c)}`).toBeLessThan(0.005);
         }
       }
       const doc = await model<string>(page, 'return JSON.stringify(m.doc)');

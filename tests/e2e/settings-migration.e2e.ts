@@ -75,10 +75,10 @@ describe.skipIf(!OLD)('обновление со старой версии (file
       'innerlight.snap': JSON.stringify({ ...(await M<object>(old.page, 'return m.snapCfg;')), beats: false }),
       'innerlight.newProject': JSON.stringify({ fps: 25, w: 1080, h: 1920 }),
       'чужой.ключ': 'не переносить',
-      // свой пресет старой версии: цвет ключа — ещё в значениях цепочки, без номера формата
-      'innerlight.fxPresets': JSON.stringify([{ id: 'my-old', name: 'Мой ключ', items: [{ type: 'chromaKey', params: { keyColor: '#00A33C', tolerance: 0.2 } }, { type: 'glow', params: {} }] }]),
     };
     await old.page.evaluate((v) => { for (const [k, x] of Object.entries(v)) localStorage.setItem(k, x); }, values);
+    // свой пресет старой версии (лежит в ui.json): цвет ключа — ещё в значениях цепочки, без номера формата
+    await M(old.page, `m.saveFxPreset('Мой ключ', [{ type: 'chromaKey', params: { keyColor: '#00A33C', tolerance: 0.2 } }, { type: 'glow', params: {} }]);`);
     await old.page.waitForTimeout(800); // раскладка пишется в ui.json с задержкой
     const oldDoc = await M<string>(old.page, 'return JSON.stringify(m.doc);');
     const oldIds = await M<string[]>(old.page, 'return m.dock.ids().sort();');
@@ -102,9 +102,11 @@ describe.skipIf(!OLD)('обновление со старой версии (file
     await expect.poll(() => page.getByRole('combobox', { name: 'Размер' }).inputValue()).toBe('0.5');
     await M(page, 'm.exportOpen = false; m.changed();');
     // свой пресет: цвет ключа пересчитан и сразу сохранён с пометкой формата
-    const preset = () => page.evaluate(`localStorage.getItem('innerlight.fxPresets')`) as Promise<string>;
+    const preset = async () => (JSON.parse(await fs.readFile(path.join(userData, 'ui.json'), 'utf8')) as { fxPresets: { version?: number }[] }).fxPresets;
+    expect((prefsBefore.fxPresets as { version?: number }[])[0]!.version).toBeUndefined();
+    await expect.poll(async () => (await preset())[0]!.version).toBe(2);
     const presets = await preset();
-    expect(JSON.parse(presets)).toEqual([{ id: 'my-old', name: 'Мой ключ', version: 2, keyColorEncoding: 'screen', items: [{ type: 'chromaKey', params: { keyColor: legacyKeyColorToScreen('#00A33C'), tolerance: 0.2 } }, { type: 'glow', params: {} }] }]);
+    expect(presets).toEqual([{ id: expect.any(String), name: 'Мой ключ', version: 2, keyColorEncoding: 'screen', items: [{ type: 'chromaKey', params: { keyColor: legacyKeyColorToScreen('#00A33C'), tolerance: 0.2 } }, { type: 'glow', params: {} }] }]);
     // проект и раскладка — без изменений (кроме номера формата: v4 → v5)
     expect(JSON.parse(await M<string>(page, 'return JSON.stringify(m.doc);'))).toEqual({ ...JSON.parse(oldDoc), version: 5 });
     expect(await M<string[]>(page, 'return m.dock.ids().sort();')).toEqual(oldIds);
@@ -126,7 +128,8 @@ describe.skipIf(!OLD)('обновление со старой версии (file
     ({ app, page } = await launch(dir, userData));
     apps.push(app);
     expect(JSON.parse((await storage(page))['innerlight.export']!).format).toBe('mp4');
-    expect(await preset()).toBe(presets); // второй раз цвет пресета не пересчитывается
+    await page.waitForTimeout(800);
+    expect(await preset()).toEqual(presets); // второй раз цвет пресета не пересчитывается
     await app.close();
     expect(await snapshot(dir)).toEqual(projectAfter); // проект уже v5: второй раз его не переписывают
 
