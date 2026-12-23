@@ -9,6 +9,7 @@ import { frameQualityGap, gapSummary, type QualityGap } from '../../../core/dist
 import { parseEffectPath } from '../../../core/second-input.js';
 import type { AppModel, ViewKind } from '../model.js';
 import { paramRef } from '../params.js';
+import { SequencePrefetch } from '../render/seq-prefetch.js';
 import { FrameRenderer, inFrame, PLANES } from '../render/frame-renderer.js';
 import { Grid, type GridPlane } from '../render/grid.js';
 import { NavControls, OrthoNav } from '../render/nav-controls.js';
@@ -230,6 +231,7 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
 
     let raf = 0, frames = 0, since = performance.now();
     const size = { w: 0, h: 0 };
+    const prefetch = new SequencePrefetch();
     /** Что нарисовано сейчас — чтобы на паузе не перерисовывать один и тот же кадр каждый тик. */
     let lastKey = '', lastDown = 0, lastCacheNotify = 0, scale = 1;
     const cache = model.cache;
@@ -426,7 +428,9 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
     const draw = () => {
       const doc = model.renderDoc;
       if (!doc || renderer.renderer.getContext().isContextLost()) return;
-      const t = model.activeComposition ? Math.min(Math.max(0, Math.ceil(doc.comp.duration * doc.comp.fps) - 1), Math.floor(model.time * doc.comp.fps + 1e-6)) / doc.comp.fps : model.time;
+      // с записью HLAE воспроизведение идёт по сетке кадров клипа, как экспорт: только такие кадры записи можно прочитать заранее
+      const takes = doc.media.some((m) => m.kind === 'sequence');
+      const t = model.activeComposition || (takes && model.playing) ? Math.min(Math.max(0, Math.ceil(doc.comp.duration * doc.comp.fps) - 1), Math.floor(model.time * doc.comp.fps + 1e-6)) / doc.comp.fps : model.time;
       // готовый кадр из пререндера — только в «Монтаже» (в «Сцене» поверх рисуется гизмо)
       // точный кадр Motion Blur (как в экспорте) — поверх живого, пока время и документ те же
       const exactBmp = primary && !model.activeComposition && !model.dragDoc && model.mode !== 'scene' ? model.exactFor(t) : undefined;
@@ -460,6 +464,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       }
       syncCube(model.mode === 'scene' ? free : undefined);
       renderer.render(frame, doc, { ...(free ? { view: free } : {}), ...(sceneMode ? { overlay } : {}), hidden, helpers, focus: model.focusShotId, soloTracks: model.activeComposition ? NO_SOLO : model.videoSolo });
+      // кадры записи ближайших показов — заранее; заказы, ставшие ненужными (seek, другой кадр), отменяются
+      if (primary && takes && model.media) prefetch.run(model.media, doc, model.dragDoc ? null : `${model.store?.seq ?? 0}|${model.activeComposition ?? ''}`, t, model.playing);
       if (primary) model.fxQuality = renderer.fxQuality;
       if (primary) model.setTemporalInfo(renderer.temporalInfo);
     };

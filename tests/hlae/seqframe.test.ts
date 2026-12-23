@@ -38,12 +38,20 @@ describe('кадр папки', () => {
     for (const bad of ['../x.tga', 'a/b.tga', 'a\\b.tga', '..', '']) expect(() => frameFile('/rec/depth', bad)).toThrow();
   });
 
-  it('PNG — байты как есть, TGA — RGBA, EXR — не картинка', async () => {
+  it('снизу вверх — те же строки в обратном порядке (без второго прохода с переворотом)', () => {
+    const rgba = px(5, 3), file = tga(5, 3, rgba, true), row = 5 * 4;
+    const down = decodeTga(file).data, up = decodeTga(file, true).data;
+    for (let y = 0; y < 3; y++) expect(Array.from(up.subarray(y * row, (y + 1) * row))).toEqual(Array.from(down.subarray((2 - y) * row, (3 - y) * row)));
+  });
+
+  it('PNG и TGA — байты как есть (декодирует окно), EXR — не картинка', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'innerlight-seq-'));
     await writeFile(path.join(dir, '00000.tga'), tga(2, 2, px(2, 2), true));
     await writeFile(path.join(dir, '00000.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     await writeFile(path.join(dir, '00000.exr'), Buffer.from([0x76, 0x2f, 0x31, 0x01]));
-    expect(await readSequenceFrame(dir, '00000.tga')).toMatchObject({ kind: 'rgba', w: 2, h: 2 });
+    const f = await readSequenceFrame(dir, '00000.tga');
+    expect(f.kind).toBe('tga');
+    expect(Array.from(decodeTga(f.bytes).data)).toEqual(Array.from(px(2, 2)));
     expect(await readSequenceFrame(dir, '00000.png')).toMatchObject({ kind: 'encoded' });
     await expect(readSequenceFrame(dir, '00000.exr')).rejects.toThrow(/не показываются/);
   });

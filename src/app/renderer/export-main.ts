@@ -41,6 +41,11 @@ async function main() {
     const grab = (buf: Uint8Array) => {
       if (!readFrame(gl, job.w, job.h, buf) || watch!.lost) throw new Error('потерян WebGL-контекст');
     };
+    /** Нарисовать кадр; кадры записи, которых не оказалось под рукой, дочитать и нарисовать заново — не соседний вместо нужного. */
+    const draw = async (f: Frame) => {
+      r.render(f, job.doc);
+      for (let n = 0; n < 3 && (await media.settle()); n++) r.render(f, job.doc);
+    };
     const px = job.w * job.h * 4;
     const shot = new Uint8Array(px), out = new Uint8Array(px);
     const acc = job.mb > 1 ? new Float32Array(px) : null;
@@ -50,13 +55,13 @@ async function main() {
       at = i;
       const t = (job.first + i) / job.fps;
       if (!acc) {
-        r.render(await frameAt(t), job.doc);
+        await draw(await frameAt(t));
         grab(out);
       } else {
         acc.fill(0);
         for (let k = 0; k < job.mb; k++) {
           const ts = Math.min(dur, Math.max(0, t + ((k + 0.5) / job.mb - 0.5) * open));
-          r.render(await frameAt(ts), job.doc);
+          await draw(await frameAt(ts));
           grab(shot);
           for (let p = 0; p < px; p++) acc[p]! += shot[p]!;
         }
@@ -69,7 +74,9 @@ async function main() {
     await api.exportFinish(null);
   } catch (e) {
     // после потери контекста любая ошибка — её следствие; файл основной процесс удаляет целиком
-    await api.exportFinish(watch?.lost ? `экспорт остановлен ${where()}: потерян WebGL-контекст (видеокарта сбросилась). Файл не сохранён — запустите экспорт ещё раз.` : e instanceof Error ? e.message : String(e));
+    const why = e instanceof Error ? e.message : String(e);
+    await api.exportFinish(watch?.lost ? `экспорт остановлен ${where()}: потерян WebGL-контекст (видеокарта сбросилась). Файл не сохранён — запустите экспорт ещё раз.`
+      : e instanceof Error && e.name === 'SequenceFrameError' ? `экспорт остановлен ${where()}: ${why}. Файл не сохранён.` : why);
   }
 }
 void main();
