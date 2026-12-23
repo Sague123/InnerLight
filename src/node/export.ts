@@ -142,7 +142,7 @@ export class FrameSink {
   readonly expected: number;
   written = 0;
 
-  private constructor(readonly spec: ExportSpec, ffmpeg: string) {
+  private constructor(readonly spec: ExportSpec, ffmpeg: string, readonly before: Map<string, number> | null) {
     this.expected = spec.width * spec.height * 4;
     this.#proc = spawn(ffmpeg, ffmpegArgs(spec), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.#proc.stderr.on('data', (d: Buffer) => { this.#err = (this.#err + d.toString()).slice(-4000); });
@@ -154,9 +154,13 @@ export class FrameSink {
   }
 
   static async open(spec: ExportSpec, ffmpeg = resolveFfmpeg()): Promise<FrameSink> {
-    if (spec.format === 'png') await fs.mkdir(spec.out, { recursive: true });
-    else await fs.mkdir(path.dirname(spec.out), { recursive: true });
-    return new FrameSink(spec, ffmpeg);
+    // папка PNG может уже существовать и быть не пустой: запомнить, что в ней было, чтобы отмена не тронула чужое
+    let before: Map<string, number> | null = null;
+    if (spec.format === 'png') {
+      before = await snapshotDir(spec.out);
+      await fs.mkdir(spec.out, { recursive: true });
+    } else await fs.mkdir(path.dirname(spec.out), { recursive: true });
+    return new FrameSink(spec, ffmpeg, before);
   }
 
   async write(frame: Uint8Array): Promise<void> {
@@ -181,6 +185,22 @@ export class FrameSink {
     this.#aborted = true;
     this.#proc.kill('SIGKILL');
     await this.#done.catch(() => {});
-    await fs.rm(this.spec.out, { recursive: true, force: true }).catch(() => {});
+    if (this.spec.format === 'png') await this.#removeSequence().catch(() => {});
+    else await fs.rm(this.spec.out, { force: true }).catch(() => {});
   }
+
+  /** PNG: убрать только то, что записал этот экспорт (кадры и звук — новые или переписанные), папку — если создали сами. */
+  async #removeSequence() {
+    for (const [name, mtime] of (await snapshotDir(this.spec.out)) ?? []) {
+      if (/^(frame_\d{5}\.png|audio\.wav)$/.test(name) && this.before?.get(name) !== mtime) await fs.rm(path.join(this.spec.out, name), { force: true });
+    }
+    if (!this.before) await fs.rmdir(this.spec.out);
+  }
+}
+
+/** Имена в папке и время их изменения; null — папки нет. */
+async function snapshotDir(dir: string): Promise<Map<string, number> | null> {
+  const names = await fs.readdir(dir).catch(() => null);
+  if (!names) return null;
+  return new Map(await Promise.all(names.map(async (n) => [n, (await fs.stat(path.join(dir, n)).catch(() => null))?.mtimeMs ?? 0] as const)));
 }

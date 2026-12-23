@@ -93,6 +93,27 @@ describe('экспорт через FFmpeg', () => {
     expect(Math.abs(onset(path.join(out, 'audio.wav')) - 0.15)).toBeLessThan(1 / 48000 + 1e-9);
   }, 60000);
 
+  it('отмена PNG-секвенции убирает только свои кадры: чужие файлы в выбранной папке целы', async () => {
+    const write = async (out: string, frames: number) => {
+      const sink = await FrameSink.open({ format: 'png', out, width: W, height: H, fps: FPS, frames: N, audio: [] });
+      for (let i = 0; i < frames; i++) await sink.write(frame(i));
+      // дождаться, пока FFmpeg допишет хотя бы первый кадр на диск
+      await expect.poll(() => fs.stat(path.join(out, 'frame_00001.png')).then((s) => s.size > 0, () => false), { timeout: 20000 }).toBe(true);
+      await sink.abort();
+    };
+    // папка уже была: в ней посторонний файл, подпапка и кадр от прошлого экспорта с номером дальше отмены
+    const kept = path.join(dir, 'чужая папка');
+    await fs.mkdir(path.join(kept, 'вложенная'), { recursive: true });
+    await fs.writeFile(path.join(kept, 'заметки.txt'), 'не трогать');
+    await fs.writeFile(path.join(kept, 'frame_99999.png'), 'прошлый экспорт');
+    await write(kept, 8);
+    expect((await fs.readdir(kept)).sort()).toEqual(['frame_99999.png', 'вложенная', 'заметки.txt'].sort());
+    // папку создал сам экспорт — не остаётся ничего
+    const fresh = path.join(dir, 'новая папка');
+    await write(fresh, 8);
+    await expect(fs.access(fresh)).rejects.toThrow();
+  }, 60000);
+
   it('отмена удаляет недописанный файл', async () => {
     const out = path.join(dir, 'cancel.mp4');
     const sink = await FrameSink.open({ format: 'mp4', out, width: W, height: H, fps: FPS, frames: N, audio: [] });
