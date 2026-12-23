@@ -1,0 +1,98 @@
+{
+  "text-mask-rise-v1": [
+    "9afc2200c7f5f68a",
+    "82bd7ce916a907db",
+    "42a729f0dfa8b7ae",
+    "a1868b06788fef9c",
+    "a1868b06788fef9c",
+    "d4cff56fb0c7a7cb"
+  ],
+  "text-word-slam-v1": [
+    "31f030fb5bfb721f",
+    "d5117d41976fb5ef",
+    "25072d50d34b3b3e",
+    "0071fec7c4d1e60f",
+    "230796f17ce00719",
+    "0f8015223f12fa4c"
+  ],
+  "text-word-flash-v1": [
+    "ff020a24e92f42ec",
+    "77ebf198e49f9710",
+    "64ae8be87eec9f92",
+    "a75e9fa68fa187d0",
+    "6c8929c63607c70a",
+    "70553541dce75a47"
+  ],
+  "text-kick-wave-v1": [
+    "08abdefacf686d6a",
+    "24bdc152ccc2bd9a",
+    "498dbaae51c01ff4",
+    "f577b5eefc3d49c0",
+    "a869442fa760341f",
+    "16d149fec6d3a2de"
+  ],
+  "text-hud-decode-v1": [
+    "acf8b6973d1bda8d",
+    "080e31099ef8d247",
+    "2012700fdda71313",
+    "ea14c052bbce9974",
+    "ea14c052bbce9974",
+    "e97fc35765e50411"
+  ],
+  "text-glitch-jolt-v1": [
+    "a18d933bd9804383",
+    "a18d933bd9804383",
+    "570856f25950e8aa",
+    "5cf3e44ab582558e",
+    "e78807baf20abcfc",
+    "d6cb17d35857193f"
+  ],
+  "text-elastic-pop-v1": [
+    "7769a230e784a5da",
+    "566011c95cf7f591",
+    "8e52dbe73f187ae7",
+    "7c4bd9390d2bb5f3",
+    "7c4bd9390d2bb5f3",
+    "b3dffa3dae8957ef"
+  ],
+  "text-outline-sweep-v1": [
+    "0b6e04226f7773d4",
+    "0b6e04226f7773d4",
+    "a1b8c54cf0d5b2b2",
+    "ad0f034bd4b56421",
+    "3f4f1b26c81c0594",
+    "3f4f1b26c81c0594"
+  ],
+  "text-cinema-tracking-v1": [
+    "8ac1a92a1afb1e3e",
+    "ebcc0d0dbadb2c9f",
+    "b581a7158e9f4375",
+    "fb06948798d27619",
+    "78a15218774df8d8",
+    "a5b1048ab2ed0136"
+  ],
+  "text-karaoke-marks-v1": [
+    "571d8194b55cb872",
+    "571d8194b55cb872",
+    "67dcd43a4c64edfa",
+    "ae698895f4047b83",
+    "fa35b138c079e6d2",
+    "917797e1db364641"
+  ],
+  "text-flip-cascade-v1": [
+    "327d6edb5915ab63",
+    "a98e85d9edf39045",
+    "ee42622736395b27",
+    "6f999fecc919bace",
+    "b94f7a5b2302d229",
+    "43981e766ced4198"
+  ],
+  "text-scatter-assemble-v1": [
+    "16ff0838bb0d49cc",
+    "a1ce3c215258058b",
+    "cde4b8f523fe3c3f",
+    "ac0aba270d050461",
+    "ee64185fecce21cf",
+    "31e393c011356e36"
+  ]
+}
