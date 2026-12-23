@@ -62,7 +62,7 @@ export async function launch(target: Target, projectDir: string, opts: { probe?:
     app.on('child-process-gone', (_e, d) => g.__gone.push(`${d.type}: ${d.reason} (код ${d.exitCode})`));
   });
   if (opts.probe) await app.context().addInitScript(installProbe);
-  const page = await app.firstWindow();
+  const page = await mainWindow(app);
   watch(page);
   session.page = page;
   await openProject(page, projectDir);
@@ -79,6 +79,15 @@ export async function launch(target: Target, projectDir: string, opts: { probe?:
     if (!ok) await page.evaluate(installProbe);
   }
   return session;
+}
+
+/** Главное окно: первым на чистых настройках бывает короткое скрытое окно их переноса — оно сразу закрывается. */
+async function mainWindow(app: ElectronApplication): Promise<Page> {
+  for (const end = Date.now() + 120000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
+    const page = app.windows().find((p) => !p.isClosed() && /\/index\.html$/.test(p.url()));
+    if (page) return page;
+  }
+  throw new Error('главное окно не открылось');
 }
 
 /** Открыть проект тем же путём, что «Открыть проект…», и дождаться редактора. */

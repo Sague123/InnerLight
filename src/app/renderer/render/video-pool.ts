@@ -58,6 +58,11 @@ interface Slot<T> { id: string; file: string; dec: Dec<T> | null; last: string |
 interface Item<T> { frame: Captured<T>; tick: number }
 interface Job<T> { key: string; want: VideoWant; slot: Slot<T> }
 
+/** Срок ожидания декодера удваивается не больше стольких раз: 8 → 16 → 32 → 64 с. */
+const SLOW_STEPS = 3;
+/** Декодер не ответил в срок. Это не поломка файла: на перегруженной машине кадр 1080p идёт дольше. */
+class SlowDecoder extends Error { constructor(readonly step: number) { super('видео не отвечает'); } }
+
 export class VideoPool<T> {
   playing = false;
   /** В последнем проходе чего-то не хватило: показано не то, что просили. Такой кадр нельзя класть в пререндер. */
@@ -78,6 +83,8 @@ export class VideoPool<T> {
   #wants = new Map<string, Job<T>>();
   #busy = new Set<string>();
   #fails = new Map<string, number>();
+  /** Сколько раз удвоен срок ожидания декодера для файла. */
+  #slow = new Map<string, number>();
   #closed = false;
 
   constructor(readonly make: () => VideoPort<T>, o: VideoPoolOptions = {}) {
@@ -275,7 +282,7 @@ export class VideoPool<T> {
     this.#claim(d, s);
     d.opening = { file: w.file, time: w.time, rate };
     d.mode = 'busy';
-    void this.#guard(d.port.open(w.url)).then(
+    void this.#guard(w.file, d.port.open(w.url)).then(
       () => { if (this.#closed || !this.#decs.includes(d)) return; d.file = w.file; d.opening = null; d.mode = 'idle'; d.used = this.#now(); this.#pump(); },
       (e: Error) => this.#fail(d, w.file, e),
     );
@@ -308,10 +315,10 @@ export class VideoPool<T> {
     d.mode = 'busy';
     s.served = ++this.#seq;
     try {
-      if (d.file !== w.file) { d.file = ''; await this.#guard(d.port.open(w.url)); d.file = w.file; }
-      await this.#guard(d.port.seek((w.index + 0.5) / (w.fps || 30), 1 / (w.fps || 30)));
+      if (d.file !== w.file) { d.file = ''; await this.#guard(w.file, d.port.open(w.url)); d.file = w.file; }
+      await this.#guard(w.file, d.port.seek((w.index + 0.5) / (w.fps || 30), 1 / (w.fps || 30)));
       if (d.owner === s) d.shown = true;
-      const frame = await this.#guard(d.port.capture());
+      const frame = await this.#guard(w.file, d.port.capture());
       if (this.#closed) { frame.dispose(); return; }
       this.#fails.delete(w.file);
       this.#put(key, frame);
@@ -329,17 +336,27 @@ export class VideoPool<T> {
     this.onFrame();
   }
 
-  /** Декодер не ответил или файл не читается: декодер — выбросить, после трёх раз подряд файл считается сломанным. */
+  /**
+   * Файл не читается: декодер — выбросить, после трёх раз подряд файл считается сломанным. Не ответил в срок — другое дело: следующему
+   * дать больше времени. Иначе несколько кадров эха, опоздавших разом, «ломали» целый файл, и слой молча пропадал из готового кадра.
+   */
   #fail(d: Dec<T>, file: string, e: Error) {
     if (this.#decs.includes(d)) this.#drop(d);
+    if (e instanceof SlowDecoder) {
+      // опоздавшие вместе — одно и то же опоздание, а не несколько
+      if ((this.#slow.get(file) ?? 0) === e.step) this.#slow.set(file, Math.min(SLOW_STEPS, e.step + 1));
+      this.onFrame();
+      return;
+    }
     const n = (this.#fails.get(file) ?? 0) + 1;
     this.#fails.set(file, n);
     if (n === 3) this.onError(file, e.message);
     this.onFrame();
   }
-  #guard<R>(p: Promise<R>): Promise<R> {
+  #guard<R>(file: string, p: Promise<R>): Promise<R> {
+    const step = this.#slow.get(file) ?? 0;
     return new Promise((res, rej) => {
-      const h = setTimeout(() => rej(new Error('видео не отвечает')), this.#timeout);
+      const h = setTimeout(() => rej(new SlowDecoder(step)), this.#timeout * 2 ** step);
       p.then((x) => { clearTimeout(h); res(x); }, (e: Error) => { clearTimeout(h); rej(e); });
     });
   }

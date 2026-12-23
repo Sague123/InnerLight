@@ -14,6 +14,7 @@ import {
 import { markdown } from './report.js';
 import { buildScenario, SCENARIO_VERSION, type ScenarioSpec } from './scenario.js';
 import { slope } from './stats.js';
+import { videoLayers } from './video-layers.js';
 
 interface Profile extends ScenarioSpec { seeks: number; steps: number; soakMin: number; reopen: number; cycles: number; exportSeconds: number }
 
@@ -39,6 +40,7 @@ const HELP = `node experiments/performance/run.mjs [настройки]
   --work <папка>       где материалы и копии проектов (по умолчанию — временная папка системы)
   --segment <с> --take-fps <n> --seeks <n> --steps <n> --soak-min <мин> --reopen <n> --cycles <n> --export-seconds <с> --mb <подкадры>
   --window <ш>x<в>      макет окна, dpr 1 (по умолчанию под размер композиции)
+  --video-layers [--size ШxВ --rounds N]   только проверка «видеослой пропадает в превью „Полное“» (см. README)
 `;
 
 /** Первое место, где два документа расходятся. */
@@ -56,6 +58,7 @@ async function asarHash(exe: string): Promise<string | null> {
 const log = (s: string) => process.stdout.write(`[${new Date().toISOString().slice(11, 19)}] ${s}\n`);
 
 export async function main(argv: string[], repo: string): Promise<number> {
+  if (argv.includes('--video-layers')) return videoLayers(argv.filter((x) => x !== '--video-layers'), repo);
   const { values: a } = parseArgs({ args: argv, options: {
     profile: { type: 'string', default: 'quick' }, exe: { type: 'string' }, app: { type: 'string' }, label: { type: 'string' }, gl: { type: 'string', default: 'auto' },
     phases: { type: 'string' }, segments: { type: 'string' }, work: { type: 'string' }, window: { type: 'string' }, mb: { type: 'string', default: '1' },

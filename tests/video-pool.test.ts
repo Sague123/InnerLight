@@ -25,10 +25,10 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const shown = (x: Tex | null) => (x ? x.shot ?? x.live!.shows() : null);
 
 /** Пул и «проход» — просьбы нескольких мест в один момент. */
-function make(o: { max?: number; budget?: number; delay?: number; broken?: () => boolean } = {}) {
+function make(o: { max?: number; budget?: number; delay?: number; timeout?: number; broken?: () => boolean } = {}) {
   log = { made: 0, open: 0, seeks: 0, disposed: 0 };
   const ports: Fake[] = [];
-  const pool = new VideoPool<Tex>(() => { const p = new Fake(o.delay ?? 1, o.broken ?? (() => false)); ports.push(p); return p; }, { max: o.max, budget: o.budget });
+  const pool = new VideoPool<Tex>(() => { const p = new Fake(o.delay ?? 1, o.broken ?? (() => false)); ports.push(p); return p; }, { max: o.max, budget: o.budget, timeout: o.timeout });
   const want = (slot: string, t: number, clock = 0, file = 'a'): VideoWant => ({ slot, file, url: file, fps: FPS, index: Math.floor(t * FPS + 1e-6), time: t, clock });
   return { pool, ports, want };
 }
@@ -88,6 +88,28 @@ describe('пауза и пререндер', () => {
     for (let k = 0; k < 60; k++) { p.pool.begin(false); p.pool.get(p.want('x', 1)); await wait(1); }
     expect(errors).toEqual(['a']);
     expect(log.open).toBe(3);
+  });
+  it('медленная машина: не уложились в срок сразу несколько кадров эха — файл не сломан, кадр помечен неготовым и потом приходит верный', async () => {
+    // декодер живой, но каждому шагу нужно втрое больше первого срока
+    const p = make({ delay: 60, timeout: 20 });
+    const errors: string[] = [];
+    p.pool.onError = (f) => errors.push(f);
+    const wants = [0, 1, 2, 3, 4].map((k) => p.want(`key~${k}`, 1 - k * 0.08));
+    for (const t0 = performance.now(); performance.now() - t0 < 5000; await wait(5)) {
+      p.pool.begin(false);
+      const got = wants.map((w) => shown(p.pool.get(w)));
+      if (!p.pool.stale) { expect(got).toEqual(wants.map((w) => `a#${w.index}`)); break; }
+    }
+    expect(errors).toEqual([]);
+    expect(p.pool.stale).toBe(false);
+  });
+  it('декодер молчит совсем: кадр так и остаётся неготовым (а не «готов без слоя»), попытки редеют', async () => {
+    const p = make({ delay: 1e6, timeout: 5 });
+    const errors: string[] = [];
+    p.pool.onError = (f) => errors.push(f);
+    for (const t0 = performance.now(); performance.now() - t0 < 400; await wait(5)) { p.pool.begin(false); expect(p.pool.get(p.want('x', 1))).toBe(null); expect(p.pool.stale).toBe(true); }
+    expect(errors).toEqual([]);
+    expect(log.open).toBeGreaterThan(3); expect(log.open).toBeLessThan(16);
   });
   it('закрытие освобождает всё', async () => {
     const p = make();
