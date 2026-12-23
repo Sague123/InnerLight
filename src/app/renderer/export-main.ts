@@ -4,6 +4,7 @@
  */
 import { evaluate, type Frame } from '../../core/evaluate.js';
 import { fontsReady } from './fonts.js';
+import { ContextWatch, readFrame } from './render/context-guard.js';
 import { FrameRenderer, prepareSamples } from './render/frame-renderer.js';
 import { MediaTextures } from './render/media.js';
 
@@ -11,10 +12,15 @@ async function main() {
   const api = window.innerlight;
   const job = await api.exportJob();
   if (!job) return;
+  let watch: ContextWatch | null = null;
+  /** Номер кадра, который сейчас рисуется (−1 — ещё подготовка): на нём останавливаемся, если что-то пошло не так. */
+  let at = -1;
+  const where = () => (at < 0 ? 'при подготовке' : `на кадре ${at + 1} из ${job.frames} (${((job.first + at) / job.fps).toFixed(3)} с)`);
   try {
     await fontsReady();
     const canvas = document.createElement('canvas');
     const r = new FrameRenderer(canvas);
+    watch = new ContextWatch(canvas, r.renderer.getContext());
     r.setSize(job.w, job.h, 1);
     r.assets.read = (rel) => api.readMedia(job.dir, rel);
     await r.prepare(job.doc);
@@ -31,22 +37,27 @@ async function main() {
       return f;
     };
     const gl = r.renderer.getContext();
+    /** Кадр из видеокарты в буфер. Потерянный контекст — ошибка: такой кадр в файл не идёт. */
+    const grab = (buf: Uint8Array) => {
+      if (!readFrame(gl, job.w, job.h, buf) || watch!.lost) throw new Error('потерян WebGL-контекст');
+    };
     const px = job.w * job.h * 4;
     const shot = new Uint8Array(px), out = new Uint8Array(px);
     const acc = job.mb > 1 ? new Float32Array(px) : null;
     const open = (job.shutter / 360) / job.fps;
     const dur = job.doc.comp.duration;
     for (let i = 0; i < job.frames; i++) {
+      at = i;
       const t = (job.first + i) / job.fps;
       if (!acc) {
         r.render(await frameAt(t), job.doc);
-        gl.readPixels(0, 0, job.w, job.h, gl.RGBA, gl.UNSIGNED_BYTE, out);
+        grab(out);
       } else {
         acc.fill(0);
         for (let k = 0; k < job.mb; k++) {
           const ts = Math.min(dur, Math.max(0, t + ((k + 0.5) / job.mb - 0.5) * open));
           r.render(await frameAt(ts), job.doc);
-          gl.readPixels(0, 0, job.w, job.h, gl.RGBA, gl.UNSIGNED_BYTE, shot);
+          grab(shot);
           for (let p = 0; p < px; p++) acc[p]! += shot[p]!;
         }
         for (let p = 0; p < px; p++) out[p] = Math.round(acc[p]! / job.mb);
@@ -57,7 +68,8 @@ async function main() {
     media.dispose();
     await api.exportFinish(null);
   } catch (e) {
-    await api.exportFinish(e instanceof Error ? e.message : String(e));
+    // после потери контекста любая ошибка — её следствие; файл основной процесс удаляет целиком
+    await api.exportFinish(watch?.lost ? `экспорт остановлен ${where()}: потерян WebGL-контекст (видеокарта сбросилась). Файл не сохранён — запустите экспорт ещё раз.` : e instanceof Error ? e.message : String(e));
   }
 }
 void main();

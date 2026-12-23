@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { evaluate, visibleShots } from '../../../core/evaluate.js';
 import type { ProjectDoc } from '../../../core/schema.js';
+import { ContextWatch } from '../render/context-guard.js';
 import { FrameRenderer, prepareSamples } from '../render/frame-renderer.js';
 import { MediaTextures } from '../render/media.js';
 
@@ -21,10 +22,27 @@ async function frameFor(doc: ProjectDoc, dir: string | null, t: number) {
   return frame;
 }
 
+let watch: ContextWatch | null = null;
+
+/** Выбросить рендер и медиа: после потери контекста всё строится заново. */
+function reset() {
+  r?.dispose();
+  media?.dispose();
+  r = null; media = null; canvas = null; watch = null;
+}
+
 function renderer(w: number, h: number): FrameRenderer {
-  if (!r) { canvas = document.createElement('canvas'); r = new FrameRenderer(canvas); }
+  if (watch?.lost) reset();
+  if (!r) { canvas = document.createElement('canvas'); r = new FrameRenderer(canvas); watch = new ContextWatch(canvas, r.renderer.getContext()); }
   r.setSize(w, h, 1);
   return r;
+}
+
+/** Кадр на потерянном контексте чёрный — это ошибка, а не картинка. */
+function checkDrawn() {
+  if (!watch?.lost) return;
+  reset();
+  throw new Error('потерян WebGL-контекст — кадр не построен, повторите');
 }
 
 const size = (doc: ProjectDoc, width: number, max = 1280) => {
@@ -37,6 +55,7 @@ export async function frameBase64(doc: ProjectDoc, dir: string | null, t: number
   const [w, h] = size(doc, width, max);
   const fr = renderer(w, h);
   fr.render(await frameFor(doc, dir, t), doc);
+  checkDrawn();
   return canvas!.toDataURL('image/png').split(',')[1]!;
 }
 
@@ -55,6 +74,7 @@ export async function stripBase64(doc: ProjectDoc, dir: string | null, from: num
     const t = Math.round((from + ((to - from) * i) / (n - 1)) * 1000) / 1000;
     times.push(t);
     fr.render(await frameFor(doc, dir, t), doc);
+    checkDrawn();
     const x = (i % cols) * w, y = Math.floor(i / cols) * h;
     g.drawImage(canvas!, x, y, w, h);
     g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(x, y, 64, 18);
@@ -69,6 +89,7 @@ export async function measureLayer(doc: ProjectDoc, dir: string | null, t: numbe
   const fr = renderer(w, h);
   const frame = await frameFor(doc, dir, t);
   fr.render(frame, doc, { focus: shot });
+  checkDrawn();
   if (!visibleShots(frame).some((s) => s.id === shot)) return { error: `в момент ${t} с шот ${shot} не виден (видны: ${visibleShots(frame).map((s) => s.id).join(', ') || '—'})` };
   const obj = fr.objectOf(shot, layer);
   if (!obj || !obj.visible) return { error: 'слой не нарисован в этом кадре (выключен, скрыт или ещё не поддерживается рендером)' };
