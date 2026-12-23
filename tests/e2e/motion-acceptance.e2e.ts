@@ -81,8 +81,8 @@ it('Bass Impact на метках при speed ramp / 400 % / реверсе: у
     // график ключей: «возраст удара» Zoom Punch в graph editor (режим «Сцена»), скриншот
     const zp = stack[0]!.id;
     await page.evaluate(`(m=>{m.setMode('scene');m.select({kind:'layer',shot:'s',id:'l'});m.openGraph('shots/s/layers/l/stack/${zp}/params/time');m.changed()})(window.__innerlight)`);
-    await page.locator('section.graph-panel').waitFor();
-    await expect.poll(() => page.locator('section.graph-panel .gk').count(), { timeout: 15000 }).toBeGreaterThan(5);
+    await page.locator('section.graph-dock').waitFor();
+    await expect.poll(() => page.locator('section.graph-dock .gk').count(), { timeout: 15000 }).toBeGreaterThan(5);
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(out, 'acc-key-graph.png') });
     await page.evaluate(`(m=>{m.setMode('montage');m.seek(0.85);m.renderNow()})(window.__innerlight)`);

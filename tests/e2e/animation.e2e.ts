@@ -57,7 +57,8 @@ it('редактирует скорость и Time Remap под клипом, �
   await expand.click();
   const clip = page.locator('.timeline .clip', { hasText: 'Клип 1' }).first();
   const width = (await clip.boundingBox())!.width;
-  const speed = page.locator('.inline-curve[aria-label="Клип 1 · Скорость"]');
+  const V = 'shots/s0/params/speed', line = (p: string) => page.locator(`.names [data-row="${p}"]`), dock = page.locator('.graph-dock');
+  const speed = line(V);
   // пустой линии скорости на таймлайне нет: строка появляется, когда у скорости есть ключ
   expect(await speed.count()).toBe(0);
   // первый ключ скорости ставится ромбом в инспекторе (клип выделен щелчком)
@@ -66,7 +67,9 @@ it('редактирует скорость и Time Remap под клипом, �
   await page.locator('[data-path="shots/s0/params/speed"]').getByRole('button', { name: 'Поставить ключ', exact: true }).click();
   expect(await model<number>('return m.doc.shots[0].params.speed.keys.length;')).toBe(1);
   await speed.waitFor(); // после ключа под клипом появилась строка «Скорость»
-  const speedKey = speed.getByRole('button', { name: 'Ключ Клип 1 · Скорость', exact: true });
+  await speed.click({ position: { x: 90, y: 11 } });
+  await page.keyboard.press('g');
+  const speedKey = dock.getByRole('button', { name: 'Ключ на графике Клип 1 · Скорость', exact: true });
   expect(await speedKey.count()).toBe(1);
   const key = (await speedKey.boundingBox())!;
   await page.mouse.move(key.x + key.width / 2, key.y + key.height / 2);
@@ -75,34 +78,37 @@ it('редактирует скорость и Time Remap под клипом, �
   await page.mouse.up();
   expect(await model<number>('return m.doc.shots[0].params.speed.keys[0].v;')).toBeGreaterThan(100);
   const originalSpan = await model('return [m.doc.shots[0].start, m.doc.shots[0].end, m.zoom];');
-  const grip = page.getByRole('button', { name: 'Высота графика Клип 1', exact: true });
+  const grip = page.getByRole('separator', { name: 'Высота графика' });
   const box = (await grip.boundingBox())!;
-  const originalHeight = (await speed.boundingBox())!.height;
+  const originalHeight = (await dock.boundingBox())!.height;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 55, { steps: 5 });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 25, { steps: 5 });
   await page.mouse.up();
-  expect((await speed.boundingBox())!.height).toBe(originalHeight + 55);
+  expect((await dock.boundingBox())!.height).toBe(originalHeight + 25);
   expect((await clip.boundingBox())!.width).toBe(width);
   expect(await model('return [m.doc.shots[0].start, m.doc.shots[0].end, m.zoom];')).toEqual(originalSpan);
+  // «Скорость» → Time Remap: график переходит на новую кривую сам
   await page.getByRole('combobox', { name: 'Режим времени Клип 1', exact: true }).selectOption('remap');
-  const remap = page.locator('.inline-curve[aria-label="Клип 1 · Time Remap"]');
-  await remap.dblclick({ position: { x: 100, y: 45 } });
-  expect(await model<number>('return m.doc.shots[0].params.remap.keys.length;')).toBeGreaterThan(2);
+  await expect.poll(() => model<string>('return m.graphPath;')).toBe('shots/s0/params/remap');
+  const remapKeys = await model<number>('return m.doc.shots[0].params.remap.keys.length;');
+  await dock.locator('.scroller').dblclick({ position: { x: 100, y: 45 } });
+  expect(await model<number>('return m.doc.shots[0].params.remap.keys.length;')).toBe(remapKeys + 1);
   const focus = page.getByRole('button', { name: 'Фокус Velocity' });
-  const normalHeight = (await remap.boundingBox())!.height;
+  const normalHeight = (await dock.boundingBox())!.height;
   await focus.click();
-  const focusHeight = (await remap.boundingBox())!.height;
-  expect(focusHeight).toBeGreaterThan(normalHeight);
+  expect((await dock.boundingBox())!.height).toBeGreaterThan(normalHeight);
   const secondClip = page.locator('.timeline .clip', { hasText: 'Клип 2' }).first();
   await secondClip.click({ position: { x: 35, y: 12 } });
-  expect(await page.locator('.inline-curve[aria-label="Клип 1 · Time Remap"]').count()).toBe(0);
-  expect(await page.locator('.inline-curve[aria-label="Клип 2 · Скорость"]').count()).toBe(1);
-  expect(await page.getByRole('button', { name: 'Фокус Velocity' }).getAttribute('aria-pressed')).toBe('true');
+  await expect.poll(() => dock.locator('[data-curve]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.curve))).toEqual(['shots/s1/params/speed']);
+  expect(await focus.getAttribute('aria-pressed')).toBe('true');
   await page.keyboard.press('Escape');
-  expect(await page.getByRole('button', { name: 'Фокус Velocity' }).getAttribute('aria-pressed')).toBe('false');
-  expect(await model<number>('return m.doc.shots[0].params.remap.keys.length;')).toBeGreaterThan(2);
-  await page.getByRole('button', { name: 'Свернуть кривые Клип 2', exact: true }).click();
+  expect(await focus.getAttribute('aria-pressed')).toBe('false');
+  // после фокуса — прежняя высота и прежняя кривая
+  expect((await dock.boundingBox())!.height).toBe(normalHeight);
+  expect(await model<string>('return m.graphPath;')).toBe('shots/s0/params/remap');
+  await page.keyboard.press('g');
+  await page.getByRole('button', { name: 'Свернуть кривые Клип 1', exact: true }).click();
   await page.getByRole('combobox', { name: /Линия параметра/ }).selectOption('scale:number');
   for (const [i, label] of ['Клип 1', 'Клип 2', 'Клип 3'].entries()) {
     const lane = page.locator(`.inline-curve[aria-label="${label} · Масштаб · линия дорожки"]`);
@@ -115,7 +121,7 @@ it('редактирует скорость и Time Remap под клипом, �
 }, 120000);
 
 it('рамкой выбирает 30 ключей трёх слоёв и отменяет каждую групповую операцию одним Undo', async () => {
-  await model("m.setMode('scene'); m.seek(0.1); m.openGraph('shots/s0/layers/layer0n0/params/scale'); m.zoom = 100; m.changed();");
+  await model("m.setMode('scene'); m.seek(0.1); m.openGraph('shots/s0/layers/layer0n0/params/scale'); m.closeGraphDock(); m.openPanel('graph'); m.zoom = 100; m.changed();");
   const add = graph().getByRole('combobox', { name: 'Добавить кривую' });
   for (const i of [1, 2]) await add.selectOption(`shots/s0/layers/layer0n${i}/params/scale`);
   const keys = graph().getByRole('button', { name: /^Ключ на графике/ });

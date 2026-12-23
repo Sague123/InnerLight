@@ -26,8 +26,12 @@ const keys = (p: 'speed' | 'remap') => read<K[]>(`m.doc.shots[0].params.${p}.key
 const frame = (t: number) => page.evaluate(`window.__frame(${t}, 320)`) as Promise<string>;
 const center = async (loc: ReturnType<Page['locator']>) => { const b = (await loc.boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
 const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
-/** Пустое место на встроенном графике — не рядом с ключом или ручкой. */
-const emptyOnCurve = async () => { const b = await box('.clip-curve .inline-curve'); return { x: b.x + b.width - 60, y: b.y + b.height - 12 }; };
+/** График внутри нижней панели. */
+const PLOT = '.graph-dock .scroller';
+/** Пустое место на графике — не рядом с ключом или ручкой. */
+const emptyOnCurve = async () => { const b = await box(PLOT); return { x: b.x + b.width - 60, y: b.y + b.height - 12 }; };
+/** Непрозрачность фона графика в момент t: за краями клипа он затемнён. */
+const shadeAt = (t: number) => page.evaluate(`(() => { const sc = document.querySelector('${PLOT}'), c = sc.querySelector('canvas'), d = c.width / sc.clientWidth; return c.getContext('2d').getImageData(Math.round((${t} * window.__innerlight.zoom - sc.scrollLeft) * d), c.height - 8, 1, 1).data[3]; })()`) as Promise<number>;
 
 beforeAll(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'innerlight-gm-'));
@@ -60,17 +64,19 @@ afterAll(async () => { await app?.close(); await rm(dir, { recursive: true, forc
 describe('Монтаж: граф Velocity / Time Remap', () => {
   it('без выделения быстрой строки нет; график клипа с границами', async () => {
     await page.getByRole('button', { name: 'Развернуть кривые Скорость' }).click();
-    await expect.poll(() => page.locator('.clip-curve .inline-curve').count()).toBeGreaterThan(0);
+    await page.locator(`.names [data-row="${SPEED}"]`).dblclick({ position: { x: 90, y: 11 } });
+    await expect.poll(() => page.locator('.graph-dock').count()).toBe(1);
     expect(await page.locator('.key-strip').count()).toBe(0);
-    expect(await page.locator('.clip-curve .curve-edge').count()).toBe(2);
-    expect(await page.locator('.clip-curve .curve-edge.l').textContent()).toBe('Начало клипа');
-    expect(await page.locator('.clip-curve .curve-edge.r').textContent()).toBe('Конец клипа');
+    // клип 1–11 с: внутри фон чистый, за обоими краями затемнён
+    expect(await shadeAt(5.13)).toBe(0);
+    expect(await shadeAt(0.4)).toBeGreaterThan(60);
+    expect(await shadeAt(11.6)).toBeGreaterThan(60);
     await shot('1-no-selection');
   });
 
   it('два ключа Velocity: строка появляется, раскладка не прыгает, счётчик «Выбрано: 2»', async () => {
-    const before = { curve: await box('.clip-curve .inline-curve'), body: await box('.timeline .body') };
-    const keysOnCurve = page.locator('.clip-curve .inline-curve .gk');
+    const before = { curve: await box(PLOT), body: await box('.timeline .body') };
+    const keysOnCurve = page.locator('.graph-dock .gk');
     expect(await keysOnCurve.count()).toBe(5);
     await keysOnCurve.nth(1).click();
     await page.keyboard.down('Shift');
@@ -78,12 +84,12 @@ describe('Монтаж: граф Velocity / Time Remap', () => {
     await page.keyboard.up('Shift');
     await expect.poll(() => page.locator('.key-strip').count()).toBe(1);
     expect(await page.locator('.strip-count').textContent()).toBe('Выбрано: 2');
-    const after = { curve: await box('.clip-curve .inline-curve'), body: await box('.timeline .body') };
+    const after = { curve: await box(PLOT), body: await box('.timeline .body') };
     expect(after).toEqual(before); // график, тело таймлайна и панель инструментов остались на месте
     // и при снятии выделения тоже
     await page.mouse.click(...Object.values(await emptyOnCurve()) as [number, number]);
     await expect.poll(() => page.locator('.key-strip').count()).toBe(0);
-    expect({ curve: await box('.clip-curve .inline-curve'), body: await box('.timeline .body') }).toEqual({ curve: before.curve, body: before.body });
+    expect({ curve: await box(PLOT), body: await box('.timeline .body') }).toEqual({ curve: before.curve, body: before.body });
     await keysOnCurve.nth(1).click();
     await page.keyboard.down('Shift');
     await keysOnCurve.nth(2).click();
@@ -123,7 +129,7 @@ describe('Монтаж: граф Velocity / Time Remap', () => {
     const k2 = (await keys('speed')).find((k) => k.id === 'k2')!;
     const frameBefore = await frame(3);
     // у выделенных двух ключей — по две ручки; берём левую (вход) самого левого ключа (k2)
-    const ins = page.locator('.clip-curve .inline-curve .gh[aria-label="Ручка входа"]');
+    const ins = page.locator('.graph-dock .gh[aria-label^="Ручка входа"]');
     const bs = await Promise.all((await ins.all()).map(async (l) => (await l.boundingBox())!));
     const left = bs.sort((a, b) => a.x - b.x)[0]!;
     const start = { x: left.x + left.width / 2 + 7, y: left.y + left.height / 2 + 5 }; // не за центр: зона захвата шире значка
@@ -158,13 +164,13 @@ describe('Монтаж: граф Velocity / Time Remap', () => {
       await page.mouse.up();
     };
     await dragEdge('Начало шота Скорость', 3); // начало 1 → 4 с: ключи на 1 и 3.5 с за краем
-    await expect.poll(() => page.locator('.clip-curve .inline-curve .gk').count()).toBe(3);
+    await expect.poll(() => page.locator('.graph-dock .gk').count()).toBe(3);
     expect(await read<number>('m.doc.shots[0].params.speed.keys.length')).toBe(5); // ничего не удалено
     await expect.poll(() => read<number>('m.selectedKeys.length')).toBe(1); // выделенный k2 за краем — из выделения ушёл, k3 остался
     expect(await page.locator('.strip-count').textContent()).toBe('Выбрано: 1');
     await shot('6-trimmed-bounds');
     await dragEdge('Начало шота Скорость', -3);
-    await expect.poll(() => page.locator('.clip-curve .inline-curve .gk').count()).toBe(5);
+    await expect.poll(() => page.locator('.graph-dock .gk').count()).toBe(5);
     expect(await keys('speed')).toEqual((await keys('speed'))); // ключи те же
     expect((await keys('speed')).map((k) => k.id)).toEqual(all.map((k) => k.id));
   });
@@ -188,11 +194,11 @@ describe('Монтаж: граф Velocity / Time Remap', () => {
   it('Time Remap: тот же интерфейс — тип, выделение, независимые ручки', async () => {
     await page.getByLabel('Режим времени Скорость').selectOption('remap');
     await expect.poll(() => read<string>('m.doc.shots[0].params.timeMode.value')).toBe('remap');
-    await expect.poll(() => page.locator('.clip-curve .inline-curve .gk').count()).toBeGreaterThan(1);
+    await expect.poll(() => page.locator('.graph-dock .gk').count()).toBeGreaterThan(1);
     const rk = await keys('remap');
     expect(rk.length).toBeGreaterThan(2);
     // выделить два ключа Time Remap и открыть меню типа
-    const ks = page.locator('.clip-curve .inline-curve .gk');
+    const ks = page.locator('.graph-dock .gk');
     await page.mouse.click(...Object.values(await emptyOnCurve()) as [number, number]);
     await ks.nth(1).click();
     await page.keyboard.down('Shift');
@@ -212,7 +218,7 @@ describe('Монтаж: граф Velocity / Time Remap', () => {
     const frames = async () => Promise.all([1.1, 1.2, 1.3, 1.5, 2].map((t) => frame(t)));
     const framesBefore = await frames();
     expect(before.filter((k) => k.broken).length).toBeGreaterThanOrEqual(2);
-    const ins = page.locator('.clip-curve .inline-curve .gh[aria-label="Ручка входа"]');
+    const ins = page.locator('.graph-dock .gh[aria-label^="Ручка входа"]');
     await expect.poll(() => ins.count()).toBeGreaterThan(0);
     const bs = await Promise.all((await ins.all()).map(async (l) => (await l.boundingBox())!));
     const h = bs.sort((a, b) => b.x - a.x)[0]!; // левая ручка правого из двух ключей

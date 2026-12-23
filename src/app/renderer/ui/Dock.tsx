@@ -8,6 +8,7 @@ import { EffectsPanel, Inspector } from './Inspector.js';
 import { Layers } from './Layers.js';
 import { Library } from './Library.js';
 import { Browser } from './Browser.js';
+import { GraphEditor } from './GraphEditor.js';
 import { SceneTimeline } from './SceneTimeline.js';
 import { Timeline } from './Timeline.js';
 import { HeadSlot } from './TimelineHead.js';
@@ -124,7 +125,7 @@ export function Dock({ model }: { model: AppModel }) {
       claude: (p) => <PanelHost api={p.api}><ClaudeTab model={model} api={p.api} /></PanelHost>,
       timeline: live(() => <CompositionTimeline model={model} />),
       sceneTimeline: live(() => <CompositionTimeline model={model} scene />),
-      graph: live(() => <SceneTimeline model={model} graph />),
+      graph: live(() => <GraphEditor model={model} />),
       particleTree: live((p) => <ParticleTreePanel model={model} dock={p.api} />),
       particleView: live(() => <ParticleViewPanel model={model} />),
       particleParams: live((p) => <ParticleParamsPanel model={model} dock={p.api} />),
@@ -175,6 +176,24 @@ export function Dock({ model }: { model: AppModel }) {
         const ref = previous ?? near.map((k) => taken.find((t) => kindOf(t) === k)).find(Boolean);
         add(kind, id, ref ? { referencePanel: ref, direction: 'within' } : { direction: edge }, ref ? undefined : kind === 'timeline' || kind === 'sceneTimeline' || kind === 'graph' ? 260 : 300);
         return id;
+      },
+      openApart(kind) {
+        const taken = ids(), mine = taken.find((id) => kindOf(id) === kind);
+        if (mine) { api().getPanel(mine)?.api.setActive(); return mine; }
+        const id = freeId(kind, taken), ref = NEAR[kind].near.map((k) => taken.find((t) => kindOf(t) === k)).find(Boolean);
+        add(kind, id, ref ? { referencePanel: ref, direction: 'right' } : { direction: NEAR[kind].edge });
+        return id;
+      },
+      grow(node, by) {
+        // содержимое панели лежит слоем поверх группы, а не внутри неё, поэтому группу ищем по месту
+        const r = node.getBoundingClientRect(), y = (r.top + r.bottom) / 2, x = (r.left + r.right) / 2;
+        const g = api().groups.find((v) => { const b = v.element.getBoundingClientRect(); return v.element.ownerDocument === node.ownerDocument && x > b.left && x < b.right && y > b.top && y < b.bottom; });
+        if (!g || g.api.location.type !== 'grid') return () => {};
+        const from = g.api.height, to = Math.round(Math.min(from + by, api().height * 0.6));
+        if (to <= from) return () => {};
+        g.api.setSize({ height: to });
+        const got = g.api.height;
+        return () => { if (apiRef.current?.groups.includes(g) && g.api.location.type === 'grid' && Math.abs(g.api.height - got) < 2) g.api.setSize({ height: from }); };
       },
       close(id) { api().getPanel(id)?.api.close(); },
       toggle(kind) {

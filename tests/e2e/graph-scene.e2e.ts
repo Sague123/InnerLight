@@ -39,7 +39,7 @@ beforeAll(async () => {
   await saveProject(dir, st.doc, 0);
   await mkdir(shots, { recursive: true });
   ({ app, page } = await launch(dir));
-  await read(`(m.setMode('scene'), m.select({ kind: 'shot', id: 's1' }), m.openGraph('${SCALE}'), m.changed())`);
+  await read(`(m.setMode('scene'), m.select({ kind: 'shot', id: 's1' }), m.openGraph('${SCALE}'), m.closeGraphDock(), m.openPanel('graph'), m.changed())`);
   await graph().waitFor();
 }, 120000);
 afterAll(async () => { await app?.close(); if (dir) await rm(dir, { recursive: true, force: true }); });

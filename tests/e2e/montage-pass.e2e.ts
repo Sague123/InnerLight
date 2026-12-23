@@ -180,7 +180,9 @@ describe('Монтаж: инструменты, диапазоны, магнит
     await read('m.views.montage.set(0, 6)');
     await expect.poll(() => read<number>('Math.round(m.views.montage.get()[1])')).toBeLessThanOrEqual(7);
     await page.getByRole('button', { name: 'Развернуть кривые Скорость' }).click();
-    const keysOnCurve = page.locator('.clip-curve .inline-curve .gk');
+    await page.locator('.names [data-row="shots/a/params/speed"]').click({ position: { x: 90, y: 11 } });
+    await page.keyboard.press('g');
+    const keysOnCurve = page.locator('.graph-dock .gk');
     await expect.poll(() => keysOnCurve.count()).toBe(3);
     await keysOnCurve.nth(1).click();
     await page.keyboard.down('Shift');
@@ -265,15 +267,17 @@ describe('Монтаж: инструменты, диапазоны, магнит
     const frames = async (prefix: string) => {
       await read('(m.selectedKeys = [], m.changed())');
       await page.locator('.clip', { hasText: 'Скорость' }).first().click({ position: { x: 30, y: 8 } });
-      if (await page.getByRole('button', { name: 'Свернуть график Скорость' }).count() === 0 && await page.locator('.clip-curve').count() === 0)
-        await page.getByRole('button', { name: 'Развернуть кривые Скорость' }).click();
-      await expect.poll(() => page.locator('.clip-curve .inline-curve .gk').count()).toBe(3);
-      const ks = page.locator('.clip-curve .inline-curve .gk');
+      expect(await page.locator('.names [data-row="shots/a/params/speed"]').count()).toBe(1); // раскрытие пережило смену вкладок и окна
+      if (await page.locator('.graph-dock').count() === 0) await page.getByRole('button', { name: 'Graph Editor', exact: true }).click();
+      await expect.poll(() => page.locator('.graph-dock .gk').count()).toBe(3);
+      const ks = page.locator('.graph-dock .gk');
       await ks.nth(1).click(); await page.keyboard.down('Shift'); await ks.nth(2).click(); await page.keyboard.up('Shift');
       await shot(`${prefix}-1-expanded-two-keys`);
-      await page.getByRole('button', { name: 'Свернуть график Скорость' }).click();
+      await page.getByRole('button', { name: 'Свернуть график', exact: true }).click();
+      expect(await page.locator('.graph-dock').count()).toBe(0);
       await shot(`${prefix}-2-collapsed`);
-      await page.getByRole('button', { name: 'Развернуть график Скорость' }).click();
+      await page.getByRole('button', { name: 'Graph Editor', exact: true }).click();
+      await expect.poll(() => page.locator('.graph-dock .gk').count()).toBe(3); // та же кривая
       await page.locator('.tool-strip').getByRole('button', { name: 'Магнит' }).click({ button: 'right' });
       await page.getByRole('dialog', { name: 'Настройки магнита' }).waitFor();
       await shot(`${prefix}-3-magnet-menu`);

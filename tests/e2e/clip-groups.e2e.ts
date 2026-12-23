@@ -24,35 +24,38 @@ it('независимые группы и фокус сохраняют клю�
   try {
     await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0]!.setContentSize(1920,1080));
     await page.getByRole('button',{name:'Развернуть кривые Клип a'}).click();
-    const main=page.getByRole('button',{name:/Основные/}).last();
-    const fx=page.getByRole('button',{name:/Эффекты/}).filter({hasText:'Эффекты'}).last();
+    const fold=(shot:string,group:string)=>page.locator(`.names [data-row="shots/${shot}#${group}"] .tr-fold`);
+    const time=fold('a','time'), fx=fold('a','effects');
     const keys = await page.evaluate('JSON.stringify(window.__innerlight.doc.shots.map(s => ({speed:s.params.speed.keys, post:s.post})))');
-    await main.click();
-    expect(await main.getAttribute('aria-expanded')).toBe('false');
-    await fx.scrollIntoViewIfNeeded();
+    await time.click();
+    expect(await time.getAttribute('aria-expanded')).toBe('false');
+    expect(await fx.getAttribute('aria-expanded')).toBe('true');
     await mkdir(path.join(out,'clip-groups'),{recursive:true});
     await page.screenshot({path:path.join(out,'clip-groups','effects-open.png')});
     await fx.click();
     expect(await fx.getAttribute('aria-expanded')).toBe('false');
     await page.screenshot({path:path.join(out,'clip-groups','effects-closed.png')});
-    await main.click(); await fx.click();
-    expect(await main.getAttribute('aria-expanded')).toBe('true');
-    await main.click();
+    await time.click(); await fx.click();
+    expect(await time.getAttribute('aria-expanded')).toBe('true');
+    await time.click();
+    // фокус Velocity: график скорости выбранного клипа; строки и раскрытие не теряются
     await page.getByRole('button',{name:'Фокус Velocity'}).click();
-    expect(await page.locator('.clip-extra-curve').count()).toBe(0);
+    expect(await page.locator('.graph-dock .gk').count()).toBe(2);
     await page.locator('.timeline .clip',{hasText:'Клип b'}).click({position:{x:50,y:12}});
     expect(await page.getByRole('button',{name:'Фокус Velocity'}).getAttribute('aria-pressed')).toBe('true');
+    await expect.poll(()=>page.locator('.graph-dock [data-curve]').evaluateAll(els=>els.map(e=>(e as HTMLElement).dataset.curve))).toEqual(['shots/b/params/speed']);
     await page.keyboard.press('Escape');
-    expect(await page.getByRole('button',{name:/Основные/}).last().getAttribute('aria-expanded')).toBe('false');
-    expect(await page.getByRole('button',{name:/Эффекты/}).filter({hasText:'Эффекты'}).last().getAttribute('aria-expanded')).toBe('true');
-    const mainB = page.getByRole('button',{name:/Основные/}).last();
-    const fxB = page.getByRole('button',{name:/Эффекты/}).filter({hasText:'Эффекты'}).last();
-    await mainB.click();
-    await mainB.click(); await fxB.click();
-    expect(await mainB.getAttribute('aria-expanded')).toBe('false');
+    expect(await page.locator('.graph-dock').count()).toBe(0); // до фокуса график был закрыт
+    // выбран второй клип — у первого всё раскрыто так же, а второй раскрывается сам по себе
+    expect(await time.getAttribute('aria-expanded')).toBe('false');
+    expect(await fx.getAttribute('aria-expanded')).toBe('true');
+    await page.getByRole('button',{name:'Развернуть кривые Клип b'}).click();
+    const timeB=fold('b','time'), fxB=fold('b','effects');
+    expect(await timeB.getAttribute('aria-expanded')).toBe('true');
+    await fxB.click();
     expect(await fxB.getAttribute('aria-expanded')).toBe('false');
-    await mainB.click(); await fxB.click();
-    expect(await mainB.getAttribute('aria-expanded')).toBe('true');
+    expect(await fx.getAttribute('aria-expanded')).toBe('true');
+    await fxB.click();
     expect(await fxB.getAttribute('aria-expanded')).toBe('true');
     expect(await page.evaluate('JSON.stringify(window.__innerlight.doc.shots.map(s => ({speed:s.params.speed.keys, post:s.post})))')).toBe(keys);
   } finally { await app.close(); await rm(dir,{recursive:true,force:true}); }
