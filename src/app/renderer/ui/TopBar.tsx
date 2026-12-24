@@ -9,14 +9,9 @@ import { Icon } from './Icons.js';
 import { HeaderRanges } from './HeaderRanges.js';
 import { allWindows } from '../host-windows.js';
 
-/** Знак InnerLight: кольцо и луч света, как на иконке приложения. */
+/** Утверждённый знак PRISM; координаты совпадают с исходным SVG. */
 function Logo() {
-  return (
-    <svg className="logo-mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <circle cx="12" cy="12" r="6.2" fill="#b4642c" fillOpacity="0.35" stroke="#ffd4a6" strokeWidth="2" />
-      <rect x="11" y="2.5" width="2" height="19" rx="1" fill="#fff4e8" />
-    </svg>
-  );
+  return <svg className="logo-mark" viewBox="0 0 128 128" width="18" height="18" aria-hidden="true"><g fill="#E8BB83"><path d="M20 13H48L81 80H50L20 13Z" /><path d="M77 13H108L79 71 64 40 77 13Z" /><path d="M48 88H109L94 115H35L48 88Z" /></g></svg>;
 }
 
 /** Окно как его видит меню; действия — те же, что у клавиш и палитры. */
