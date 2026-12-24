@@ -5,7 +5,7 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { evalContext, evaluateParam } from '../../../core/evaluate.js';
 import type { ParamSpec } from '../../../core/registry.js';
-import type { KeyT, ParamT, ValueT } from '../../../core/schema.js';
+import type { KeyT, LayerT, ParamT, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import { fmt, fromShown, shownStep, toShown, unitOf } from '../inspector-math.js';
 import type { KeyRef } from '../keys-edit.js';
@@ -13,6 +13,7 @@ import type { TreeRow } from '../key-tree.js';
 import type { AppModel } from '../model.js';
 import { useHostWindow } from './DockWindows.js';
 import { Icon } from './Icons.js';
+import { Icon as TypeIcon, iconKey, TYPE_COLOR } from './type-icons.js';
 import { addKeyAt, EASE_LABEL, kid, setKeys, snapKey, startKeyDrag, useKeyPending, type Box } from './key-gestures.js';
 import type { KeyEdit } from './KeyPopover.js';
 import { Diamond, NumField } from './ParamRows.js';
@@ -23,6 +24,8 @@ export interface PlacedRow { row: TreeRow; top: number; from: number; to: number
 const round = (x: number) => Math.round(x * 10000) / 10000;
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 const TREE_PAD = 8, TREE_STEP = 12;
+/** У строки без стрелки место стрелки остаётся пустым: подписи стоят по сетке уровней, параметр правее своей группы и эффекта. */
+const LEAF_PAD = 18;
 
 /** Ширина колонки имён: общая для таймлайнов и графика под ними; своя — если человек её тянул. */
 export function useNamesWidth(model: AppModel): number {
@@ -90,16 +93,27 @@ function ValueCell({ model, path, spec, param, label, locked, origin, onEdit }: 
 const shortUnit = (spec: ParamSpec) => unitOf(spec).split(' ')[0]!;
 const isOpen = (r: TreeRow) => !('open' in r) || r.open;
 
+/** Цвет типа слоя — тот же, что в списке слоёв и у значков во вьюпорте. */
+export const layerColor = (l: LayerT) => TYPE_COLOR[l.type] ?? TYPE_COLOR.code!;
+/** Значок типа и имя слоя: строка слоя выглядит одинаково в «Монтаже» и в «Сцене». */
+export const LayerName = ({ layer, name }: { layer: LayerT; name: string }) => <>
+  <span className="ltype" aria-hidden><TypeIcon name={iconKey(layer.type, layer.params.kind?.value)} size={13} /></span>
+  <span className="lname">{name}</span>
+</>;
+
 /** Левая половина строки. */
 export function TreeName({ model, placed, onEdit, selectOwner }: { model: AppModel; placed: PlacedRow; onEdit: (e: KeyEdit) => void; /** Выделить объект, которому принадлежит эффект. */ selectOwner: (path: string) => void }) {
   const { row, prefix, locked, origin } = placed;
   const clip = prefix.replace(/ · $/, '');
-  const style = { height: row.h, paddingLeft: TREE_PAD + row.depth * TREE_STEP, ...(row.color ? { '--c': row.color } : {}) } as React.CSSProperties;
+  const color = row.kind === 'layer' ? layerColor(row.layer) : row.color;
+  const style = { height: row.h, paddingLeft: TREE_PAD + row.depth * TREE_STEP + ('open' in row ? 0 : LEAF_PAD), ...(color ? { '--c': color } : {}) } as React.CSSProperties;
+  const [, , shotId, , layerId] = row.id.split('/');
+  const sel = row.kind === 'layer' && model.isSelected({ kind: 'layer', shot: shotId!, id: layerId! });
   const fold = 'open' in row && <button className="tr-fold" aria-expanded={row.open} aria-label={`${row.open ? 'Свернуть' : 'Развернуть'} ${row.label}`} onClick={(e) => { stop(e); model.toggleRow('treeClosed', row.id); }}><Icon name={row.open ? 'down' : 'right'} size={12} /></button>;
   if (row.kind === 'hint') return <div className="tr hint" style={style} data-row={row.id}><span className="tr-l">{row.label}</span></div>;
   if (row.kind === 'group' || row.kind === 'layer') return (
-    <div className={`tr t-${row.kind}`} style={style} data-row={row.id}>
-      {fold}<button className="tr-l" tabIndex={-1} onClick={() => model.toggleRow('treeClosed', row.id)} title={row.label}>{row.label}</button>
+    <div className={`tr t-${row.kind} ${sel ? 'sel' : ''}`} style={style} data-row={row.id}>
+      {fold}<button className="tr-l" tabIndex={-1} onClick={() => model.toggleRow('treeClosed', row.id)} title={row.label}>{row.kind === 'layer' ? <LayerName layer={row.layer} name={row.label} /> : row.label}</button>
       {row.kind === 'group' && row.group === 'time' && <select aria-label={`Режим времени ${clip || row.label}`.trim()} value={row.mode} disabled={locked} onChange={(e) => {
         const next = e.target.value, from = `${row.timeOwner}/params/${row.mode}`, to = `${row.timeOwner}/params/${next}`;
         if (model.dispatch([{ type: 'set_time_mode', target: row.timeOwner, mode: next }], 'режим времени') && model.graphPaths.has(from)) model.swapCurve(from, to);
@@ -161,8 +175,9 @@ export function TreeKeys({ model, rows, zoom, clamp, onEdit, origin: o = 0 }: { 
     if (isOpen(row) || !('sum' in row)) return null;
     // свёрнутая строка: где внутри есть ключи
     const seen = new Set<string>();
-    return row.sum.flatMap(({ param, color }) => param.keys.flatMap((k) => {
-      const t = resolveTime(tc, k.time), id = `${Math.round(t * zoom)}|${color}`;
+    // у свёрнутого слоя точки — цвета его типа, у группы и эффекта — цвета параметров
+    return row.sum.flatMap(({ param, color: own }) => param.keys.flatMap((k) => {
+      const color = row.kind === 'layer' ? layerColor(row.layer) : own, t = resolveTime(tc, k.time), id = `${Math.round(t * zoom)}|${color}`;
       if (!inside(t) || seen.has(id)) return [];
       seen.add(id);
       return [<span key={`${row.id}:${id}`} className="kdot" style={{ left: (t - o) * zoom, top: top + row.h / 2, background: color }} />];

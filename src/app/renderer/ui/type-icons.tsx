@@ -1,12 +1,10 @@
 import { Icon as AppIcon } from './Icons.js';
+import { TYPE_COLOR } from '../fx-colors.js';
 /**
  * Значки типов объектов: один рисунок для списка слоёв, библиотеки и спрайтов во вьюпорте.
  * Пути — в квадрате 24×24, линиями (stroke), чтобы читались и мелко, и на тёмном фоне сцены.
  */
-export const TYPE_COLOR: Record<string, string> = {
-  camera: '#E6E7EA', light: '#FFD166', text3d: '#4C8DFF', text2d: '#7DD3FC', emitter: '#FF9F43', particleSystem: '#FF9F43', environment: '#3DDC84',
-  model: '#B388FF', adjustment: '#FF6B9A', code: '#8A8F98', media: '#4FD1C5', solid: '#9FB3C8', shape: '#F472B6', comp: '#C4A7FF', null: '#A3A9B3',
-};
+export { TYPE_COLOR };
 export const TYPE_NAME: Record<string, string> = {
   camera: 'Камера', light: 'Свет', text3d: '3D-текст', text2d: '2D-текст', emitter: 'Частицы', particleSystem: 'Система частиц', environment: 'Фон', model: 'Модель', adjustment: 'Корректирующий', code: 'Код', media: 'Медиа', solid: 'Плашка', shape: 'Фигура', comp: 'Композиция', null: 'Опора',
 };

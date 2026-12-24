@@ -15,6 +15,11 @@ export const TIME_COLOR = '#DE84E0';
 /** Выделенный ключ — поверх любого цвета. */
 export const SELECTED_COLOR = '#F5B448';
 
+/** Цвет типа слоя: список слоёв, значки во вьюпорте и строки слоёв на таймлайнах. */
+export const TYPE_COLOR: Record<string, string> = {
+  camera: '#E6E7EA', light: '#FFD166', text3d: '#4C8DFF', text2d: '#7DD3FC', emitter: '#FF9F43', particleSystem: '#FF9F43', environment: '#3DDC84',
+  model: '#B388FF', adjustment: '#FF6B9A', code: '#8A8F98', media: '#4FD1C5', solid: '#9FB3C8', shape: '#F472B6', comp: '#C4A7FF', null: '#A3A9B3',
+};
 const FX: Record<string, string> = {
   deepGlow: VIOLET, bloom: ROSE, glow: SKY, flash: LIME, flashPro: LIME, lightStreaks: SKY, lightSweep: ROSE,
   shake: TEAL, zoomPunch: CORAL, directionalBlur: SKY, radialBlur: LIME, vectorMotionBlur: OLIVE, motionBlur: OLIVE, blur: SKY, zoomBlur: LIME,

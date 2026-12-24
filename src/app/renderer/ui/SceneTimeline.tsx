@@ -21,7 +21,7 @@ import { MarkerBand, MarkerFlags, useMarkerRange } from './MarkerFlags.js';
 import { GraphDock, type GraphHost } from './GraphEditor.js';
 import { startKeyBox, type Box } from './key-gestures.js';
 import { useKeyPopover } from './KeyPopover.js';
-import { addKeyInRow, keysInBox, NamesResize, TreeKeys, TreeName, TreeTools, useNamesScroll, useNamesWidth, type PlacedRow } from './TreeRows.js';
+import { addKeyInRow, keysInBox, layerColor, LayerName, NamesResize, TreeKeys, TreeName, TreeTools, useNamesScroll, useNamesWidth, type PlacedRow } from './TreeRows.js';
 import { allWindows, winOf } from '../host-windows.js';
 
 interface Row { id: string; kind: 'ruler' | 'layer' | 'tree' | 'sound'; sound?: LocalAudioT; h: number; label: string; layer?: LayerT; tree?: TreeRow }
@@ -65,7 +65,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const rows: Row[] = [{ id: 'ruler', kind: 'ruler', h: 24, label: 'Время' }];
   const keep = new Set(model.graphOpen && model.graphPath ? [model.graphPath] : []);
   if (shot) for (const l of shot.layers) {
-    rows.push({ id: l.id, kind: 'layer', h: comp?.kind === '2d' ? 38 : 26, label: l.name, layer: l });
+    rows.push({ id: l.id, kind: 'layer', h: comp?.kind === '2d' ? 38 : 22, label: l.name, layer: l });
     if (!model.expanded.has(l.id)) continue;
     const base = model.activeComposition ? `compositions/${model.activeComposition}/layers/${l.id}` : `shots/${shot.id}/layers/${l.id}`;
     for (const tree of layerTree(base, l, 1, { all: model.treeAll, closed: model.treeClosed, keep })) rows.push({ id: tree.id, kind: 'tree', h: tree.h, label: tree.label, layer: l, tree });
@@ -141,6 +141,10 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const width = Math.max(1, local ? Math.max(x(axisTo) + PAD, bodyW) : graphEnd * model.zoom);
   const placed: PlacedRow[] = rows.flatMap((r) => (r.tree ? [{ row: r.tree, top: top[r.id]!, from: span?.[0] ?? 0, to: span?.[1] ?? comp?.duration ?? 0, strict: false, prefix: '', locked: false, origin: labelFrom }] : []));
 
+  /** Подложка раскрытого слоя по длине шота (или композиции) — та же, что под клипом в «Монтаже». */
+  const sections = rows.flatMap((r) => (r.kind === 'layer' && r.layer && model.expanded.has(r.layer.id)
+    ? [{ layer: r.layer, top: top[r.id]!, head: r.h, height: r.h + rows.reduce((h, t) => h + (t.kind === 'tree' && t.layer === r.layer ? t.h : 0), 0) }] : []));
+
   useNamesScroll(names, scroller);
   const ruler = useRulerDraw(scroller);
   const draw = useCallback(() => {
@@ -153,13 +157,6 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     g.clearRect(0, 0, w, height);
     const left = sc.scrollLeft, t0 = left / model.zoom + origin, t1 = (left + w) / model.zoom + origin;
     const X = (t: number) => (t - origin) * model.zoom - left;
-    // выделенный слой виден и на поле ключей: полоса под его строками
-    let inSelected = false;
-    for (const r of rows) {
-      if (r.kind === 'layer') inSelected = !!r.layer && model.isSelected({ kind: 'layer', shot: shot?.id ?? '', id: r.layer.id });
-      else if (r.kind !== 'tree') inSelected = false;
-      if (inSelected) { g.fillStyle = r.kind === 'layer' ? 'rgba(255,184,77,0.11)' : 'rgba(255,184,77,0.045)'; g.fillRect(0, top[r.id]!, w, r.h); }
-    }
     // вне шота — темнее
     if (span) {
       g.fillStyle = 'rgba(0,0,0,0.32)';
@@ -251,11 +248,11 @@ export function SceneTimeline({ model }: { model: AppModel }) {
             if (r.kind === 'sound') return <div key={r.id} className="n-sound" style={{ height: r.h }}><span className="quiet">♪ {r.label}</span></div>;
             const l = r.layer!, open = model.expanded.has(l.id);
             return (
-              <div key={r.id} style={{ height: r.h }} className={`n-layer ${model.isSelected(layerRef(l)) ? 'sel' : ''}`}
+              <div key={r.id} style={{ height: r.h, '--c': layerColor(l) } as React.CSSProperties} className={`n-layer ${model.isSelected(layerRef(l)) ? 'sel' : ''}`}
                 onClick={(e) => model.pick(layerRef(l), model.pickMode(e), layerOrder)}
                 onContextMenu={(e) => { if (shot) model.openMenu(e, 'layer', layerRef(l)); }} onDoubleClick={() => openNested(l)}
                 title={model.nestedOf(l) ? 'Двойной клик — открыть композицию; Ctrl/Shift — выделить несколько' : isParticleLayer(l.type) ? 'Двойной клик — редактор частиц' : undefined}>
-                <button className="caret" aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} слой ${l.name}`} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (!open && !model.isSelected(layerRef(l))) model.select(layerRef(l)); model.toggleRow('expanded', l.id); }}><ControlIcon name={open ? 'down' : 'right'} size={12} /></button>{r.label}
+                <button className="tr-fold" aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Развернуть'} слой ${l.name}`} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (!open && !model.isSelected(layerRef(l))) model.select(layerRef(l)); model.toggleRow('expanded', l.id); }}><ControlIcon name={open ? 'down' : 'right'} size={12} /></button><LayerName layer={l} name={r.label} />
               </div>
             );
           })}
@@ -275,6 +272,8 @@ export function SceneTimeline({ model }: { model: AppModel }) {
             </Ruler>
             <canvas className="bg" ref={canvas} />
             <div className="layer" style={{ width, height }}>
+              {sections.map((s) => <div key={s.layer.id} className={`tree-span scene-layer ${shot && model.isSelected(layerRef(s.layer)) ? 'sel' : ''}`} aria-hidden
+                style={{ left: x(span?.[0] ?? 0), width: Math.max(1, x(span?.[1] ?? comp?.duration ?? 0) - x(span?.[0] ?? 0)), top: s.top, height: s.height, '--head': `${s.head}px` } as React.CSSProperties} />)}
               {/* пустое место: рамка выделения, двойной клик — ключ */}
               <div className="keys-bg" style={{ position: 'absolute', left: 0, top: 24, width, height: height - 24 }} onMouseDown={startBox} onDoubleClick={(e) => addKeyInRow(model, placed, at(e), e.shiftKey, origin)}
                 aria-label="Ключи" title="Рамка — выделить ключи (Shift — добавить), двойной клик — новый ключ" />
@@ -283,12 +282,13 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                   // сводка ключей слоя
                   const all = Object.values(r.layer.params).flatMap((p) => p.keys).concat(r.layer.stack.flatMap((i) => Object.values(i.params).flatMap((p) => p.keys)));
                   const range = layerPreview?.id === r.layer.id ? layerPreview : r.layer.localRange ?? { start: 0, end: comp?.duration ?? 0 };
+                  const color = layerColor(r.layer);
                   return <Fragment key={r.id}>
                     {comp && (local2d || r.layer.localRange) && <div className={`local-layer-block ${model.isSelected(layerRef(r.layer)) ? 'selected' : ''}`} role="button" aria-label={`Интервал слоя ${r.layer.name}`} style={{ left: x(range.start), width: x(range.end - range.start), top: top[r.id]! + 3 }} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'move')}
                       onDoubleClick={() => openNested(r.layer!)} onContextMenu={(e) => model.openMenu(e, 'layer', layerRef(r.layer!))}>
                       <span className="local-layer-edge left" aria-label={`Начало слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'start')} />{r.layer.name}<span className="local-layer-edge right" aria-label={`Конец слоя ${r.layer.name}`} onMouseDown={(e) => dragLocalLayer(e, r.layer!, 'end')} />
                     </div>}
-                    {all.map((k, i) => <span key={`${r.id}:${i}`} className="kdot" style={{ left: x(resolveTime(tc, k.time)), top: top[r.id]! + (local2d ? 15 : 9) }} />)}
+                    {all.map((k, i) => <span key={`${r.id}:${i}`} className="kdot layer-sum" style={{ left: x(resolveTime(tc, k.time)), top: top[r.id]! + (local2d ? 15 : r.h / 2), background: color }} />)}
                   </Fragment>;
                 }
                 if (r.kind === 'sound' && r.sound && comp) {
