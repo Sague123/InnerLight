@@ -6,7 +6,10 @@
 .layers .lhead .picker { flex: none; white-space: nowrap; }
 
 .layers .item.lrow { grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 6px; row-gap: 2px; min-height: 28px; padding: 2px 4px 2px 6px; margin-left: calc(var(--depth, 0) * 12px); }
-.layers .item.lrow.sel { grid-template-columns: 18px minmax(0, 1fr); }
+/* строка имени выше кнопок: центр выделенной строки — имя, а не кнопка (Ctrl/Shift+клик выделяет, а не нажимает) */
+.layers .item.lrow.sel { grid-template-columns: 18px minmax(0, 1fr); row-gap: 0; }
+.layers .item.lrow.sel .lmain { min-height: 30px; }
+.layers .item.lrow .tools > span { display: flex; }
 .layers .item.lrow:not(.sel):hover { background: var(--raised); }
 .layers .item.lrow .lmain { position: relative; display: flex; align-items: center; min-width: 0; min-height: 22px; }
 .layers .item.lrow .lname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
