@@ -19,6 +19,7 @@ import { clipParams, clipTree } from '../key-tree.js';
 import { GraphDock, type GraphHost } from './GraphEditor.js';
 import { startKeyBox, type Box } from './key-gestures.js';
 import { useKeyPopover } from './KeyPopover.js';
+import { MarkerBand, MarkerFlags, useMarkerRange } from './MarkerFlags.js';
 import { addKeyInRow, keysInBox, NamesResize, TreeKeys, TreeName, TreeTools, useNamesScroll, useNamesWidth, type PlacedRow } from './TreeRows.js';
 import { fitSpan } from '../graph-math.js';
 import { useModel } from './App.js';
@@ -350,16 +351,15 @@ export function Timeline({ model }: { model: AppModel }) {
     }
   }), [model, model.zoom]);
 
-  const seekAt = (e: React.MouseEvent) => {
-    const sc = scroller.current!;
-    const rect = sc.getBoundingClientRect();
-    const t = (e.clientX - rect.left + sc.scrollLeft) / model.zoom;
-    model.seek(t);
-    if (e.button === 0 && model.timelineTool === 'marker') model.addMarker();
-  };
+  const timeAt = (clientX: number) => { const sc = scroller.current!; return (clientX - sc.getBoundingClientRect().left + sc.scrollLeft) / model.zoom; };
+  const seekAt = (e: { clientX: number }) => model.seek(timeAt(e.clientX));
+  const markerRange = useMarkerRange(model);
   const scrub = (e: React.MouseEvent) => {
-    seekAt(e);
-    const move = (ev: MouseEvent) => seekAt(ev as unknown as React.MouseEvent);
+    // инструмент «Метка» ставит одну метку на щелчок: протаскивание дальше только двигает плейхед
+    const press = () => { seekAt(e); if (e.button === 0 && model.timelineTool === 'marker') model.addMarker({ snap: true }); };
+    if (markerRange.start(e, timeAt, press)) return;
+    press();
+    const move = (ev: MouseEvent) => seekAt(ev);
     const up = () => { allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up); };
     allWindows.addEventListener('mousemove', move);
     allWindows.addEventListener('mouseup', up);
@@ -436,7 +436,7 @@ export function Timeline({ model }: { model: AppModel }) {
       model.select({ kind: 'shot', id });
       model.seek(t);
       if (model.timelineTool === 'blade') model.splitShot();
-      else model.addMarker();
+      else model.addMarker({ snap: true });
       return;
     }
     pickAt(e, { kind: 'shot', id });
@@ -666,13 +666,8 @@ export function Timeline({ model }: { model: AppModel }) {
         <div className="scroller" ref={scroller} onContextMenu={(e) => model.openMenu(e, 'timeline')}>
           <div className="content" style={{ width, height }}>
             <Ruler model={model} canvasRef={ruler.canvasRef} capRef={ruler.capRef} width={width} height={RULER_H} onScrub={scrub}>
-              {doc.markers.map((m) => {
-                const t = resolveTime(tc, m.time);
-                const shown = drag && dragWhat === `m:${m.id}` ? drag.t : t;
-                return <div key={m.id} className={`marker ${m.kind === 'auto' ? 'auto' : ''} ${model.isSelected({ kind: 'marker', id: m.id }) ? 'sel' : ''}`} style={{ left: x(shown), top: 16, borderColor: m.color }} title="Тяни, чтобы сдвинуть; привязанное к метке поедет вместе с ней"
-                  onContextMenu={(e) => model.openMenu(e, 'marker', { kind: 'marker', id: m.id })}
-                  onMouseDown={(e) => { pickAt(e, { kind: 'marker', id: m.id }, doc.markers.map((x) => ({ kind: 'marker' as const, id: x.id }))); setDragWhat(`m:${m.id}`); dragTime(e, t, (nt) => model.dispatch([{ type: 'set_marker', marker: m.id, time: retime(doc, m.time, nt) as never }], 'сдвиг метки'), 2, { markers: new Set([m.id]) }); }}>{m.name || '•'}</div>;
-              })}
+              <MarkerFlags model={model} x={x} top={16} />
+              <MarkerBand band={markerRange.band} x={x} />
               {!range && (() => {
                 // отрезка нет: приглушённые ручки по краям линейки — потяни любую, и отрезок появится (I / O ставят край в плейхед)
                 const make = (edge: 'in' | 'out', t: number) => {

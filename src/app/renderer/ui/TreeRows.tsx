@@ -134,7 +134,7 @@ const EPS = 1e-6;
 const within = (p: PlacedRow, t: number) => !p.strict || (t >= p.from - EPS && t <= p.to + EPS);
 
 /** Ромбы строк. Ключи за краем клипа не рисуются (подрезка их прячет, но не удаляет). */
-export function TreeKeys({ model, rows, zoom, clamp, onEdit }: { model: AppModel; rows: PlacedRow[]; zoom: number; clamp: boolean; onEdit: (e: KeyEdit) => void;}) {
+export function TreeKeys({ model, rows, zoom, clamp, onEdit, origin: o = 0 }: { model: AppModel; rows: PlacedRow[]; zoom: number; clamp: boolean; onEdit: (e: KeyEdit) => void; /** Время левого края оси, с. */ origin?: number }) {
   const doc = model.doc!, tc = timeContext(doc), pending = useKeyPending(model);
   const selected = new Set(model.selectedKeys.map((k) => kid(k.path, k.id)));
   const moved = new Map<string, number>();
@@ -146,12 +146,12 @@ export function TreeKeys({ model, rows, zoom, clamp, onEdit }: { model: AppModel
       if (!param) return null;
       const bars = [...param.behaviors.filter((b) => b.enabled).map((b) => (b.type === 'trigger' ? `∿ ${String(b.params.source ?? 'beat')}` : `∿ ${b.type}`)), ...(param.expr ? [`ƒ ${param.expr}`] : [])].join('   ');
       return <div key={row.id} className="tk" style={{ '--c': row.color } as React.CSSProperties}>
-        {bars && to > from && <span className={`tk-bar ${param.expr ? 'expr' : ''}`} style={{ left: from * zoom, width: (to - from) * zoom, top: top + 4, height: row.h - 8 }}>{bars}</span>}
+        {bars && to > from && <span className={`tk-bar ${param.expr ? 'expr' : ''}`} style={{ left: (from - o) * zoom, width: (to - from) * zoom, top: top + 4, height: row.h - 8 }}>{bars}</span>}
         {param.keys.map((k) => {
           const id = kid(path, k.id), t = moved.get(id) ?? resolveTime(tc, k.time), on = selected.has(id);
           if (!inside(t)) return null;
           return <span key={k.id} role="button" tabIndex={-1} aria-label={`Ключ ${p.prefix}${row.full}`} aria-pressed={on} title={`${EASE_LABEL[k.ease]} · ${Array.isArray(k.v) ? k.v.join(', ') : String(k.v)} · двойной клик — править`}
-            className={`kf ${on ? 'sel' : ''} ${shapeOf(k)}`} style={{ left: t * zoom, top: top + row.h / 2 }}
+            className={`kf ${on ? 'sel' : ''} ${shapeOf(k)}`} style={{ left: (t - o) * zoom, top: top + row.h / 2 }}
             onMouseDown={(e) => { if (e.button === 2) { e.stopPropagation(); return; } e.currentTarget.focus({ preventScroll: true }); startKeyDrag(model, e, path, k, { clamp }); }}
             onContextMenu={(e) => { if (!on) setKeys(model, [{ path, id: k.id }]); model.openMenu(e, 'key'); }}
             onDoubleClick={(e) => { e.stopPropagation(); model.seek(t); onEdit({ path, id: k.id, anchor: e.currentTarget.getBoundingClientRect(), origin: p.origin }); }} />;
@@ -165,24 +165,24 @@ export function TreeKeys({ model, rows, zoom, clamp, onEdit }: { model: AppModel
       const t = resolveTime(tc, k.time), id = `${Math.round(t * zoom)}|${color}`;
       if (!inside(t) || seen.has(id)) return [];
       seen.add(id);
-      return [<span key={`${row.id}:${id}`} className="kdot" style={{ left: t * zoom, top: top + row.h / 2, background: color }} />];
+      return [<span key={`${row.id}:${id}`} className="kdot" style={{ left: (t - o) * zoom, top: top + row.h / 2, background: color }} />];
     }));
   })}</>;
 }
 
 /** Ключи внутри рамки. */
-export function keysInBox(model: AppModel, rows: PlacedRow[], b: Box, zoom: number): KeyRef[] {
+export function keysInBox(model: AppModel, rows: PlacedRow[], b: Box, zoom: number, origin = 0): KeyRef[] {
   const tc = timeContext(model.doc!);
   return rows.flatMap((p) => {
     const { row, top } = p, cy = top + row.h / 2;
     if (row.kind !== 'param' || cy < b.y0 || cy > b.y1) return [];
-    return (row.param?.keys ?? []).filter((k) => { const t = resolveTime(tc, k.time); return within(p, t) && t * zoom >= b.x0 && t * zoom <= b.x1; }).map((k) => ({ path: row.path, id: k.id }));
+    return (row.param?.keys ?? []).filter((k) => { const t = resolveTime(tc, k.time); return within(p, t) && (t - origin) * zoom >= b.x0 && (t - origin) * zoom <= b.x1; }).map((k) => ({ path: row.path, id: k.id }));
   });
 }
 
 /** Двойной клик по пустому месту строки — новый ключ этого параметра в этот момент. */
-export function addKeyInRow(model: AppModel, rows: PlacedRow[], p: { px: number; py: number }, free: boolean) {
-  const t0 = p.px / model.zoom;
+export function addKeyInRow(model: AppModel, rows: PlacedRow[], p: { px: number; py: number }, free: boolean, origin = 0) {
+  const t0 = p.px / model.zoom + origin;
   const hit = rows.find((r) => r.row.kind === 'param' && p.py >= r.top && p.py < r.top + r.row.h && within(r, t0));
   if (hit?.row.kind !== 'param') return;
   const t = snapKey(model, hit.row.path, t0, free);
