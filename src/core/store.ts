@@ -350,6 +350,46 @@ export class Store {
 
   /* ─── транзакции ─── */
 
+  /** Локально показать предложение без применения; те же пути и команды, что при подтверждении. */
+  previewSuggestion(id: string): Result<{ seq: number; doc: ProjectDoc }> {
+    const s = this.#suggestions.find((x) => x.id === id);
+    if (!s) return fail(new CommandError('not_found', `предложение «${id}» не найдено`));
+    if (!s.commands?.length) return fail(new CommandError('empty', 'у предложения нет готовых правок'));
+    try {
+      const result = this.#run({ author: 'claude', reason: s.text, commands: s.commands }, [...s.paths]);
+      return { ok: true, seq: this.#seq, doc: result.draft };
+    } catch (e) { return fail(e); }
+  }
+
+  /** Проверка той же транзакции и тех же разрешений без изменения документа и истории. */
+  check(tx: Tx): Result<{ seq: number }> {
+    const r = this.preview(tx);
+    return r.ok ? { ok: true, seq: r.seq } : r;
+  }
+
+  /** Локальный проверенный снимок для предпросмотра; не сохраняет изменения и не добавляет историю. */
+  preview(tx: Tx): Result<{ seq: number; doc: ProjectDoc }> {
+    try {
+      let grants: string[] | null = null;
+      if (tx.author === 'claude') {
+        if (!this.#task) throw new CommandError('no_task', 'агент меняет проект только в рамках задачи');
+        grants = this.#task.grants;
+      }
+      const r = this.#run(tx, grants);
+      return { ok: true, seq: this.#seq, doc: r.draft };
+    } catch (e) { return fail(e); }
+  }
+
+  /** Адресный откат одной транзакции без затрагивания более поздних независимых правок. */
+  revertTransaction(txId: string): Result {
+    const i = this.#done.findIndex((r) => r.id === txId);
+    if (i < 0) return fail(new CommandError('not_found', `запись «${txId}» не найдена`));
+    const rec = this.#done[i]!;
+    const later = this.#done.slice(i + 1).filter((r) => r.parts.some((a) => rec.parts.some((b) => overlaps(target(a.path), target(b.path)))));
+    if (later.length) return fail(new StoreError('conflict', 'после этой операции изменены те же данные', later.map((r) => r.id)));
+    return this.#revertParts([rec.parts], `откат операции ${txId}`);
+  }
+
   dispatch(tx: Tx): Result {
     try {
       let grants: string[] | null = null;

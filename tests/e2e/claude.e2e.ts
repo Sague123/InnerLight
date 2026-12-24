@@ -34,8 +34,9 @@ afterAll(async () => {
 
 describe('Claude в приложении', () => {
   it('панель находит Claude Code', async () => {
-    await page.getByRole('tab', { name: /Claude/ }).click();
+    await page.locator('.dv-tab').filter({ hasText: 'AI Агент' }).first().click();
     await until(`m.claude.status && m.claude.status.found`);
+    await page.locator('.agent-access summary').click();
     expect(await M<string>(`return m.claude.status.version;`)).toContain('Fake Claude');
   });
 
@@ -67,6 +68,10 @@ describe('Claude в приложении', () => {
     expect(await M<number>(`return m.store.task ? 1 : 0;`)).toBe(0);
     // созданные Claude слои остаются помеченными для продолжения
     expect(await M<string[]>(`return m.claude.marks;`)).toEqual(expect.arrayContaining(['shots/a/layers/cl_a', 'shots/b/layers/cl_b']));
+    const beforePreview = await M<string>(`return JSON.stringify(m.doc);`);
+    await page.getByRole('button', { name: 'Показать', exact: true }).last().click();
+    await until('m.agentProposalFrame !== null', 45000);
+    expect(await M<string>(`return JSON.stringify(m.doc);`)).toBe(beforePreview);
     await page.getByRole('button', { name: 'Применить' }).click();
     expect(await M<string>(`return m.doc.shots[0].layers.find((l) => l.id === 'cl_a').params.color.value;`)).toBe('#FFB36B');
     await page.screenshot({ path: path.join(out, 'claude-panel.png') });
@@ -85,7 +90,7 @@ describe('Claude в приложении', () => {
   });
 
   it('следующее сообщение продолжает тот же разговор', async () => {
-    await page.getByRole('tab', { name: /Claude/ }).click();
+    await page.locator('.dv-tab').filter({ hasText: 'AI Агент' }).first().click();
     await page.getByRole('textbox', { name: 'Задача для Claude' }).fill('Что получилось?');
     await page.getByRole('textbox', { name: 'Задача для Claude' }).press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
     await until(`!m.claude.running && m.claude.messages.some((x) => x.text.includes('resume=fake-session-1'))`);

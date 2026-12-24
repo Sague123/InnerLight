@@ -1,3 +1,4 @@
+import { registerAgentIpc } from './agent.js';
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -153,6 +154,7 @@ function registerIpc() {
   });
   ipcMain.handle('export:cancel', () => cancelExport());
   registerClaudeIpc(() => win);
+  registerAgentIpc(() => win);
 }
 
 function createWindow() {

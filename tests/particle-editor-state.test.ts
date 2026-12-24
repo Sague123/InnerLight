@@ -90,7 +90,7 @@ describe('Particle Editor: время превью и линейка', () => {
   it('пространство «Частицы»: четыре панели, своя раскладка, «Сцена» и «Монтаж» по режиму в него не уводят', () => {
     expect(PARTICLE_PANEL_KINDS.map((k) => panelDef(k).title)).toEqual(['Эмиттеры и модули', 'Вьюпорт частиц', 'Параметры модуля', 'Таймлайн эмиттеров']);
     const ws = defaultWorkspaces();
-    expect(ws.items.map((w) => w.name)).toEqual(['Монтаж', 'Сцена', 'Частицы']);
+    expect(ws.items.map((w) => w.name)).toEqual(['Монтаж', 'Сцена', 'AI Агент', 'Частицы']);
     const particles = ws.items.find((w) => w.name === PARTICLES_WS)!;
     // слева дерево и модули, по центру вьюпорт, справа параметры, снизу таймлайн; ни слоёв, ни инспектора, ни основного вьюпорта
     const steps = stepsFor(particles);
@@ -102,7 +102,7 @@ describe('Particle Editor: время превью и линейка', () => {
     expect(workspaceForMode({ ...ws, active: PARTICLES_WS }, 'scene')).toBe('Сцена');
     expect(workspaceForMode({ ...ws, active: PARTICLES_WS }, 'montage')).toBe('Монтаж');
     // старые настройки без «Частиц» дополняются
-    expect(normalizeWorkspaces({ active: 'Сцена', items: [{ name: 'Монтаж', mode: 'montage', layout: null }, { name: 'Сцена', mode: 'scene', layout: null }] }).items.map((w) => w.name)).toEqual(['Монтаж', 'Сцена', 'Частицы']);
+    expect(normalizeWorkspaces({ active: 'Сцена', items: [{ name: 'Монтаж', mode: 'montage', layout: null }, { name: 'Сцена', mode: 'scene', layout: null }] }).items.map((w) => w.name)).toEqual(['Монтаж', 'Сцена', 'AI Агент', 'Частицы']);
   });
 
   it('деления линейки таймлайна не теснее заданного и с круглым шагом', () => {

@@ -62,6 +62,15 @@ const api = {
     ipcRenderer.on('export:progress', h);
     return () => { ipcRenderer.off('export:progress', h); };
   },
+  /* Локальная сессия агента; запускается только доверенным контроллером окна. */
+  agentStart: (): Promise<{ mcpServers: Record<string, { type: string; url: string; headers: { Authorization: string } }> }> => ipcRenderer.invoke('agent:start'),
+  agentStop: (): Promise<void> => ipcRenderer.invoke('agent:stop'),
+  agentResult: (id: number, result: unknown): Promise<void> => ipcRenderer.invoke('agent:result', id, result),
+  onAgentCall: (cb: (call: { id: number; method: string; args: unknown[] }) => void) => {
+    const h = (_e: unknown, c: { id: number; method: string; args: unknown[] }) => cb(c);
+    ipcRenderer.on('agent:call', h);
+    return () => { ipcRenderer.off('agent:call', h); };
+  },
   /* Claude */
   claudeStatus: (force?: boolean): Promise<{ found: boolean; version?: string; path?: string; error?: string }> => ipcRenderer.invoke('claude:status', force),
   claudeSettings: (patch?: { path?: string | null; model?: string | null }): Promise<{ path: string | null; model: string | null }> => ipcRenderer.invoke('claude:settings', patch),
