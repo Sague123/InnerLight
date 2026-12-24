@@ -108,6 +108,88 @@ describe('компактный стек эффектов', () => {
     expect(await field.inputValue()).toBe('0.6');
   });
 
+  it('выбранный ключ: точные время и значение под графиком, одна отмена, Esc, другой ключ, 1024 px', async () => {
+    type K = { id: string; time: { beat?: number; s?: number }; v: number; ease: string };
+    const all = async () => (await stack())[0]!.params.radius!.keys as K[];
+    const fields = row().getByRole('group', { name: 'Выбранный ключ' });
+    const time = fields.getByRole('textbox', { name: 'Время ключа' });
+    const value = fields.getByRole('textbox', { name: 'Значение ключа' });
+    const point = (i: number) => row().getByRole('button', { name: /Ключ на кривой/ }).nth(i);
+    await M(`m.selectedKeys = []; m.changed();`);
+    expect(await fields.count()).toBe(0); // без выделения строки нет
+
+    const before = await all();
+    await point(1).click();
+    expect([await time.inputValue(), await value.inputValue()]).toEqual(['00:02.00', '1.1']);
+    await snap('1600-key');
+
+    await time.fill('2.51'); // не на кадре — встанет в ближайший
+    await value.fill('0,9');
+    await value.press('Enter');
+    let now = await all();
+    expect(now.map((k) => k.id)).toEqual(before.map((k) => k.id)); // тот же ключ, без дубликата
+    expect(now[1]!.v).toBe(0.9);
+    expect(now[1]!.ease).toBe(before[1]!.ease);
+    const fps = await M<number>(`return m.doc.comp.fps;`);
+    expect(now[1]!.time.beat! / 2).toBeCloseTo(Math.round(2.51 * fps) / fps, 3); // 120 BPM, привязка к долям сохранена
+    await page.getByRole('button', { name: 'Отменить', exact: true }).click(); // одна запись на обе правки
+    expect(await all()).toEqual(before);
+    expect([await time.inputValue(), await value.inputValue()]).toEqual(['00:02.00', '1.1']);
+
+    await value.fill('5');
+    await value.press('Escape');
+    expect(await value.inputValue()).toBe('1.1');
+    expect(await all()).toEqual(before);
+
+    await time.fill('9');
+    await time.press('Enter');
+    expect(await fields.getByRole('alert').textContent()).toBe('Время за краем клипа');
+    await time.fill('0');
+    await time.press('Enter');
+    expect(await fields.getByRole('alert').textContent()).toBe('В этом кадре уже есть ключ');
+    await time.press('Escape');
+    expect(await all()).toEqual(before);
+
+    await point(2).click();
+    expect([await time.inputValue(), await value.inputValue()]).toEqual(['00:04.00', '0.4']);
+    await size(1024, 720);
+    await fits();
+    await snap('1024-key');
+    for (const f of [time, value]) expect(await f.evaluate((el: HTMLInputElement) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await size(1600, 900);
+
+    await row().getByRole('button', { name: 'Открыть график: Радиус' }).click();
+    await value.fill('0.5');
+    await value.press('Enter');
+    expect(await page.getByRole('button', { name: /Ключ на графике/ }).count()).toBe(3);
+    expect(await page.getByRole('textbox', { name: 'Значение ключа' }).evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(['0.5', '0.5']); // мини-график и полоса graph editor
+    await snap('1600-key-graph');
+    await M(`m.undo(); m.dock.toggle('graph');`);
+    expect(await all()).toEqual(before);
+  });
+
+  it('у вектора правится компонента той точки, за которую взялись', async () => {
+    await M(`m.addEffects('shots/a/layers/title', [{ type: 'chromatic' }]);`);
+    const id = await M<string>(`return m.doc.shots[0].layers.find((l) => l.id === 'title').stack.at(-1).id;`);
+    const CENTER = `shots/a/layers/title/stack/${id}/params/center`;
+    await M(`m.dispatch([{ type: 'set_keys', target: '${CENTER}', keys: [{ time: { s: 0 }, v: [0.2, 0.7] }, { time: { s: 2 }, v: [0.6, 0.3] }] }]);`);
+    const all = card('chromatic').getByRole('button', { name: /Все параметры/ });
+    if (await all.count()) await all.click();
+    const r = page.locator(`[data-path="${CENTER}"]`);
+    await r.getByRole('button', { name: 'Показать кривую: Центр' }).click();
+    await r.getByRole('button', { name: 'Ключ на кривой Центр Y' }).nth(1).click();
+    const y = r.getByRole('textbox', { name: 'Значение Y ключа' });
+    expect(await y.inputValue()).toBe('0.3');
+    await y.fill('0.45');
+    await y.press('Enter');
+    const v = () => M<number[]>(`return m.doc.shots[0].layers.find((l) => l.id === 'title').stack.at(-1).params.center.keys[1].v;`);
+    expect(await v()).toEqual([0.6, 0.45]);
+    await M(`m.undo();`);
+    expect(await v()).toEqual([0.6, 0.3]);
+    await M(`m.undo(); m.undo();`); // ключи и сам эффект
+    expect((await stack()).map((i) => i.type)).toEqual(['glow']);
+  });
+
   it('контекстное меню строки и меню эффекта на месте', async () => {
     await row().locator('.pl').click({ button: 'right' });
     await page.getByRole('menu', { name: 'Меню: Радиус' }).waitFor();

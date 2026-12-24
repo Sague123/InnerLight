@@ -7,11 +7,13 @@ import { checkExpr } from '../../../core/expr.js';
 import { getSpec, isAnimatable, type NodeKind, type ParamSpec } from '../../../core/registry.js';
 import type { BehaviorT, ParamT, ProjectDoc, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
-import { addKeyCommand, applyPending, comps, deleteKeysCommands, moveKeysCommands, shiftBy, type KeyRef } from '../keys-edit.js';
+import { addKeyCommand, applyPending, comps, deleteKeysCommands, editOneKey, moveKeysCommands, shiftBy, type KeyRef } from '../keys-edit.js';
 import { axisTicks, clock, editVec, fmt, fromShown, linkedByDefault, norm, scrubValue, shownStep, toShown, unitOf } from '../inspector-math.js';
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
-import { shotSpans, snapTime, valueRange } from '../timeline-math.js';
+import { formatTime, shotSpans, snapTime, valueRange } from '../timeline-math.js';
+import { parseTime } from '../graph-math.js';
+import { pathLocked } from './key-gestures.js';
 import { allWindows } from '../host-windows.js';
 import { useHostWindow } from './DockWindows.js';
 
@@ -423,6 +425,8 @@ function ParamCurve({ model, path, spec, param }: { model: AppModel; path: strin
   const wrap = useRef<HTMLDivElement>(null), svg = useRef<SVGSVGElement>(null), head = useRef<SVGGElement>(null);
   const [w, setW] = useState(300);
   const [pending, setPending] = useState<Cmd[] | null>(null);
+  /** Компонента вектора, за точку которой взялись: её значение и правится под графиком. */
+  const [axis, setAxis] = useState(0);
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
@@ -478,6 +482,7 @@ function ParamCurve({ model, path, spec, param }: { model: AppModel; path: strin
   const startKey = (e: React.PointerEvent, key: ParamT['keys'][number], t0: number, ci: number) => {
     e.stopPropagation(); e.preventDefault();
     wrap.current?.focus();
+    setAxis(ci);
     const me: KeyRef = { path, id: key.id };
     let refs = model.selectedKeys;
     const has = (r: KeyRef) => r.path === path && r.id === key.id;
@@ -519,6 +524,10 @@ function ParamCurve({ model, path, spec, param }: { model: AppModel; path: strin
     model.dispatch(deleteKeysCommands(doc, refs), refs.length > 1 ? `удалить ключи (${refs.length})` : 'удалить ключ');
   };
   const ht = Math.min(T1, Math.max(T0, model.time));
+  // нуль времени — как в graph editor: в «Монтаже» начало монтажной шкалы, в «Сцене» начало шота
+  const origin = model.mode === 'montage' ? 0 : span?.start ?? 0;
+  const mine = model.selectedKeys.filter((r) => r.path === path);
+  const picked = mine.length === 1 ? keys.find((x) => x.k.id === mine[0]!.id) : undefined;
   return (
     <div className="pcurve" ref={wrap} tabIndex={0} onKeyDown={onKey} role="group" aria-label={`Кривая: ${spec.label}`}>
       <button className="pc-open" aria-label={`Открыть график: ${spec.label}`} title={`Открыть в Graph Editor. На этой кривой: двойной клик — новый ключ, Delete — убрать (ключей: ${param.keys.length})`} onClick={() => model.openGraph(path)}>
@@ -527,7 +536,7 @@ function ParamCurve({ model, path, spec, param }: { model: AppModel; path: strin
       <svg ref={svg} width={w} height={H} role="img" aria-label={`График: ${spec.label}`} onPointerDown={scrub} onDoubleClick={addKey}>
         {ticks.map((v) => <g key={v}><line x1={PL} x2={w - PR} y1={Y(v)} y2={Y(v)} className="pc-grid" /><text x={PL - 5} y={Y(v) + 3.5} textAnchor="end" className="pc-lab">{shownV(v)}</text></g>)}
         <line x1={PL} x2={PL} y1={PT} y2={H - PB} className="pc-grid" />
-        {[T0, (T0 + T1) / 2, T1].map((t, i) => <text key={i} x={X(t)} y={H - 4} textAnchor={i === 0 ? 'start' : i === 2 ? 'end' : 'middle'} className="pc-lab">{clock(t)}</text>)}
+        {[T0, (T0 + T1) / 2, T1].map((t, i) => <text key={i} x={X(t)} y={H - 4} textAnchor={i === 0 ? 'start' : i === 2 ? 'end' : 'middle'} className="pc-lab">{clock(t - origin)}</text>)}
         {Array.from({ length: n }, (_, ci) => (
           <polyline key={ci} className="pc-line" fill="none" stroke={n === 1 ? 'var(--accent)' : AXIS[ci]} strokeWidth="1.75" strokeLinejoin="round"
             points={samples.map((s, i) => `${X(T0 + ((T1 - T0) * i) / N).toFixed(1)},${Y(s[ci] ?? 0).toFixed(1)}`).join(' ')} />
@@ -545,6 +554,71 @@ function ParamCurve({ model, path, spec, param }: { model: AppModel; path: strin
           );
         }))}
       </svg>
+      {picked && <KeyFields key={`${picked.k.id}|${axis}|${origin}|${JSON.stringify(picked.k)}|${picked.t}`} model={model} path={path} spec={spec} id={picked.k.id} t={picked.t} v={picked.k.v} axis={axis} origin={origin} back={() => wrap.current?.focus()} />}
+    </div>
+  );
+}
+
+/**
+ * Точный ввод выбранного ключа под мини-графиком: время и значение (у вектора — выбранной компоненты).
+ * Enter — одна команда (один Undo) через editOneKey: id, изгиб, ручки и привязка времени сохраняются. Esc и уход из строки — отмена.
+ */
+function KeyFields({ model, path, spec, id, t, v, axis, origin, back }: { model: AppModel; path: string; spec: ParamSpec; id: string; t: number; v: ValueT; axis: number; origin: number; back: () => void }) {
+  const color = spec.type === 'color';
+  const arr = Array.isArray(v) ? (v as number[]) : null;
+  const ci = arr ? Math.min(axis, arr.length - 1) : 0;
+  const numeric = !!arr || typeof v === 'number';
+  const unit = unitOf(spec);
+  const time0 = formatTime(t - origin);
+  const value0 = numeric ? String(toShown(spec, arr ? arr[ci]! : (v as number))) : String(v);
+  const [time, setTime] = useState(time0), [value, setValue] = useState(value0), [error, setError] = useState<string | null>(null);
+  const locked = pathLocked(model, path);
+  const name = arr ? `Значение ${'XYZW'[ci]}` : 'Значение';
+  const reset = () => { setTime(time0); setValue(value0); setError(null); };
+  const apply = () => {
+    const doc = model.doc!, fps = doc.comp.fps;
+    const edit: { v?: ValueT; time?: number } = {};
+    // поле не трогали — в документе остаётся точное число, а не округлённое для показа
+    if (value !== value0) {
+      if (color) {
+        const m = /^#?([0-9a-f]{6})$/i.exec(value.trim());
+        if (!m) return setError('Цвет — шесть знаков: #RRGGBB');
+        edit.v = `#${m[1]!.toUpperCase()}`;
+      } else {
+        const n = value.trim() === '' ? NaN : fromShown(spec, Number(value.replace(',', '.')));
+        if (!Number.isFinite(n)) return setError('Нужно число');
+        edit.v = arr ? arr.map((x, i) => (i === ci ? n : x)) : n;
+      }
+    }
+    if (time !== time0) {
+      const parsed = parseTime(time);
+      if (parsed === null) return setError('Время: мм:сс.хх или секунды');
+      edit.time = Math.round((parsed + origin) * fps) / fps; // в кадр
+      const taken = paramRef(doc, path)?.param?.keys.some((k) => k.id !== id && Math.abs(resolveTime(timeContext(doc), k.time) - edit.time!) < 0.5 / fps);
+      if (taken) return setError('В этом кадре уже есть ключ');
+    }
+    const r = editOneKey(doc, { path, id }, edit);
+    if ('error' in r) return setError(r.error);
+    if (r.cmds.length && !model.dispatch(r.cmds, `${spec.label} · ключ`)) return;
+    reset();
+    back(); // фокус обратно на кривую: дальше работают Delete и отмена
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    e.stopPropagation(); // Delete и буквы — внутри поля, а не командам кривой и окна
+    if (e.key === 'Enter') { e.preventDefault(); apply(); }
+    else if (e.key === 'Escape') { e.preventDefault(); reset(); back(); }
+  };
+  return (
+    <div className="pc-fields" role="group" aria-label="Выбранный ключ" onKeyDown={onKeyDown} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) reset(); }}>
+      <label title={`Время ключа (мм:сс.хх), с точностью до кадра${origin ? '; от начала шота' : ''}. Enter — применить, Esc — отмена`}>
+        <span>Время</span>
+        <input className="mono" aria-label="Время ключа" disabled={locked} value={time} onFocus={(e) => e.currentTarget.select()} onChange={(e) => { setTime(e.target.value); setError(null); }} />
+      </label>
+      <label title={`${name} ключа${unit ? `, ${unit}` : ''}. Enter — применить, Esc — отмена`}>
+        <span>{arr ? 'XYZW'[ci] : <><span className="full">Значение</span><span className="short">Знач.</span></>}</span>
+        <input className="mono" aria-label={`${name} ключа`} inputMode={color ? 'text' : 'decimal'} disabled={locked || (!numeric && !color)} value={value} onFocus={(e) => e.currentTarget.select()} onChange={(e) => { setValue(e.target.value); setError(null); }} />
+      </label>
+      {error && <p className="kp-error small" role="alert">{error}</p>}
     </div>
   );
 }
