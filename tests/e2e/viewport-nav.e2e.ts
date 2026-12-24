@@ -141,6 +141,7 @@ it('колесо держит точку под курсором, средняя
 });
 
 it('в 3D-виде сцены кнопок масштаба кадра нет, колесо их не трогает — вид ведёт свой контроллер', async () => {
+  await resize(1600, 900); // на узкой панели fps уходит в меню ⋯
   await page.evaluate("window.__innerlight.setMode('scene')");
   await page.waitForTimeout(800);
   expect(await read<string>('m.mode')).toBe('scene');
