@@ -67,7 +67,7 @@ export function previewDoc(doc: ProjectDoc, path: string, value: ValueT): Projec
 }
 
 /** Какие слои можно создать прямо в композиции: свет и камера есть только у 3D. */
-export const LOCAL_TYPES: Record<'2d' | '3d', readonly string[]> = { '2d': ['text2d', 'text3d', 'solid', 'shape', 'comp', 'null'], '3d': ['text2d', 'text3d', 'solid', 'shape', 'light', 'camera', 'comp', 'null'] };
+export const LOCAL_TYPES: Record<'2d' | '3d', readonly string[]> = { '2d': ['text2d', 'text3d', 'solid', 'shape', 'comp', 'null', 'lightArcs'], '3d': ['text2d', 'text3d', 'solid', 'shape', 'light', 'camera', 'comp', 'null', 'lightArcs'] };
 
 /** Стартовые значения нового слоя из интерфейса (по умолчанию реестра текст в кадре слишком крупный). */
 export function starterParams(type: string, comp?: { w: number; h: number }): Record<string, ValueT> {

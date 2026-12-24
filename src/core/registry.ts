@@ -1,4 +1,5 @@
 import { GLOW_SPECS } from './glow/params.js';
+import { MAX_ARCS } from './light-arcs.js';
 import { SHAPE_KINDS, SHAPE_LABELS, STROKE_ALIGNS, STROKE_CAPS, STROKE_JOINS } from './shape.js';
 import { DISTORTION_SPECS, DISTORTION_TYPES, REGISTRY_HIDDEN_PARAMS, SECOND_INPUT_TYPES, type EffectType as DistortionType } from './distortion/params.js';
 import { MOTION_SPECS, type EffectType as MotionType } from './motion/params.js';
@@ -252,6 +253,9 @@ register({
   params: {
     hdri: txt('HDRI', '', { ...main, animatable: false }),
     intensity: n('Интенсивность', 1, { ...main, min: 0 }),
+    // раздельная яркость задника и света от HDRI (добавлено позже; 1 — прежнее поведение)
+    backgroundIntensity: n('Яркость фона', 1, { ...main, min: 0, display: 'percent', hint: 'Доля «Интенсивности» только для задника: свет и отражения на объектах не меняются. Виден при «Показывать фоном».' }),
+    lightIntensity: n('Свет на объекты', 1, { ...main, min: 0, display: 'percent', hint: 'Доля «Интенсивности» только для света и отражений от HDRI: задник не меняется. Действует, когда HDRI выбран.' }),
     rotation: n('Поворот', 0, { unit: '°' }),
     background: b('Показывать фоном', false, { animatable: false }),
     backgroundBlur: n('Размытие фона', 0, { min: 0, max: 1 }),
@@ -340,6 +344,34 @@ const plane = {
   opacity: n('Прозрачность', 1, { ...main, min: 0, max: 1, display: 'percent' }),
 };
 const sizeHint = 'Пиксели композиции; в 3D-сцене 100 px = 1 м';
+
+/**
+ * Световые дуги и полосы в кадре: прямая, дуга или кольцо с бегущим импульсом и своим свечением (math — core/light-arcs.ts).
+ * Порядок слоёв решает, перед объектами свет или за ними: выше по списку — за титром.
+ */
+register({
+  kind: 'layer', type: 'lightArcs', label: 'Световые дуги', stack: ['effect'],
+  params: {
+    guide: GUIDE,
+    color: col('Цвет', '#29E0FF', main),
+    color2: col('Второй цвет', '#FF2BD6', main),
+    gradient: e('Палитра', ['length', 'copies'], 'length', { animatable: false, optionLabels: { length: 'Переход по длине', copies: 'Переход по повторам' } }),
+    intensity: n('Яркость (свечение)', 3, { ...main, min: 0, max: 50, step: 0.1, hint: 'Линейный свет: выше 1 ядро выбеливается, как неон.' }),
+    width: n('Толщина', 8, { ...main, min: 0, unit: 'px' }),
+    length: n('Длина', 1400, { ...main, min: 1, unit: 'px' }),
+    curvature: n('Кривизна', 60, { ...main, min: -360, max: 360, unit: '°', hint: '0 — прямая полоса, плюс — выгнута вверх, 360 — кольцо.' }),
+    glow: n('Радиус ореола', 40, { ...main, min: 0, max: 400, unit: 'px' }),
+    glowStrength: n('Сила ореола', 0.5, { min: 0, max: 2 }),
+    speed: n('Скорость импульса', 0.25, { ...main, min: -10, max: 10, step: 0.05, unit: 'циклов/с', animatable: false, hint: 'Повтор без шва каждые 1 / скорость секунд. Минус — в обратную сторону. Для своего ритма — ключи фазы при скорости 0.' }),
+    phase: n('Фаза импульса', 0, { ...main, step: 0.01, unit: 'циклов' }),
+    tail: n('Длина хвоста', 0.5, { min: 0, max: 1, display: 'percent', hint: '0 — импульса нет, только постоянная подсветка.' }),
+    base: n('Постоянная подсветка', 0.15, { min: 0, max: 1, display: 'percent', hint: 'Яркость всей полосы без импульса.' }),
+    count: n('Повторов', 1, { ...main, min: 1, max: MAX_ARCS, step: 1 }),
+    spacing: n('Шаг повторов', 60, { ...main, unit: 'px' }),
+    stagger: n('Разбежка фазы', 0.15, { step: 0.01, unit: 'циклов' }),
+    ...plane,
+  },
+});
 
 /** Плашка: сплошной цвет заданного размера. */
 register({

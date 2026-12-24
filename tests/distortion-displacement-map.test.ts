@@ -38,9 +38,9 @@ describe('Displacement Map: регистрация и общий контрак�
     expect(hasSecondInput('blur')).toBe(false);
   });
   it('слои с картинкой получили «Только как источник» (по умолчанию выключено); у камер и света параметра нет', () => {
-    for (const t of ['media', 'text3d', 'text2d', 'emitter', 'solid', 'shape', 'comp']) expect(getSpec('layer', t)!.params.guide, t).toMatchObject({ type: 'bool', default: false, animatable: false });
+    for (const t of ['media', 'text3d', 'text2d', 'emitter', 'solid', 'shape', 'comp', 'lightArcs']) expect(getSpec('layer', t)!.params.guide, t).toMatchObject({ type: 'bool', default: false, animatable: false });
     for (const t of ['environment', 'camera']) expect(getSpec('layer', t)?.params.guide, t).toBeUndefined();
-    expect([...IMAGE_LAYER_TYPES].sort()).toEqual(['code', 'comp', 'emitter', 'media', 'model', 'shape', 'solid', 'text2d', 'text3d']);
+    expect([...IMAGE_LAYER_TYPES].sort()).toEqual(['code', 'comp', 'emitter', 'lightArcs', 'media', 'model', 'shape', 'solid', 'text2d', 'text3d']);
   });
   it('значения по умолчанию проходят проверку реестра; проект с эффектом валиден', () => {
     const spec = getSpec('effect', 'displacementMap')!;

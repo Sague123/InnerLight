@@ -25,6 +25,8 @@ import { mediaFrameSize, mediaOf, mediaTime } from '../../../core/media.js';
 import { ACES_INVERSE_GLSL } from './aces.js';
 import type { MediaTextures } from './media.js';
 import { syncShape, worldPerPixel } from './shapes.js';
+import { syncLightArcs } from './light-arcs.js';
+import { lightArcs } from '../../../core/light-arcs.js';
 import { SHAPE_PX_PER_M } from '../../../core/shape.js';
 import { textFrame } from '../../../core/text/animate.js';
 import { layoutText as layoutText2D, textStyle } from '../../../core/text/layout.js';
@@ -962,14 +964,16 @@ export class FrameRenderer {
       const hdri = str(p.hdri, '');
       const env = hdri ? this.#env.get(hdri) : null;
       const rot = deg(num(p.rotation, 0));
+      // общая интенсивность и две независимые доли: свет на объекты и яркость задника
       const I = Math.max(0, num(p.intensity, 1));
-      if (env) { scene.environment = env.pmrem; scene.environmentIntensity = I; scene.environmentRotation.set(0, rot, 0); }
+      const bgI = I * Math.max(0, num(p.backgroundIntensity, 1));
+      if (env) { scene.environment = env.pmrem; scene.environmentIntensity = I * Math.max(0, num(p.lightIntensity, 1)); scene.environmentRotation.set(0, rot, 0); }
       if (p.background === true && env) {
         scene.background = env.source;
         scene.backgroundBlurriness = num(p.backgroundBlur, 0);
-        scene.backgroundIntensity = I;
+        scene.backgroundIntensity = bgI;
         scene.backgroundRotation.set(0, rot, 0);
-      } else scene.background = p.background === true ? new THREE.Color(str(p.color, '#0B0B0E')).multiplyScalar(I) : BLACK;
+      } else scene.background = p.background === true ? new THREE.Color(str(p.color, '#0B0B0E')).multiplyScalar(bgI) : BLACK;
       const ground = scene.userData.ground as THREE.Mesh;
       ground.visible = p.ground === true;
       ground.position.y = num(p.groundHeight, -0.6);
@@ -1030,8 +1034,22 @@ export class FrameRenderer {
       this.#shapeLayer(obj as THREE.Group, l, shot, doc);
       return;
     }
+    if (l.type === 'lightArcs') {
+      this.#lightArcsLayer(obj as THREE.Group, l, shot, doc);
+      return;
+    }
     // пока не рисуются: модели, код-слои; корректирующий слой действует через пост
     obj.visible = false;
+  }
+
+  /** «Световые дуги»: плоскость в кадре, как фигура; импульс идёт по времени внутри шота (скорость и ремап шота действуют). */
+  #lightArcsLayer(group: THREE.Group, l: LayerFrame, shot: ShotFrame, doc: ProjectDoc) {
+    const scale = Math.max(0, num(l.params.scale, 1));
+    const mesh = scale > 0 ? syncLightArcs(group, lightArcs(l.params, shot.local), Math.max(0, Math.min(1, num(l.params.opacity, 1)))) : null;
+    group.visible = !!mesh;
+    if (!mesh) return;
+    setAdditive(mesh.material, this.#lightOnly && !needsChain(l));
+    this.#placeInFrame(group, mesh, l, shot, doc, scale, scale);
   }
 
   /**

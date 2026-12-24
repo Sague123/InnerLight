@@ -31,7 +31,7 @@ export class CommandError extends Error {
 /* ───────────── Схемы команд ───────────── */
 
 /** Что можно положить в композицию; свет, камера и окружение — только в 3D. */
-export const LOCAL_LAYER_TYPES = ['text2d', 'text3d', 'light', 'camera', 'environment', 'null', 'emitter', 'media', 'solid', 'shape', 'comp'] as const;
+export const LOCAL_LAYER_TYPES = ['text2d', 'text3d', 'light', 'camera', 'environment', 'null', 'emitter', 'media', 'solid', 'shape', 'comp', 'lightArcs'] as const;
 const ONLY_3D: ReadonlySet<string> = new Set(['light', 'camera', 'environment', 'null', 'emitter']);
 
 /** Путь к параметру слоя, элемента стека слоя или поста шота. */
