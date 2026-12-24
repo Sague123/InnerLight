@@ -34,10 +34,15 @@ export interface ParamSpec {
   /** У вектора можно связать оси: правка одной двигает остальные пропорционально (размеры, масштабы). */
   link?: boolean;
   work?: [number, number];
-  /** Текстовый параметр — ссылка: 'layer' — id слоя той же сцены, 'font' — id шрифта (встроенного или из fonts проекта). Инспектор рисует выбор. */
-  ref?: 'layer' | 'font';
+  /** Текстовый параметр — ссылка: 'layer' — id слоя той же сцены, 'textLayer' — id текстового слоя (пусто — первый), 'font' — id шрифта (встроенного или из fonts проекта). Инспектор рисует выбор. */
+  ref?: 'layer' | 'textLayer' | 'font';
   /** Цвет можно взять пипеткой из вьюпорта (цвет слоя до этого эффекта): Chroma / Color Key, Despill. */
   pick?: 'viewport';
+  /**
+   * Добавленный позже параметр: в документ пишется, только когда его задали. Проект, где им не пользуются,
+   * остаётся читаемым прежними версиями (они отклоняют незнакомые параметры).
+   */
+  sparse?: true;
   /** Текст из нескольких строк: в инспекторе — поле с переносами. */
   multiline?: true;
   hint?: string;
@@ -609,8 +614,8 @@ for (const type of ANIMATORS) register({ kind: 'animator', type, label: ANIMATOR
 const modules: [string, string, ParticleStage, Record<string, ParamSpec>][] = [
   ['spawnRate', 'Спавн: поток', 'spawn', { rate: n('Частиц в секунду', 100, { ...main, min: 0 }) }],
   ['spawnBurst', 'Спавн: вспышки', 'spawn', { count: n('Частиц за вспышку', 200, { ...main, min: 0 }), on: e('По', ['beat', 'kick', 'snare', 'hat', 'bass', 'markers', 'times', 'start'], 'kick', { ...main, animatable: false }), times: { type: 'numlist', label: 'Моменты (с)', default: [], animatable: false } }],
-  ['shape', 'Форма', 'init', { kind: e('Форма', ['point', 'box', 'sphere', 'text', 'mesh'], 'point', { ...main, animatable: false }), size: v3('Размер', [1, 1, 1], { link: true }), source: txt('Слой-источник', '', { animatable: false }) }],
-  ['init', 'Начальные параметры', 'init', { life: n('Жизнь', 1.5, { ...main, min: 0.01, unit: 'с' }), lifeVar: n('Разброс жизни', 0.3, { min: 0, max: 1 }), size: n('Размер', 0.03, { ...main, min: 0 }), sizeVar: n('Разброс размера', 0.5, { min: 0, max: 1 }), speed: n('Скорость', 1, { min: 0 }), speedVar: n('Разброс скорости', 0.5, { min: 0, max: 1 }), direction: v3('Направление', [0, 1, 0]), spread: n('Конус', 30, { min: 0, max: 180, unit: '°' }), color: col('Цвет', '#FF9F43', main) }],
+  ['shape', 'Форма', 'init', { kind: e('Форма', ['point', 'box', 'sphere', 'ring', 'text', 'mesh'], 'point', { ...main, animatable: false, optionLabels: { point: 'Точка', box: 'Куб', sphere: 'Сфера', ring: 'Кольцо', text: 'Текст', mesh: 'Меши (пока точка)' } }), size: v3('Размер', [1, 1, 1], { link: true }), source: txt('Слой-источник', '', { animatable: false, ref: 'textLayer', hint: 'Для формы «Текст»: из каких букв рождаются частицы' }) }],
+  ['init', 'Начальные параметры', 'init', { life: n('Жизнь', 1.5, { ...main, min: 0.01, unit: 'с' }), lifeVar: n('Разброс жизни', 0.3, { min: 0, max: 1 }), size: n('Размер', 0.03, { ...main, min: 0 }), sizeVar: n('Разброс размера', 0.5, { min: 0, max: 1 }), speed: n('Скорость', 1, { min: 0 }), speedVar: n('Разброс скорости', 0.5, { min: 0, max: 1 }), direction: v3('Направление', [0, 1, 0]), spread: n('Конус', 30, { min: 0, max: 180, unit: '°' }), tangent: n('Вихрь (по касательной)', 0, { ...main, sparse: true, unit: 'м/с', hint: 'Начальная скорость вокруг оси Z формы: плюс — против часовой стрелки, минус — по часовой. У формы «Точка» оси нет — не действует.' }), color: col('Цвет', '#FF9F43', main) }],
   ['gravity', 'Гравитация', 'update', { strength: n('Сила', -1, main) }],
   ['curl', 'Curl-шум', 'update', { strength: n('Сила', 0.5, main), scale: n('Масштаб', 1, { min: 0.01 }), speed: n('Скорость', 0.5) }],
   ['attract', 'Притяжение', 'update', { target: v3('Точка', [0, 0, 0]), strength: n('Сила', 1, main) }],

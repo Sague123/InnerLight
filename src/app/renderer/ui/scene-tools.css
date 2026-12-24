@@ -1,0 +1,72 @@
+/* Scene Tools: список слоёв, плитка фигур в «+ Слой», точный цвет и векторы инспектора. */
+
+.layers .lhead { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 8px; }
+.layers .lhead h3 { margin: 0; min-width: 0; }
+.layers .lhead > button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layers .lhead .picker { flex: none; white-space: nowrap; }
+
+.layers .item.lrow { grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 6px; row-gap: 2px; min-height: 28px; padding: 2px 4px 2px 6px; margin-left: calc(var(--depth, 0) * 12px); }
+/* строка имени выше кнопок: центр выделенной строки — имя, а не кнопка (Ctrl/Shift+клик выделяет, а не нажимает) */
+.layers .item.lrow.sel { grid-template-columns: 18px minmax(0, 1fr); row-gap: 0; }
+.layers .item.lrow.sel .lmain { min-height: 30px; }
+.layers .item.lrow .tools > span { display: flex; }
+.layers .item.lrow:not(.sel):hover { background: var(--raised); }
+.layers .item.lrow .lmain { position: relative; display: flex; align-items: center; min-width: 0; min-height: 22px; }
+.layers .item.lrow .lname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layers .item.lrow button.lname { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.layers .item.lrow.disabled .lname { opacity: .45; }
+.layers .item.lrow .lmain input { width: 100%; min-width: 0; height: 22px; padding: 0 5px; }
+.layers .item.lrow .tools { display: flex; align-items: center; gap: 0; }
+.layers .item.lrow .tools.quick { position: absolute; top: 0; right: 0; bottom: 0; padding-left: 4px; background: var(--raised); box-shadow: -8px 0 8px var(--raised); opacity: 0; }
+.layers .item.lrow:hover .tools.quick, .layers .item.lrow .tools.quick:focus-within { opacity: 1; }
+.layers .item.lrow .tools .ico { width: 20px; }
+.layers .item.lrow .tools.acts { grid-column: 1 / -1; flex-wrap: wrap; justify-content: flex-end; }
+
+.picker-list .pick-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
+.picker-list .pick-tiles button[role=option] { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; padding: 3px 0 4px; }
+.picker-list .pick-tiles b { font-size: 17px; font-weight: 400; line-height: 20px; }
+.picker-list .pick-tiles span { max-width: 100%; overflow: hidden; font-size: 10px; white-space: nowrap; }
+
+/* векторы — отдельной строкой во всю ширину: рядом с подписью три поля обрезаются */
+.prow:has(> .pv > .vec) > .pl { grid-column: 1 / 3; grid-row: 1; }
+.prow:has(> .pv > .vec) > .pv { grid-column: 1 / -1; grid-row: 2; }
+.prow:has(> .pv > .vec) > :not(.pl, .pv) { grid-row: 1; }
+.prow .nf input[type=number] { padding: 0 2px 0 5px; }
+.prow .nf .suf { padding-right: 5px; }
+.prow .vec .nf .pre { padding-left: 5px; }
+.prow .vec .nf input[type=number] { padding-left: 4px; }
+
+/* цвет: образец, HEX и по кнопке — R G B */
+.prow:has(.cf) { grid-template-columns: minmax(40px, 80px) minmax(52px, 1fr) 14px 18px 18px; }
+.prow.plain:has(.cf), .prow.sub:has(.cf) { grid-template-columns: minmax(40px, 80px) minmax(0, 1fr); }
+.pv:has(> .cf) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cf { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }
+.cf > input[type=color] { flex: none; width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; }
+.cf > .cf-hex { flex: 1; width: 0; min-width: 0; max-width: 86px; height: 24px; padding: 0 4px; font-family: var(--mono); font-size: 11.5px; }
+.cf > .cf-mode { flex: none; height: 22px; padding: 0 2px; border: 0; background: none; color: var(--quiet); font-size: 9.5px; }
+.cf > .cf-mode[aria-expanded=true] { color: var(--accent); }
+.cf > .cf-rgb { display: grid; flex-basis: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.cf input[aria-invalid=true] { border-color: var(--danger); color: var(--danger); }
+
+/* с открытыми R G B поля не помещаются рядом с подписью — тоже во всю ширину */
+.prow:has(.cf-rgb) > .pl { grid-column: 1 / 3; grid-row: 1; }
+.prow:has(.cf-rgb) > .pv { grid-column: 1 / -1; grid-row: 2; }
+.prow:has(.cf-rgb) > :not(.pl, .pv) { grid-row: 1; }
+
+/* выбор слоя с длинным именем не раздвигает инспектор */
+.layer-pick { min-width: 0; }
+.layer-pick > select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+/* источник частиц читается по имени — во всю ширину под подписью */
+.prow:has(> .pv > .text-source) > .pl { grid-column: 1 / 3; grid-row: 1; }
+.prow:has(> .pv > .text-source) > .pv { grid-column: 1 / -1; grid-row: 2; }
+.prow:has(> .pv > .text-source) > :not(.pl, .pv) { grid-row: 1; }
+
+@container (max-width: 270px) {
+  .prow:has(.cf) > .pl { grid-column: 1 / 3; grid-row: 1; }
+  .prow:has(.cf) > .pv { grid-column: 1 / -1; grid-row: 2; }
+  .prow:has(.cf) > :not(.pl, .pv) { grid-row: 1; }
+  /* узкая панель: «Название», «Текст» и прочие строки ввода — под подписью, иначе видно две буквы */
+  .prow:has(> .pv > input[type=text]) > .pl { grid-column: 1 / 3; grid-row: 1; }
+  .prow:has(> .pv > input[type=text]) > .pv { grid-column: 1 / -1; grid-row: 2; margin-right: 0; }
+  .prow:has(> .pv > input[type=text]) > :not(.pl, .pv) { grid-row: 1; }
+}

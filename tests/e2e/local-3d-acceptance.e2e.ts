@@ -22,6 +22,7 @@ it('локальная сцена: текст, свет и камера, выб�
    await page.getByRole('dialog',{name:'Добавить объект'}).getByRole('option',{name:label}).click();
   }
   expect(await page.evaluate("window.__innerlight.doc.compositions[0].layers.map(l=>l.type)")).toEqual(['camera','text3d','light','camera']);
+  await page.locator('[data-panel=layers] [data-layer]',{hasText:'Свет'}).click();
   await page.getByRole('button',{name:'Выше Свет'}).click();
   expect(await page.evaluate("window.__innerlight.doc.compositions[0].layers.map(l=>l.type)")).toEqual(['camera','light','text3d','camera']);
   await page.getByRole('button',{name:'Отменить',exact:true}).click();
@@ -36,6 +37,7 @@ it('локальная сцена: текст, свет и камера, выб�
   expect(await page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.id===window.__innerlight.selection.id).type")).toBe('camera');
   await page.getByRole('button',{name:'Вьюпортов: 2'}).click();
   await mkdir(path.join(out,'local-3d-acceptance'),{recursive:true}); await page.screenshot({path:path.join(out,'local-3d-acceptance','scene.png')});
+  await page.locator('[data-panel=layers] [data-layer]',{hasText:'Свет'}).click();
   await page.getByRole('button',{name:'Удалить объект Свет'}).click();
   expect(await light.count()).toBe(0);
   await page.getByRole('button',{name:'Отменить',exact:true}).click();

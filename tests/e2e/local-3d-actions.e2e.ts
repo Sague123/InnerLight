@@ -25,6 +25,7 @@ it('локальные имя, видимость, solo и безопасный 
   expect(await page.evaluate('window.__frame(3,160)')).not.toBe(before);
   await page.getByRole('button',{name:'Отменить',exact:true}).click();
   expect(await page.evaluate('window.__frame(3,160)')).toBe(before);
+  await page.locator('[data-panel=layers] [data-layer]',{hasText:'Заголовок'}).click();
   await page.getByRole('button',{name:'Solo Заголовок'}).click();
   expect(await page.getByRole('button',{name:'Solo Заголовок'}).getAttribute('aria-pressed')).toBe('true');
   expect(await page.evaluate('window.__frame(3,160)')).toBe(before);

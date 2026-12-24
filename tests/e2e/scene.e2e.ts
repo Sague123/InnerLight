@@ -175,9 +175,12 @@ describe('сцена', () => {
   });
 
   it('solo и видимость слоя', async () => {
+    // Solo и «Видимость» — действия выделенной строки (у остальных при наведении только переименовать, дублировать, скрыть)
+    await page.locator('.layers .item', { hasText: 'Заголовок' }).click();
     await page.locator('.layers .item', { hasText: 'Заголовок' }).getByRole('button', { name: 'Solo' }).click();
     expect(await M<string[]>(`return [...m.solo];`)).toEqual(['title']);
     await page.locator('.layers .item', { hasText: 'Заголовок' }).getByRole('button', { name: 'Solo' }).click();
+    await page.locator('.layers .item', { hasText: 'Ключевой' }).click();
     await page.locator('.layers .item', { hasText: 'Ключевой' }).getByRole('button', { name: 'Видимость' }).click();
     expect(await M<boolean>(`return m.doc.shots[0].layers.find((l) => l.id === 'key').enabled;`)).toBe(false);
     await M(`m.undo();`);

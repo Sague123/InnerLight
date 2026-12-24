@@ -98,3 +98,23 @@ export function clipLine(f: FileFacts): string {
 
 /** Расширение файла из пути внутри проекта (пути в документе всегда через «/»). */
 export const extOf = (file: string | null) => { const m = /\.([A-Za-z0-9]+)$/.exec(file ?? ''); return m ? m[1]!.toLowerCase() : ''; };
+
+/* ───────────── Цвет ───────────── */
+
+/** '#RRGGBB' → [r, g, b] 0…255. */
+export const rgbOf = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) || 0) as [number, number, number];
+export const hexOf = (rgb: readonly number[]) => `#${rgb.map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+
+/**
+ * Цвет, набранный руками: #RRGGBB, RRGGBB, #RGB, «255, 128, 0» или rgb(255 128 0). Возвращает '#RRGGBB' — тот же вид,
+ * что в документе; null — не разобрали (значение не меняется).
+ */
+export function parseColor(text: string): string | null {
+  const s = text.trim().toLowerCase();
+  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s)?.[1];
+  if (hex) return `#${hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex}`.toUpperCase();
+  const m = /^(?:rgb\s*\()?\s*(\d{1,3})(?:\s*,\s*|\s+)(\d{1,3})(?:\s*,\s*|\s+)(\d{1,3})\s*\)?$/.exec(s);
+  if (!m) return null;
+  const rgb = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return rgb.every((x) => x <= 255) ? hexOf(rgb) : null;
+}
