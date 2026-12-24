@@ -77,3 +77,17 @@ describe('agent bridge foundation', () => {
     expect(bridge.dryRun(settings, target)).toMatchObject({ ok: false, error: { code: 'conflict' } });
   });
 });
+
+it('previews a real Claude suggestion without applying it, then applies as one transaction', () => {
+  const s = setup();
+  expect(s.startTask({ prompt: 'Предложения', marks: [] }).ok).toBe(true);
+  expect(s.endTask({ suggestions: [{ text: 'Более прозрачный титр', paths: [path], commands: [{ type: 'set_param', target: `${path}/params/opacity`, value: 0.4 }] }] }).ok).toBe(true);
+  const before = structuredClone(s.doc), seq = s.seq, id = s.suggestions[0]!.id;
+  const preview = s.previewSuggestion(id);
+  expect(preview.ok).toBe(true);
+  if (preview.ok) expect(preview.doc.shots[0]!.layers.find(l => l.id === 't1')!.params.opacity!.value).toBe(0.4);
+  expect(s.doc).toEqual(before); expect(s.seq).toBe(seq);
+  expect(s.applySuggestion(id).ok).toBe(true);
+  expect(s.undo().ok).toBe(true);
+  expect(s.doc).toEqual(before);
+});

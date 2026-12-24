@@ -350,6 +350,17 @@ export class Store {
 
   /* ─── транзакции ─── */
 
+  /** Локально показать предложение без применения; те же пути и команды, что при подтверждении. */
+  previewSuggestion(id: string): Result<{ seq: number; doc: ProjectDoc }> {
+    const s = this.#suggestions.find((x) => x.id === id);
+    if (!s) return fail(new CommandError('not_found', `предложение «${id}» не найдено`));
+    if (!s.commands?.length) return fail(new CommandError('empty', 'у предложения нет готовых правок'));
+    try {
+      const result = this.#run({ author: 'claude', reason: s.text, commands: s.commands }, [...s.paths]);
+      return { ok: true, seq: this.#seq, doc: result.draft };
+    } catch (e) { return fail(e); }
+  }
+
   /** Проверка той же транзакции и тех же разрешений без изменения документа и истории. */
   check(tx: Tx): Result<{ seq: number }> {
     const r = this.preview(tx);
