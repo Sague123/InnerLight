@@ -254,8 +254,8 @@ register({
     hdri: txt('HDRI', '', { ...main, animatable: false }),
     intensity: n('Интенсивность', 1, { ...main, min: 0 }),
     // раздельная яркость задника и света от HDRI (добавлено позже; 1 — прежнее поведение)
-    backgroundIntensity: n('Яркость фона', 1, { ...main, min: 0, display: 'percent', hint: 'Доля «Интенсивности» только для задника: свет и отражения на объектах не меняются. Виден при «Показывать фоном».' }),
-    lightIntensity: n('Свет на объекты', 1, { ...main, min: 0, display: 'percent', hint: 'Доля «Интенсивности» только для света и отражений от HDRI: задник не меняется. Действует, когда HDRI выбран.' }),
+    backgroundIntensity: n('Яркость фона', 1, { ...main, sparse: true, min: 0, display: 'percent', hint: 'Доля «Интенсивности» только для задника: свет и отражения на объектах не меняются. Виден при «Показывать фоном».' }),
+    lightIntensity: n('Свет на объекты', 1, { ...main, sparse: true, min: 0, display: 'percent', hint: 'Доля «Интенсивности» только для света и отражений от HDRI: задник не меняется. Действует, когда HDRI выбран.' }),
     rotation: n('Поворот', 0, { unit: '°' }),
     background: b('Показывать фоном', false, { animatable: false }),
     backgroundBlur: n('Размытие фона', 0, { min: 0, max: 1 }),
