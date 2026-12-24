@@ -5,6 +5,8 @@
  */
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ffmpeg } from './matte-helpers.js';
 
 export const COLORS = ['#00B140', '#0047BB', '#E5C814', '#C73CA0', '#FF0000', '#00FF00', '#808080', '#202020', '#EBEBEB', '#000000', '#FFFFFF', '#C68642'];
@@ -57,7 +59,7 @@ export const EXTRA_PROFILES: Profile[] = [
   { id: 'hdr-pq', matrix: 'bt2020nc', range: 'tv', tags: 'full', primaries: 'bt2020', trc: 'smpte2084', pix: 'yuv420p10le' },
 ];
 
-const tmpPpm = (id: string) => `${process.env.TMPDIR ?? '/tmp'}/inner-plates-${process.pid}-${id}.ppm`;
+const tmpPpm = (id: string) => join(tmpdir(), `inner-plates-${process.pid}-${id}.ppm`);
 
 /** Имена матриц для фильтра scale: короткие понимают все версии FFmpeg, `bt470bg` и `bt2020nc` — не все (ffmpeg-static 7.0.2 — нет). */
 const SWS: Record<Profile['matrix'], string> = { bt709: 'bt709', smpte170m: 'smpte170m', bt470bg: 'bt470', bt2020nc: 'bt2020' };
