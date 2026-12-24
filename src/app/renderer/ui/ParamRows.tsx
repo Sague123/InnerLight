@@ -200,7 +200,7 @@ export function Popover({ anchor, width = 232, label, onClose, children }: { anc
 }
 
 /**
- * Строка параметра: подпись слева, значения в общей сетке, ромб ключа в правой колонке.
+ * Строка параметра: подпись слева, значения в общей сетке, справа — значок кривой и ромб ключа.
  * Ромб ставит/убирает ключ в этом кадре (правка при ключах тоже ставит ключ, как в AE).
  * Меню — правый клик по строке или «⋯»; у анимированного параметра кривая раскрывается под строкой.
  */
@@ -261,11 +261,6 @@ export function ParamRow({ model, path, name, spec, param }: { model: AppModel; 
     <div className={`param ${animated ? 'animated' : ''} ${curve ? 'curve-open' : ''}`} data-path={path}>
       <div className="prow" onContextMenu={(e) => { if (!anim) return; e.preventDefault(); openAt(e, 'point'); }}>
         <span className={`pl ${model.graphPath === path ? 'graph' : ''}`} title={`${spec.label}${spec.unit ? `, ${spec.unit}` : ''}${spec.hint ? ` — ${spec.hint}` : ''}${anim ? ' — правый клик: меню' : ''}`}>
-          {animated && (
-            <button className="chev" aria-label={curve ? `Свернуть кривую: ${spec.label}` : `Показать кривую: ${spec.label}`} aria-expanded={curve} onClick={() => model.toggleCurve(path)}>
-              <ControlIcon name={curve ? 'down' : 'right'} size={12} />
-            </button>
-          )}
           <span className="pn">{spec.label}</span>{marks && <span className="quiet">{marks}</span>}
           {spec.unit && (spec.type === 'vec2' || spec.type === 'vec3') && <span className="pu">{spec.unit}</span>}
         </span>
@@ -281,6 +276,10 @@ export function ParamRow({ model, path, name, spec, param }: { model: AppModel; 
             title="Вписать id меток, выделенных на таймлайне" onClick={() => model.commitParam(path, model.selectedMarkerIds.join(','), spec.label)}>выбранные ({model.selectedMarkerIds.length})</button>}
         </div>
         {anim ? <button className="ghost more" aria-label={`Меню параметра ${spec.label}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => (menu ? setMenu(null) : openAt(e, 'button'))}><ControlIcon name="more" /></button> : <span />}
+        {anim
+          ? <button className={`pgraph ${curve ? 'on' : ''}`} disabled={!animated} aria-label={curve ? `Свернуть кривую: ${spec.label}` : `Показать кривую: ${spec.label}`} aria-expanded={animated ? curve : undefined}
+              title={!animated ? 'График появится, когда у параметра есть ключи' : curve ? 'Свернуть кривую' : `Показать кривую (ключей: ${param!.keys.length})`} onClick={() => model.toggleCurve(path)}><ControlIcon name="curve" size={14} /></button>
+          : <span />}
         {anim
           ? <button className="pkey" aria-label={keyHere ? 'Убрать ключ' : 'Поставить ключ'} title={keyHere ? 'Убрать ключ в этом моменте' : 'Поставить ключ в этом моменте'} onClick={toggleKey}><Diamond state={keyHere ? 'here' : animated ? 'keys' : 'none'} /></button>
           : <span />}
@@ -410,7 +409,7 @@ function BehaviorRow({ model, path, b }: { model: AppModel; path: string; b: Beh
 
 /* ───────────── Кривая под параметром ───────────── */
 
-const PL = 38, PR = 8, PT = 8, PB = 18, H = 112;
+const PL = 34, PR = 26, PT = 10, PB = 16, H = 96;
 type Cmd = Record<string, unknown>;
 
 /**
@@ -522,10 +521,9 @@ function ParamCurve({ model, path, spec, param }: { model: AppModel; path: strin
   const ht = Math.min(T1, Math.max(T0, model.time));
   return (
     <div className="pcurve" ref={wrap} tabIndex={0} onKeyDown={onKey} role="group" aria-label={`Кривая: ${spec.label}`}>
-      <div className="pcurve-top">
-        <span className="quiet small">Ключей: {param.keys.length} · двойной клик — новый</span>
-        <button className="link" aria-label={`Открыть график: ${spec.label}`} onClick={() => model.openGraph(path)}>Открыть график <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M5 2H2.5v7.5H10V7M7 2h3v3M10 2 5.5 6.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
-      </div>
+      <button className="pc-open" aria-label={`Открыть график: ${spec.label}`} title={`Открыть в Graph Editor. На этой кривой: двойной клик — новый ключ, Delete — убрать (ключей: ${param.keys.length})`} onClick={() => model.openGraph(path)}>
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M5 2H2.5v7.5H10V7M7 2h3v3M10 2 5.5 6.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
       <svg ref={svg} width={w} height={H} role="img" aria-label={`График: ${spec.label}`} onPointerDown={scrub} onDoubleClick={addKey}>
         {ticks.map((v) => <g key={v}><line x1={PL} x2={w - PR} y1={Y(v)} y2={Y(v)} className="pc-grid" /><text x={PL - 5} y={Y(v) + 3.5} textAnchor="end" className="pc-lab">{shownV(v)}</text></g>)}
         <line x1={PL} x2={PL} y1={PT} y2={H - PB} className="pc-grid" />
