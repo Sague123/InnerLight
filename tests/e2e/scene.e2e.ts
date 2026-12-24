@@ -99,8 +99,8 @@ describe('сцена', () => {
     const row = page.locator('.timeline.scene .n-param', { hasText: 'Позиция' });
     const rb = (await row.boundingBox())!;
     const sc = (await page.locator('.timeline.scene .scroller').boundingBox())!;
-    const { zoom, left } = await M<{ zoom: number; left: number }>(`return { zoom: m.zoom, left: document.querySelector('.timeline.scene .scroller').scrollLeft };`);
-    const X = (t: number) => sc.x + t * zoom - left;
+    const { zoom, left, origin } = await M<{ zoom: number; left: number; origin: number }>(`return { zoom: m.zoom, left: document.querySelector('.timeline.scene .scroller').scrollLeft, origin: Number(document.querySelector('.timeline.scene .content').dataset.origin) };`);
+    const X = (t: number) => sc.x + (t - origin) * zoom - left;
     // двойной клик между ключами — новый ключ
     const tNew = (before[0]!.t + before[1]!.t) / 2;
     await page.mouse.dblclick(X(tNew), rb.y + rb.height / 2);

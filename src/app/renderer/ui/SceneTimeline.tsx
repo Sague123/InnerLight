@@ -17,6 +17,7 @@ import { Ruler, useRulerDraw } from './Ruler.js';
 import { HeadTools } from './TimelineHead.js';
 import { useWheelZoom, ZoomMenu } from './Zoom.js';
 import { KeyStrip } from './KeyStrip.js';
+import { MarkerBand, MarkerFlags, useMarkerRange } from './MarkerFlags.js';
 import { GraphDock, type GraphHost } from './GraphEditor.js';
 import { startKeyBox, type Box } from './key-gestures.js';
 import { useKeyPopover } from './KeyPopover.js';
@@ -31,10 +32,12 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   const doc = model.doc!;
   const shot = sceneShot(model);
   const scroller = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), head = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
+  /** Время левого края оси: слушатели прокрутки заводятся один раз и читают его отсюда. */
+  const originRef = useRef(0);
   useWheelZoom(scroller, model);
   useEffect(() => {
     const sc = scroller.current; if (!sc) return;
-    const key = model.compositionViewKey, saved = model.timelineScroll.get(key);
+    const key = `scene:${model.compositionViewKey}`, saved = model.timelineScroll.get(key); // своя прокрутка: ось здесь не та, что в «Монтаже»
     if (saved) { sc.scrollLeft = saved.left; sc.scrollTop = saved.top; }
     const remember = () => model.timelineScroll.set(key, { left: sc.scrollLeft, top: sc.scrollTop });
     sc.addEventListener('scroll', remember);
@@ -43,8 +46,8 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   // видимая область для шапки: читает и ставит масштаб/прокрутку, документ не трогает
   useEffect(() => {
     const sc = scroller.current; if (!sc) return;
-    const get = (): [number, number] => [sc.scrollLeft / model.zoom, (sc.scrollLeft + sc.clientWidth) / model.zoom];
-    model.views.scene = { get, set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = a * model.zoom; model.emitView(); }); } };
+    const get = (): [number, number] => [sc.scrollLeft / model.zoom + originRef.current, (sc.scrollLeft + sc.clientWidth) / model.zoom + originRef.current];
+    model.views.scene = { get, set: (a, b) => { model.zoom = clampZoom(sc.clientWidth / (b - a)); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = (a - originRef.current) * model.zoom; model.emitView(); }); } };
     const emit = () => model.emitView();
     sc.addEventListener('scroll', emit);
     const ro = new ResizeObserver(emit); ro.observe(sc);
@@ -54,7 +57,7 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   useEffect(() => { model.emitView(); }, [model, model.zoom]);
   /** Рамка выделения (в координатах контента). */
   const [box, setBox] = useState<Box | null>(null);
-  const [bodyH, setBodyH] = useState(200), [stackH, setStackH] = useState(0);
+  const [bodyH, setBodyH] = useState(200), [bodyW, setBodyW] = useState(0), [stackH, setStackH] = useState(0);
   const stack = useRef<HTMLDivElement>(null);
   const popover = useKeyPopover(model), namesW = useNamesWidth(model);
   const tc = timeContext(doc), comp = model.composition;
@@ -72,7 +75,23 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   let y = 0;
   for (const r of rows) { top[r.id] = y; y += r.h; }
   const height = Math.max(y, bodyH);
-  const x = (t: number) => t * model.zoom;
+  const span = shot ? [resolveTime(tc, shot.start), resolveTime(tc, shot.end)] as const : null;
+  /**
+   * Ось «Сцены» на главной — сам шот: от его начала до конца (и чуть шире, если ключи выходят за края, — их не теряем).
+   * В открытой композиции время и так своё: ось остаётся от нуля.
+   */
+  const local = !model.activeComposition && span ? span : null;
+  const keyTimes = local ? shot!.layers.flatMap((l) => [...Object.values(l.params), ...l.stack.flatMap((i) => Object.values(i.params))].flatMap((p) => p.keys.map((k) => resolveTime(tc, k.time)))) : [];
+  const axisFrom = local ? keyTimes.reduce((a, t) => Math.min(a, t), local[0]) : 0;
+  const axisTo = local ? keyTimes.reduce((a, t) => Math.max(a, t), local[1]) : (model.activeComposition ? comp?.duration : undefined) ?? doc.comp.duration;
+  /** Отступ слева, px: ромб на первом кадре шота виден целиком. */
+  const PAD = 10;
+  const origin = local ? axisFrom - PAD / model.zoom : 0;
+  originRef.current = origin;
+  /** Что подписано нулём: начало шота или начало проекта (тайм-код). */
+  const labelFrom = local && !model.sceneTimecode ? local[0] : 0;
+  const x = (t: number) => (t - origin) * model.zoom;
+  const range = useMarkerRange(model);
   const local2d = comp?.kind === '2d' ? comp : undefined;
   /** Слои выделяются здесь так же, как клипы на монтаже: Ctrl/Cmd — добавить или убрать, Shift — диапазон. */
   const layerRef = (l: LayerT) => ({ kind: 'layer' as const, shot: shot?.id ?? '', id: l.id }), layerOrder = (shot?.layers ?? []).map(layerRef);
@@ -118,10 +137,9 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     };
     allWindows.addEventListener('mousemove', move); allWindows.addEventListener('mouseup', up);
   };
-  const span = shot ? [resolveTime(tc, shot.start), resolveTime(tc, shot.end)] as const : null;
-  const graphEnd = (model.activeComposition ? comp?.duration : undefined) ?? doc.comp.duration;
-  const width = Math.max(1, graphEnd * model.zoom);
-  const placed: PlacedRow[] = rows.flatMap((r) => (r.tree ? [{ row: r.tree, top: top[r.id]!, from: span?.[0] ?? 0, to: span?.[1] ?? comp?.duration ?? 0, strict: false, prefix: '', locked: false, origin: span?.[0] ?? 0 }] : []));
+  const graphEnd = axisTo;
+  const width = Math.max(1, local ? Math.max(x(axisTo) + PAD, bodyW) : graphEnd * model.zoom);
+  const placed: PlacedRow[] = rows.flatMap((r) => (r.tree ? [{ row: r.tree, top: top[r.id]!, from: span?.[0] ?? 0, to: span?.[1] ?? comp?.duration ?? 0, strict: false, prefix: '', locked: false, origin: labelFrom }] : []));
 
   useNamesScroll(names, scroller);
   const ruler = useRulerDraw(scroller);
@@ -133,13 +151,22 @@ export function SceneTimeline({ model }: { model: AppModel }) {
     const g = c.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, height);
-    const left = sc.scrollLeft, t0 = left / model.zoom, t1 = (left + w) / model.zoom;
-    const X = (t: number) => t * model.zoom - left;
+    const left = sc.scrollLeft, t0 = left / model.zoom + origin, t1 = (left + w) / model.zoom + origin;
+    const X = (t: number) => (t - origin) * model.zoom - left;
+    // выделенный слой виден и на поле ключей: полоса под его строками
+    let inSelected = false;
+    for (const r of rows) {
+      if (r.kind === 'layer') inSelected = !!r.layer && model.isSelected({ kind: 'layer', shot: shot?.id ?? '', id: r.layer.id });
+      else if (r.kind !== 'tree') inSelected = false;
+      if (inSelected) { g.fillStyle = r.kind === 'layer' ? 'rgba(255,184,77,0.11)' : 'rgba(255,184,77,0.045)'; g.fillRect(0, top[r.id]!, w, r.h); }
+    }
     // вне шота — темнее
     if (span) {
       g.fillStyle = 'rgba(0,0,0,0.32)';
       g.fillRect(0, 0, Math.max(0, X(span[0])), height);
       g.fillRect(X(span[1]), 0, w, height);
+      g.fillStyle = '#6B7280';
+      for (const b of span) g.fillRect(Math.round(X(b)), 0, 1, height);
     }
     for (const r of rows) { g.fillStyle = r.kind === 'layer' ? '#2A2D33' : '#22252A'; g.fillRect(0, top[r.id]! + r.h - 1, w, 1); }
     const ticks = gridTicks(doc.grid, Math.max(0, t0), Math.min(graphEnd, t1));
@@ -150,15 +177,15 @@ export function SceneTimeline({ model }: { model: AppModel }) {
       g.fillStyle = k.major ? '#3A3E46' : '#26292F';
       g.fillRect(Math.round(X(k.t)), 0, 1, height);
     }
-    ruler.draw({ grid: doc.grid, zoom: model.zoom, end: graphEnd, height: 24, ...(span ? { extra: (rg: CanvasRenderingContext2D, rx: (t: number) => number) => { rg.fillStyle = 'rgba(0,0,0,0.32)'; rg.fillRect(0, 0, Math.max(0, rx(span[0])), 24); rg.fillRect(rx(span[1]), 0, w, 24); } } : {}) });
-  }, [doc, model, model.zoom, rows, top, height, span, graphEnd]);
+    ruler.draw({ grid: doc.grid, zoom: model.zoom, end: graphEnd, height: 24, origin, labelFrom, ...(span ? { extra: (rg: CanvasRenderingContext2D, rx: (t: number) => number) => { rg.fillStyle = 'rgba(0,0,0,0.32)'; rg.fillRect(0, 0, Math.max(0, rx(span[0])), 24); rg.fillRect(rx(span[1]), 0, w, 24); rg.fillStyle = '#C9CDD4'; for (const b of span) rg.fillRect(Math.round(rx(b)), 0, 1, 24); } } : {}) });
+  }, [doc, model, model.zoom, rows, top, height, span, graphEnd, origin, labelFrom, shot]);
 
   useLayoutEffect(draw);
   useEffect(() => {
     const sc = scroller.current!;
     const onScroll = () => draw();
     sc.addEventListener('scroll', onScroll);
-    const ro = new ResizeObserver(() => { setBodyH(sc.clientHeight); draw(); });
+    const ro = new ResizeObserver(() => { setBodyH(sc.clientHeight); setBodyW(sc.clientWidth); draw(); });
     ro.observe(sc);
     return () => { sc.removeEventListener('scroll', onScroll); ro.disconnect(); };
   }, [draw]);
@@ -170,46 +197,49 @@ export function SceneTimeline({ model }: { model: AppModel }) {
   }, []);
   useEffect(() => model.onTick((t) => {
     const sc = scroller.current;
-    syncPlayhead(head.current, sc, model, t); syncPlayhead(ruler.capRef.current, sc, model, t);
-    if (sc && model.playing) { const px = t * model.zoom; if (px > sc.scrollLeft + sc.clientWidth - 40 || px < sc.scrollLeft) sc.scrollLeft = px - 80; }
-  }), [model, model.zoom]);
-  // при смене шота — прокрутить к нему
-  const shotId = shot?.id;
+    syncPlayhead(head.current, sc, model, t, origin, labelFrom); syncPlayhead(ruler.capRef.current, sc, model, t, origin, labelFrom);
+    if (sc && model.playing) { const px = (t - origin) * model.zoom; if (px > sc.scrollLeft + sc.clientWidth - 40 || px < sc.scrollLeft) sc.scrollLeft = px - 80; }
+  }), [model, model.zoom, origin, labelFrom]);
+  // другой шот — ось другая: прокрутка к его началу
+  const shotId = shot?.id, shownShot = useRef(shotId);
   useEffect(() => {
-    const sc = scroller.current;
-    if (!model.activeComposition && sc && span && (x(span[0]) < sc.scrollLeft || x(span[1]) > sc.scrollLeft + sc.clientWidth)) sc.scrollLeft = Math.max(0, x(span[0]) - 40);
-  }, [shotId]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (shownShot.current !== shotId && scroller.current) scroller.current.scrollLeft = 0;
+    shownShot.current = shotId;
+  }, [shotId]);
 
   /** Координаты мыши в контенте таймлайна. */
   const at = (ev: { clientX: number; clientY: number }) => { const sc = scroller.current!, r = sc.getBoundingClientRect(); return { px: ev.clientX - r.left + sc.scrollLeft, py: ev.clientY - r.top + sc.scrollTop }; };
-  const timeAt = (clientX: number) => at({ clientX, clientY: 0 }).px / model.zoom;
+  const timeAt = (clientX: number) => at({ clientX, clientY: 0 }).px / model.zoom + originRef.current;
   const scrub = (e: React.MouseEvent) => {
+    if (range.start(e, timeAt, () => model.seek(timeAt(e.clientX)))) return;
     model.seek(timeAt(e.clientX));
     const move = (ev: MouseEvent) => model.seek(timeAt(ev.clientX));
     const up = () => { allWindows.removeEventListener('mousemove', move); allWindows.removeEventListener('mouseup', up); };
     allWindows.addEventListener('mousemove', move);
     allWindows.addEventListener('mouseup', up);
   };
-  const startBox = (e: React.MouseEvent) => startKeyBox(model, e, at, setBox, (b) => keysInBox(model, placed, b, model.zoom));
+  const startBox = (e: React.MouseEvent) => startKeyBox(model, e, at, setBox, (b) => keysInBox(model, placed, b, model.zoom, origin));
   const selFound = findKeys(doc, model.selectedKeys);
   const selRefs: KeyRef[] = selFound.map((f) => ({ path: f.path, id: f.key.id }));
   const strip = selFound.length > 0 && !model.graphDock; // график раскрыт — настройки ключа слева от него
-  const host: GraphHost = { main: scroller, left: 0, montage: false };
+  const host: GraphHost = { main: scroller, left: 0, montage: false, origin, labelFrom };
   const selectOwner = (l: LayerT | undefined) => { if (l && shot) model.select({ kind: 'layer', shot: shot.id, id: l.id }); };
   return (
     <div className="tl-stack" ref={stack}>
     <section className={`timeline scene ${local2d ? 'local-2d' : ''}`} data-area="keys" aria-label="Таймлайн слоёв">
       <div className="toolbar">
         <strong className="small">{shot ? shot.name : 'Нет шота под плейхедом'}</strong>
-        {strip && <KeyStrip compact model={model} found={selFound} refs={selRefs} origin={span?.[0] ?? 0} originHint="от начала шота" />}
+        {strip && <KeyStrip compact model={model} found={selFound} refs={selRefs} origin={labelFrom} originHint={labelFrom || !local ? 'от начала шота' : 'тайм-код проекта'} />}
         {selFound.length > 0 && <KeyOperations model={model} />}
         <button className={`mini icon ${model.snap ? 'on' : ''}`} aria-label="Снап ¼ доли" aria-pressed={model.snap} title="Снап к ¼ доли, меткам и ключам · Shift при перетаскивании — без снапа" onClick={() => { model.snap = !model.snap; model.changed(); }}><ControlIcon name="magnet" /></button>
         {!strip && <div className="grow" />}
+        {local && <button className={`ghost small tc-toggle ${model.sceneTimecode ? 'on' : ''}`} aria-label="Тайм-код проекта на линейке" aria-pressed={model.sceneTimecode}
+          title={model.sceneTimecode ? 'Линейка показывает тайм-код проекта. Нажми — время от начала шота' : 'Линейка: время от начала шота. Нажми — тайм-код проекта'} onClick={() => model.setSceneTimecode(!model.sceneTimecode)}>TC</button>}
         {span && <button className="mini icon" aria-label="Показать весь клип" title="Показать весь клип: шот по ширине. Ключи и кривые не меняются"
-          onClick={() => { const sc = scroller.current!, f = fitSpan([span[0], span[1]], sc.clientWidth); model.zoom = f.zoom; model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; sc.scrollTop = 0; }); }}><ControlIcon name="fit" /></button>}
+          onClick={() => { const sc = scroller.current!, f = fitSpan([span[0] - axisFrom, span[1] - axisFrom], sc.clientWidth - PAD * 2); model.zoom = f.zoom; model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = f.scrollLeft; sc.scrollTop = 0; }); }}><ControlIcon name="fit" /></button>}
         <HeadTools>
           <ZoomMenu model={model} />
-          {span && <button className="ghost small" title="Весь шот по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 60) / (span[1] - span[0])); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = span[0] * model.zoom - 30; }); }}>По шоту</button>}
+          {span && <button className="ghost small" title="Весь шот по ширине" onClick={() => { const sc = scroller.current!; model.zoom = clampZoom((sc.clientWidth - 40) / (span[1] - span[0])); model.changed(); winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = (span[0] - axisFrom) * model.zoom; }); }}>По шоту</button>}
         </HeadTools>
       </div>
       <div className="body" style={{ gridTemplateColumns: `${namesW}px minmax(0, 1fr)` }}>
@@ -236,14 +266,17 @@ export function SceneTimeline({ model }: { model: AppModel }) {
             if (!comp || !isMediaDrag(e.dataTransfer)) return;
             e.preventDefault(); e.stopPropagation();
             const box = e.currentTarget.getBoundingClientRect();
-            void model.dropIntoComposition(e.dataTransfer, (e.clientX - box.left + e.currentTarget.scrollLeft) / model.zoom);
+            void model.dropIntoComposition(e.dataTransfer, (e.clientX - box.left + e.currentTarget.scrollLeft) / model.zoom + origin);
           }}>
-          <div className="content" style={{ width, height }}>
-            <Ruler model={model} canvasRef={ruler.canvasRef} capRef={ruler.capRef} width={width} height={24} onScrub={scrub} />
+          <div className="content" style={{ width, height }} data-origin={origin}>
+            <Ruler model={model} canvasRef={ruler.canvasRef} capRef={ruler.capRef} width={width} height={24} onScrub={scrub} origin={origin} labelFrom={labelFrom}>
+              <MarkerFlags model={model} x={x} top={13} mini timeFrom={labelFrom} {...(local ? { range: [axisFrom, axisTo] as [number, number] } : {})} />
+              <MarkerBand band={range.band} x={x} />
+            </Ruler>
             <canvas className="bg" ref={canvas} />
             <div className="layer" style={{ width, height }}>
               {/* пустое место: рамка выделения, двойной клик — ключ */}
-              <div className="keys-bg" style={{ position: 'absolute', left: 0, top: 24, width, height: height - 24 }} onMouseDown={startBox} onDoubleClick={(e) => addKeyInRow(model, placed, at(e), e.shiftKey)}
+              <div className="keys-bg" style={{ position: 'absolute', left: 0, top: 24, width, height: height - 24 }} onMouseDown={startBox} onDoubleClick={(e) => addKeyInRow(model, placed, at(e), e.shiftKey, origin)}
                 aria-label="Ключи" title="Рамка — выделить ключи (Shift — добавить), двойной клик — новый ключ" />
               {rows.map((r) => {
                 if (r.kind === 'layer' && r.layer && shot) {
@@ -266,10 +299,10 @@ export function SceneTimeline({ model }: { model: AppModel }) {
                 }
                 return null;
               })}
-              <TreeKeys model={model} rows={placed} zoom={model.zoom} clamp={false} onEdit={popover.open} />
+              <TreeKeys model={model} rows={placed} zoom={model.zoom} clamp={false} onEdit={popover.open} origin={origin} />
               {box && <div className="select-box" style={{ left: Math.min(box.x0, box.x1), top: Math.min(box.y0, box.y1), width: Math.abs(box.x1 - box.x0), height: Math.abs(box.y1 - box.y0) }} />}
               {model.snapHit && <SnapGuide hit={model.snapHit} left={x(model.snapHit.t)} height={height} />}
-              <Playhead bare model={model} headRef={head} />
+              <Playhead bare model={model} headRef={head} origin={origin} />
             </div>
           </div>
         </div>

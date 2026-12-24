@@ -1,4 +1,5 @@
 import { fxPresetCommands, makeUserFxPreset, normalizeUserFxPresets } from '../../core/effect-presets.js';
+import { isAutoMarker, nextMarkerName, removeMarkerCommands } from './marker-ops.js';
 import { launchFxPreset, type LaunchOptions } from '../../core/fx-launch.js';
 import { copyParameters, pasteParameters, pasteStack, type AnimationClipboard } from './animation-clipboard.js';
 import { defaultParams } from '../../core/defaults.js';
@@ -160,6 +161,9 @@ export class AppModel {
   /** Область, где человек работал последним: от неё зависят «выделить всё» и инверсия. */
   focusArea: 'layers' | 'clips' | 'keys' | 'viewport' | null = null;
   timelineTool: 'select' | 'blade' | 'marker' = 'select';
+  /** «Сцена»: линейка показывает время проекта, а не время от начала шота. Настройка вида. */
+  sceneTimecode = loadPref<boolean>('sceneTimecode', false);
+  setSceneTimecode(on: boolean) { this.sceneTimecode = on; savePref('sceneTimecode', on); this.changed(); }
   zoom = 90; // px на секунду
   snap = true;
   /** Настройки магнита (ПКМ по кнопке); «только края клипов» не стирает остальные — они возвращаются при снятии. */
@@ -1498,11 +1502,28 @@ export class AppModel {
     if (!span || t - span.start < 0.05 || span.end - t < 0.05) return this.toast('Поставь плейхед внутрь шота, чтобы разрезать', 'error');
     this.dispatch([{ type: 'split_shot', shot: span.shot.id, at: Math.round(t * 10000) / 10000 }], 'разрез шота');
   }
-  addMarker() {
+  /**
+   * Метка в плейхеде. Стоя на месте — ровно там, где плейхед; на ходу (отбивать ритм) и щелчком инструмента — по восьмым, если магнит включён.
+   */
+  addMarker(o: { snap?: boolean } = {}) {
     const doc = this.doc;
     if (!doc) return;
-    const t = this.snap ? snapTime(doc.grid, this.time, 2) : this.time;
-    this.dispatch([{ type: 'add_marker', marker: { time: { s: Math.round(t * 10000) / 10000 }, name: `Метка ${doc.markers.length + 1}`, color: '#FF9F43' } }], 'метка');
+    const t = this.snap && (o.snap ?? this.playing) ? snapTime(doc.grid, this.time, 2) : this.time;
+    this.dispatch([{ type: 'add_marker', marker: { time: { s: Math.round(t * 10000) / 10000 }, name: nextMarkerName(doc), color: '#FF9F43' } }], 'метка');
+  }
+  /** Выделить метки (add — к уже выбранным меткам). Клипы и ключи из выделения уходят: Delete после этого трогает только метки. */
+  selectMarkers(ids: readonly string[], add = false) {
+    const keep = add ? this.selectedMarkerIds : [];
+    const refs = [...new Set([...keep, ...ids])].map((id) => ({ kind: 'marker' as const, id }));
+    this.#setSel({ items: refs, active: refs.at(-1) ?? null, anchor: refs[0] ?? null });
+  }
+  /** Убрать авто-метки: все или только из выделенных. Ручные не трогаются; одна запись Undo. */
+  removeAutoMarkers(onlySelected = false) {
+    const doc = this.doc;
+    if (!doc) return false;
+    const picked = new Set(this.selectedMarkerIds);
+    const ids = doc.markers.filter((m) => isAutoMarker(m) && (!onlySelected || picked.has(m.id))).map((m) => m.id);
+    return ids.length > 0 && this.dispatch(removeMarkerCommands(ids), onlySelected ? `авто-метки из выбранных убраны (${ids.length})` : 'авто-метки убраны');
   }
   /* ─── отрезок вход/выход ─── */
   /** I / O: вход или выход отрезка в плейхед. */
@@ -1649,7 +1670,7 @@ export class AppModel {
     const tracks = new Set(objs.filter((r) => r.kind === 'audioTrack').map((r) => r.id));
     const clean = cmds.filter((c) => !(c.type === 'remove_audio' && tracks.has(doc.audio.find((a) => a.id === c.clip)?.track ?? '')));
     const one = objs.length === 1;
-    const label = !one ? `удалить выделенное (${objs.length})` : objs[0]!.kind === 'audio' ? 'удалить аудиоклип' : objs[0]!.kind === 'audioTrack' ? 'удалить аудиодорожку' : objs[0]!.kind === 'videoTrack' ? 'удалить видеодорожку' : undefined;
+    const label = !one ? (objs.every((r) => r.kind === 'marker') ? `удалить метки (${objs.length})` : `удалить выделенное (${objs.length})`) : objs[0]!.kind === 'audio' ? 'удалить аудиоклип' : objs[0]!.kind === 'audioTrack' ? 'удалить аудиодорожку' : objs[0]!.kind === 'videoTrack' ? 'удалить видеодорожку' : undefined;
     if (this.dispatch(clean, label)) this.clearSelection();
   }
 

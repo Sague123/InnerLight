@@ -1,3 +1,4 @@
+import { isAutoMarker } from './marker-ops.js';
 import { TIME_PRESETS, timePresetCommands } from './time-presets.js';
 import { KEY_OPERATIONS } from './keys-edit.js';
 /**
@@ -24,7 +25,7 @@ export type MenuTarget = 'shot' | 'audio' | 'marker' | 'audioTrack' | 'videoTrac
 export const MENUS: Record<MenuTarget, string[]> = {
   shot: ['shot.open', 'comp.open', 'shot.split', 'range.shot', '-', 'comp.precompose', '-', 'claude.mark', '-', 'edit.delete'],
   audio: ['shot.split', 'audio.analyze', 'audio.mute', '-', 'comp.precompose', '-', 'edit.delete'],
-  marker: ['marker.seek', '-', 'edit.delete'],
+  marker: ['marker.seek', '-', 'marker.removeAutoSelected', 'marker.removeAuto', '-', 'edit.delete'],
   audioTrack: ['audio.analyze', '-', 'track.addVideo', 'track.addAudio', '-', 'edit.delete'],
   videoTrack: ['shot.add', 'shot.add2', '-', 'track.addVideo', 'track.addAudio', '-', 'track.deleteVideo'],
   layer: ['comp.open', 'comp.precompose', '-', 'layer.duplicate', 'layer.enable', 'layer.hide', 'layer.solo', 'particles.open', '-', 'claude.mark', '-', 'edit.delete'],
@@ -126,6 +127,8 @@ function base(): Omit<Action, 'keys'>[] {
       const mk = s?.kind === 'marker' ? m.doc?.markers.find((x) => x.id === s.id) : undefined;
       if (mk && m.doc) m.seek(resolveTime(timeContext(m.doc), mk.time));
     } },
+    { id: 'marker.removeAuto', label: 'Удалить все авто-метки', group: 'Монтаж', when: (m) => !!m.doc?.markers.some(isAutoMarker), run: (m) => { m.removeAutoMarkers(); } },
+    { id: 'marker.removeAutoSelected', label: 'Удалить только авто из выбранных', group: 'Монтаж', when: (m) => m.selectedMarkerIds.length > 1 && !!m.doc?.markers.some((k) => isAutoMarker(k) && m.selectedMarkerIds.includes(k.id)), run: (m) => { m.removeAutoMarkers(true); } },
     { id: 'layer.duplicate', label: 'Дублировать слой', group: 'Слои', when: (m) => m.selectedLayers.length > 0, run: (m) => {
       const first = m.selectedLayers[0]!;
       m.duplicateLayers(first.shot, m.selectedLayers.filter((l) => l.shot === first.shot).map((l) => l.id));

@@ -33,6 +33,10 @@ export interface GraphHost {
   left: number;
   /** «Монтаж»: время от начала монтажной шкалы, ключи не выходят за края клипов. «Сцена»: время от начала шота. */
   montage: boolean;
+  /** Время левого края общей оси, с («Сцена» показывает шот, а не весь проект). */
+  origin?: number;
+  /** Что в полях времени считать нулём: начало шота или 0 (время проекта). */
+  labelFrom?: number;
 }
 
 /**
@@ -51,7 +55,7 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
   const self = useRef<HTMLDivElement>(null); // своя прокрутка — только у отдельной панели
   useWheelZoom(host ? self : scroller, model);
 
-  const height = Math.max(bodyH, host ? 60 : 120), x = (t: number) => t * model.zoom;
+  const height = Math.max(bodyH, host ? 60 : 120), o = host?.origin ?? 0, x = (t: number) => (t - o) * model.zoom;
   const GTOP = host ? 6 : 24, GH = Math.max(20, height - GTOP - 10);
   const paths = [...new Set([...model.graphPaths, ...(model.graphPath ? [model.graphPath] : [])])];
   const ctx = paths.length ? evalContext(doc) : null;
@@ -75,7 +79,7 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
   const active = curves.find((c) => c.path === model.graphPath) ?? curves[0] ?? null;
   const graphEnd = curves.reduce((end, c) => c.keys.reduce((last, k) => Math.max(last, k.t), end), doc.compositions.find((c) => c.id === model.activeComposition)?.duration ?? doc.comp.duration);
   // внутри таймлайна прокрутку ведёт он: запас справа, чтобы сдвиг никогда не упирался раньше
-  const width = Math.max(1, graphEnd * model.zoom + (host ? 6000 : 40));
+  const width = Math.max(1, (graphEnd - o) * model.zoom + (host ? 6000 : 40));
   /** Масштаб значений помнится для набора кривых: график свернули и раскрыли — вид тот же. */
   const fitKey = curves.map((c) => c.path).sort().join('|'), fit = model.graphFit.get(fitKey);
   const setFit = (r: [number, number] | null) => { if (r) model.graphFit.set(fitKey, r); else model.graphFit.delete(fitKey); model.changed(); };
@@ -98,8 +102,8 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
     const g = c.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, height);
-    const left = sc.scrollLeft, t0 = left / model.zoom, t1 = (left + w) / model.zoom;
-    const X = (t: number) => t * model.zoom - left;
+    const left = sc.scrollLeft, t0 = left / model.zoom + o, t1 = (left + w) / model.zoom + o;
+    const X = (t: number) => (t - o) * model.zoom - left;
     const beatPx = (60 / doc.grid.bpm) * model.zoom;
     g.font = '11px "JetBrains Mono", monospace';
     for (const k of gridTicks(doc.grid, Math.max(0, t0), Math.min(graphEnd, t1))) {
@@ -122,7 +126,7 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
           g.globalAlpha = alpha; g.strokeStyle = st.color; g.lineWidth = path === active?.path ? 1.8 : 1.3; g.setLineDash(st.dash);
           g.beginPath();
           for (let px = 0; px <= w; px += 2) {
-            const v = comps(evaluateParam(ctx, p, (left + px) / model.zoom, path))[ci] ?? 0;
+            const v = comps(evaluateParam(ctx, p, (left + px) / model.zoom + o, path))[ci] ?? 0;
             if (px === 0) g.moveTo(px, vy(v)); else g.lineTo(px, vy(v));
           }
           g.stroke(); g.setLineDash([]);
@@ -155,7 +159,7 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
       g.fillStyle = 'rgba(27,29,33,0.8)'; g.fillRect(2, yy - 6, g.measureText(text).width + 6, 12);
       g.fillStyle = '#9AA0AA'; g.fillText(text, 5, yy + 4);
     }
-  }, [doc, model, model.zoom, height, curves, ctx, loV, hiV, active, GTOP, GH, graphEnd, host]);
+  }, [doc, model, model.zoom, height, curves, ctx, loV, hiV, active, GTOP, GH, graphEnd, host, o]);
 
   /** Прокрутка графика внутри таймлайна повторяет таймлайн. */
   const follow = useCallback(() => { const sc = scroller.current, main = host?.main.current; if (sc && main && sc.scrollLeft !== main.scrollLeft) sc.scrollLeft = main.scrollLeft; }, [host?.main]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -182,9 +186,9 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
   }, [host?.main]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => model.onTick((t) => {
     const sc = scroller.current;
-    syncPlayhead(head.current, sc, model, t);
+    syncPlayhead(head.current, sc, model, t, o, host?.labelFrom ?? 0);
     if (!host && sc && model.playing) { const px = t * model.zoom; if (px > sc.scrollLeft + sc.clientWidth - 40 || px < sc.scrollLeft) sc.scrollLeft = px - 80; }
-  }), [model, model.zoom, !host]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [model, model.zoom, !host, o, host?.labelFrom]); // eslint-disable-line react-hooks/exhaustive-deps
   // отдельная панель при смене шота прокручивается к нему
   const shotId = shot?.id;
   useEffect(() => {
@@ -206,7 +210,7 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
   /** Координаты мыши в контенте графика. */
   const at = (ev: { clientX: number; clientY: number }) => { const sc = scroller.current!, r = sc.getBoundingClientRect(); return { px: ev.clientX - r.left + sc.scrollLeft, py: ev.clientY - r.top + sc.scrollTop }; };
   const scrub = (e: React.MouseEvent) => {
-    const go = (ev: { clientX: number }) => model.seek(at({ clientX: ev.clientX, clientY: 0 }).px / model.zoom);
+    const go = (ev: { clientX: number }) => model.seek(at({ clientX: ev.clientX, clientY: 0 }).px / model.zoom + o);
     go(e);
     const up = () => { allWindows.removeEventListener('mousemove', go); allWindows.removeEventListener('mouseup', up); };
     allWindows.addEventListener('mousemove', go); allWindows.addEventListener('mouseup', up);
@@ -226,10 +230,10 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
     const p0 = at(e), grab = { x: p0.px - x(h.t), y: p0.py - vy(h.v) }; // зона захвата шире значка: ручка не прыгает под курсор
     keyGesture(model, (ev) => {
       const p = at(ev), t = dragTarget({ x: p.px, y: p.py }, grab);
-      return dragHandleCommands(doc, h, ci, t.x / model.zoom, yv(t.y), ev.altKey);
+      return dragHandleCommands(doc, h, ci, t.x / model.zoom + o, yv(t.y), ev.altKey);
     }, 'ручка ключа', hold);
   };
-  const editKey = (path: string, id: string, el: Element) => popover.open({ path, id, anchor: el.getBoundingClientRect(), origin: host?.montage ? 0 : keySpan(doc, path)?.[0] ?? 0 });
+  const editKey = (path: string, id: string, el: Element) => popover.open({ path, id, anchor: el.getBoundingClientRect(), origin: host?.montage ? 0 : host?.labelFrom ?? keySpan(doc, path)?.[0] ?? 0 });
   const onBg = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     const p = at(e);
@@ -244,11 +248,11 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
     if (hit?.kind === 'key') {
       model.seek(hit.t);
       const r = scroller.current!.getBoundingClientRect(), cx = r.left + hit.x - scroller.current!.scrollLeft, cy = r.top + hit.y;
-      popover.open({ path: hit.path, id: hit.k.id, anchor: { left: cx - 5, right: cx + 5, top: cy - 5, bottom: cy + 5 }, origin: host?.montage ? 0 : keySpan(doc, hit.path)?.[0] ?? 0 });
+      popover.open({ path: hit.path, id: hit.k.id, anchor: { left: cx - 5, right: cx + 5, top: cy - 5, bottom: cy + 5 }, origin: host?.montage ? 0 : host?.labelFrom ?? keySpan(doc, hit.path)?.[0] ?? 0 });
       return;
     }
     if (hit || !active) return;
-    const t = snapKey(model, active.path, p.px / model.zoom, e.shiftKey);
+    const t = snapKey(model, active.path, p.px / model.zoom + o, e.shiftKey);
     model.endSnap();
     if (t < active.start - 1e-6 || t > active.end + 1e-6) return; // за краем шота ключ был бы скрыт
     addKeyAt(model, active.path, t);
@@ -263,13 +267,13 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
     model.zoom = clampZoom(zoom); model.changed();
     winOf(sc).requestAnimationFrame(() => { sc.scrollLeft = scrollLeft; });
   };
-  const fitClip = () => { if (!span) return; const f = fitSpan([span.start, span.end], scroller.current!.clientWidth); setFit(null); showTime(f.zoom, f.scrollLeft); };
+  const fitClip = () => { if (!span) return; const f = fitSpan([span.start - o, span.end - o], scroller.current!.clientWidth); setFit(null); showTime(f.zoom, f.scrollLeft); };
   const fitSelection = () => {
     const geoms = selFound.flatMap((f) => comps(f.key.v).flatMap((_, ci) => handleGeoms(f, ci)));
     const times = [...selFound.map((f) => f.t), ...geoms.map((h) => h.t)], left = Math.min(...times), right = Math.max(...times);
     setFit(valueRange([...selFound.flatMap((f) => comps(f.key.v)), ...geoms.map((h) => h.v)]));
     const zoom = clampZoom((scroller.current!.clientWidth - 60) / Math.max(right - left, 1 / doc.comp.fps));
-    showTime(zoom, left * zoom - 30);
+    showTime(zoom, (left - o) * zoom - 30);
   };
   const optionLabel = (p: FlatParam, shotName: string) => `${p.path.includes('/layers/') ? '' : `${shotName} · `}${p.owner ? `${p.owner} · ` : ''}${p.label}`;
   const choices = (model.activeComposition && shot ? [shot] : doc.shots)
@@ -287,7 +291,7 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
     </button>
     <button type="button" className="gl-x" aria-label={`Скрыть кривую ${name}`} onClick={() => drop(path)}><Icon name="close" size={12} /></button>
   </div>);
-  const strip = last && <KeyStrip compact stacked={!!host} model={model} found={selFound} refs={selRefs} origin={host?.montage ? 0 : keySpan(doc, last.path)?.[0] ?? 0} originHint={host?.montage ? 'время на монтажной шкале' : 'от начала шота'} />;
+  const strip = last && <KeyStrip compact stacked={!!host} model={model} found={selFound} refs={selRefs} origin={host?.montage ? 0 : host?.labelFrom ?? keySpan(doc, last.path)?.[0] ?? 0} originHint={host?.montage ? 'время на монтажной шкале' : 'от начала шота'} />;
 
   const plot = (
     <div className="scroller" ref={scroller} onContextMenu={(e) => model.openMenu(e, 'sceneTimeline')}>
@@ -321,7 +325,7 @@ export function GraphEditor({ model, host }: { model: AppModel; host?: GraphHost
           }))}
           {box && <div className="select-box" style={{ left: Math.min(box.x0, box.x1), top: Math.min(box.y0, box.y1), width: Math.abs(box.x1 - box.x0), height: Math.abs(box.y1 - box.y0) }} />}
           {model.snapHit && <SnapGuide hit={model.snapHit} left={x(model.snapHit.t)} height={height} />}
-          <Playhead bare={!!host} model={model} headRef={head} />
+          <Playhead bare={!!host} model={model} headRef={head} origin={o} />
         </div>
       </div>
       {!curves.length && <div className="graph-empty">{host ? 'Щёлкни параметр в списке выше — здесь будет его кривая' : 'Добавь кривую из списка или открой параметр из инспектора.'}</div>}
