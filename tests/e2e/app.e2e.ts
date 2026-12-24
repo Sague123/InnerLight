@@ -46,7 +46,7 @@ afterAll(async () => {
 describe('приложение', () => {
   it('открывает проект из INNERLIGHT_OPEN', async () => {
     expect(await page.title()).toBe('InnerLight');
-    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена']);
+    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена', 'AI Агент']);
   });
 
   it('импорт трека: копия в media, длина клипа по треку, анализ сам не запускается', async () => {

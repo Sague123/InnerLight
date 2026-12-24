@@ -34,7 +34,9 @@ export function AgentPanel({ model }: { model: AppModel }) {
   useEffect(() => {
     if (!root.current) return;
     const update = () => {
-      const next = (root.current?.getBoundingClientRect().width ?? 0) < 300 || window.innerWidth <= 1100;
+      // ширина панели, а не содержимого: полоса прокрутки, появившаяся от раскрытого предпросмотра, не должна его сворачивать
+      const box = root.current?.parentElement ?? root.current;
+      const next = (box?.getBoundingClientRect().width ?? 0) < 300 || window.innerWidth <= 1100;
       if (next !== narrow.current) { narrow.current = next; if (next) setExpanded(false); }
     };
     const observer = new ResizeObserver(update);

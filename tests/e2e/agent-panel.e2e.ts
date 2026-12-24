@@ -32,6 +32,10 @@ it('opens a separate agent workspace, preview and working sections without chang
   expect(await panel.isVisible()).toBe(true);
   expect(await panel.getByRole('tab', { name: 'Чат' }).getAttribute('aria-selected')).toBe('true');
   expect(await panel.getByLabel('Провайдер агента').isVisible()).toBe(true);
+  // предпросмотр по умолчанию свёрнут и раскрывается пользователем
+  const preview = panel.getByRole('button', { name: 'Просмотр варианта' });
+  expect(await preview.getAttribute('aria-expanded')).toBe('false');
+  await preview.click();
   expect(await panel.getByLabel('Обновление предпросмотра').isVisible()).toBe(true);
   await panel.getByRole('img', { name: 'Локальный предпросмотр агента' }).waitFor({ state: 'visible', timeout: 45000 });
   await fs.mkdir(path.join(out, 'agent-panel'), { recursive: true });

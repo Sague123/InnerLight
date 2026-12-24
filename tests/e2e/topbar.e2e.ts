@@ -64,7 +64,7 @@ describe('верхняя панель, обычное окно', () => {
     const hb = await box(header());
     expect(hb.height).toBeLessThanOrEqual(40);
     expect(await header().locator('.logo-mark').count()).toBe(1);
-    expect(await header().getByRole('tab').allTextContents()).toEqual(['Монтаж', 'Сцена']);
+    expect(await header().getByRole('tab').allTextContents()).toEqual(['Монтаж', 'Сцена', 'AI Агент']);
     expect(await header().getByRole('navigation', { name: 'Меню' }).getByRole('button').allTextContents()).toEqual(['Панели', 'Настройки', 'Справка']);
     expect(await header().getByRole('button', { name: 'Ещё' }).count()).toBe(0);
     await expectRowIsClean();
@@ -102,7 +102,7 @@ describe('верхняя панель, обычное окно', () => {
     expect(Math.abs(m.x - b.x)).toBeLessThanOrEqual(1);
     expect(m.y).toBeGreaterThanOrEqual(b.y + b.height);
     expect(m.y).toBeLessThanOrEqual(b.y + b.height + 6);
-    expect(m.x + m.width / 2).toBeLessThan(w / 3); // далеко от центра окна
+    expect(m.x + m.width / 2).toBeLessThan(w * 0.4); // далеко от центра окна (третья вкладка пространств сдвинула кнопку вправо)
     expect(await btn.getAttribute('aria-expanded')).toBe('true');
     await shot('menu-panels');
     const effects = dlg.getByLabel('Эффекты', { exact: true });
@@ -228,11 +228,11 @@ describe('верхняя панель, узкое окно', () => {
     expect(await header().getByRole('button', { name: 'Панели' }).count()).toBe(0);
     await expectRowIsClean();
     await shot('narrow');
-    // границы ступеней: 1100 — всё на виду, 1099 — «Ещё»; 640 — имя проекта на виду, 639 — оно уходит в «Ещё»
-    await resize(1100, 700);
+    // границы ступеней с тремя встроенными пространствами (первый порог +90): 1190 — всё на виду, 1189 — «Ещё»; 640 — имя проекта на виду, 639 — оно уходит в «Ещё»
+    await resize(1190, 700);
     expect(await header().getByRole('button', { name: 'Панели' }).count()).toBe(1);
     await expectRowIsClean();
-    await resize(1099, 700);
+    await resize(1189, 700);
     expect(await header().getByRole('button', { name: 'Панели' }).count()).toBe(0);
     await expectRowIsClean();
     await resize(640, 700);

@@ -57,13 +57,13 @@ describe('панели и рабочие пространства', () => {
     // после редизайна левая группа «Монтажа» — вкладки «Браузер», «Библиотека», «Слои»
     expect(await panels()).toEqual(['claude', 'effects', 'inspector', 'layers', 'library', 'projectMedia', 'timeline', 'viewport']);
     expect(await groupOf('Библиотека')).toEqual(['Браузер', 'Библиотека', 'Слои']);
-    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена']);
+    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена', 'AI Агент']);
     await page.screenshot({ path: path.join(out, 'dock-montage.png') });
     await withModel(`m.setMode('scene');`);
     await until(`m.mode === 'scene' && m.dock.ids().includes('sceneTimeline')`);
     expect(await panels()).toEqual(['claude', 'effects', 'inspector', 'layers', 'sceneTimeline', 'viewport']);
     // Claude лежит вкладкой рядом с инспектором, как раньше
-    expect(await groupOf('Инспектор')).toEqual(['Инспектор', 'Эффекты', 'Claude']);
+    expect(await groupOf('Инспектор')).toEqual(['Инспектор', 'Эффекты', 'AI Агент']);
     await page.screenshot({ path: path.join(out, 'dock-scene.png') });
   });
 
@@ -87,7 +87,7 @@ describe('панели и рабочие пространства', () => {
     await page.mouse.up();
     await until(`m.dock.has('graph')`);
     await page.waitForTimeout(300);
-    expect(await groupOf('Graph editor')).toEqual(['Инспектор', 'Эффекты', 'Claude', 'Graph editor']);
+    expect(await groupOf('Graph editor')).toEqual(['Инспектор', 'Эффекты', 'AI Агент', 'Graph editor']);
     expect(await groupOf('Ключи сцены')).toEqual(['Ключи сцены']);
     // раскладка записана в настройки пользователя (файл), а не в документ
     await page.waitForTimeout(500);
@@ -102,7 +102,7 @@ describe('панели и рабочие пространства', () => {
     expect(await withModel<string>('return m.workspaces.active;')).toBe('Сцена');
     expect(await withModel<string>('return m.mode;')).toBe('scene');
     expect(await panels()).toEqual(['claude', 'effects', 'graph', 'inspector', 'layers', 'sceneTimeline', 'viewport']);
-    expect(await groupOf('Graph editor')).toEqual(['Инспектор', 'Эффекты', 'Claude', 'Graph editor']);
+    expect(await groupOf('Graph editor')).toEqual(['Инспектор', 'Эффекты', 'AI Агент', 'Graph editor']);
     await page.screenshot({ path: path_(out, 'dock-graph-in-inspector.png') });
 
     // сброс к стандартной
@@ -110,7 +110,7 @@ describe('панели и рабочие пространства', () => {
     await page.getByRole('button', { name: /Сбросить раскладку/ }).click();
     await until(`!m.dock.has('graph') && m.dock.ids().length === 6`);
     expect(await panels()).toEqual(['claude', 'effects', 'inspector', 'layers', 'sceneTimeline', 'viewport']);
-    expect(await groupOf('Инспектор')).toEqual(['Инспектор', 'Эффекты', 'Claude']);
+    expect(await groupOf('Инспектор')).toEqual(['Инспектор', 'Эффекты', 'AI Агент']);
     await page.waitForTimeout(500);
     const after = JSON.parse(await fs.readFile(path_(userData, 'ui.json'), 'utf8')) as { workspaces: { items: { name: string; layout: { panels: Record<string, unknown> } | null }[] } };
     const l = after.workspaces.items.find((w) => w.name === 'Сцена')!.layout;
@@ -128,7 +128,7 @@ describe('панели и рабочие пространства', () => {
     await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await until(`m.workspaces.active === 'Мой монитор'`);
     expect(await withModel<string>('return m.mode;')).toBe('scene');
-    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена', 'Мой монитор']);
+    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена', 'AI Агент', 'Мой монитор']);
     await page.keyboard.press('Escape');
     // в «Монтаж» и обратно — раскладка «Моего монитора» (без Claude) на месте
     await page.locator('header .tabs button', { hasText: 'Монтаж' }).click();
@@ -141,7 +141,7 @@ describe('панели и рабочие пространства', () => {
     await withModel(`m.setMode('montage');`);
     await until(`m.workspaces.active === 'Монтаж'`);
     await withModel(`m.deleteWorkspace('Мой монитор');`);
-    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена']);
+    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена', 'AI Агент']);
   });
 
   it('несколько одинаковых панелей: ещё один инспектор, закрыть, «только вьюпорт» и назад', async () => {
