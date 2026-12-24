@@ -4,7 +4,7 @@
  */
 import { PARTICLE_PANELS, PARTICLE_STEPS, PARTICLES_WS, type ParticlePanelKind } from './particles/workspace.js';
 
-export type PanelKind = 'viewport' | 'projectMedia' | 'library' | 'layers' | 'inspector' | 'effects' | 'claude' | 'agentPreview' | 'timeline' | 'sceneTimeline' | 'graph' | ParticlePanelKind;
+export type PanelKind = 'viewport' | 'projectMedia' | 'library' | 'layers' | 'inspector' | 'effects' | 'claude' | 'agentPreview' | 'scripts' | 'timeline' | 'sceneTimeline' | 'graph' | ParticlePanelKind;
 export type WorkMode = 'montage' | 'scene';
 /** Где пользователь работал последним — от этого зависят «выделить всё» и инверсия. */
 export type PanelArea = 'layers' | 'clips' | 'keys' | 'viewport';
@@ -28,6 +28,7 @@ export const PANELS: readonly PanelDef[] = [
   { kind: 'effects', title: 'Эффекты', multi: false, hint: 'Стек эффектов выбранного шота или слоя' },
   { kind: 'claude', title: 'AI Агент', multi: false, hint: 'Чат, инструменты и история агента' },
   { kind: 'agentPreview', title: 'Превью агента', multi: false, hint: 'Отдельный локальный предпросмотр работы агента' },
+  { kind: 'scripts', title: 'Скрипты', multi: false, hint: 'Проверенные пакеты команд, состояние и локальная сессия' },
   { kind: 'timeline', title: 'Монтаж', multi: true, hint: 'Шоты, звук, дорожки, метки', area: 'clips' },
   { kind: 'sceneTimeline', title: 'Ключи сцены', multi: true, hint: 'Слои шота, ключи, поведения', area: 'keys' },
   { kind: 'graph', title: 'Graph editor', multi: false, hint: 'Кривая параметра: значения и ручки ключей', area: 'keys' },
@@ -104,6 +105,7 @@ export const AI_STEPS: Step[] = [
   { id: 'effects', kind: 'effects', ref: 'projectMedia', dir: 'within' },
   { id: 'timeline', kind: 'timeline', dir: 'below', size: 340 },
   { id: 'claude', kind: 'claude', dir: 'right', size: 410, active: true },
+  { id: 'scripts', kind: 'scripts', ref: 'claude', dir: 'within' },
 ];
 export const stepsFor = (w: Pick<Workspace, 'name' | 'mode'>): Step[] => (w.name === PARTICLES_WS ? PARTICLE_STEPS : w.name === AI_WORKSPACE ? AI_STEPS : DEFAULT_STEPS[w.mode]);
 

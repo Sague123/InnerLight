@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppModel, DockHandle } from '../model.js';
 import { activeWorkspace, freeId, stepsFor, kindOf, panelDef, panelTitle, type PanelKind } from '../panels.js';
 import { AgentPanel, AgentPreviewPanel } from './AgentPanel.js';
+import { ScriptsPanel } from './ScriptsPanel.js';
 import { EffectsPanel, Inspector } from './Inspector.js';
 import { Layers } from './Layers.js';
 import { Library } from './Library.js';
@@ -34,6 +35,7 @@ const NEAR: Record<PanelKind, { near: PanelKind[]; edge: 'left' | 'right' | 'bel
   effects: { near: ['inspector', 'claude'], edge: 'right' },
   claude: { near: ['inspector', 'claude'], edge: 'right' },
   agentPreview: { near: ['claude', 'inspector'], edge: 'right' },
+  scripts: { near: ['claude', 'inspector'], edge: 'right' },
   timeline: { near: ['timeline', 'sceneTimeline'], edge: 'below' },
   sceneTimeline: { near: ['sceneTimeline', 'timeline'], edge: 'below' },
   graph: { near: ['sceneTimeline', 'timeline'], edge: 'below' },
@@ -41,7 +43,7 @@ const NEAR: Record<PanelKind, { near: PanelKind[]; edge: 'left' | 'right' | 'bel
 };
 
 /** Панели, чьё содержимое нельзя выкидывать из DOM, пока вкладка не видна (канвас, прокрутка). */
-const KEEP: PanelKind[] = ['viewport', 'timeline', 'sceneTimeline', 'graph', 'particleView', 'particleTimeline'];
+const KEEP: PanelKind[] = ['viewport', 'timeline', 'sceneTimeline', 'graph', 'scripts', 'particleView', 'particleTimeline'];
 
 /** Тело панели: прокручиваемая область с отступом (для боковых панелей). */
 function Body({ kind, children }: { kind: PanelKind; children: React.ReactNode }) {
@@ -125,6 +127,7 @@ export function Dock({ model }: { model: AppModel }) {
       effects: live(() => <Body kind="effects"><EffectsPanel model={model} /></Body>),
       claude: (p) => <PanelHost api={p.api}><ClaudeTab model={model} api={p.api} /></PanelHost>,
       agentPreview: live(() => <Body kind="agentPreview"><AgentPreviewPanel model={model} /></Body>),
+      scripts: live(() => <Body kind="scripts"><ScriptsPanel model={model} /></Body>),
       timeline: live(() => <CompositionTimeline model={model} />),
       sceneTimeline: live(() => <CompositionTimeline model={model} scene />),
       graph: live(() => <GraphEditor model={model} />),
