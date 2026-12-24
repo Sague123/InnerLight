@@ -23,7 +23,7 @@ it('local fake client uses MCP with scoped access, validates input and is revoke
   try {
     expect((await request('tools/list', {}, 'Bearer wrong')).status).toBe(401);
     const list = await request('tools/list');
-    expect(list.body.result.tools.map((x: { name: string }) => x.name)).toEqual(['get_state', 'command_catalog', 'commands_dry_run', 'commands_apply', 'request_access', 'beat_titles_dry_run', 'beat_titles_apply']);
+    expect(list.body.result.tools.map((x: { name: string }) => x.name)).toEqual(['get_state', 'command_catalog', 'commands_dry_run', 'commands_apply', 'render_frame', 'request_access', 'beat_titles_dry_run', 'beat_titles_apply']);
     expect((await request('tools/call', { name: 'shell', arguments: {} })).body.error.code).toBe(-32602);
     const state = JSON.parse((await tool('get_state', {})).content[0].text);
     expect(state.project.shots[0].layers.find((x: { id: string }) => x.id === 't').type).toBe('text2d');

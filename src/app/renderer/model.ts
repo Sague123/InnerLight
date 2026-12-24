@@ -677,7 +677,7 @@ export class AppModel {
   /** Явное действие доверенной панели; не запускает модель. */
   async openAgentConnection(bridge: AgentBridge) {
     if (this.#agentConnection) throw new Error('Сессия уже открыта');
-    const connection = new AgentConnection(bridge, this.api); this.#agentConnection = connection;
+    const connection = new AgentConnection(bridge, this.api, (time, width) => this.agentPreview().request(time, width), () => this.#agentPreview?.cancel()); this.#agentConnection = connection;
     try { return await connection.start(); } catch (error) { if (this.#agentConnection === connection) this.#agentConnection = null; throw error; }
   }
   async stopAgentConnection() { const connection = this.#agentConnection; this.#agentConnection = null; await connection?.stop(); }

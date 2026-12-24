@@ -35,9 +35,16 @@ it('external client builds a real editable 3D composition in one scoped transact
   expect(comp.layers.map((x: {id:string}) => x.id)).toEqual(expect.arrayContaining(['cam','lamp','title']));
   expect(comp.layers.find((x: {id:string}) => x.id === 'title').params.rotation.keys).toHaveLength(2);
   expect(comp.layers.find((x: {id:string}) => x.id === 'lamp').params.castShadow.value).toBe(true);
-  const a = await page.evaluate('window.__innerlight.agentPreview().request(0,320)') as {status:string;frame:string};
-  const b = await page.evaluate('window.__innerlight.agentPreview().request(1,320)') as {status:string;frame:string};
-  expect(a.status).toBe('ready'); expect(b.status).toBe('ready'); expect(a.frame).not.toBe(b.frame);
+  const frameAt = async (time: number) => {
+    const response = await fetch(cfg.url, { method:'POST', headers:{Authorization:cfg.headers.Authorization, 'Content-Type':'application/json'}, body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'render_frame',arguments:{time,width:320}}}) });
+    const rpc = await response.json() as {result:{content:{type:string;data?:string}[]}};
+    return rpc.result.content.find((c) => c.type === 'image')?.data;
+  };
+  const beforeTime = await page.evaluate('window.__innerlight.time');
+  const a = await frameAt(0), b = await frameAt(1);
+  expect(a).toBeTruthy(); expect(b).toBeTruthy(); expect(a).not.toBe(b);
+  expect(Buffer.from(a!, 'base64').subarray(0,8)).toEqual(Buffer.from([137,80,78,71,13,10,26,10]));
+  expect(await page.evaluate('window.__innerlight.time')).toBe(beforeTime);
   await page.getByRole('button', { name: 'Открыть композицию Сцена' }).click();
   await fs.mkdir(path.join(out,'agent-commands'),{recursive:true});
   await page.screenshot({path:path.join(out,'agent-commands','scene-1600.png')});
