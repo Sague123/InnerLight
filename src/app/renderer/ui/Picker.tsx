@@ -54,14 +54,16 @@ export function Picker({ label, text, items, onPick, className, align, footer }:
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [hi, setHi] = useState(0);
-  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number }>({ left: 0, top: 0 });
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight?: number }>({ left: 0, top: 0 });
   const box = useRef<HTMLDivElement>(null), pop = useRef<HTMLDivElement>(null);
   /** Список — поверх всего окна (панели с прокруткой его бы обрезали): под кнопкой, а если внизу тесно — над ней. */
   const toggle = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const { innerWidth, innerHeight } = winOf(e.currentTarget as HTMLElement); // окно, где кнопка (может быть окном панели)
     const left = Math.max(8, Math.min(align === 'right' ? r.right - 250 : r.left, innerWidth - 258));
-    setPos(innerHeight - r.bottom > 300 ? { left, top: r.bottom + 4 } : { left, bottom: innerHeight - r.top + 4 });
+    // высота — не больше свободного места: иначе нижняя строка списка («Превью и пресеты…») уезжает за край окна
+    const below = innerHeight - r.bottom - 12, above = r.top - 12;
+    setPos(below >= 360 || below >= above ? { left, top: r.bottom + 4, maxHeight: Math.min(360, below) } : { left, bottom: innerHeight - r.top + 4, maxHeight: Math.min(360, above) });
     setOpen(!open); setHi(0);
   };
   useEffect(() => {

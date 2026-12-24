@@ -77,7 +77,7 @@ describe('эффекты', () => {
       await sec.getByRole('button', { name: `Действия: ${name}` }).click();
       await page.getByRole('menuitem', { name: /Отметить для пресета/ }).click();
     }
-    await sec.getByRole('button', { name: /Сохранить как пресет \(2\)/ }).click();
+    await sec.getByRole('button', { name: 'Создать пресет (2)' }).click();
     await sec.getByRole('textbox', { name: 'Название пресета' }).fill('Неоновый сбой');
     await sec.getByRole('button', { name: 'Сохранить' }).click();
     expect(await M<string[][]>(`return m.fxPresets.map((p) => p.items.map((i) => i.type));`)).toEqual([['glow', 'glitch']]);

@@ -460,14 +460,14 @@ export function StackItem({ model, target, item, kind, layerType, index, total, 
         {/* переключатель включает и выключает эффект; сворачивание — отдельная кнопка и его не касается */}
         <button className="sw" role="switch" aria-checked={item.enabled} aria-label={`Включён: ${label}`} title={item.enabled ? 'Выключить эффект' : 'Включить эффект'}
           onClick={() => model.dispatch([{ type: 'set_stack', target, item: item.id, enabled: !item.enabled }], item.enabled ? `выключить ${label.toLowerCase()}` : `включить ${label.toLowerCase()}`)}><i /></button>
-        <button className="ghost chev" aria-label={`${open ? 'Свернуть' : 'Развернуть'}: ${label}`} aria-expanded={open} onClick={() => setOpen(!open)}>
-          <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><path d={open ? 'M1.5 6.8 5 3.2l3.5 3.6' : 'M1.5 3.2 5 6.8l3.5-3.6'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        <button className="ghost chev" aria-label={`${open ? 'Свернуть' : 'Развернуть'}: ${label}`} aria-expanded={open} title={open ? 'Свернуть параметры' : 'Развернуть параметры'} onClick={() => setOpen(!open)}>
+          <ControlIcon name={open ? 'up' : 'down'} size={12} />
         </button>
-        <button className="ghost more" aria-label={`Действия: ${label}`} aria-haspopup="menu" aria-expanded={!!menu}
+        <button className="ghost more" aria-label={`Действия: ${label}`} aria-haspopup="menu" aria-expanded={!!menu} title="Порядок, отметка для пресета, удаление"
           onClick={(e) => { if (menu) return setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right, top: r.top, bottom: r.bottom }); }}><ControlIcon name="more" /></button>
       </div>
       {menu && (
-        <Popover anchor={menu} width={196} label={`Действия: ${label}`} onClose={() => setMenu(null)}>
+        <Popover anchor={menu} width={232} label={`Действия: ${label}`} onClose={() => setMenu(null)}>
           {(close) => <>
             <button role="menuitem" disabled={upTo === null} onClick={() => { move(upTo); close(); }}><ControlIcon name="up" /> Выше (работает раньше)</button>
             <button role="menuitem" disabled={downTo === null} onClick={() => { move(downTo); close(); }}><ControlIcon name="down" /> Ниже</button>
@@ -486,7 +486,7 @@ export function StackItem({ model, target, item, kind, layerType, index, total, 
   );
 }
 
-/** Эффекты объекта или поста: список по порядку, «+ Эффект» (маленькая панель рядом с кнопкой), «Сохранить как пресет». */
+/** Эффекты объекта или поста: список по порядку, в шапке — «+ Эффект» (маленькая панель рядом с кнопкой) и «Создать пресет». */
 function EffectsSection({ model, target, items, all, title, where }: { model: AppModel; target: string; items: InstanceT[]; all?: InstanceT[]; title: string; where: string }) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [naming, setNaming] = useState<string | null>(null);
@@ -504,10 +504,21 @@ function EffectsSection({ model, target, items, all, title, where }: { model: Ap
   return (
     <div className="group fx-section">
       <div className="fx-title">
-        <div className="label" style={{ margin: 0 }}>{title}{items.length ? ` · ${items.length}` : ''}</div>
-        <Picker label={`Добавить эффект: ${where}`} text="+ Эффект" className="primary small" align="right" items={itemsOf(['effect'], (type) => target.includes('/layers/') || !!getSpec('effect', type)?.fx?.targets.includes('shot-post'))} onPick={add}
+        <div className="fx-h" title={`${title}: эффекты работают сверху вниз`}>{title}{items.length && !sel.length ? <span className="quiet"> · {items.length}</span> : null}</div>
+        <Picker label={`Добавить эффект: ${where}`} text="+ Эффект" className="fx-cmd" align="right" items={itemsOf(['effect'], (type) => target.includes('/layers/') || !!getSpec('effect', type)?.fx?.targets.includes('shot-post'))} onPick={add}
           footer={(close) => <button className="ghost small" onClick={() => { close(); model.fxBrowser = { target, title: where }; model.changed(); }}>Превью и пресеты…</button>} />
+        <button className="fx-cmd fx-save" disabled={!items.length} aria-label={`Создать пресет${sel.length ? ` (${sel.length})` : ''}`} aria-expanded={naming !== null}
+          title={!items.length ? 'Создать пресет: сначала добавь эффект' : sel.length ? `Создать пресет из отмеченных эффектов (${sel.length})` : 'Создать пресет из всех эффектов стека; чтобы взять часть — отметь их в меню «⋯»'}
+          onClick={() => setNaming(toSave.length > 1 ? 'Мой набор' : (getSpec('effect', toSave[0]!.type)?.label ?? 'Мой пресет'))}>
+          <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.5v7M4 6l3 3 3-3M2 9.5v2h10v-2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <span className="t">Создать пресет</span>{sel.length ? <span className="n">{sel.length}</span> : null}
+        </button>
       </div>
+      {naming !== null && items.length > 0 && <div className="fx-naming">
+        <input autoFocus aria-label="Название пресета" value={naming} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') save(); if (e.key === 'Escape') setNaming(null); }} />
+        <button className="fx-cmd" onClick={save}>Сохранить</button>
+        <button className="fx-icon" aria-label="Отмена" title="Отмена (Esc)" onClick={() => setNaming(null)}><ControlIcon name="close" size={12} /></button>
+      </div>}
       {!items.length && <p className="quiet small">Эффектов нет. Работают сверху вниз.</p>}
       {items.map((it, i) => {
         const at = stack.indexOf(it);
@@ -515,16 +526,6 @@ function EffectsSection({ model, target, items, all, title, where }: { model: Ap
           index={at} total={stack.length} up={i > 0 ? stack.indexOf(items[i - 1]!) : null} down={i < items.length - 1 ? stack.indexOf(items[i + 1]!) : null}
           picked={picked.has(it.id)} onPick={(on) => { const n = new Set(picked); on ? n.add(it.id) : n.delete(it.id); setPicked(n); }} />;
       })}
-      {items.length > 0 && (naming === null
-        ? <button className="ghost save-preset" onClick={() => setNaming(toSave.length > 1 ? 'Мой набор' : (getSpec('effect', toSave[0]!.type)?.label ?? 'Мой пресет'))}>
-            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.5v7M4 6l3 3 3-3M2 9.5v2h10v-2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
-            Сохранить как пресет{sel.length ? ` (${sel.length})` : ''}
-          </button>
-        : <div className="row" style={{ gap: 6 }}>
-            <input autoFocus aria-label="Название пресета" value={naming} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') save(); if (e.key === 'Escape') setNaming(null); }} />
-            <button className="primary small" onClick={save}>Сохранить</button>
-            <button className="ghost small" onClick={() => setNaming(null)}>Отмена</button>
-          </div>)}
     </div>
   );
 }

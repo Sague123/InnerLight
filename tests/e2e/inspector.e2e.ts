@@ -155,9 +155,9 @@ describe('поля', () => {
 });
 
 describe('кривая под параметром', () => {
-  it('без ключей — ни графика, ни стрелки; пункт «Показать кривую» недоступен', async () => {
+  it('без ключей — графика нет, значок недоступен; пункт «Показать кривую» недоступен', async () => {
     const size = row('shots/a/layers/title/params/size');
-    expect(await size.locator('.chev').count()).toBe(0);
+    expect(await size.getByRole('button', { name: 'Показать кривую: Кегль' }).isDisabled()).toBe(true);
     expect(await size.locator('.pcurve').count()).toBe(0);
     await size.getByRole('button', { name: 'Меню параметра Кегль' }).click();
     expect(await page.getByRole('menuitem', { name: 'Показать кривую' }).isDisabled()).toBe(true);
@@ -183,7 +183,7 @@ describe('кривая под параметром', () => {
     await M(`m.seek(2);`);
   });
 
-  it('кривая раскрывается под строкой и сворачивается обратно в одну строку (стрелкой слева)', async () => {
+  it('кривая раскрывается под строкой и сворачивается обратно в одну строку (значком графика)', async () => {
     const r = row(SCALE);
     expect(await r.locator('.prow').count()).toBe(1);
     await r.getByRole('button', { name: 'Свернуть кривую: Масштаб' }).click();

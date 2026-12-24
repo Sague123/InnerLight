@@ -77,7 +77,7 @@ export function EffectBrowser({ model }: { model: AppModel }) {
         </div>
         <div className="fx-body">
           {showMine && <>
-            {!mine.length && <p className="quiet small">Своих пресетов пока нет. Отметь эффекты у объекта галочками и нажми «Сохранить как пресет».</p>}
+            {!mine.length && <p className="quiet small">Своих пресетов пока нет. Отметь эффекты у объекта галочками и нажми «Создать пресет».</p>}
             <div className="fx-tiles">
               {mine.map((p: FxPreset) => (
                 <div key={p.id} className="fx-tile">
