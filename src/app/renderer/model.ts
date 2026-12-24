@@ -13,6 +13,9 @@ import { evalContext, evaluateParam } from '../../core/evaluate.js';
 import { resolveTime, timeContext } from '../../core/time.js';
 import type { ValueT } from '../../core/schema.js';
 import type { ClaudeSession } from './claude/session.js';
+import { AgentBridge, type AgentProvider } from '../../core/agent/bridge.js';
+import { AgentConnection } from './agent/connection.js';
+import { AgentPreview } from './agent/preview.js';
 import { compAsShot, paramRef, previewDoc } from './params.js';
 import { newFolderName } from './browser.js';
 import { fadeClip, freeAudioTrack, isAudioPath, mediaPlacement, minDuration, moveClip, newShotRange, rangeEdge, shotAt, shotSpans, snapTime, trackFree, trimClip, type ClipEdit } from './timeline-math.js';
@@ -667,6 +670,20 @@ export class AppModel {
 
   constructor(private api: InnerlightApi) {}
 
+  #agentConnection: AgentConnection | null = null;
+  #agentPreview: AgentPreview | null = null;
+  agentPreview() { return this.#agentPreview ??= new AgentPreview(this); }
+  /** Явное действие доверенной панели; не запускает модель. */
+  async openAgentConnection(bridge: AgentBridge) {
+    if (this.#agentConnection) throw new Error('Сессия уже открыта');
+    const connection = new AgentConnection(bridge, this.api); this.#agentConnection = connection;
+    try { return await connection.start(); } catch (error) { if (this.#agentConnection === connection) this.#agentConnection = null; throw error; }
+  }
+  async stopAgentConnection() { const connection = this.#agentConnection; this.#agentConnection = null; await connection?.stop(); }
+
+  /** Доверенный контроллер панели создаёт сессию только для открытого проекта. */
+  createAgentBridge(provider: AgentProvider): AgentBridge { return new AgentBridge(provider, () => this.store, () => ({ time: this.time, composition: this.activeComposition, selection: this.selection })); }
+
   /* ─── подписки ─── */
   subscribe = (fn: () => void) => { this.#listeners.add(fn); return () => { this.#listeners.delete(fn); }; };
   getVersion = () => this.version;
@@ -981,6 +998,8 @@ export class AppModel {
   }
 
   async close() {
+    this.#agentPreview?.dispose(); this.#agentPreview = null;
+    await this.stopAgentConnection();
     this.#clearExactFrame();
     this.pause();
     await this.flush();

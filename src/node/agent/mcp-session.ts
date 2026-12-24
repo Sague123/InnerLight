@@ -1,0 +1,54 @@
+import { z } from 'zod';
+import { AgentBridge, BeatTitlesSettings } from '../../core/agent/bridge.js';
+import { McpHttpServer, type ToolDef, type ToolResult } from '../mcp-http.js';
+
+/** A local, short-lived MCP facade for the in-process bridge. It does not launch a provider. */
+const Target = z.object({ scene: z.string().min(1).max(256), layers: z.array(z.string().min(1).max(128)).min(1).max(100), marker: z.string().min(1).max(128) }).strict();
+const Envelope = z.object({ settings: BeatTitlesSettings, target: Target }).strict();
+const Apply = Envelope.extend({ expectedSeq: z.number().int().nonnegative() }).strict();
+const Request = z.object({ path: z.string().min(1).max(512), reason: z.string().min(1).max(500) }).strict();
+const Empty = z.object({}).strict();
+const schema = (value: z.ZodType): Record<string, unknown> => z.toJSONSchema(value) as Record<string, unknown>;
+const invalid = () => ({ ok: false as const, error: { code: 'invalid', message: 'Неверные параметры инструмента' } });
+const defs: ToolDef[] = [
+  { name: 'get_state', description: 'Текущее состояние открытого проекта и задачи.', inputSchema: schema(Empty) },
+  { name: 'request_access', description: 'Попросить пользователя разрешить конкретный путь.', inputSchema: schema(Request) },
+  { name: 'beat_titles_dry_run', description: 'Проверить типизированный инструмент без изменения проекта.', inputSchema: schema(Envelope) },
+  { name: 'beat_titles_apply', description: 'Одна транзакция, только после проверки с той же версией проекта.', inputSchema: schema(Apply) },
+];
+const result = (value: { ok: boolean }): ToolResult => ({ content: [{ type: 'text', text: JSON.stringify(value) }], ...(!value.ok ? { isError: true } : {}) });
+type Awaitable<T> = T | Promise<T>;
+export interface AgentEndpoint {
+  state(): Awaitable<ReturnType<AgentBridge['state']>>;
+  requestAccess(...args: Parameters<AgentBridge['requestAccess']>): Awaitable<ReturnType<AgentBridge['requestAccess']>>;
+  dryRun(...args: Parameters<AgentBridge['dryRun']>): Awaitable<ReturnType<AgentBridge['dryRun']>>;
+  apply(...args: Parameters<AgentBridge['apply']>): Awaitable<ReturnType<AgentBridge['apply']>>;
+  stop(): Awaitable<void>;
+}
+export class AgentMcpSession {
+  readonly #server: McpHttpServer;
+  #closed = false;
+  #started = false;
+  constructor(readonly bridge: AgentEndpoint) {
+    this.#server = new McpHttpServer('innerlight-agent', '1', defs, async (name, args) => {
+      if (this.#closed) return result({ ok: false });
+      if (name === 'get_state') {
+        const p = Empty.safeParse(args); return result(p.success ? await bridge.state() : invalid());
+      }
+      if (name === 'request_access') {
+        const p = Request.safeParse(args); return result(p.success ? await bridge.requestAccess(p.data.path, p.data.reason) : invalid());
+      }
+      if (name === 'beat_titles_dry_run') {
+        const p = Envelope.safeParse(args); return result(p.success ? await bridge.dryRun(p.data.settings, p.data.target) : invalid());
+      }
+      if (name === 'beat_titles_apply') {
+        const p = Apply.safeParse(args); return result(p.success ? await bridge.apply(p.data.settings, p.data.target, p.data.expectedSeq) : invalid());
+      }
+      return result({ ok: false });
+    });
+  }
+  async start() { if (this.#closed) throw new Error('Сессия закрыта'); await this.#server.start(); this.#started = true; }
+  /** Only the trusted caller may hand this configuration to an authorized local client. */
+  config() { if (this.#closed || !this.#started) throw new Error('Сессия не запущена'); return this.#server.config(); }
+  async stop() { if (this.#closed) return; this.#closed = true; try { await this.bridge.stop(); } finally { await this.#server.stop(); } }
+}

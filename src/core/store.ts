@@ -350,6 +350,29 @@ export class Store {
 
   /* ─── транзакции ─── */
 
+  /** Проверка той же транзакции и тех же разрешений без изменения документа и истории. */
+  check(tx: Tx): Result<{ seq: number }> {
+    try {
+      let grants: string[] | null = null;
+      if (tx.author === 'claude') {
+        if (!this.#task) throw new CommandError('no_task', 'агент меняет проект только в рамках задачи');
+        grants = this.#task.grants;
+      }
+      this.#run(tx, grants);
+      return { ok: true, seq: this.#seq };
+    } catch (e) { return fail(e); }
+  }
+
+  /** Адресный откат одной транзакции без затрагивания более поздних независимых правок. */
+  revertTransaction(txId: string): Result {
+    const i = this.#done.findIndex((r) => r.id === txId);
+    if (i < 0) return fail(new CommandError('not_found', `запись «${txId}» не найдена`));
+    const rec = this.#done[i]!;
+    const later = this.#done.slice(i + 1).filter((r) => r.parts.some((a) => rec.parts.some((b) => overlaps(target(a.path), target(b.path)))));
+    if (later.length) return fail(new StoreError('conflict', 'после этой операции изменены те же данные', later.map((r) => r.id)));
+    return this.#revertParts([rec.parts], `откат операции ${txId}`);
+  }
+
   dispatch(tx: Tx): Result {
     try {
       let grants: string[] | null = null;
