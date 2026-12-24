@@ -14,7 +14,7 @@ import { Icon } from './Icons.js';
 import { VIEWS } from './Viewport.js';
 
 /** Ширина группы панелей, начиная с которой в ряду помещается всё (wide) и всё, кроме fps (mid). */
-const WIDE = 560, MID = 450;
+const WIDE = 520, MID = 450;
 type Tier = 'wide' | 'mid' | 'narrow';
 const tierOf = (w: number): Tier => (w >= WIDE ? 'wide' : w >= MID ? 'mid' : 'narrow');
 

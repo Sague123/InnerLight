@@ -158,10 +158,12 @@ describe('панели и рабочие пространства', () => {
     const before = await panels();
     await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+\\`);
     await until(`m.dock.focused()`);
-    expect(await tab('Инспектор').isVisible()).toBe(false);
+    // dockview не прячет соседние группы, а сжимает их в полоску
+    const inspectorWidth = async () => (await page.locator('.dv-groupview', { has: tab('Инспектор') }).boundingBox())!.width;
+    expect(await inspectorWidth()).toBeLessThan(5);
     await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+\\`);
     await until(`!m.dock.focused()`);
-    expect(await tab('Инспектор').isVisible()).toBe(true);
+    expect(await inspectorWidth()).toBeGreaterThan(200);
     expect(await panels()).toEqual(before);
   });
 });

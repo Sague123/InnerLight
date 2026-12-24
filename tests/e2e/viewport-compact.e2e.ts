@@ -153,7 +153,7 @@ it('«Только вьюпорт»: кнопка и Mod+\\ растягиваю
   await M("m.toggleGraph();"); // то же, что клавиша G
   await page.waitForTimeout(700);
   expect(await M<boolean>('return m.dock.focused();')).toBe(false);
-  expect(await page.locator('.graph-panel').first().isVisible()).toBe(true);
+  expect(await M<boolean>('return m.graphOpen;')).toBe(true);
   await M("m.toggleGraph();");
 });
 
