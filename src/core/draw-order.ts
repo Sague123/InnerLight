@@ -9,7 +9,7 @@
 import type { LayerFrame } from './evaluate.js';
 
 /** Плоские слои: в кадре — пиксели, привязаны к камере; в сцене — плоскость в 3D. */
-export const PLANES: ReadonlySet<string> = new Set(['media', 'solid', 'shape', 'text2d', 'comp']);
+export const PLANES: ReadonlySet<string> = new Set(['media', 'solid', 'shape', 'text2d', 'comp', 'lightArcs']);
 /** Слои, у которых есть картинка — на них работают эффекты. */
 export const VISUAL: ReadonlySet<string> = new Set(['text3d', 'emitter', 'model', 'code', ...PLANES]);
 /** Эффекты, ради которых слой рисуется отдельно (те же, что умеет цепочка рендера, — сверяет тест). */

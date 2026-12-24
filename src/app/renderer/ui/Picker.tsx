@@ -13,7 +13,7 @@ const GROUPS: Record<string, Record<string, string>> = {
   effect: FX_CATEGORY,
   module: { spawnRate: 'Рождение', spawnBurst: 'Рождение', shape: 'Рождение', init: 'Рождение', gravity: 'Силы', curl: 'Силы', attract: 'Силы', drag: 'Силы', overLife: 'Вид', render: 'Вид' },
   animator: { reveal: 'Текст', textStagger: 'Текст', textRange: 'Текст', textPulse: 'Текст', textWiggle: 'Текст', textStep: 'Текст' },
-  layer: { camera: 'Основа', light: 'Основа', environment: 'Основа', text3d: 'Объекты', text2d: 'Объекты', model: 'Объекты', emitter: 'Объекты', media: 'Объекты', solid: 'Объекты', shape: 'Объекты', adjustment: 'Обработка' },
+  layer: { camera: 'Основа', light: 'Основа', environment: 'Основа', text3d: 'Объекты', text2d: 'Объекты', model: 'Объекты', emitter: 'Объекты', media: 'Объекты', solid: 'Объекты', shape: 'Объекты', lightArcs: 'Объекты', adjustment: 'Обработка' },
 };
 export const FX_WORDS: Record<string, string> = {
   glow: 'glow свечение ореол', bloom: 'bloom блум сияние', flash: 'flash вспышка белый', blur: 'blur размытие расфокус', zoomBlur: 'zoom radial радиальное движение',
@@ -30,6 +30,7 @@ export const FX_WORDS: Record<string, string> = {
   curl: 'curl noise турбулентность вихрь шум', attract: 'attract притяжение точка', drag: 'drag сопротивление торможение', overLife: 'life fade затухание размер цвет', render: 'render отрисовка вид точки штрихи',
   reveal: 'reveal появление буквы',
   solid: 'solid плашка заливка цвет фон прямоугольник',
+  lightArcs: 'light arcs streaks neon неон свет полоса дуга кольцо луч импульс',
   camera: 'camera камера', light: 'light свет', environment: 'hdri environment окружение фон', text2d: 'text текст 2d надпись титр типографика шрифт', textStagger: 'stagger буквы слова строки появление уход', textRange: 'range диапазон', textPulse: 'pulse удар бит волна', textWiggle: 'wiggle дрожание', textStep: 'step по одному слово', text3d: 'text текст надпись', model: 'model модель gltf glb', media: 'media медиа фото видео gif картинка изображение', emitter: 'particles частицы эмиттер', adjustment: 'adjustment корректирующий',
 };
 

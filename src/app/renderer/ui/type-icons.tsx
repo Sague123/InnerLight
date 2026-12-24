@@ -9,6 +9,7 @@ export const TYPE_COLOR: Record<string, string> = {
 };
 export const TYPE_NAME: Record<string, string> = {
   camera: 'Камера', light: 'Свет', text3d: '3D-текст', text2d: '2D-текст', emitter: 'Частицы', particleSystem: 'Система частиц', environment: 'Фон', model: 'Модель', adjustment: 'Корректирующий', code: 'Код', media: 'Медиа', solid: 'Плашка', shape: 'Фигура', comp: 'Композиция', null: 'Опора',
+  lightArcs: 'Световые дуги',
 };
 
 /** Линии значков (d атрибута path); для света — по типу источника. */
@@ -26,6 +27,7 @@ export const ICON_PATHS: Record<string, string> = {
   comp: 'M3 5h13v10H3z M8 15v4h13V9h-5',
   null: 'M12 4v16 M4 12h16 M8 8h8v8H8z',
   shape: 'M4 4h9v9H4z M15 11a5 5 0 1 0 .01 0',
+  lightArcs: 'M3 16C7 7 17 7 21 16 M6 20c3-5 9-5 12 0',
   media: 'M4 5h16v14H4z M4 15l5-5 4 4 2-2 5 5 M15.5 8.5a1 1 0 1 0 .01 0',
   // свет
   point: 'M12 8a4 4 0 1 0 .01 0 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9l2.1 2.1 M17 17l2.1 2.1 M4.9 19.1L7 17 M17 7l2.1-2.1',
@@ -49,7 +51,7 @@ export function iconKey(type: string, lightKind?: unknown): string {
 }
 
 export function Icon({ name, color = 'currentColor', size = 16, title }: { name: string; color?: string; size?: number; title?: string }) {
-  const aliases: Record<string, string> = { text3d: 'text', text2d: 'text2d', model: 'object3d', media: 'image', eyeOff: 'eyeoff', point: 'light', spot: 'light', directional: 'light', area: 'light', ambient: 'light', environment: 'image', emitter: 'effects' };
+  const aliases: Record<string, string> = { text3d: 'text', text2d: 'text2d', model: 'object3d', media: 'image', eyeOff: 'eyeoff', point: 'light', spot: 'light', directional: 'light', area: 'light', ambient: 'light', environment: 'image', emitter: 'effects', lightArcs: 'light' };
   return <AppIcon name={aliases[name] ?? name} color={color} size={size} title={title} />;
 }
 
