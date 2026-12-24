@@ -93,7 +93,7 @@ describe('Particle Editor — пространство «Частицы»', () =
     // основной вьюпорт, слои и инспектор не дублируются и не рисуются в фоне
     expect(await mainViewport().count()).toBe(0);
     expect(await page.locator('[data-panel="layers"], [data-panel="inspector"]').count()).toBe(0);
-    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена', 'Частицы']);
+    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена', 'AI Агент', 'Частицы']);
     // раскладка: слева дерево, по центру вьюпорт (самый большой), справа параметры, снизу таймлайн во всю ширину
     const [tree, view, par, tl] = [await box('particle-editor'), await box('particle-view'), await box('particle-params'), await box('particle-timeline')];
     expect(tree.x + tree.width).toBeLessThanOrEqual(view.x + 2);
@@ -321,7 +321,7 @@ describe('Particle Editor — пространство «Частицы»', () =
     await expect.poll(() => M<string>('return m.workspaces.active;')).toBe('Монтаж');
     await expect.poll(() => mainViewport().count()).toBe(1);
     // система закрыта — вкладка «Частицы» уходит из шапки
-    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена']);
+    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена', 'AI Агент']);
     if (gl && mainFrame) {
       // система частиц добавлена в шот — поэтому сравниваем кадр с выключенной системой
       await M(`const s = ${SYSTEM}; m.dispatch([{ type: 'set_layer', shot: 'a', layer: s.id, enabled: false }]);`);

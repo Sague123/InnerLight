@@ -253,7 +253,7 @@ describe('сцена', () => {
     await panel.getByRole('button', { name: 'Закрыть редактор частиц' }).click();
     await expect.poll(() => M<string>(`return m.workspaces.active;`), { timeout: 15000 }).toBe('Сцена');
     await expect.poll(() => panel.count()).toBe(0);
-    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена']);
+    expect(await page.locator('header .tabs button').allTextContents()).toEqual(['Монтаж', 'Сцена', 'AI Агент']);
   });
 
   it('навигация: полёт ПКМ + WASD, фокус, куб осей, сетка; 2 и 4 вьюпорта; пилот камеры с K', async () => {
