@@ -44,6 +44,11 @@ export async function launch(target: Target, projectDir: string, opts: { probe?:
     env,
     timeout: 180000,
   });
+  try { return await prepare(app, target, projectDir, opts, userData, t0); }
+  catch (e) { await app.close().catch(() => {}); throw e; } // иначе брошенное приложение не даёт стенду завершиться
+}
+
+async function prepare(app: ElectronApplication, target: Target, projectDir: string, opts: { probe?: boolean }, userData: string, t0: number): Promise<Session> {
   const session: Session = { app, page: null as never, errors: [], userData, projectDir, launchMs: 0, exportProbe: null };
   const watch = (p: Page) => {
     p.on('pageerror', (e) => session.errors.push(`pageerror: ${e.message}`));
@@ -61,8 +66,9 @@ export async function launch(target: Target, projectDir: string, opts: { probe?:
     g.__gone = [];
     app.on('child-process-gone', (_e, d) => g.__gone.push(`${d.type}: ${d.reason} (код ${d.exitCode})`));
   });
-  if (opts.probe) await app.context().addInitScript(installProbe);
   const page = await mainWindow(app);
+  // только когда главное окно уже есть: окно переноса настроек закрывается само и обрывало бы установку скрипта
+  if (opts.probe) await app.context().addInitScript(installProbe);
   watch(page);
   session.page = page;
   await openProject(page, projectDir);
@@ -87,7 +93,8 @@ async function mainWindow(app: ElectronApplication): Promise<Page> {
     const page = app.windows().find((p) => !p.isClosed() && /\/index\.html$/.test(p.url()));
     if (page) return page;
   }
-  throw new Error('главное окно не открылось');
+  const real = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => `${w.webContents.getURL() || 'пусто'}${w.webContents.isLoading() ? ' (грузится)' : ''}`)).catch((e: Error) => [e.message]);
+  throw new Error(`главное окно не открылось; стенд видит: ${app.windows().map((p) => p.url()).join(', ') || 'ничего'}; в приложении: ${real.join(', ') || 'ничего'}`);
 }
 
 /** Открыть проект тем же путём, что «Открыть проект…», и дождаться редактора. */
