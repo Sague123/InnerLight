@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Store } from '../store.js';
 import { resolveTime, timeContext } from '../time.js';
+import { commandCatalog, validateAgentCommands } from './command-catalog.js';
 
 /** The provider-independent first bridge; all mutations use the existing Store task boundary. */
 export type AgentProvider = 'claude' | 'test';
@@ -19,6 +20,7 @@ export interface BeatTitlesTarget { scene: string; layers: string[]; marker: str
 export class AgentBridge {
   #taskId: string | null = null;
   #closed = false;
+  #checkedBatch: { seq: number; value: string } | null = null;
   readonly #store: Store;
   constructor(readonly provider: AgentProvider, private readonly currentStore: () => Store | null, private readonly view: () => { time: number; composition: string | null; selection: unknown } = () => ({ time: 0, composition: null, selection: null })) {
     const store = currentStore();
@@ -40,8 +42,8 @@ export class AgentBridge {
     return { ok: true as const, seq: this.#store.seq, task: this.#store.task, view: structuredClone(this.view()),
       project: { duration: d.comp.duration, fps: d.comp.fps,
         markers: d.markers.map(({ id, name, time }) => ({ id, name, time })),
-        shots: d.shots.map(({ id, name, layers }) => ({ id, name, layers: layers.map(layerState) })),
-        compositions: d.compositions.map(({ id, name, kind, layers }) => ({ id, name, kind, layers: layers.map(layerState) })) } };
+        shots: d.shots.map(({ id, name, start, end, comp, params, post, layers }) => ({ id, name, start, end, comp, params: structuredClone(params), post: structuredClone(post), layers: layers.map(layerState) })),
+        compositions: d.compositions.map(({ id, name, kind, w, h, fps, duration, layers }) => ({ id, name, kind, w, h, fps, duration, layers: layers.map(layerState) })) } };
   }
   subscribe(listener: (event: { type: string; seq: number }) => void): () => void {
     return this.#store.subscribe((event) => { if (!this.active()) listener({ type: event.type, seq: this.#store.seq }); });
@@ -92,6 +94,26 @@ export class AgentBridge {
     const result = this.#store.check({ author: 'claude', reason: 'Титры по битам', commands: built.commands });
     return result.ok ? { ok: true, seq: result.seq, commandCount: built.commands.length } : result;
   }
+  catalog() { const error = this.active(); return error ?? { ok: true as const, catalog: commandCatalog() }; }
+  commandsDryRun(input: unknown) {
+    this.#checkedBatch = null;
+    const error = this.active(); if (error) return error;
+    if (!this.#taskId) return bad('no_task', 'Нет задачи');
+    const parsed = validateAgentCommands(input); if (!parsed.ok) return parsed;
+    const result = this.#store.check({ author: 'claude', reason: 'Пакет команд', commands: parsed.commands });
+    if (!result.ok) return result;
+    this.#checkedBatch = { seq: result.seq, value: JSON.stringify(parsed.commands) };
+    return { ok: true as const, seq: result.seq, commandCount: parsed.commands.length };
+  }
+  commandsApply(input: unknown, expectedSeq: number) {
+    const error = this.active(); if (error) return error;
+    if (!this.#taskId) return bad('no_task', 'Нет задачи');
+    if (this.#store.seq !== expectedSeq) return bad('conflict', 'Проект изменился: повторите проверку');
+    const parsed = validateAgentCommands(input); if (!parsed.ok) return parsed;
+    if (!this.#checkedBatch || this.#checkedBatch.seq !== expectedSeq || this.#checkedBatch.value !== JSON.stringify(parsed.commands)) return bad('conflict', 'Состав команд изменился: повторите проверку');
+    this.#checkedBatch = null;
+    return this.#store.dispatch({ author: 'claude', reason: 'Пакет команд', commands: parsed.commands });
+  }
   /** Trusted UI only: an uncommitted project snapshot, never an MCP result. */
   preview(settings: unknown, target: BeatTitlesTarget, expectedSeq: number) {
     const error = this.active(); if (error) return error;
@@ -108,6 +130,7 @@ export class AgentBridge {
     return this.#store.dispatch({ author: 'claude', reason: 'Титры по битам', commands: built.commands });
   }
   stop() {
+    this.#checkedBatch = null;
     const error = this.active();
     if ((!error || error.error.code === 'project_changed') && this.#taskId && this.#store.task?.id === this.#taskId) this.#store.endTask();
     this.#closed = true;

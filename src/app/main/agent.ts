@@ -30,6 +30,9 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null) {
     try {
       const endpoint: AgentEndpoint = {
         state: () => call('state', []) as ReturnType<AgentEndpoint['state']>,
+        catalog: () => call('catalog', []) as ReturnType<AgentEndpoint['catalog']>,
+        commandsDryRun: (...args) => call('commandsDryRun', args) as ReturnType<AgentEndpoint['commandsDryRun']>,
+        commandsApply: (...args) => call('commandsApply', args) as ReturnType<AgentEndpoint['commandsApply']>,
         requestAccess: (...args) => call('requestAccess', args) as ReturnType<AgentEndpoint['requestAccess']>,
         dryRun: (...args) => call('dryRun', args) as ReturnType<AgentEndpoint['dryRun']>,
         apply: (...args) => call('apply', args) as ReturnType<AgentEndpoint['apply']>,

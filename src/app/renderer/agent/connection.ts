@@ -16,6 +16,9 @@ export class AgentConnection {
       try {
         switch (method) {
           case 'state': result = this.bridge.state(); break;
+          case 'catalog': result = this.bridge.catalog(); break;
+          case 'commandsDryRun': result = this.bridge.commandsDryRun(args[0]); break;
+          case 'commandsApply': result = this.bridge.commandsApply(args[0], args[1] as number); break;
           case 'requestAccess': result = this.bridge.requestAccess(args[0] as string, args[1] as string); break;
           case 'dryRun': result = this.bridge.dryRun(args[0], args[1] as BeatTitlesTarget); break;
           case 'apply': result = this.bridge.apply(args[0], args[1] as BeatTitlesTarget, args[2] as number); break;

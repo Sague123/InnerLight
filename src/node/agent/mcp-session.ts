@@ -8,10 +8,15 @@ const Envelope = z.object({ settings: BeatTitlesSettings, target: Target }).stri
 const Apply = Envelope.extend({ expectedSeq: z.number().int().nonnegative() }).strict();
 const Request = z.object({ path: z.string().min(1).max(512), reason: z.string().min(1).max(500) }).strict();
 const Empty = z.object({}).strict();
+const Commands = z.object({ commands: z.array(z.unknown()).min(1).max(100) }).strict();
+const ApplyCommands = Commands.extend({ expectedSeq: z.number().int().nonnegative() }).strict();
 const schema = (value: z.ZodType): Record<string, unknown> => z.toJSONSchema(value) as Record<string, unknown>;
 const invalid = () => ({ ok: false as const, error: { code: 'invalid', message: 'Неверные параметры инструмента' } });
 const defs: ToolDef[] = [
   { name: 'get_state', description: 'Текущее состояние открытого проекта и задачи.', inputSchema: schema(Empty) },
+  { name: 'command_catalog', description: 'Версионируемый каталог разрешённых команд и параметров.', inputSchema: schema(Empty) },
+  { name: 'commands_dry_run', description: 'Проверить пакет без изменения проекта.', inputSchema: schema(Commands) },
+  { name: 'commands_apply', description: 'Применить проверенный пакет одной транзакцией.', inputSchema: schema(ApplyCommands) },
   { name: 'request_access', description: 'Попросить пользователя разрешить конкретный путь.', inputSchema: schema(Request) },
   { name: 'beat_titles_dry_run', description: 'Проверить типизированный инструмент без изменения проекта.', inputSchema: schema(Envelope) },
   { name: 'beat_titles_apply', description: 'Одна транзакция, только после проверки с той же версией проекта.', inputSchema: schema(Apply) },
@@ -20,6 +25,9 @@ const result = (value: { ok: boolean }): ToolResult => ({ content: [{ type: 'tex
 type Awaitable<T> = T | Promise<T>;
 export interface AgentEndpoint {
   state(): Awaitable<ReturnType<AgentBridge['state']>>;
+  catalog(): Awaitable<ReturnType<AgentBridge['catalog']>>;
+  commandsDryRun(...args: Parameters<AgentBridge['commandsDryRun']>): Awaitable<ReturnType<AgentBridge['commandsDryRun']>>;
+  commandsApply(...args: Parameters<AgentBridge['commandsApply']>): Awaitable<ReturnType<AgentBridge['commandsApply']>>;
   requestAccess(...args: Parameters<AgentBridge['requestAccess']>): Awaitable<ReturnType<AgentBridge['requestAccess']>>;
   dryRun(...args: Parameters<AgentBridge['dryRun']>): Awaitable<ReturnType<AgentBridge['dryRun']>>;
   apply(...args: Parameters<AgentBridge['apply']>): Awaitable<ReturnType<AgentBridge['apply']>>;
@@ -34,6 +42,15 @@ export class AgentMcpSession {
       if (this.#closed) return result({ ok: false });
       if (name === 'get_state') {
         const p = Empty.safeParse(args); return result(p.success ? await bridge.state() : invalid());
+      }
+      if (name === 'command_catalog') {
+        const p = Empty.safeParse(args); return result(p.success ? await bridge.catalog() : invalid());
+      }
+      if (name === 'commands_dry_run') {
+        const p = Commands.safeParse(args); return result(p.success ? await bridge.commandsDryRun(p.data.commands) : invalid());
+      }
+      if (name === 'commands_apply') {
+        const p = ApplyCommands.safeParse(args); return result(p.success ? await bridge.commandsApply(p.data.commands, p.data.expectedSeq) : invalid());
       }
       if (name === 'request_access') {
         const p = Request.safeParse(args); return result(p.success ? await bridge.requestAccess(p.data.path, p.data.reason) : invalid());
