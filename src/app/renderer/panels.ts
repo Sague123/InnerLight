@@ -4,7 +4,7 @@
  */
 import { PARTICLE_PANELS, PARTICLE_STEPS, PARTICLES_WS, type ParticlePanelKind } from './particles/workspace.js';
 
-export type PanelKind = 'viewport' | 'projectMedia' | 'library' | 'layers' | 'inspector' | 'effects' | 'claude' | 'timeline' | 'sceneTimeline' | 'graph' | ParticlePanelKind;
+export type PanelKind = 'viewport' | 'projectMedia' | 'library' | 'layers' | 'inspector' | 'effects' | 'claude' | 'agentPreview' | 'timeline' | 'sceneTimeline' | 'graph' | ParticlePanelKind;
 export type WorkMode = 'montage' | 'scene';
 /** Где пользователь работал последним — от этого зависят «выделить всё» и инверсия. */
 export type PanelArea = 'layers' | 'clips' | 'keys' | 'viewport';
@@ -26,7 +26,8 @@ export const PANELS: readonly PanelDef[] = [
   { kind: 'layers', title: 'Слои', multi: true, hint: 'Слои шота под плейхедом', area: 'layers' },
   { kind: 'inspector', title: 'Инспектор', multi: true, hint: 'Параметры выбранного объекта' },
   { kind: 'effects', title: 'Эффекты', multi: false, hint: 'Стек эффектов выбранного шота или слоя' },
-  { kind: 'claude', title: 'Claude', multi: false, hint: 'Задачи и ответы Claude' },
+  { kind: 'claude', title: 'AI Агент', multi: false, hint: 'Чат, инструменты и история агента' },
+  { kind: 'agentPreview', title: 'Превью агента', multi: false, hint: 'Отдельный локальный предпросмотр работы агента' },
   { kind: 'timeline', title: 'Монтаж', multi: true, hint: 'Шоты, звук, дорожки, метки', area: 'clips' },
   { kind: 'sceneTimeline', title: 'Ключи сцены', multi: true, hint: 'Слои шота, ключи, поведения', area: 'keys' },
   { kind: 'graph', title: 'Graph editor', multi: false, hint: 'Кривая параметра: значения и ручки ключей', area: 'keys' },
@@ -90,10 +91,21 @@ export interface Workspace {
 export interface WorkspaceState { active: string; items: Workspace[] }
 
 /** «Частицы» — редактор систем частиц (particles/workspace.ts); по горячим клавишам это «Сцена». */
-export const BUILTIN: { name: string; mode: WorkMode }[] = [{ name: 'Монтаж', mode: 'montage' }, { name: 'Сцена', mode: 'scene' }, { name: PARTICLES_WS, mode: 'scene' }];
+export const AI_WORKSPACE = 'AI Агент';
+export const BUILTIN: { name: string; mode: WorkMode }[] = [{ name: 'Монтаж', mode: 'montage' }, { name: 'Сцена', mode: 'scene' }, { name: AI_WORKSPACE, mode: 'montage' }, { name: PARTICLES_WS, mode: 'scene' }];
 
 /** Стандартная раскладка пространства: своя у «Частиц», у остальных — по режиму. */
-export const stepsFor = (w: Pick<Workspace, 'name' | 'mode'>): Step[] => (w.name === PARTICLES_WS ? PARTICLE_STEPS : DEFAULT_STEPS[w.mode]);
+export const AI_STEPS: Step[] = [
+  { id: 'viewport', kind: 'viewport' },
+  { id: 'projectMedia', kind: 'projectMedia', ref: 'viewport', dir: 'left', size: 220, active: true },
+  { id: 'library', kind: 'library', ref: 'projectMedia', dir: 'within' },
+  { id: 'layers', kind: 'layers', ref: 'projectMedia', dir: 'within' },
+  { id: 'inspector', kind: 'inspector', ref: 'projectMedia', dir: 'within' },
+  { id: 'effects', kind: 'effects', ref: 'projectMedia', dir: 'within' },
+  { id: 'timeline', kind: 'timeline', dir: 'below', size: 340 },
+  { id: 'claude', kind: 'claude', dir: 'right', size: 410, active: true },
+];
+export const stepsFor = (w: Pick<Workspace, 'name' | 'mode'>): Step[] => (w.name === PARTICLES_WS ? PARTICLE_STEPS : w.name === AI_WORKSPACE ? AI_STEPS : DEFAULT_STEPS[w.mode]);
 
 export function defaultWorkspaces(): WorkspaceState {
   return { active: 'Монтаж', items: BUILTIN.map((b) => ({ ...b, builtin: true, layout: null })) };

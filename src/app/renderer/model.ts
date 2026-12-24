@@ -45,7 +45,7 @@ import { copyKeys, deleteKeysCommands, KEY_OPERATIONS, keyOperationCommands, typ
 import { clipParams, layerParams } from './key-tree.js';
 import { frameBase64 } from './claude/snapshot.js';
 import { PARTICLES_WS } from './particles/workspace.js';
-import { activeWorkspace, addWorkspace, checkName, normalizeWorkspaces, removeWorkspace, resetActive, withLayout, workspaceForMode, type PanelKind, type WorkMode, type WorkspaceState } from './panels.js';
+import { AI_WORKSPACE, activeWorkspace, addWorkspace, checkName, normalizeWorkspaces, removeWorkspace, resetActive, withLayout, workspaceForMode, type PanelKind, type WorkMode, type WorkspaceState } from './panels.js';
 
 /** Настройки окна (не документ) — в localStorage; там, где его нет, просто по умолчанию. */
 export type ViewKind = 'camera' | 'free' | 'top' | 'side' | 'front';
@@ -557,7 +557,7 @@ export class AppModel {
   /** Раскладка изменилась (перетащили, закрыли, открыли панель) — запомнить в активном пространстве. */
   rememberLayout(layout: unknown) { this.workspaces = withLayout(this.workspaces, layout); this.#saveWorkspaces(); }
   /** comp — композиция, вкладка которой остаётся открытой: система частиц редактируется в своей композиции, а не в главной. */
-  setWorkspace(name: string, comp: string | null = name === PARTICLES_WS ? this.particles?.comp ?? null : null) {
+  setWorkspace(name: string, comp: string | null = name === PARTICLES_WS ? this.particles?.comp ?? null : name === AI_WORKSPACE || this.workspaces.active === AI_WORKSPACE ? this.activeComposition : null) {
     if (this.activeComposition !== comp) {
       this.switchComposition(comp);
       if (name === PARTICLES_WS && this.particles?.comp && this.activeComposition === comp) this.select({ kind: 'layer', shot: this.particles.shot, id: this.particles.layer });
@@ -672,6 +672,7 @@ export class AppModel {
 
   #agentConnection: AgentConnection | null = null;
   #agentPreview: AgentPreview | null = null;
+  agentProposalFrame: { frame: string; label: string } | null = null;
   agentPreview() { return this.#agentPreview ??= new AgentPreview(this); }
   /** Явное действие доверенной панели; не запускает модель. */
   async openAgentConnection(bridge: AgentBridge) {
@@ -998,7 +999,7 @@ export class AppModel {
   }
 
   async close() {
-    this.#agentPreview?.dispose(); this.#agentPreview = null;
+    this.#agentPreview?.dispose(); this.#agentPreview = null; this.agentProposalFrame = null;
     await this.stopAgentConnection();
     this.#clearExactFrame();
     this.pause();

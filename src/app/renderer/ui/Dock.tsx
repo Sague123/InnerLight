@@ -3,7 +3,7 @@ import { DockviewReact, themeDark, type DockviewApi, type DockviewReadyEvent, ty
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppModel, DockHandle } from '../model.js';
 import { activeWorkspace, freeId, stepsFor, kindOf, panelDef, panelTitle, type PanelKind } from '../panels.js';
-import { ClaudePanel } from './ClaudePanel.js';
+import { AgentPanel, AgentPreviewPanel } from './AgentPanel.js';
 import { EffectsPanel, Inspector } from './Inspector.js';
 import { Layers } from './Layers.js';
 import { Library } from './Library.js';
@@ -33,6 +33,7 @@ const NEAR: Record<PanelKind, { near: PanelKind[]; edge: 'left' | 'right' | 'bel
   inspector: { near: ['inspector', 'claude', 'library', 'layers'], edge: 'right' },
   effects: { near: ['inspector', 'claude'], edge: 'right' },
   claude: { near: ['inspector', 'claude'], edge: 'right' },
+  agentPreview: { near: ['claude', 'inspector'], edge: 'right' },
   timeline: { near: ['timeline', 'sceneTimeline'], edge: 'below' },
   sceneTimeline: { near: ['sceneTimeline', 'timeline'], edge: 'below' },
   graph: { near: ['sceneTimeline', 'timeline'], edge: 'below' },
@@ -50,9 +51,9 @@ function Body({ kind, children }: { kind: PanelKind; children: React.ReactNode }
 function ClaudeTab({ model, api }: { model: AppModel; api: IDockviewPanelProps['api'] }) {
   useModel(model);
   const c = model.claude;
-  const title = `Claude${c.pending.length ? ` · ${c.pending.length}` : c.running ? ' ●' : ''}`;
+  const title = `AI Агент${c.pending.length ? ` · ${c.pending.length}` : c.running ? ' ●' : ''}`;
   useEffect(() => { api.setTitle(title); }, [api, title]);
-  return <Body kind="claude"><ClaudePanel model={model} /></Body>;
+  return <Body kind="claude"><AgentPanel model={model} /></Body>;
 }
 
 /**
@@ -123,6 +124,7 @@ export function Dock({ model }: { model: AppModel }) {
       inspector: live(() => <Body kind="inspector"><Inspector model={model} /></Body>),
       effects: live(() => <Body kind="effects"><EffectsPanel model={model} /></Body>),
       claude: (p) => <PanelHost api={p.api}><ClaudeTab model={model} api={p.api} /></PanelHost>,
+      agentPreview: live(() => <Body kind="agentPreview"><AgentPreviewPanel model={model} /></Body>),
       timeline: live(() => <CompositionTimeline model={model} />),
       sceneTimeline: live(() => <CompositionTimeline model={model} scene />),
       graph: live(() => <GraphEditor model={model} />),

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PrefsStore } from '../src/node/prefs.js';
 import {
-  activeWorkspace, addWorkspace, checkName, DEFAULT_STEPS, defaultWorkspaces, freeId, kindOf, normalizeWorkspaces, PANELS, panelId, panelsIn,
+  activeWorkspace, addWorkspace, AI_STEPS, checkName, DEFAULT_STEPS, defaultWorkspaces, freeId, kindOf, normalizeWorkspaces, PANELS, panelId, panelsIn,
   panelTitle, removeWorkspace, resetActive, withLayout, workspaceForMode,
 } from '../src/app/renderer/panels.js';
 
@@ -21,7 +21,7 @@ describe('реестр панелей', () => {
     expect(panelTitle('graph')).toBe('Graph editor');
   });
   it('стандартные раскладки: у каждой есть вьюпорт, шаги ссылаются на уже поставленное, виды известны', () => {
-    for (const steps of Object.values(DEFAULT_STEPS)) {
+    for (const steps of [...Object.values(DEFAULT_STEPS), AI_STEPS]) {
       const seen = new Set<string>();
       for (const s of steps) {
         expect(kindOf(s.id), s.id).toBe(s.kind);
@@ -40,12 +40,12 @@ describe('реестр панелей', () => {
 
 describe('рабочие пространства', () => {
   it('по умолчанию — «Монтаж» и «Сцена»; мусор из настроек не ломает, встроенные возвращаются', () => {
-    expect(defaultWorkspaces().items.map((w) => w.name)).toEqual(['Монтаж', 'Сцена', 'Частицы']);
+    expect(defaultWorkspaces().items.map((w) => w.name)).toEqual(['Монтаж', 'Сцена', 'AI Агент', 'Частицы']);
     expect(normalizeWorkspaces(null)).toEqual(defaultWorkspaces());
     const s = normalizeWorkspaces({ active: 'нет', items: [{ name: 'Свой', mode: 'scene', layout: { panels: {} } }, { name: 'Свой' }, 5, { name: '' }] });
-    expect(s.items.map((w) => w.name)).toEqual(['Монтаж', 'Сцена', 'Частицы', 'Свой']);
+    expect(s.items.map((w) => w.name)).toEqual(['Монтаж', 'Сцена', 'AI Агент', 'Частицы', 'Свой']);
     expect(s.active).toBe('Монтаж');
-    expect(s.items[3]).toMatchObject({ mode: 'scene', builtin: false });
+    expect(s.items[4]).toMatchObject({ mode: 'scene', builtin: false });
     // встроенное имя нельзя «переделать» в чужой режим
     expect(normalizeWorkspaces({ items: [{ name: 'Сцена', mode: 'montage' }] }).items.find((w) => w.name === 'Сцена')!.mode).toBe('scene');
   });
@@ -71,7 +71,7 @@ describe('рабочие пространства', () => {
     expect(removeWorkspace(s, 'Сцена')).toBe(s); // встроенные не удаляются
     const r = removeWorkspace(s, 'Мой монитор');
     expect(r.active).toBe('Сцена');
-    expect(r.items.map((w) => w.name)).toEqual(['Монтаж', 'Сцена', 'Частицы']);
+    expect(r.items.map((w) => w.name)).toEqual(['Монтаж', 'Сцена', 'AI Агент', 'Частицы']);
   });
 });
 

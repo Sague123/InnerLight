@@ -9,6 +9,7 @@ export function ClaudePanel({ model }: { model: AppModel }) {
   const c = model.claude;
   const [draft, setDraft] = useState('');
   const [setup, setSetup] = useState(false);
+  const [previewStatus, setPreviewStatus] = useState('');
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!c.status) void c.refresh(); }, [c]);
   useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [c.messages.length]);
@@ -17,13 +18,24 @@ export function ClaudePanel({ model }: { model: AppModel }) {
   const selPath = model.activeComposition ? null : sel?.kind === 'layer' ? `shots/${sel.shot}/layers/${sel.id}` : sel?.kind === 'shot' ? `shots/${sel.id}` : null;
   const touched = store.touchedBy('claude');
   const send = () => { const t = draft.trim(); if (!t) return; setDraft(''); void c.send(t); };
+  const previewSuggestion = async (id: string, label: string) => {
+    const current = model.store;
+    if (!current) return;
+    const proposal = current.previewSuggestion(id);
+    if (!proposal.ok) { setPreviewStatus(proposal.error.message); return; }
+    setPreviewStatus('Строю локальный просмотр…');
+    const frame = await model.agentPreview().request(model.time, 480, proposal.doc);
+    if (model.store !== current || current.seq !== proposal.seq || !current.suggestions.some((s) => s.id === id)) { setPreviewStatus('Проект изменился: повторите просмотр.'); return; }
+    if (frame.status === 'ready') { model.agentProposalFrame = { frame: frame.frame, label }; model.changed(); setPreviewStatus('Вариант показан. Проект не изменён.'); }
+    else setPreviewStatus(frame.status === 'error' ? frame.message : 'Просмотр отменён.');
+  };
   return (
     <div className="claude">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <h3 style={{ margin: 0 }}>Claude</h3>
         <span className="row">
           {c.status && <span className={`small ${c.status.found ? 'quiet' : 'err'}`} title={c.status.path}>{c.status.found ? c.status.version?.replace(' (Claude Code)', '') : 'не найден'}</span>}
-          <button className="ghost small" aria-label="Настройки Claude" onClick={() => setSetup(!setup)}>⚙</button>
+          <button className="ghost small" aria-label="Настройки Claude" onClick={() => setSetup(!setup)}><ControlIcon name="settings" /></button>
           <button className="ghost small" disabled={c.running} title="Новый разговор: Claude забудет прошлые сообщения" onClick={() => c.newChat()}>Новый</button>
         </span>
       </div>
@@ -60,14 +72,15 @@ export function ClaudePanel({ model }: { model: AppModel }) {
         <div className="section">
           <div className="label">Предложения Claude</div>
           {store.suggestions.map((s) => (
-            <div key={s.id} className="request">
+            <div key={s.id} className="request agent-suggestion">
               <div className="small">{s.text}</div>
               <div className="row" style={{ marginTop: 6 }}>
-                {s.commands?.length ? <button className="primary small" onClick={() => { const r = store.applySuggestion(s.id); if (!r.ok) model.toast(r.error.message, 'error'); }}>Применить</button> : null}
-                <button className="small" onClick={() => store.dismissSuggestion(s.id)}>Убрать</button>
+                {s.commands?.length ? <><button className="small" onClick={() => void previewSuggestion(s.id, s.text)}>Показать</button><button className="primary small" onClick={() => { const r = store.applySuggestion(s.id); if (!r.ok) model.toast(r.error.message, 'error'); }}>Применить</button></> : null}
+                <button className="small" onClick={() => { store.dismissSuggestion(s.id); model.agentProposalFrame = null; model.changed(); }}>Отклонить</button>
               </div>
             </div>
           ))}
+          {previewStatus && <p className="quiet small" role="status">{previewStatus}</p>}
         </div>
       )}
 
@@ -75,7 +88,7 @@ export function ClaudePanel({ model }: { model: AppModel }) {
         <textarea aria-label="Задача для Claude" placeholder="Что сделать? (Ctrl/Cmd+Enter — отправить)" rows={3} value={draft} disabled={c.running}
           onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(); }} />
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <button className="ghost small" disabled={!touched.size || c.running} title="Убрать все правки Claude; твои правки после него остаются" onClick={() => { const r = store.revertAllBy('claude'); if (!r.ok) model.toast(r.error.message, 'error'); else model.toast(`Откатил правки Claude${r.kept.length ? `; оставил места, которые ты менял после: ${r.kept.length}` : ''}`); }}>↺ Откатить всё от Claude</button>
+          <button className="ghost small" disabled={!touched.size || c.running} title="Убрать все правки Claude; твои правки после него остаются" onClick={() => { const r = store.revertAllBy('claude'); if (!r.ok) model.toast(r.error.message, 'error'); else model.toast(`Откатил правки Claude${r.kept.length ? `; оставил места, которые ты менял после: ${r.kept.length}` : ''}`); }}><ControlIcon name="undo" /> Откатить всё от Claude</button>
           {c.running ? <button onClick={() => c.stop()}>Стоп</button> : <button className="primary" disabled={!draft.trim()} onClick={send}>Отправить</button>}
         </div>
       </div>
