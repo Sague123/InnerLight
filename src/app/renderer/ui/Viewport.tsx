@@ -58,35 +58,12 @@ function gizmoParam(model: AppModel, doc: ProjectDoc, view: ViewKind): { path: s
   return { path: `${base}/position`, kind: 'position' };
 }
 
-/** Вьюпорты: один в «Монтаже», 1 / 2 / 4 в «Сцене». Панель видов действует на активный (обведён). */
+/** Вьюпорты: один в «Монтаже», 1 / 2 / 4 в «Сцене». Ряд управления — в шапке панели (ViewportBar), действует на активный (обведён). */
 export function Viewport({ model }: { model: AppModel }) {
   useModel(model);
-  const scene = model.mode === 'scene';
-  const n = scene ? model.paneLayout : 1;
-  const active = model.panes[model.activePane];
+  const n = model.mode === 'scene' ? model.paneLayout : 1;
   return (
     <div className="viewport-wrap" data-area="viewport">
-      {scene && (
-        <div className="viewbar" role="toolbar" aria-label="Вид">
-          <span className="layouts" role="group" aria-label="Раскладка вьюпортов">
-            {([1, 2, 4] as const).map((k) => <button key={k} className={model.paneLayout === k ? 'on' : ''} aria-label={`Вьюпортов: ${k}`} title={`Вьюпортов: ${k} · Alt+${k}`} onClick={() => model.setPaneLayout(k)}>{k === 1 ? '▢' : k === 2 ? '◫' : '⊞'}</button>)}
-          </span>
-          <span className="sep" />
-          {VIEWS.map(([v, label, key]) => <button key={v} className={active?.view === v ? 'on' : ''} title={`${label} · ${key}`} onClick={() => model.setView(v)}>{label}</button>)}
-          <span className="sep" />
-          <button className={model.gizmo === 'translate' ? 'on' : ''} title="Перемещение · W" onClick={() => { model.gizmo = 'translate'; model.changed(); }}>Перемещение</button>
-          <button className={model.gizmo === 'rotate' ? 'on' : ''} title="Поворот (у света и камеры — цель) · E" onClick={() => { model.gizmo = 'rotate'; model.changed(); }}>Поворот</button>
-          <span className="sep" />
-          <button className={model.pilotPane !== null ? 'on' : ''} disabled={active?.view !== 'free' && model.pilotPane === null}
-            title="Пилот: лететь камерой шота в свободном виде (ПКМ + WASD), K — ключ позиции и цели в этом кадре"
-            onClick={() => { model.pilotPane = model.pilotPane === null ? model.activePane : null; model.changed(); }}>Пилот</button>
-          <button className={model.pathEdit ? 'on' : ''} title="Правка пути · P: ключи позиции выделенного объекта и их ручки тянутся прямо во вьюпорте (Alt — разорвать ручки)"
-            onClick={() => { model.pathEdit = !model.pathEdit; model.pathPick = null; model.changed(); }}>Путь</button>
-          <button className={model.showGrid ? 'on' : ''} title="Сетка координат в свободных видах" onClick={() => model.toggleGrid()}>Сетка</button>
-          <button className={model.safeZones ? 'on' : ''} onClick={() => { model.safeZones = !model.safeZones; model.changed(); }}>Safe zones</button>
-          {model.solo.size > 0 && <button className="on" onClick={() => { model.solo = new Set(); model.changed(); }}>Solo · {model.solo.size} <Icon name="close" /></button>}
-        </div>
-      )}
       <div className={`panes panes-${n}`}>
         {Array.from({ length: n }, (_, i) => <ViewPane key={`${n}:${i}`} model={model} index={i} multi={n > 1} />)}
       </div>
@@ -807,7 +784,8 @@ function ViewPane({ model, index, multi }: { model: AppModel; index: number; mul
       }}>
       <canvas ref={canvas} data-testid={primary ? 'viewport' : `viewport-${index}`} />
       {primary && <canvas ref={cached} className="cached" aria-hidden style={{ visibility: 'hidden' }} />}
-      {((scene && view !== 'camera') || multi) && <span className="hud">{[scene && (view !== 'camera' || multi) ? viewName : '', model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}
+      {/* подпись вида — только когда вьюпортов несколько: у одного вид и пилот видны в шапке панели */}
+      {multi && <span className="hud">{[viewName, model.pilotPane === index && view === 'free' ? 'пилот камеры' : ''].filter(Boolean).join(' · ')}</span>}
       <div className="view-actions">
         {primary && ti && model.mode !== 'scene' && (
           <button className={`mb-badge ${exactShown ? 'ok' : 'warn'}`} disabled={model.exactBusy || exactShown} onClick={() => void model.renderExact()}

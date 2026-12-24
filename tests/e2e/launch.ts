@@ -61,3 +61,9 @@ export async function runAction(page: Page, label: string) {
   // в имени пункта палитры ещё и подсказка (клавиша или группа), поэтому ищем по точному названию внутри
   await page.getByRole('option').filter({ has: page.getByText(label, { exact: true }) }).click();
 }
+
+/** Раскладка вьюпортов «Сцены»: кнопка в шапке панели «Вьюпорт» → пункт «Вьюпортов: N». */
+export async function pickLayout(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Раскладка вьюпортов' }).click();
+  await page.getByRole('menuitemradio', { name }).click();
+}

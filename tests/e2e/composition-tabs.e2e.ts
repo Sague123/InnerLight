@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { Store } from '../../src/core/store.js';
 import { createProject } from '../../src/core/defaults.js';
 import { saveProject } from '../../src/node/project-file.js';
-import { launch, out } from './launch.js';
+import { launch, out, pickLayout } from './launch.js';
 
 it('открывает 3D-сцену, локальные ключи и возвращает состояние главной',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'inner-tabs-'));
@@ -44,13 +44,13 @@ it('открывает 3D-сцену, локальные ключи и возв�
   expect(await page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.id==='title').params.scale.keys[0].time.s")).toBeGreaterThan(1);
   await page.getByRole('button',{name:'Отменить',exact:true}).click();
   expect(await page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.id==='title').params.scale.keys[0].time.s")).toBe(1);
-  await page.getByRole('button',{name:'Вьюпортов: 2'}).click();
+  await pickLayout(page, 'Вьюпортов: 2');
   expect(await page.locator('.panes-2').count()).toBe(1);
-  await page.getByRole('button',{name:'Вьюпортов: 4'}).click();
+  await pickLayout(page, 'Вьюпортов: 4');
   expect(await page.locator('.panes-4').count()).toBe(1);
-  await page.getByRole('button',{name:'Вьюпортов: 1'}).click();
+  await pickLayout(page, 'Вьюпортов: 1');
   expect(await page.locator('.panes-1').count()).toBe(1);
-  await page.getByRole('button',{name:'Вьюпортов: 2'}).click();
+  await pickLayout(page, 'Вьюпортов: 2');
   await page.screenshot({path:path.join(out,'composition-tabs','scene.png')});
   await page.locator('.timeline.scene [aria-label="Линейка времени"]').click({position:{x:180,y:10}});
   expect(await page.evaluate('window.__innerlight.time')).toBe(2);

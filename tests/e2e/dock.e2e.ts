@@ -157,9 +157,11 @@ describe('панели и рабочие пространства', () => {
     // Mod+\ — только вьюпорт, ещё раз — всё как было
     const before = await panels();
     await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+\\`);
-    await until(`m.dock.ids().length === 1`);
+    await until(`m.dock.focused()`);
+    expect(await tab('Инспектор').isVisible()).toBe(false);
     await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+\\`);
-    await until(`m.dock.ids().length === ${before.length}`);
+    await until(`!m.dock.focused()`);
+    expect(await tab('Инспектор').isVisible()).toBe(true);
     expect(await panels()).toEqual(before);
   });
 });
