@@ -33,6 +33,11 @@ describe('agent bridge foundation', () => {
     const dry = bridge.dryRun(settings, target);
     expect(dry.ok).toBe(true);
     if (!dry.ok) return;
+    const preview = bridge.preview(settings, target, dry.seq);
+    expect(preview.ok).toBe(true);
+    if (preview.ok) expect(preview.doc.shots[0]!.layers.find(l => l.id === 't1')!.params.opacity!.keys).toHaveLength(3);
+    expect(s.doc).toEqual(before);
+    expect(s.seq).toBe(dry.seq);
     expect(bridge.apply(settings, target, dry.seq).ok).toBe(true);
     expect(s.doc.shots[0]!.layers.find(l => l.id === 't1')!.params.opacity!.keys).toHaveLength(3);
     expect(s.undo().ok).toBe(true);

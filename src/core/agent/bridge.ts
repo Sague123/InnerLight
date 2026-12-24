@@ -92,6 +92,14 @@ export class AgentBridge {
     const result = this.#store.check({ author: 'claude', reason: 'Титры по битам', commands: built.commands });
     return result.ok ? { ok: true, seq: result.seq, commandCount: built.commands.length } : result;
   }
+  /** Trusted UI only: an uncommitted project snapshot, never an MCP result. */
+  preview(settings: unknown, target: BeatTitlesTarget, expectedSeq: number) {
+    const error = this.active(); if (error) return error;
+    if (!this.#taskId) return bad('no_task', 'Нет задачи');
+    if (this.#store.seq !== expectedSeq) return bad('conflict', 'Проект изменился: повторите проверку');
+    const built = this.build(settings, target); if (!built.ok) return built;
+    return this.#store.preview({ author: 'claude', reason: 'Титры по битам', commands: built.commands });
+  }
   apply(settings: unknown, target: BeatTitlesTarget, expectedSeq: number): BridgeResult<{ txId: string }> {
     const error = this.active(); if (error) return error;
     if (!this.#taskId) return bad('no_task', 'Нет задачи');

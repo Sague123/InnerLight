@@ -5,6 +5,7 @@ import { FrameRenderer, prepareSamples } from '../render/frame-renderer.js';
 import { MediaTextures } from '../render/media.js';
 import { textFonts } from '../render/text-fonts.js';
 import type { AppModel } from '../model.js';
+import type { ProjectDoc } from '../../../core/schema.js';
 
 /** Local renderer, independent of the user's viewport and playhead; never uploads frames. */
 export class AgentPreview {
@@ -12,7 +13,7 @@ export class AgentPreview {
   #canvas: HTMLCanvasElement | null = null;
   #watch: ContextWatch | null = null;
   #media: MediaTextures | null = null;
-  #request = { time: 0, width: 480 };
+  #request: { time: number; width: number; doc?: ProjectDoc } = { time: 0, width: 480 };
   #busy = false;
   #disposed = false;
   #lastRender = 0;
@@ -20,10 +21,10 @@ export class AgentPreview {
   constructor(private readonly model: AppModel) {
     this.#queue = new LocalPreview(() => model.store, (signal) => this.#render(signal));
   }
-  request(time: number, width = 480) {
+  request(time: number, width = 480, proposedDoc?: ProjectDoc) {
     if (this.#disposed) throw new Error('Предпросмотр закрыт');
     if (!Number.isFinite(time) || !Number.isFinite(width)) throw new Error('Неверные параметры кадра');
-    this.#request = { time, width: Math.max(160, Math.min(768, Math.round(width / 2) * 2)) };
+    this.#request = { time, width: Math.max(160, Math.min(768, Math.round(width / 2) * 2)), ...(proposedDoc ? { doc: proposedDoc } : {}) };
     return this.#queue.request();
   }
   cancel() { this.#queue.cancel(); }
@@ -33,7 +34,7 @@ export class AgentPreview {
     this.#renderer = null; this.#canvas = null; this.#watch = null; this.#media = null;
   }
   async #render(signal: AbortSignal): Promise<string> {
-    const doc = this.model.doc, dir = this.model.project?.dir;
+    const doc = this.#request.doc ?? this.model.doc, dir = this.model.project?.dir;
     if (!doc || !dir) throw new Error('Проект не открыт');
     const { time, width } = this.#request;
     const height = Math.max(2, Math.round((width * doc.comp.h / doc.comp.w) / 2) * 2);

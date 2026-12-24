@@ -352,14 +352,20 @@ export class Store {
 
   /** Проверка той же транзакции и тех же разрешений без изменения документа и истории. */
   check(tx: Tx): Result<{ seq: number }> {
+    const r = this.preview(tx);
+    return r.ok ? { ok: true, seq: r.seq } : r;
+  }
+
+  /** Локальный проверенный снимок для предпросмотра; не сохраняет изменения и не добавляет историю. */
+  preview(tx: Tx): Result<{ seq: number; doc: ProjectDoc }> {
     try {
       let grants: string[] | null = null;
       if (tx.author === 'claude') {
         if (!this.#task) throw new CommandError('no_task', 'агент меняет проект только в рамках задачи');
         grants = this.#task.grants;
       }
-      this.#run(tx, grants);
-      return { ok: true, seq: this.#seq };
+      const r = this.#run(tx, grants);
+      return { ok: true, seq: this.#seq, doc: r.draft };
     } catch (e) { return fail(e); }
   }
 
