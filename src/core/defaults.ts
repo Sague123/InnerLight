@@ -8,7 +8,7 @@ export function defaultParams(kind: NodeKind, type: string, overrides: Record<st
   const spec = getSpec(kind, type);
   if (!spec) throw new Error(`неизвестный тип ${kind}:${type}`);
   const out: Record<string, ParamT> = {};
-  for (const [name, p] of Object.entries(spec.params)) out[name] = makeParam(p.default as ValueT);
+  for (const [name, p] of Object.entries(spec.params)) if (!p.sparse) out[name] = makeParam(p.default as ValueT);
   for (const [name, v] of Object.entries(overrides)) out[name] = makeParam(v);
   return out;
 }

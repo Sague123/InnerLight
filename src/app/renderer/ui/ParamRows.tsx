@@ -8,7 +8,9 @@ import { getSpec, isAnimatable, type NodeKind, type ParamSpec } from '../../../c
 import type { BehaviorT, ParamT, ProjectDoc, ValueT } from '../../../core/schema.js';
 import { resolveTime, timeContext } from '../../../core/time.js';
 import { addKeyCommand, applyPending, comps, deleteKeysCommands, editOneKey, moveKeysCommands, shiftBy, type KeyRef } from '../keys-edit.js';
-import { axisTicks, clock, editVec, fmt, fromShown, linkedByDefault, norm, scrubValue, shownStep, toShown, unitOf } from '../inspector-math.js';
+import { axisTicks, clock, editVec, fmt, fromShown, hexOf, linkedByDefault, norm, parseColor, rgbOf, scrubValue, shownStep, toShown, unitOf } from '../inspector-math.js';
+import { particleTextSource } from '../../../core/particles.js';
+import './scene-tools.css';
 import type { AppModel } from '../model.js';
 import { paramRef } from '../params.js';
 import { formatTime, shotSpans, snapTime, valueRange } from '../timeline-math.js';
@@ -137,6 +139,32 @@ function WorkSlider({ spec, value, label, onCommit, onPreview, onEnd }: { spec: 
     onPointerCancel={() => { dragging.current = false; setDrag(null); onEnd?.(); }} />;
 }
 
+/** Открыты ли поля R G B — привычка человека, а не часть проекта: следующий цвет открывается так же. */
+let rgbOpen = false;
+
+/** Цвет: образец, точный HEX (принимает и «r, g, b») и по кнопке — три поля R G B. В документ уходит тот же #RRGGBB. */
+function ColorField({ label, value, onCommit }: { label: string; value: string; onCommit: (v: ValueT) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [rgb, setRgb] = useState(rgbOpen);
+  const hex = value.toUpperCase();
+  const put = (next: string) => { if (next !== hex) onCommit(next); };
+  const commit = () => { const next = draft === null ? null : parseColor(draft); setDraft(null); if (next) put(next); };
+  return (
+    <span className="cf">
+      <input type="color" aria-label={label} defaultValue={value} key={value} onBlur={(e) => put(e.target.value.toUpperCase())} />
+      <input type="text" className="cf-hex" aria-label={`HEX: ${label}`} title={`HEX или R, G, B · сейчас ${rgbOf(hex).join(', ')}`} spellCheck={false}
+        aria-invalid={draft !== null && parseColor(draft) === null} value={draft ?? hex}
+        onFocus={(e) => e.target.select()} onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+        onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') commit(); if (e.key === 'Escape') setDraft(null); }} />
+      <button type="button" className="cf-mode" aria-label={`RGB: ${label}`} aria-expanded={rgb} title="Поля R G B (0–255)" onClick={() => { rgbOpen = !rgb; setRgb(!rgb); }}>RGB</button>
+      {rgb && <span className="cf-rgb">{rgbOf(hex).map((x, i) => (
+        <NumField key={i} label={`${'RGB'[i]}: ${label}`} prefix={'RGB'[i]!} value={x} step={1} min={0} max={255}
+          onCommit={(v) => put(hexOf(rgbOf(hex).map((c, j) => (j === i ? v : c))))} />
+      ))}</span>}
+    </span>
+  );
+}
+
 export function ValueEditor({ spec, value, onCommit, onPreview, onEnd, label, link, xyOnly = false }: {
   spec: ParamSpec; value: ValueT; onCommit: (v: ValueT) => void; label: string; onPreview?: (v: ValueT) => void; onEnd?: () => void; link?: LinkState; xyOnly?: boolean;
 }) {
@@ -159,7 +187,7 @@ export function ValueEditor({ spec, value, onCommit, onPreview, onEnd, label, li
         </div>
       );
     }
-    case 'color': return <input type="color" aria-label={label} defaultValue={String(value)} key={String(value)} onBlur={(e) => e.target.value.toUpperCase() !== String(value).toUpperCase() && onCommit(e.target.value.toUpperCase())} />;
+    case 'color': return <ColorField label={label} value={String(value)} onCommit={onCommit} />;
     case 'bool': return <input type="checkbox" aria-label={label} checked={value === true} onChange={(e) => onCommit(e.target.checked)} />;
     case 'enum': return <select aria-label={label} value={String(value)} onChange={(e) => onCommit(e.target.value)}>{(spec.options ?? []).map((o) => <option key={o} value={o}>{spec.optionLabels?.[o] ?? OPTION_LABEL[o] ?? o}</option>)}</select>;
     case 'text': return spec.multiline ? <TextArea label={label} value={String(value)} onCommit={onCommit} {...(onPreview ? { onPreview } : {})} /> : <Text label={label} value={String(value)} onCommit={onCommit} />;
@@ -216,6 +244,28 @@ function Eyedropper({ model, path, label }: { model: AppModel; path: string; lab
   );
 }
 
+/**
+ * Слой-источник формы частиц «Текст»: текстовые слои той же сцены по именам, в документ пишется id.
+ * Старые значения (id или имя, пустое — первый текст) читаются так же, как в симуляции (particleTextSource).
+ */
+function TextSourcePick({ model, path, spec, value }: { model: AppModel; path: string; spec: ParamSpec; value: string }) {
+  const all = paramRef(model.doc!, path)?.shot.layers ?? [];
+  const texts = all.filter((l) => l.type === 'text3d' || l.type === 'text2d');
+  const source = particleTextSource(all, value), auto = particleTextSource(all, '');
+  const ok = !!source && texts.includes(source);
+  const twin = (name: string) => texts.filter((l) => l.name === name).length > 1;
+  return (
+    <div className="layer-pick text-source">
+      <select aria-label={spec.label} title={spec.hint} value={value === '' ? '' : ok ? source.id : value} onChange={(e) => model.commitParam(path, e.target.value, spec.label)}>
+        <option value="">{auto ? `Авто: ${auto.name}` : 'Авто — текста нет'}</option>
+        {value !== '' && !ok && <option value={value}>{source ? `${source.name} — не текст` : `«${value}» — нет такого слоя`}</option>}
+        {texts.map((l) => <option key={l.id} value={l.id}>{l.name}{l.type === 'text2d' ? ' · 2D' : ' · 3D'}{twin(l.name) ? ` (${l.id})` : ''}{l.enabled ? '' : ' (выключен)'}</option>)}
+      </select>
+      {!ok && <div className="quiet small" role="status">Нет текстового слоя-источника — частицы рождаются в точке эмиттера.</div>}
+    </div>
+  );
+}
+
 /** Выбор слоя-источника для эффекта со вторым входом (контракт — src/core/second-input.ts): слои той же сцены, кроме владельца; причину отказа видно сразу. */
 function LayerPick({ model, path, spec, value }: { model: AppModel; path: string; spec: ParamSpec; value: string }) {
   const doc = model.doc!;
@@ -268,7 +318,9 @@ export function ParamRow({ model, path, name, spec, param }: { model: AppModel; 
         </span>
         <div className="pv">
           {spec.pick === 'viewport' && <Eyedropper model={model} path={path} label={spec.label} />}
-          {spec.ref === 'layer'
+          {spec.ref === 'textLayer'
+            ? <TextSourcePick model={model} path={path} spec={spec} value={String(shown)} />
+            : spec.ref === 'layer'
             ? <LayerPick model={model} path={path} spec={spec} value={String(shown)} />
             : spec.ref === 'font' ? <FontPick model={model} value={String(shown)} label={spec.label} onPick={(id) => model.commitParam(path, id, spec.label)} />
             : <ValueEditor spec={spec} value={shown} label={spec.label} xyOnly={path.endsWith('/position') && path.startsWith('compositions/') && model.doc!.compositions.some(c => c.id === model.activeComposition && c.kind === '2d')} {...(link ? { link } : {})}

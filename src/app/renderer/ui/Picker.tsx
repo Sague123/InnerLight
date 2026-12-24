@@ -5,7 +5,7 @@ import { listSpecs, type NodeKind } from '../../../core/registry.js';
 import { tileMatches } from './Library.js';
 import { allWindows, winOf } from '../host-windows.js';
 
-export interface PickItem { value: string; label: string; group: string; note?: string; words?: string }
+export interface PickItem { value: string; label: string; group: string; note?: string; words?: string; /** Значок и короткая подпись: такие группы рисуются плиткой. */ glyph?: string; short?: string }
 
 /** Категории эффектов берём из единого реестра типов. */
 export const FX_CATEGORY: Record<string, string> = Object.fromEntries(listSpecs('effect').map((s) => [s.type, s.fx!.category]));
@@ -41,12 +41,14 @@ export function itemsOf(kinds: readonly NodeKind[], filter: (type: string) => bo
  * Кнопка «+ …» с выпадающим списком: поиск сверху, разбивка по категориям, стрелки и Enter.
  * Заменяет длинные select'ы эффектов, модулей и слоёв.
  */
-export function Picker({ label, text, items, onPick, className, align, footer }: {
+export function Picker({ label, text, items, onPick, className, align, footer, height = 360 }: {
   label: string; text: string; items: PickItem[]; onPick: (value: string) => void;
   /** Классы кнопки (например, `primary small`). */
   className?: string;
   /** `right` — панель правым краем у кнопки (кнопка у правого края панели). */
   align?: 'right';
+  /** Наибольшая высота списка, px (длинные списки — выше стандартных 360). */
+  height?: number;
   /** Строка внизу панели (например, «Превью и пресеты…»); получает функцию закрытия. */
   footer?: (close: () => void) => React.ReactNode;
 }) {
@@ -63,7 +65,7 @@ export function Picker({ label, text, items, onPick, className, align, footer }:
     const left = Math.max(8, Math.min(align === 'right' ? r.right - 250 : r.left, innerWidth - 258));
     // высота — не больше свободного места: иначе нижняя строка списка («Превью и пресеты…») уезжает за край окна
     const below = innerHeight - r.bottom - 12, above = r.top - 12;
-    setPos(below >= 360 || below >= above ? { left, top: r.bottom + 4, maxHeight: Math.min(360, below) } : { left, bottom: innerHeight - r.top + 4, maxHeight: Math.min(360, above) });
+    setPos(below >= height || below >= above ? { left, top: r.bottom + 4, maxHeight: Math.min(height, below) } : { left, bottom: innerHeight - r.top + 4, maxHeight: Math.min(height, above) });
     setOpen(!open); setHi(0);
   };
   useEffect(() => {
@@ -91,19 +93,25 @@ export function Picker({ label, text, items, onPick, className, align, footer }:
             }} />
           <div className="picker-list" role="listbox" aria-label={label}>
             {!ordered.length && <div className="quiet small" style={{ padding: 8 }}>Ничего не нашлось</div>}
-            {groups.map((g) => (
-              <div key={g}>
-                {groups.length > 1 && <div className="label">{g}</div>}
-                {shown.filter((i) => i.group === g).map((i) => {
-                  const n = ordered.indexOf(i);
-                  return (
-                    <button key={i.value} data-value={i.value} role="option" aria-selected={n === hi} className={n === hi ? 'hi' : ''} onMouseEnter={() => setHi(n)} onClick={() => pick(i.value)}>
-                      {i.label}{i.note && <span className="quiet small"> · {i.note}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
+            {groups.map((g) => {
+              const of = shown.filter((i) => i.group === g), tiles = of.every((i) => i.glyph);
+              return (
+                <div key={g}>
+                  {groups.length > 1 && <div className="label">{g}</div>}
+                  <div className={tiles ? 'pick-tiles' : undefined}>
+                    {of.map((i) => {
+                      const n = ordered.indexOf(i);
+                      return (
+                        <button key={i.value} data-value={i.value} role="option" aria-selected={n === hi} className={n === hi ? 'hi' : ''} onMouseEnter={() => setHi(n)} onClick={() => pick(i.value)}
+                          {...(tiles ? { 'aria-label': i.label, title: i.label } : {})}>
+                          {tiles ? <><b aria-hidden="true">{i.glyph}</b><span>{i.short ?? i.label}</span></> : <>{i.label}{i.note && <span className="quiet small"> · {i.note}</span>}</>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           </div>
           {footer && <div className="picker-foot">{footer(() => setOpen(false))}</div>}
         </div>,

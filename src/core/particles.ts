@@ -131,6 +131,15 @@ function chainSig(doc: ProjectDoc, sceneId: string): unknown[] {
   return out;
 }
 
+/**
+ * Слой-источник формы «Текст» по значению параметра source: id, иначе имя; пустое — первый текстовый слой сцены
+ * (сначала 3D). Общий разбор для симуляции и инспектора.
+ */
+export function particleTextSource<L extends { id: string; name: string; type: string }>(layers: readonly L[], name: string): L | undefined {
+  if (!name) return layers.find((l) => l.type === 'text3d') ?? layers.find((l) => l.type === 'text2d');
+  return layers.find((l) => l.id === name) ?? layers.find((l) => l.name === name);
+}
+
 export class ParticleSim {
   #entries = new Map<string, Entry>();
 
@@ -190,7 +199,7 @@ export class ParticleSim {
     const shape = layer.stack.find((i) => i.enabled && i.type === 'shape');
     const name = shape?.params.source?.value;
     if (shape?.params.kind?.value !== 'text' || typeof name !== 'string') return undefined;
-    return layers.find((l) => l.id === name) ?? layers.find((l) => l.name === name) ?? (name ? undefined : layers.find((l) => l.type === 'text3d') ?? layers.find((l) => l.type === 'text2d'));
+    return particleTextSource(layers, name);
   }
 
   #initial(doc: ProjectDoc, layer: LayerT, maxN: number): ParticleState {
@@ -248,6 +257,7 @@ export class ParticleSim {
       const speed = num(ip.speed, 1), speedVar = num(ip.speedVar, 0.5), spread = (num(ip.spread, 30) * Math.PI) / 180;
       const dir0 = vec(ip.direction, [0, 1, 0]);
       const color = hex(ip.color, '#FF9F43');
+      const tangent = num(ip.tangent, 0);
       const epos = vec(L.position, [0, 0, 0]), erot = vec(L.rotation, [0, 0, 0]);
       const kind = String(sp.kind ?? 'point'), ssize = vec(sp.size, [1, 1, 1]);
       // форма «Текст»: точки слоя-источника в его позиции/повороте/масштабе на этот момент
@@ -266,16 +276,24 @@ export class ParticleSim {
       for (let b = 0; b < born && st.n < maxN; b++) {
         const o = st.n * S;
         let p: [number, number, number];
+        // место относительно центра формы до поворота — от него считается касательная скорость
+        let local: [number, number, number] = [0, 0, 0];
         if (pts && pts.length >= 3) {
           const j = Math.floor(rnd(st) * (pts.length / 3)) * 3;
-          p = rotate([pts[j]! * srcScale, pts[j + 1]! * srcScale, pts[j + 2]! * srcScale], srcRot);
+          local = [pts[j]! * srcScale, pts[j + 1]! * srcScale, pts[j + 2]! * srcScale];
+          p = rotate(local, srcRot);
           p = [p[0] + srcPos[0], p[1] + srcPos[1], p[2] + srcPos[2]];
         } else {
           if (kind === 'box') p = [(rnd(st) - 0.5) * ssize[0], (rnd(st) - 0.5) * ssize[1], (rnd(st) - 0.5) * ssize[2]];
           else if (kind === 'sphere') {
             const u = rnd(st) * 2 - 1, a = rnd(st) * Math.PI * 2, r = Math.cbrt(rnd(st)) * 0.5, q = Math.sqrt(1 - u * u);
             p = [q * Math.cos(a) * r * ssize[0], u * r * ssize[1], q * Math.sin(a) * r * ssize[2]];
+          } else if (kind === 'ring') {
+            // кольцо (эллипс по X и Y размера) в плоскости XY эмиттера
+            const a = rnd(st) * Math.PI * 2;
+            p = [Math.cos(a) * 0.5 * ssize[0], Math.sin(a) * 0.5 * ssize[1], 0];
           } else p = [0, 0, 0];
+          local = p;
           p = rotate(p, erot);
           p = [p[0] + epos[0], p[1] + epos[1], p[2] + epos[2]];
         }
@@ -293,6 +311,12 @@ export class ParticleSim {
         } else {
           const z = rnd(st) * 2 - 1, a = rnd(st) * Math.PI * 2, q = Math.sqrt(1 - z * z);
           v = [q * Math.cos(a) * sp2, z * sp2, q * Math.sin(a) * sp2];
+        }
+        // вихрь: добавка по касательной вокруг оси Z формы (плюс — против часовой стрелки, если смотреть из +Z)
+        const radius = tangent ? Math.hypot(local[0], local[1]) : 0;
+        if (radius > 1e-6) {
+          const tv = rotate([(-local[1] / radius) * tangent, (local[0] / radius) * tangent, 0], pts ? srcRot : erot);
+          v = [v[0] + tv[0], v[1] + tv[1], v[2] + tv[2]];
         }
         d[o] = p[0]; d[o + 1] = p[1]; d[o + 2] = p[2];
         d[o + 3] = v[0]; d[o + 4] = v[1]; d[o + 5] = v[2];
