@@ -8,20 +8,34 @@ import { Icon } from './Icons.js';
 import './agent-panel.css';
 
 type Tab = 'chat' | 'tools' | 'history';
+
+const QUICK = [
+  { title: 'Анализ материала', detail: 'Музыка: акценты и секции', icon: 'wave', prompt: 'Оцени имеющуюся музыку и разметку: предложи акценты и секции по доступным данным. Скажи, чего не хватает. Пока ничего не меняй.' },
+  { title: 'Синхронизация', detail: 'События к ударам музыки', icon: 'magnet', prompt: 'На основе доступных данных предложи 2–3 варианта попадания игровых событий на музыкальные акценты. Укажи уверенность и ограничения. Ничего не применяй без моего выбора.' },
+  { title: 'Черновой монтаж', detail: 'Нарезка и хронометраж', icon: 'blade', prompt: 'Предложи 2–3 варианта черновой нарезки и хронометража из материалов проекта. Пока не меняй монтаж.' },
+  { title: 'Motion', detail: 'Камера, скорость, переход', icon: 'curve', prompt: 'Предложи 2–3 варианта движения камеры, скорости и переходов для выбранного эпизода. До выбора ничего не применяй.' },
+  { title: 'Текст', detail: 'Титры по меткам', icon: 'text', prompt: 'Предложи варианты появления существующих титров по меткам. Не создавай новые слова и не меняй проект до подтверждения.' },
+  { title: 'Эффекты', detail: 'Визуальные акценты FX', icon: 'effects', prompt: 'Предложи несколько визуальных акцентов из доступных эффектов. Объясни, где они будут и пока не применяй их.' },
+  { title: 'Проверка монтажа', detail: 'Что, где и как исправить', icon: 'search', prompt: 'Проверь только то, что доступно измерить в текущем проекте. Для каждой находки укажи время, клип или слой, наблюдение, величину, уверенность обнаружения и возможное исправление. Отдельно перечисли недоступные проверки и субъективные предложения. Ничего не меняй.' },
+] as const;
+
 const DEFAULT = { kind: 'beat-titles' as const, version: 1 as const, strength: 0.5, returnSeconds: 0.4 };
 
 /** Existing Claude stays functional; other providers are not represented as working integrations. */
 export function AgentPanel({ model }: { model: AppModel }) {
   useModel(model);
   const [tab, setTab] = useState<Tab>('chat');
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const draftKey = `innerlight.agent-draft:${model.project?.dir ?? ''}`;
+  const [draft, setDraft] = useState(() => sessionStorage.getItem(draftKey) ?? '');
+  useEffect(() => { sessionStorage.setItem(draftKey, draft); }, [draft, draftKey]);
   const root = useRef<HTMLElement>(null);
   const narrow = useRef(false);
   useEffect(() => {
     if (!root.current) return;
     const update = () => {
       const next = (root.current?.getBoundingClientRect().width ?? 0) < 300 || window.innerWidth <= 1100;
-      if (next !== narrow.current) { narrow.current = next; setExpanded(!next); }
+      if (next !== narrow.current) { narrow.current = next; if (next) setExpanded(false); }
     };
     const observer = new ResizeObserver(update);
     observer.observe(root.current);
@@ -35,16 +49,23 @@ export function AgentPanel({ model }: { model: AppModel }) {
     <div className="agent-panel-head"><div><strong>AI Агент</strong><span className="agent-subtitle">Работа в открытом проекте</span></div>
       <label><span className="agent-sr">Провайдер</span><select aria-label="Провайдер агента" defaultValue="claude"><option value="claude">Claude Code</option><option value="codex" disabled>Codex · ещё не подключён</option></select></label>
     </div>
+    <div className="agent-tabs" role="tablist" aria-label="Разделы AI Агента">
+      {([['chat', 'Чат'], ['tools', 'Мои инструменты'], ['history', 'История']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
+    </div>
+    {tab === 'chat' && <div className="agent-quick agent-quick-list">
+      <div className="agent-quick-title"><strong>Задачи для монтажа</strong><span>Заготовки запроса</span></div>
+      <div className="agent-quick-list">{QUICK.map((q) => <button key={q.title} className="agent-quick-item" disabled={model.claude.running} title="Подставить заготовку в чат; ничего не запускается" onClick={() => setDraft((prev) => prev.trim() ? `${prev}\n\n${q.prompt}` : q.prompt)}>
+        <Icon name={q.icon} /><span><strong>{q.title}</strong><small>{q.detail}</small></span><Icon name="right" />
+      </button>)}</div>
+      <p className="agent-quick-hint">Выбор заполнит чат. Агент не начнёт работу без отправки.</p>
+    </div>}
+    <div className="agent-content">{tab === 'chat' ? <ClaudePanel model={model} draft={draft} setDraft={setDraft} /> : tab === 'tools' ? <AgentTools model={model} /> : <AgentHistory model={model} />}</div>
     <div className="agent-preview-section">
-      <div className="agent-preview-heading"><button className="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'down' : 'right'} /> Предпросмотр</button>
+      <div className="agent-preview-heading"><button className="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'down' : 'right'} /> Просмотр варианта</button>
         <button className="ghost icon" title="Открыть предпросмотр в отдельной док-панели" aria-label="Открыть предпросмотр агента отдельно" onClick={() => { model.dock?.openApart('agentPreview'); model.changed(); }}><Icon name="dock" /></button>
       </div>
       {expanded && (separate ? <p className="quiet small agent-preview-note">Предпросмотр открыт в отдельной панели.</p> : <AgentPreviewPanel model={model} />)}
     </div>
-    <div className="agent-tabs" role="tablist" aria-label="Разделы AI Агента">
-      {([['chat', 'Чат'], ['tools', 'Инструменты'], ['history', 'История']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
-    </div>
-    <div className="agent-content">{tab === 'chat' ? <ClaudePanel model={model} /> : tab === 'tools' ? <AgentTools model={model} /> : <AgentHistory model={model} />}</div>
   </section>;
 }
 
@@ -152,6 +173,7 @@ function AgentTools({ model }: { model: AppModel }) {
     current.stop(); bridge.current = null; setChecked(null); model.agentProposalFrame = null; model.changed();
   };
   return <div className="agent-tools">
+    <div className="agent-automation-title">Инструменты <span>повторяемые действия</span></div>
     <div className="agent-tool-filter" role="tablist" aria-label="Инструменты"><button role="tab" aria-selected={group === 'ready'} onClick={() => setGroup('ready')}>Готовые</button><button role="tab" aria-selected={group === 'mine'} onClick={() => setGroup('mine')}>Мои</button></div>
     <input type="search" className="agent-tool-search" aria-label="Поиск инструментов" placeholder="Поиск инструментов" value={query} onChange={(e) => setQuery(e.target.value)} />
     {!'титры по битам'.includes(query.trim().toLowerCase()) ? <p className="quiet small">Инструменты не найдены.</p> : group === 'mine' && !saved ? <p className="quiet small">Сохранённых настроек пока нет.</p> : <>

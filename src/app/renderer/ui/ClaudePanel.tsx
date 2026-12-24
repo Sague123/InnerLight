@@ -1,13 +1,12 @@
 import { Icon as ControlIcon } from './Icons.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { AppModel } from '../model.js';
 import { useModel } from './App.js';
 
 /** Панель Claude: пометки, переписка, запросы доступа, предложения, откат правок. */
-export function ClaudePanel({ model }: { model: AppModel }) {
+export function ClaudePanel({ model, draft, setDraft }: { model: AppModel; draft: string; setDraft: Dispatch<SetStateAction<string>> }) {
   useModel(model);
   const c = model.claude;
-  const [draft, setDraft] = useState('');
   const [setup, setSetup] = useState(false);
   const [previewStatus, setPreviewStatus] = useState('');
   const log = useRef<HTMLDivElement>(null);
@@ -41,14 +40,15 @@ export function ClaudePanel({ model }: { model: AppModel }) {
       </div>
       {(setup || (c.status && !c.status.found)) && <ClaudeSetup model={model} />}
 
-      <div className="section">
+      <details className="agent-access">
+        <summary>Доступ к проекту · {c.marks.length ? `разрешено: ${c.marks.length}` : 'спросит перед правкой'}</summary>
         <div className="label">Можно менять</div>
         <div className="chips">
           {c.marks.map((p) => <span key={p} className="chip" title={p}>{c.label(p)}<button aria-label={`Снять пометку ${c.label(p)}`} onClick={() => c.toggleMark(p)}><ControlIcon name="close" /></button></span>)}
           {!c.marks.length && <span className="quiet small">Ничего не помечено — Claude будет спрашивать доступ.</span>}
         </div>
         {selPath && !c.isMarked(selPath) && <button className="small" style={{ marginTop: 6 }} onClick={() => c.toggleMark(selPath)}>+ Пометить выделенное: {c.label(selPath)}</button>}
-      </div>
+      </details>
 
       {c.pending.map((r) => (
         <div key={r.id} className="request" role="alert">
@@ -63,7 +63,7 @@ export function ClaudePanel({ model }: { model: AppModel }) {
       ))}
 
       <div className="chat" ref={log} aria-label="Переписка с Claude">
-        {!c.messages.length && <p className="quiet small">Пометь шоты или слои, которые Claude можно менять, и напиши задачу: «собери аниматик в шотах 1–3: текст по словам, наезд камеры, искры на бочку». Правки появляются сразу, откатить можно по слою.</p>}
+        {!c.messages.length && <p className="quiet small">Выберите заготовку выше или опишите задачу своими словами. Агент запросит доступ перед изменением проекта.</p>}
         {c.messages.map((m) => <div key={m.id} className={`msg ${m.role} ${m.error ? 'error' : ''}`}>{m.role === 'tool' ? '· ' : ''}{m.text}</div>)}
         {c.running && <div className="msg tool">· думает…</div>}
       </div>

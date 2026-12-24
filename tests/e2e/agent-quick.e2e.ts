@@ -1,0 +1,38 @@
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { ElectronApplication, Page } from 'playwright-core';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { saveProject } from '../../src/node/project-file.js';
+import { demoStore } from './demo-project.js';
+import { launch, out } from './launch.js';
+let app: ElectronApplication, page: Page, dir: string;
+beforeAll(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'il-agent-quick-'));
+  await saveProject(dir, demoStore().doc, 0);
+  process.env.INNERLIGHT_CLAUDE_CMD = JSON.stringify([process.execPath, path.join(import.meta.dirname, 'fake-claude.mjs')]);
+  ({ app, page } = await launch(dir));
+});
+afterAll(async () => { await app?.close(); delete process.env.INNERLIGHT_CLAUDE_CMD; await fs.rm(dir, { recursive: true, force: true }); });
+it('quick tasks prepare editable text without execution and preserve drafts across workspace switches', async () => {
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1600, 900));
+  await page.evaluate('window.__innerlight.seek(1)');
+  const workspaces = page.getByRole('tablist', { name:'Рабочее пространство' });
+  await workspaces.getByRole('tab', { name:'AI Агент' }).click();
+  const panel = page.locator('section.agent-panel');
+  for (const name of ['Анализ материала','Синхронизация','Черновой монтаж','Motion','Текст','Эффекты','Проверка монтажа']) expect(await panel.getByRole('button',{name:new RegExp(name)}).isVisible()).toBe(true);
+  const before = await page.evaluate('JSON.stringify(window.__innerlight.doc)');
+  const draft = panel.getByLabel('Задача для Claude'); await draft.fill('Мой текст');
+  await panel.getByRole('button',{name:/Проверка монтажа/}).click();
+  await page.waitForFunction("document.querySelector('textarea[aria-label=\"Задача для Claude\"]')?.value.includes('уверенность обнаружения')");
+  expect(await draft.inputValue()).toContain('Мой текст');
+  expect(await page.evaluate('JSON.stringify(window.__innerlight.doc)')).toBe(before);
+  await fs.mkdir(path.join(out,'agent-quick'), {recursive:true});
+  await page.screenshot({path:path.join(out,'agent-quick','agent-1600.png')});
+  await workspaces.getByRole('tab', {name:'Монтаж'}).click(); await workspaces.getByRole('tab',{name:'AI Агент'}).click();
+  expect(await panel.getByLabel('Задача для Claude').inputValue()).toContain('Мой текст');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1024, 768));
+  await page.waitForFunction('window.innerWidth <= 1100'); await page.waitForTimeout(300);
+  const w = await panel.boundingBox(); expect(w && w.width < 410).toBe(true);
+  await page.screenshot({path:path.join(out,'agent-quick','agent-1024.png')});
+});

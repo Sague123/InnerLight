@@ -36,6 +36,7 @@ describe('Claude в приложении', () => {
   it('панель находит Claude Code', async () => {
     await page.locator('.dv-tab').filter({ hasText: 'AI Агент' }).first().click();
     await until(`m.claude.status && m.claude.status.found`);
+    await page.locator('.agent-access summary').click();
     expect(await M<string>(`return m.claude.status.version;`)).toContain('Fake Claude');
   });
 

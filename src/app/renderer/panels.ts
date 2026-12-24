@@ -104,7 +104,7 @@ export const AI_STEPS: Step[] = [
   { id: 'inspector', kind: 'inspector', ref: 'projectMedia', dir: 'within' },
   { id: 'effects', kind: 'effects', ref: 'projectMedia', dir: 'within' },
   { id: 'timeline', kind: 'timeline', dir: 'below', size: 340 },
-  { id: 'claude', kind: 'claude', dir: 'right', size: 410, active: true },
+  { id: 'claude', kind: 'claude', dir: 'right', size: 330, active: true },
   { id: 'scripts', kind: 'scripts', ref: 'claude', dir: 'within' },
 ];
 export const stepsFor = (w: Pick<Workspace, 'name' | 'mode'>): Step[] => (w.name === PARTICLES_WS ? PARTICLE_STEPS : w.name === AI_WORKSPACE ? AI_STEPS : DEFAULT_STEPS[w.mode]);
