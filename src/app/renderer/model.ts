@@ -86,8 +86,9 @@ export interface DockHandle {
   ids(): string[];
   /** Текущая раскладка (для сохранения как нового пространства). */
   snapshot(): unknown;
-  /** Вернуть раскладку, снятую snapshot (не меняя сохранённую в пространстве). */
-  restore(layout: unknown): void;
+  /** Растянуть вьюпорт на всю рабочую область (остальные панели скрыты); ещё раз — вернуть. */
+  toggleFocus(): void;
+  focused(): boolean;
   /** Вынести группу с панелью в отдельное окно ОС; false — окно не открылось (панель осталась в доке). url — только для тестов проверки адреса. */
   popout(id: string, url?: string): Promise<boolean>;
   /** Вернуть панель из отдельного окна в док (закрыть её окно). */
@@ -629,15 +630,8 @@ export class AppModel {
     const shot = (s?.kind === 'shot' ? doc.shots.find((x) => x.id === s.id) : undefined) ?? this.shotHere()?.shot;
     return shot ? clipParams(shot).find((p) => p.keyed)?.path ?? null : null;
   }
-  #focusSaved: unknown | null = null;
   /** «Только вьюпорт»: спрятать все остальные панели; ещё раз — вернуть как было. */
-  toggleFocusLayout() {
-    const d = this.dock;
-    if (!d) return;
-    if (this.#focusSaved) { const l = this.#focusSaved; this.#focusSaved = null; d.restore(l); return; }
-    this.#focusSaved = d.snapshot();
-    for (const id of d.ids()) if (!id.startsWith('viewport')) d.close(id);
-  }
+  toggleFocusLayout() { this.dock?.toggleFocus(); this.changed(); }
   get graphOpen() { return this.graphDock || !!this.dock?.has('graph'); }
 
   setPreviewQuality(q: PreviewQuality) { this.previewQuality = q; savePref('previewQuality', q); this.changed(); }

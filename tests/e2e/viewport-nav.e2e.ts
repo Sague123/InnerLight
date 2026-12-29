@@ -48,7 +48,7 @@ it('плашки шота нет, fps и масштаб — в шапке пан
   const tab = await rect('.dv-tab:has-text("Вьюпорт")'), head = await rect('.vp-head');
   expect(Math.abs(tab.y + tab.height / 2 - (head.y + head.height / 2))).toBeLessThan(3);
   expect(head.x).toBeGreaterThanOrEqual(tab.x + tab.width - 1);
-  expect(await page.locator('.vp-head').innerText()).toMatch(/\d+ fps\s+\d+%\s+100%\s+Вписать/);
+  expect(await page.locator('.vp-head').innerText()).toMatch(/\d+ fps\s+\d+%/);
   expect(await page.locator('.vp-head .vp-zoom').innerText()).toMatch(/^\d+%$/);
   // кадр вписан: полоса плеера и действия скрыты без наведения
   await page.mouse.move(800, 800);
@@ -119,7 +119,8 @@ it('колесо держит точку под курсором, средняя
   expect(ob.y + ob.height).toBeLessThanOrEqual(Math.min(cb.y + cb.height, vb.y + vb.height) + 1);
   expect(ob.x).toBeGreaterThanOrEqual(vb.x - 1);
   // «100%»: пиксель кадра = пиксель экрана
-  await page.getByRole('button', { name: '100%', exact: true }).click();
+  await page.locator('.vp-head .vp-zoom').click();
+  await page.getByRole('menuitem', { name: '100%' }).click();
   await page.waitForTimeout(300);
   expect(await page.locator('.vp-head .vp-zoom').innerText()).toBe('100%');
   const frameW = await read<number>('m.doc.comp.w');
@@ -140,6 +141,7 @@ it('колесо держит точку под курсором, средняя
 });
 
 it('в 3D-виде сцены кнопок масштаба кадра нет, колесо их не трогает — вид ведёт свой контроллер', async () => {
+  await resize(1600, 900); // на узкой панели fps уходит в меню ⋯
   await page.evaluate("window.__innerlight.setMode('scene')");
   await page.waitForTimeout(800);
   expect(await read<string>('m.mode')).toBe('scene');

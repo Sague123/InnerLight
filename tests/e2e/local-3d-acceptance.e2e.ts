@@ -5,7 +5,7 @@ import { expect,it } from 'vitest';
 import { Store } from '../../src/core/store.js';
 import { createProject } from '../../src/core/defaults.js';
 import { saveProject } from '../../src/node/project-file.js';
-import { launch,out } from './launch.js';
+import { launch,out, pickLayout } from './launch.js';
 
 it('локальная сцена: текст, свет и камера, выбор, удаление, Undo и переоткрытие',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'inner-3d-objects-'));
@@ -35,7 +35,7 @@ it('локальная сцена: текст, свет и камера, выб�
   expect(await page.locator('[data-panel=inspector] h3').textContent()).toBe('3D-текст');
   await page.locator('.timeline.scene .n-layer',{hasText:'Камера'}).last().click();
   expect(await page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.id===window.__innerlight.selection.id).type")).toBe('camera');
-  await page.getByRole('button',{name:'Вьюпортов: 2'}).click();
+  await pickLayout(page, 'Вьюпортов: 2');
   await mkdir(path.join(out,'local-3d-acceptance'),{recursive:true}); await page.screenshot({path:path.join(out,'local-3d-acceptance','scene.png')});
   await page.locator('[data-panel=layers] [data-layer]',{hasText:'Свет'}).click();
   await page.getByRole('button',{name:'Удалить объект Свет'}).click();

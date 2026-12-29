@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { Store } from '../../src/core/store.js';
 import { createProject } from '../../src/core/defaults.js';
 import { saveProject } from '../../src/node/project-file.js';
-import { launch, out } from './launch.js';
+import { launch, out, pickLayout } from './launch.js';
 
 it('2D: локальные настройки и воспроизведение не двигают родителя; 3D виды сохраняются', async () => {
  const dir=await mkdtemp(path.join(os.tmpdir(),'inner-2d-'));
@@ -58,7 +58,7 @@ it('2D: локальные настройки и воспроизведение 
   await page.getByRole('tab',{name:'Главная'}).click();
   expect(await page.evaluate('window.__innerlight.time')).toBe(3);
   await page.getByRole('button',{name:'Открыть композицию 3D Сцена'}).click();
-  for (const n of [2,4,1]) { await page.getByRole('button',{name:`Вьюпортов: ${n}`}).click(); expect(await page.locator(`.panes-${n}`).count()).toBe(1); }
+  for (const n of [2,4,1]) { await pickLayout(page, `Вьюпортов: ${n}`); expect(await page.locator(`.panes-${n}`).count()).toBe(1); }
   await page.getByRole('button',{name:'Воспроизвести',exact:true}).click();
   await expect.poll(() => page.evaluate('window.__innerlight.time'),{timeout:10000}).toBeGreaterThan(0.1);
   await page.getByRole('button',{name:'Пауза',exact:true}).click();

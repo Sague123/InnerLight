@@ -157,9 +157,13 @@ describe('панели и рабочие пространства', () => {
     // Mod+\ — только вьюпорт, ещё раз — всё как было
     const before = await panels();
     await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+\\`);
-    await until(`m.dock.ids().length === 1`);
+    await until(`m.dock.focused()`);
+    // dockview не прячет соседние группы, а сжимает их в полоску
+    const inspectorWidth = async () => (await page.locator('.dv-groupview', { has: tab('Инспектор') }).boundingBox())!.width;
+    expect(await inspectorWidth()).toBeLessThan(5);
     await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+\\`);
-    await until(`m.dock.ids().length === ${before.length}`);
+    await until(`!m.dock.focused()`);
+    expect(await inspectorWidth()).toBeGreaterThan(200);
     expect(await panels()).toEqual(before);
   });
 });

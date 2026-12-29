@@ -86,7 +86,8 @@ it('система внутри композиции в композиции о�
     await page.screenshot({ path: path.join(out, 'particle-nested-tab.png') });
     // сетка и ручки — только во вкладке; размер кадра — полный, как у снимка
     await M("m.select(null); m.setPreviewQuality('full');");
-    await page.getByRole('button', { name: 'Сетка', exact: true }).click();
+    await page.getByRole('button', { name: 'Ещё настройки вида' }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Сетка' }).click();
     await page.waitForTimeout(500);
     const diff = await page.evaluate(`(async () => { const i = new Image(); i.src = 'data:image/png;base64,${shotOf}'; await i.decode(); const px = (x) => { const w = x.naturalWidth || x.width, h = x.naturalHeight || x.height, k = document.createElement('canvas'); k.width = w; k.height = h; const g = k.getContext('2d'); g.drawImage(x, 0, 0); const d = g.getImageData(0, 0, w, h).data, o = new Float64Array(32 * 18 * 3), n = new Float64Array(32 * 18); for (let y = 0; y < h; y++) for (let c = 0; c < w; c++) { const q = Math.floor(y * 18 / h) * 32 + Math.floor(c * 32 / w); n[q]++; for (let z = 0; z < 3; z++) o[q * 3 + z] += d[(y * w + c) * 4 + z]; } return o.map((v, z) => v / n[Math.floor(z / 3)]); }; const a = px(i), b = px(document.querySelector('[data-testid=viewport]')); let d = 0; for (let k = 0; k < a.length; k++) d += Math.abs(a[k] - b[k]); return d / a.length; })()`) as number;
     await fs.writeFile(path.join(out, 'particle-nested-diff.json'), String(diff));

@@ -14,6 +14,7 @@ import { SceneTimeline } from './SceneTimeline.js';
 import { Timeline } from './Timeline.js';
 import { HeadSlot } from './TimelineHead.js';
 import { Viewport } from './Viewport.js';
+import { ViewportBar } from './ViewportBar.js';
 import { useModel } from './App.js';
 import { ParticleGroupActions, ParticleParamsPanel, ParticleTimelinePanel, ParticleTreePanel, ParticleViewPanel } from '../particles/panels.js';
 import { PARTICLE_NEAR } from '../particles/workspace.js';
@@ -87,26 +88,6 @@ function CompositionTimeline({ model, scene = false }: { model: AppModel; scene?
   </div>;
 }
 
-/** Рядом с вкладкой «Вьюпорт»: fps превью и компактный масштаб кадра (процент, «100%», «Вписать») — без отдельного ряда. */
-function ViewportHeader({ model }: { model: AppModel }) {
-  useModel(model);
-  const [fps, setFps] = useState(model.viewportFps);
-  useEffect(() => model.onFps(setFps), [model]);
-  const [, bump] = useState(0);
-  useEffect(() => model.onFrameView(() => bump((n) => n + 1)), [model]);
-  const api = model.paneApi.get(model.activePane);
-  const percent = api?.frame.percent() ?? null;
-  const auto = model.previewQuality === 'auto' && model.previewScale < 1 ? ` · ${model.previewScale === 0.5 ? '½' : '¼'}` : '';
-  return <div className="vp-head">
-    <span className="mono" title="Кадров в секунду в превью">{fps} fps{auto}</span>
-    {percent !== null && <>
-      <span className="vp-zoom mono" title="Масштаб кадра в превью. Колесо — масштаб у курсора, средняя кнопка мыши — двигать; на трекпаде щипок — масштаб, два пальца — сдвиг">{percent}%</span>
-      <button title="100%: один пиксель кадра на один пиксель экрана" onClick={() => api?.frame.actual()}>100%</button>
-      <button title="Вписать: весь кадр по центру, по размеру панели" onClick={() => api?.frame.fit()}>Вписать</button>
-    </>}
-  </div>;
-}
-
 /** Окно рабочей области: панели dockview. Раскладка живёт в настройках пользователя, не в документе. */
 export function Dock({ model }: { model: AppModel }) {
   const apiRef = useRef<DockviewApi | null>(null);
@@ -138,7 +119,7 @@ export function Dock({ model }: { model: AppModel }) {
     };
   }, [model]);
 
-  const headerActions = useMemo(() => function Actions(p: IDockviewHeaderActionsProps) { return p.activePanel && kindOf(p.activePanel.id) === 'viewport' ? <ViewportHeader model={model} /> : null; }, [model]);
+  const headerActions = useMemo(() => function Actions(p: IDockviewHeaderActionsProps) { return p.activePanel && kindOf(p.activePanel.id) === 'viewport' ? <ViewportBar model={model} /> : null; }, [model]);
 
   const handle = useMemo<DockHandle>(() => {
     const api = () => apiRef.current!;
@@ -158,6 +139,8 @@ export function Dock({ model }: { model: AppModel }) {
       }
       for (const s of steps) if (s.active) a.getPanel(s.id)?.api.setActive();
     };
+    /** Просят показать панель, а развёрнут вьюпорт — сначала вернуть все, иначе панель откроется невидимой. */
+    const unfocus = () => { if (!api().hasMaximizedGroup()) return false; api().exitMaximizedGroup(); return true; };
     const h: DockHandle = {
       load() {
         loading.current = true;
@@ -172,6 +155,7 @@ export function Dock({ model }: { model: AppModel }) {
         }
       },
       open(kind, another = false) {
+        unfocus();
         const taken = ids();
         const mine = taken.filter((id) => kindOf(id) === kind);
         if (mine.length && !(another && panelDef(kind).multi)) { api().getPanel(mine[0]!)?.api.setActive(); return mine[0]!; }
@@ -183,6 +167,7 @@ export function Dock({ model }: { model: AppModel }) {
         return id;
       },
       openApart(kind) {
+        unfocus();
         const taken = ids(), mine = taken.find((id) => kindOf(id) === kind);
         if (mine) { api().getPanel(mine)?.api.setActive(); return mine; }
         const id = freeId(kind, taken), ref = NEAR[kind].near.map((k) => taken.find((t) => kindOf(t) === k)).find(Boolean);
@@ -203,7 +188,8 @@ export function Dock({ model }: { model: AppModel }) {
       close(id) { api().getPanel(id)?.api.close(); },
       toggle(kind) {
         const mine = ids().filter((id) => kindOf(id) === kind);
-        if (mine.length) mine.forEach((id) => h.close(id)); else h.open(kind);
+        // из режима «только вьюпорт» переключатель возвращает панели и показывает нужную, а не закрывает скрытую
+        if (unfocus() || !mine.length) h.open(kind); else mine.forEach((id) => h.close(id));
       },
       has: (kind) => !!apiRef.current && ids().some((id) => kindOf(id) === kind),
       ids: () => (apiRef.current ? ids() : []),
@@ -219,7 +205,16 @@ export function Dock({ model }: { model: AppModel }) {
         if (g?.api.location.type === 'popout') g.api.getWindow().close();
       },
       poppedOut: () => (apiRef.current ? api().panels.filter((p) => p.group.api.location.type === 'popout').map((p) => p.id) : []),
-      restore(layout) { loading.current = true; try { api().fromJSON(layout as never); } catch { buildDefault(); } finally { setTimeout(() => { loading.current = false; model.rememberLayout(api().toJSON()); }, 50); } },
+      // остальные группы только прячутся: вьюпорт не пересоздаётся, камера, масштаб и раскладка остаются как были
+      toggleFocus() {
+        const a = api();
+        if (a.hasMaximizedGroup()) { a.exitMaximizedGroup(); return; }
+        const panel = a.panels.find((p) => kindOf(p.id) === 'viewport' && p.group.api.location.type === 'grid');
+        if (!panel) return;
+        panel.api.setActive();
+        a.maximizeGroup(panel);
+      },
+      focused: () => !!apiRef.current?.hasMaximizedGroup(),
     };
     return h;
   }, [model]);

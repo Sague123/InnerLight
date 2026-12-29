@@ -5,7 +5,7 @@ import { expect,it } from 'vitest';
 import { Store } from '../../src/core/store.js';
 import { createProject } from '../../src/core/defaults.js';
 import { saveProject } from '../../src/node/project-file.js';
-import { launch,out } from './launch.js';
+import { launch,out, pickLayout } from './launch.js';
 
 it('добавляет и удаляет 3D объект с Undo внутри сцены',async()=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'inner-3d-objects-'));
@@ -23,7 +23,7 @@ it('добавляет и удаляет 3D объект с Undo внутри с
   expect(await row.count()).toBe(1); await row.click();
   const input=page.getByLabel('Позиция X',{exact:true}); await input.fill('1'); await input.press('Enter');
   expect(await page.evaluate("window.__innerlight.doc.compositions[0].layers.find(l=>l.type==='text3d').params.position.value[0]")).toBe(1);
-  await page.getByRole('button',{name:'Вьюпортов: 2'}).click();
+  await pickLayout(page, 'Вьюпортов: 2');
   await mkdir(path.join(out,'local-3d-objects'),{recursive:true}); await page.screenshot({path:path.join(out,'local-3d-objects','scene.png')});
   await page.evaluate('window.__innerlight.select(null)');
   const camera=(await page.getByTestId('viewport-1').boundingBox())!;
@@ -35,7 +35,7 @@ it('добавляет и удаляет 3D объект с Undo внутри с
   expect(await row.count()).toBe(0);
   await page.getByRole('button',{name:'Отменить',exact:true}).click();
   expect(await row.count()).toBe(1);
-  for (const n of [4,1]) {await page.getByRole('button',{name:`Вьюпортов: ${n}`}).click();expect(await page.locator(`.panes-${n}`).count()).toBe(1);}
+  for (const n of [4,1]) {await pickLayout(page, `Вьюпортов: ${n}`);expect(await page.locator(`.panes-${n}`).count()).toBe(1);}
   await page.getByRole('button',{name:'Воспроизвести',exact:true}).click();
   await expect.poll(()=>page.evaluate('window.__innerlight.time'),{timeout:10000}).toBeGreaterThan(0.1);
   await page.getByRole('button',{name:'Пауза',exact:true}).click();
